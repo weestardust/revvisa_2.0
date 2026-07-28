@@ -1,0 +1,267 @@
+"""
+scripts/verificar.py
+====================
+
+Diagnostico do ambiente: diz, em portugues claro, o que esta funcionando e o
+que falta. Rode sempre que algo parecer errado.
+
+    python -m scripts.verificar
+
+Ou, no Windows, duplo clique em `verificar.bat`.
+"""
+
+import os
+import socket
+import sqlite3
+
+
+VERDE = "  [OK]   "
+VERMELHO = "  [FALTA]"
+AVISO = "  [!]    "
+
+
+def _porta_aberta(host: str, porta: int, timeout: float = 3.0) -> bool:
+    """Tenta abrir uma conexao TCP — e como saber se um servico esta no ar."""
+    try:
+        with socket.create_connection((host, porta), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
+def verificar_redis() -> bool:
+    print("\n1. REDIS (a fila de tarefas)")
+    if not _porta_aberta("127.0.0.1", 6379):
+        print(f"{VERMELHO} Redis nao esta respondendo na porta 6379.")
+        print("           -> Windows: Get-Service *memurai* | Start-Service")
+        print("           -> Docker:  docker start redis-scorm")
+        return False
+    try:
+        import redis
+
+        r = redis.Redis(host="127.0.0.1", port=6379, db=0, socket_connect_timeout=3)
+        r.ping()
+        versao = r.info("server").get("redis_version", "?")
+        print(f"{VERDE} Redis respondendo (versao {versao}).")
+        return True
+    except Exception as e:  # pragma: no cover - diagnostico
+        print(f"{VERMELHO} Porta 6379 aberta, mas nao e um Redis valido: {e}")
+        return False
+
+
+def verificar_api() -> bool:
+    print("\n2. JANELA 1 - API (uvicorn)")
+    if _porta_aberta("127.0.0.1", 8000):
+        print(f"{VERDE} API respondendo em http://127.0.0.1:8000/docs")
+        return True
+    print(f"{VERMELHO} API nao esta rodando.")
+    print("           -> abra uma janela e rode: iniciar-api.bat")
+    return False
+
+
+def verificar_worker(tentativas: int = 4) -> bool:
+    """
+    Procura workers conectados a fila.
+
+    Tenta varias vezes de proposito: o Celery gasta ~20s subindo (a etapa
+    "mingle", em que procura outros workers, sozinha leva 10s). Uma unica
+    tentativa daria "nenhum worker" para quem acabou de abrir a janela 2 —
+    um falso negativo que confunde mais do que ajuda.
+    """
+    print("\n3. JANELA 2 - WORKER (celery)")
+    try:
+        from app.core.celery_app import celery_app
+    except Exception as e:  # pragma: no cover - diagnostico
+        print(f"{VERMELHO} Nao foi possivel carregar a configuracao da fila: {e}")
+        return False
+
+    for tentativa in range(1, tentativas + 1):
+        try:
+            respostas = celery_app.control.ping(timeout=5)
+        except Exception as e:  # pragma: no cover - diagnostico
+            print(f"{VERMELHO} Nao foi possivel consultar a fila: {e}")
+            return False
+
+        if respostas:
+            nomes = ", ".join(sorted(n for r in respostas for n in r))
+            print(f"{VERDE} {len(respostas)} worker(s) conectado(s): {nomes}")
+            return True
+
+        if tentativa < tentativas:
+            print(f"{AVISO} Nenhuma resposta ainda (tentativa {tentativa}"
+                  f"/{tentativas}) — o worker pode estar subindo. Aguardando...")
+
+    print(f"{VERMELHO} Nenhum worker conectado a fila.")
+    print("           Sem ele, os uploads ficam presos em 'Pendente' para sempre.")
+    print("           -> abra OUTRA janela e rode: iniciar-worker.bat")
+    print("           -> se a janela 2 estiver aberta, espere aparecer 'ready.'")
+    print("              (o Celery leva ~20s para subir) e rode isto de novo.")
+    return False
+
+
+def verificar_chave_ia() -> bool:
+    print("\n4. CHAVE DA API ANTHROPIC")
+    chave = os.getenv("ANTHROPIC_API_KEY", "")
+    if not chave:
+        print(f"{VERMELHO} ANTHROPIC_API_KEY nao definida.")
+        print("           -> confira o arquivo .env na pasta do projeto")
+        return False
+    if chave.startswith("sk-ant-cole") or "cole-sua-chave" in chave:
+        print(f"{VERMELHO} A chave ainda e o texto de exemplo do .env.example.")
+        return False
+    if not chave.startswith("sk-ant-"):
+        print(f"{AVISO} A chave nao comeca com 'sk-ant-'. Confira se esta correta.")
+        return False
+    print(f"{VERDE} Chave presente ({chave[:11]}...{chave[-4:]}).")
+    print(f"         Modelo configurado: {os.getenv('ANTHROPIC_MODEL', 'claude-opus-5')}")
+    return True
+
+
+def verificar_banco() -> bool:
+    print("\n5. BANCO DE DADOS")
+    caminho = os.getenv("DATABASE_URL", "sqlite:///./scorm_review.db")
+    if not caminho.startswith("sqlite"):
+        print(f"{AVISO} Banco nao-SQLite configurado; verificacao detalhada ignorada.")
+        return True
+
+    arquivo = caminho.split("///")[-1].lstrip("./")
+    if not os.path.exists(arquivo):
+        print(f"{VERMELHO} Arquivo '{arquivo}' nao existe.")
+        print("           -> rode: python -m scripts.inicializar")
+        return False
+
+    con = sqlite3.connect(arquivo)
+    try:
+        tabelas = {
+            t[0] for t in con.execute("select name from sqlite_master where type='table'")
+        }
+        faltando = {"usuarios", "projetos_cursos", "revisoes_scorm", "apontamentos"} - tabelas
+        if faltando:
+            print(f"{VERMELHO} Tabelas faltando: {', '.join(sorted(faltando))}")
+            print("           -> rode: python -m scripts.inicializar")
+            return False
+
+        usuarios = con.execute("select count(*) from usuarios").fetchone()[0]
+        projetos = con.execute("select count(*) from projetos_cursos").fetchone()[0]
+        vinculos = con.execute("select count(*) from usuarios_projetos").fetchone()[0]
+        print(f"{VERDE} Banco '{arquivo}' com as tabelas esperadas.")
+        print(f"         usuarios={usuarios}  projetos={projetos}  vinculos={vinculos}")
+        if usuarios == 0 or vinculos == 0:
+            print(f"{AVISO} Sem usuario ou sem vinculo — rode: python -m scripts.inicializar")
+            return False
+
+        print("\n         Ultimas revisoes:")
+        linhas = con.execute(
+            "select id, status, nome_arquivo_original,"
+            " (select count(*) from apontamentos a where a.revisao_id = r.id)"
+            " from revisoes_scorm r order by id desc limit 5"
+        ).fetchall()
+        if not linhas:
+            print("           (nenhuma revisao enviada ainda)")
+        for rid, st, nome, qtd in linhas:
+            print(f"           #{rid}  {st:<18} {nome}  ({qtd} apontamentos)")
+        return True
+    finally:
+        con.close()
+
+
+def verificar_migracoes() -> bool:
+    """
+    Confere se o banco esta na ultima migracao do Alembic.
+
+    Um banco atras nas migracoes falha de um jeito enganoso: a coluna nova nao
+    existe, e o erro aparece no meio de uma operacao qualquer ("no such column:
+    ancora") longe da causa real. Melhor dizer aqui.
+    """
+    print("\n6. MIGRACOES DO BANCO (Alembic)")
+    try:
+        from alembic.config import Config
+        from alembic.runtime.migration import MigrationContext
+        from alembic.script import ScriptDirectory
+        from sqlalchemy import create_engine
+
+        raiz = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        cfg = Config(os.path.join(raiz, "alembic.ini"))
+        cfg.set_main_option("script_location", os.path.join(raiz, "alembic"))
+        cabeca = ScriptDirectory.from_config(cfg).get_current_head()
+
+        engine = create_engine(os.getenv("DATABASE_URL", "sqlite:///./scorm_review.db"))
+        with engine.connect() as conexao:
+            atual = MigrationContext.configure(conexao).get_current_revision()
+    except Exception as e:
+        print(f"{AVISO} Nao foi possivel verificar: {e}")
+        return True  # nao bloqueia o diagnostico do resto do ambiente
+
+    if atual is None:
+        print(f"{VERMELHO} Banco sem registro de versao.")
+        print("           -> rode: .venv\\Scripts\\alembic stamp head")
+        return False
+    if atual != cabeca:
+        print(f"{VERMELHO} Banco na revisao {atual}, mas a atual e {cabeca}.")
+        print("           -> rode: .venv\\Scripts\\alembic upgrade head")
+        return False
+
+    print(f"{VERDE} Banco na ultima migracao ({atual}).")
+    return True
+
+
+def verificar_css() -> bool:
+    """
+    Confere se `app/static/app.css` cobre as classes usadas no HTML.
+
+    Sem isto, acrescentar uma classe utilitaria nova no index.html so apareceria
+    como elemento torto na tela — e provavelmente na frente de quem assiste a
+    demonstracao. O gerador tambem acusa classe que ele nao sabe traduzir.
+    """
+    print("\n7. CSS DA INTERFACE")
+    from scripts.gerar_css import CSS, gerar, HTML  # import local: evita ciclo
+
+    if not os.path.exists(CSS):
+        print(f"{VERMELHO} app/static/app.css nao existe.")
+        print("           -> rode: python -m scripts.gerar_css")
+        return False
+
+    with open(HTML, encoding="utf-8") as f:
+        esperado, desconhecidas = gerar(f.read())
+    with open(CSS, encoding="utf-8") as f:
+        atual = f.read()
+
+    if desconhecidas:
+        print(f"{VERMELHO} Classes sem regra no gerador: {', '.join(desconhecidas)}")
+        print("           -> ajuste scripts/gerar_css.py")
+        return False
+    if atual != esperado:
+        print(f"{VERMELHO} app.css desatualizado em relacao ao index.html.")
+        print("           -> rode: python -m scripts.gerar_css")
+        return False
+
+    print(f"{VERDE} app.css em dia ({len(atual):,} bytes, sem dependencia de rede).")
+    return True
+
+
+def main() -> None:
+    print("=" * 68)
+    print("DIAGNOSTICO DO AMBIENTE - Revisao Linguistica de SCORM")
+    print("=" * 68)
+
+    resultados = [
+        verificar_redis(),
+        verificar_api(),
+        verificar_worker(),
+        verificar_chave_ia(),
+        verificar_banco(),
+        verificar_migracoes(),
+        verificar_css(),
+    ]
+
+    print("\n" + "=" * 68)
+    if all(resultados):
+        print("TUDO PRONTO. Abra http://127.0.0.1:8000/ e faca o upload.")
+    else:
+        print(f"{sum(resultados)} de {len(resultados)} verificacoes passaram.")
+        print("Corrija os itens marcados com [FALTA] acima e rode de novo.")
+    print("=" * 68 + "\n")
+
+
+if __name__ == "__main__":
+    main()

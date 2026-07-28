@@ -1,0 +1,1376 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Revisão de SCORM · Revvo</title>
+
+<!--
+  CSS estatico, gerado por `python -m scripts.gerar_css` a partir das classes
+  usadas neste proprio arquivo.
+
+  Antes aqui havia a Play CDN do Tailwind (cdn.tailwindcss.com), que gera as
+  classes no navegador em tempo de execucao. Trocada porque:
+    - sem rede a tela abria INTEIRA sem estilo — risco real numa apresentacao;
+    - o proprio Tailwind avisa que a Play CDN nao serve para producao;
+    - compilar de verdade exigiria Node/npm num projeto que e 100% Python.
+
+  ATENCAO: ao acrescentar uma classe utilitaria nova, rode o gerador de novo.
+  Ele FALHA se encontrar classe sem regra, em vez de deixar o elemento torto.
+-->
+<link rel="stylesheet" href="/static/app.css">
+<style>
+  /* Animacao da barra indeterminada durante o processamento.
+     Fica aqui, e nao no CSS gerado, porque nao e classe utilitaria. */
+  @keyframes desliza { 0% { transform: translateX(-100%); } 100% { transform: translateX(400%); } }
+  .desliza { animation: desliza 1.4s ease-in-out infinite; }
+</style>
+</head>
+
+<body class="bg-slate-100 text-slate-800 antialiased">
+
+<!-- ===================== TELA 1 · LOGIN ===================== -->
+<section id="tela-login" class="min-h-screen flex items-center justify-center p-4">
+  <div class="w-full max-w-md">
+    <div class="text-center mb-8">
+      <div class="inline-flex h-14 w-14 items-center justify-center rounded-2xl bg-marca-900 text-white text-2xl font-bold mb-4">R</div>
+      <h1 class="text-2xl font-semibold text-marca-900">Revisão de SCORM</h1>
+      <p class="text-sm text-slate-600 mt-1">Revisão linguística e de qualidade assistida por IA</p>
+    </div>
+
+    <form id="form-login" class="bg-white rounded-2xl shadow-sm border border-slate-200 p-6 space-y-4">
+      <div>
+        <label for="email" class="block text-sm font-medium text-slate-700 mb-1">E-mail</label>
+        <input id="email" type="email" required autocomplete="username"
+               class="w-full rounded-lg border border-traco px-3 py-2 focus:border-marca-500 focus:ring-2 focus:ring-marca-100 outline-none"
+               placeholder="voce@revvo.com.br">
+      </div>
+      <div>
+        <label for="senha" class="block text-sm font-medium text-slate-700 mb-1">Senha</label>
+        <input id="senha" type="password" required autocomplete="current-password"
+               class="w-full rounded-lg border border-traco px-3 py-2 focus:border-marca-500 focus:ring-2 focus:ring-marca-100 outline-none">
+      </div>
+
+      <p id="erro-login" hidden role="alert" class="text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2"></p>
+
+      <button type="submit" id="btn-login"
+              class="w-full rounded-lg bg-marca-900 text-white font-medium py-2.5 hover:bg-marca-700 disabled:opacity-50 transition">
+        Entrar
+      </button>
+    </form>
+  </div>
+</section>
+
+<!-- ===================== APLICAÇÃO ===================== -->
+<div id="app" hidden class="min-h-screen flex flex-col">
+
+  <header class="bg-marca-900 text-white">
+    <div class="max-w-6xl mx-auto px-4 h-16 flex items-center justify-between">
+      <div class="flex items-center gap-3">
+        <div class="h-9 w-9 rounded-lg bg-white/15 grid place-items-center font-bold">R</div>
+        <div>
+          <p class="font-semibold leading-tight">Revisão de SCORM</p>
+          <p class="text-xs text-white/60 leading-tight">Revvo</p>
+        </div>
+      </div>
+      <div class="flex items-center gap-4">
+        <span id="rotulo-usuario" class="text-sm text-white/80"></span>
+        <button id="btn-sair" class="text-sm rounded-lg border border-white/25 px-3 py-1.5 hover:bg-white/10 transition">Sair</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="flex-1 max-w-6xl w-full mx-auto px-4 py-8 space-y-6">
+
+    <!-- ---------- TELA 2 · CONFIGURAÇÃO E UPLOAD ---------- -->
+    <section id="tela-upload" class="space-y-6">
+
+      <!-- Passo 1: seleção obrigatória (RF-004) -->
+      <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-6">
+        <div class="flex items-baseline gap-2 mb-4">
+          <span class="h-6 w-6 shrink-0 rounded-full bg-marca-900 text-white text-xs grid place-items-center font-semibold">1</span>
+          <h2 class="font-semibold text-slate-900">Cliente e projeto</h2>
+        </div>
+
+        <label for="projeto" class="block text-sm font-medium text-slate-700 mb-1">
+          Selecione o projeto ou curso
+        </label>
+        <select id="projeto"
+                class="w-full rounded-lg border border-traco px-3 py-2 bg-white focus:border-marca-500 focus:ring-2 focus:ring-marca-100 outline-none">
+          <option value="">Carregando…</option>
+        </select>
+        <p class="text-xs text-slate-500 mt-2">
+          Só aparecem os projetos aos quais você tem acesso.
+        </p>
+      </div>
+
+      <!-- Passo 2: upload (RF-005) -->
+      <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-6">
+        <div class="flex items-baseline gap-2 mb-4">
+          <span class="h-6 w-6 shrink-0 rounded-full bg-marca-900 text-white text-xs grid place-items-center font-semibold">2</span>
+          <h2 class="font-semibold text-slate-900">Pacote SCORM</h2>
+        </div>
+
+        <!-- O <input type="file"> fica escondido pela classe `.apenas-leitor`, e
+             NAO pelo atributo `hidden`. A diferenca importa: `hidden` tira o
+             campo da ordem de tabulacao, e o upload ficaria inacessivel por
+             teclado — o <label> abaixo entao da a ele um nome e um alvo de
+             clique, e Tab + Enter abrem o seletor de arquivos nativamente,
+             sem tratador de tecla improvisado (WCAG 2.1.1). -->
+        <div id="area-solta"
+             class="rounded-xl border-2 border-dashed border-traco bg-slate-50 px-6 py-12 text-center cursor-pointer transition hover:border-marca-500 hover:bg-marca-100/40">
+          <svg aria-hidden="true" class="mx-auto h-10 w-10 text-slate-400 mb-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M12 16.5V9.75m0 0-3 3m3-3 3 3M6.75 19.5a4.5 4.5 0 0 1-1.41-8.775 5.25 5.25 0 0 1 10.233-2.33 3 3 0 0 1 3.758 3.848A3.752 3.752 0 0 1 18 19.5H6.75Z"/>
+          </svg>
+          <label for="arquivo" class="font-medium text-slate-700 cursor-pointer">
+            Arraste o pacote aqui
+          </label>
+          <p class="text-sm text-slate-500 mt-1">.zip, .pptx ou .docx · ou clique para escolher · máximo 1 GB</p>
+          <input id="arquivo" type="file" accept=".zip,.pptx,.docx,application/zip,application/vnd.openxmlformats-officedocument.presentationml.presentation,application/vnd.openxmlformats-officedocument.wordprocessingml.document" class="apenas-leitor">
+        </div>
+
+        <!-- Arquivo escolhido -->
+        <div id="info-arquivo" hidden class="mt-4 flex items-center justify-between rounded-lg bg-marca-100 border border-marca-500/20 px-4 py-3">
+          <div class="flex items-center gap-3 min-w-0">
+            <svg aria-hidden="true" class="h-5 w-5 text-marca-700 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M19.5 14.25v-2.625a3.375 3.375 0 0 0-3.375-3.375h-1.5A1.125 1.125 0 0 1 13.5 7.125v-1.5A3.375 3.375 0 0 0 10.125 2.25H8.25m2.25 0H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 0 0-9-9Z"/>
+            </svg>
+            <div class="min-w-0">
+              <p id="nome-arquivo" class="font-medium text-marca-900 truncate"></p>
+              <p id="tamanho-arquivo" class="text-xs text-marca-700"></p>
+            </div>
+          </div>
+          <!-- slate-600, e nao slate-500: este botao fica sobre marca-100, onde
+               o slate-500 dava 4.08:1 — abaixo do minimo de 4.5:1. -->
+          <button id="btn-remover" class="text-sm text-slate-600 hover:text-red-700 shrink-0 ml-3">Remover</button>
+        </div>
+
+        <!-- role="alert" faz o leitor de tela anunciar o erro no momento em que
+             ele aparece. Sem isso, quem nao ve a tela clicaria em "Iniciar
+             revisao" sem saber que a mensagem de recusa esta logo acima. -->
+        <p id="erro-upload" hidden role="alert" class="mt-4 text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2"></p>
+
+        <!-- Progresso do upload (RF-005 exige exibir progresso) -->
+        <div id="bloco-envio" hidden class="mt-4">
+          <div class="flex justify-between text-sm mb-1">
+            <span class="text-slate-600">Enviando arquivo…</span>
+            <span id="pct-upload" class="font-medium text-marca-900">0%</span>
+          </div>
+          <!-- role="progressbar" com aria-valuenow atualizado pelo JS: a
+               porcentagem esta na largura de um <div>, que leitor de tela nao
+               enxerga. -->
+          <div id="barra-upload-trilho" class="h-2 rounded-full bg-slate-200 overflow-hidden"
+               role="progressbar" aria-label="Progresso do envio do arquivo"
+               aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+            <div id="barra-upload" class="h-full bg-marca-500 rounded-full transition-all" style="width:0%"></div>
+          </div>
+        </div>
+
+        <button id="btn-enviar" disabled
+                class="mt-5 w-full rounded-lg bg-marca-900 text-white font-medium py-2.5 hover:bg-marca-700 disabled:opacity-40 disabled:cursor-not-allowed transition">
+          Iniciar revisão
+        </button>
+      </div>
+    </section>
+
+    <!-- ---------- PROCESSAMENTO ---------- -->
+    <section id="tela-processando" hidden class="bg-white rounded-2xl border border-slate-200 shadow-sm p-6">
+      <h2 class="font-semibold text-slate-900 mb-1">Processando revisão</h2>
+      <p class="text-sm text-slate-500 mb-6">
+        Revisão <span id="proc-id" class="font-medium text-slate-700"></span> ·
+        <span id="proc-arquivo" class="font-medium text-slate-700"></span>
+      </p>
+
+      <!-- Trilha de etapas.
+           aria-live="polite" anuncia a mudanca de etapa sem atropelar o que o
+           leitor de tela ja esta falando. Uma revisao leva minutos: sem isto,
+           quem nao ve a tela nao teria como saber que algo progrediu. -->
+      <ol id="trilha" class="space-y-3" aria-live="polite"></ol>
+
+      <!-- Detalhe fino (ex.: "Analisando lote 3 de 12"), vindo do worker -->
+      <p id="proc-detalhe" hidden role="status" aria-live="polite"
+         class="mt-4 text-sm text-marca-700 bg-marca-100 border border-marca-500/20 rounded-lg px-3 py-2"></p>
+
+      <!-- Barra indeterminada: não sabemos quanto falta, apenas que trabalha.
+           aria-hidden porque e puramente decorativa — a informacao real esta
+           na trilha e no detalhe acima, que ja sao anunciados. Expo-la como
+           progressbar sem valor so geraria ruido. -->
+      <div id="barra-proc" aria-hidden="true" class="mt-6 h-1.5 rounded-full bg-slate-200 overflow-hidden">
+        <div class="h-full w-1/4 bg-marca-500 rounded-full desliza"></div>
+      </div>
+
+      <p id="erro-proc" hidden role="alert" class="mt-4 text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2"></p>
+
+      <div class="mt-5 flex gap-2">
+        <button id="btn-cancelar"
+                class="rounded-lg border border-traco px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 transition">
+          Cancelar revisão
+        </button>
+        <button id="btn-voltar" hidden
+                class="rounded-lg border border-traco px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 transition">
+          Voltar
+        </button>
+      </div>
+    </section>
+
+    <!-- ---------- TELA 3 · RESULTADOS ---------- -->
+    <section id="tela-resultados" hidden class="space-y-6">
+
+      <!-- Cabeçalho e ações -->
+      <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-6">
+        <div class="flex flex-wrap items-start justify-between gap-4">
+          <div>
+            <div class="flex items-center gap-2">
+              <span class="inline-flex h-6 w-6 items-center justify-center rounded-full bg-emerald-100 text-emerald-700">
+                <svg aria-hidden="true" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="m4.5 12.75 6 6 9-13.5"/>
+                </svg>
+              </span>
+              <h2 class="font-semibold text-slate-900">Revisão concluída</h2>
+            </div>
+            <p id="res-subtitulo" class="text-sm text-slate-500 mt-1"></p>
+          </div>
+          <div class="flex gap-2">
+            <button id="btn-nova"
+                    class="rounded-lg border border-traco px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 transition">
+              Nova revisão
+            </button>
+            <button id="btn-xlsx"
+                    class="rounded-lg bg-emerald-700 text-white px-4 py-2 text-sm font-medium hover:bg-emerald-800 transition inline-flex items-center gap-2">
+              <svg aria-hidden="true" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 0 0 5.25 21h13.5A2.25 2.25 0 0 0 21 18.75V16.5M16.5 12 12 16.5m0 0L7.5 12m4.5 4.5V3"/>
+              </svg>
+              Baixar Excel
+            </button>
+          </div>
+        </div>
+
+        <!-- Contadores -->
+        <div id="cartoes" class="grid grid-cols-2 sm:grid-cols-4 gap-3 mt-6"></div>
+
+        <!-- ---------- Pacote revisado (RF-035) ---------- -->
+        <!-- Aparece apenas quando ha ajuste aprovado que o sistema saiba
+             escrever. Antes disso, mostrar o botao seria oferecer uma acao que
+             falharia. -->
+        <div id="bloco-pacote" hidden class="mt-6 rounded-xl border border-traco bg-slate-50 p-4">
+          <div class="flex flex-wrap items-start justify-between gap-3">
+            <div class="min-w-0">
+              <p class="font-medium text-slate-900">Pacote SCORM revisado</p>
+              <p id="pacote-texto" role="status" aria-live="polite" class="text-sm text-slate-600 mt-1"></p>
+            </div>
+            <div class="flex gap-2 shrink-0">
+              <button id="btn-gerar-pacote"
+                      class="rounded-lg bg-marca-900 text-white px-4 py-2 text-sm font-medium hover:bg-marca-700 disabled:opacity-40 disabled:cursor-not-allowed transition">
+                Gerar pacote revisado
+              </button>
+              <button id="btn-baixar-pacote" hidden
+                      class="rounded-lg bg-emerald-700 text-white px-4 py-2 text-sm font-medium hover:bg-emerald-800 transition inline-flex items-center gap-2">
+                <svg aria-hidden="true" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 0 0 5.25 21h13.5A2.25 2.25 0 0 0 21 18.75V16.5M16.5 12 12 16.5m0 0L7.5 12m4.5 4.5V3"/>
+                </svg>
+                Baixar pacote
+              </button>
+            </div>
+          </div>
+          <!-- Recusas: a informacao que o revisor precisa para terminar o
+               trabalho a mao. Nunca escondida quando existe. -->
+          <div id="pacote-recusas" hidden class="mt-3 rounded-lg bg-white border border-traco px-3 py-2">
+            <p class="text-xs font-semibold uppercase tracking-wide text-slate-600">Não aplicados — corrigir manualmente</p>
+            <ul id="pacote-motivos" class="mt-1 text-sm text-slate-700 space-y-1"></ul>
+          </div>
+        </div>
+      </div>
+
+      <!-- Filtros + tabela -->
+      <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+
+        <!-- ---------- Abas de aprovação (v1.3 §2) ----------
+             Separam por TIPO DE DECISÃO, não por categoria: é o que torna
+             "aceitar todos" defensável na aba objetiva e indefensável nas
+             outras. O número no rótulo é o de PENDENTES — o trabalho que
+             resta, não o volume total. -->
+        <div id="abas" role="tablist" aria-label="Abas de aprovação"
+             class="flex flex-wrap gap-1 border-b border-slate-200 px-2 pt-2 bg-slate-50"></div>
+
+        <!-- ---------- Ação em massa ----------
+             Existe por razão de produto, não de conveniência: a meta é reduzir
+             50% do tempo de revisão, e um curso real gera centenas de
+             apontamentos. Triar um a um consumiria mais tempo que a revisão
+             manual que o sistema deveria substituir. -->
+        <div class="px-4 py-3 border-b border-slate-200 flex flex-wrap gap-2 items-center bg-marca-100">
+          <label class="flex items-center gap-2 text-sm font-medium text-marca-900 cursor-pointer select-none">
+            <input id="sel-todos" type="checkbox" class="rounded border-traco text-marca-700 focus:ring-marca-100"
+                   aria-label="Selecionar todos os apontamentos visíveis">
+            Selecionar visíveis
+          </label>
+          <span id="sel-contagem" role="status" aria-live="polite" class="text-sm text-marca-700"></span>
+          <div class="flex gap-2 ml-auto">
+            <button id="btn-massa-aceitar" disabled
+                    class="rounded-md border border-emerald-300 text-emerald-700 px-3 py-1.5 text-sm font-medium hover:bg-emerald-50 disabled:opacity-40 disabled:cursor-not-allowed transition">
+              Aceitar selecionados
+            </button>
+            <button id="btn-massa-rejeitar" disabled
+                    class="rounded-md border border-red-300 text-red-700 px-3 py-1.5 text-sm font-medium hover:bg-red-50 disabled:opacity-40 disabled:cursor-not-allowed transition">
+              Rejeitar selecionados
+            </button>
+          </div>
+        </div>
+
+        <!-- Os tres <select> mostram o proprio criterio na opcao vazia ("Todas
+             as severidades"), o que basta visualmente. Para leitor de tela nao
+             basta: ele le so o valor SELECIONADO, e "Alta" sozinho nao diz de
+             que campo se trata. Daí o aria-label em cada um. -->
+        <div class="p-4 border-b border-slate-200 flex flex-wrap gap-3 items-center" role="group" aria-label="Filtros do relatório">
+          <select id="f-severidade" aria-label="Filtrar por severidade" class="rounded-lg border border-traco px-3 py-1.5 text-sm bg-white">
+            <option value="">Todas as severidades</option>
+            <option value="Alta">Alta</option><option value="Media">Média</option><option value="Baixa">Baixa</option>
+          </select>
+          <select id="f-categoria" aria-label="Filtrar por categoria" class="rounded-lg border border-traco px-3 py-1.5 text-sm bg-white">
+            <option value="">Todas as categorias</option>
+          </select>
+          <select id="f-status" aria-label="Filtrar por status da triagem" class="rounded-lg border border-traco px-3 py-1.5 text-sm bg-white">
+            <option value="">Todos os status</option>
+            <option value="Pendente">Pendente</option><option value="Aceito">Aceito</option>
+            <option value="Rejeitado">Rejeitado</option><option value="Ignorado">Ignorado</option>
+          </select>
+          <label class="flex items-center gap-2 text-sm text-slate-600 cursor-pointer select-none">
+            <input id="f-agrupar" type="checkbox" class="rounded border-traco text-marca-700 focus:ring-marca-100">
+            Agrupar repetições
+          </label>
+          <!-- aria-live: a contagem muda ao filtrar, e o resultado do filtro e
+               justamente a informacao que o usuario esta esperando. -->
+          <span id="contagem-tabela" aria-live="polite" class="text-sm text-slate-500 ml-auto"></span>
+        </div>
+
+        <div class="overflow-x-auto">
+          <table class="w-full text-sm">
+            <caption class="apenas-leitor">
+              Apontamentos da revisão, com trecho original, sugestão e decisão do revisor.
+            </caption>
+            <thead class="bg-slate-50 text-slate-600 text-xs uppercase tracking-wide">
+              <!-- scope="col" liga cada celula a sua coluna: e assim que o
+                   leitor de tela anuncia "Categoria: Ortografia" ao navegar
+                   pela tabela, em vez de ler valores soltos (WCAG 1.3.1). -->
+              <tr>
+                <th scope="col" class="text-left font-semibold px-4 py-3">
+                  <span class="apenas-leitor">Selecionar</span>
+                </th>
+                <th scope="col" class="text-left font-semibold px-4 py-3">Tela / arquivo</th>
+                <th scope="col" class="text-left font-semibold px-4 py-3">Categoria</th>
+                <th scope="col" class="text-left font-semibold px-4 py-3">Trecho → sugestão</th>
+                <th scope="col" class="text-left font-semibold px-4 py-3">Status</th>
+                <th scope="col" class="text-right font-semibold px-4 py-3">Decisão</th>
+              </tr>
+            </thead>
+            <tbody id="corpo-tabela" class="divide-y divide-slate-100"></tbody>
+          </table>
+        </div>
+
+        <p id="tabela-vazia" hidden role="status" class="p-8 text-center text-sm text-slate-500">
+          Nenhum apontamento com os filtros selecionados.
+        </p>
+      </div>
+    </section>
+  </main>
+</div>
+
+<script>
+"use strict";
+
+/* =========================================================================
+   Estado da aplicacao
+   ========================================================================= */
+const API = '';                       // mesma origem: o FastAPI serve esta pagina
+const CHAVE_TOKEN = 'scorm_token';    // nome da entrada no localStorage
+let arquivoEscolhido = null;
+let revisaoAtual = null;
+let timerPolling = null;
+let apontamentosCache = [];
+
+const el = (id) => document.getElementById(id);
+const mostrar = (id, visivel = true) => { el(id).hidden = !visivel; };
+
+/* Guardar o token no localStorage e adequado para desenvolvimento e demo.
+   Nota de seguranca: localStorage e acessivel por JavaScript, logo vulneravel
+   a XSS. Em producao o padrao mais seguro e cookie httpOnly + SameSite. */
+const pegarToken = () => localStorage.getItem(CHAVE_TOKEN);
+const salvarToken = (t) => localStorage.setItem(CHAVE_TOKEN, t);
+const limparToken = () => localStorage.removeItem(CHAVE_TOKEN);
+
+/* =========================================================================
+   Renovacao automatica da sessao
+
+   Motivo concreto: a sessao expirava no meio do trabalho e a acao seguinte
+   quebrava com 401 — inclusive o download de um relatorio ja processado e
+   pago, que e o pior momento possivel para isso acontecer.
+
+   Estrategia: antes de cada requisicao, se o token estiver na segunda metade
+   da validade, pedimos um novo. A troca e invisivel para quem usa a tela.
+   O servidor impoe um teto absoluto (SESSAO_MAXIMA_HORAS) contado do login,
+   entao isto prorroga a sessao, nao a torna eterna.
+   ========================================================================= */
+let renovacaoEmCurso = null;   // deduplica chamadas concorrentes
+
+/* Le o `exp` do JWT sem validar assinatura — aqui so decidimos QUANDO renovar;
+   a validacao de verdade e sempre do servidor. */
+function segundosRestantes(token) {
+  try {
+    const corpo = JSON.parse(atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')));
+    return corpo.exp - Math.floor(Date.now() / 1000);
+  } catch (_) {
+    return Infinity;   // ilegivel: nao tenta renovar, deixa o servidor recusar
+  }
+}
+
+async function renovarSePreciso() {
+  const token = pegarToken();
+  if (!token) return;
+
+  const restam = segundosRestantes(token);
+  const validade = 60 * 60;                      // ACCESS_TOKEN_EXPIRE_MINUTES
+  if (restam > validade / 2 || restam <= 0) return;
+
+  /* Uma renovacao por vez. Sem esta trava, o polling de status (que dispara a
+     cada poucos segundos) abriria varias renovacoes em paralelo e as respostas
+     fora de ordem poderiam gravar um token mais velho por cima de um novo. */
+  if (renovacaoEmCurso) return renovacaoEmCurso;
+
+  renovacaoEmCurso = (async () => {
+    try {
+      const r = await fetch(API + '/api/v1/auth/renovar', {
+        method: 'POST',
+        headers: { 'Authorization': 'Bearer ' + token }
+      });
+      if (r.ok) salvarToken((await r.json()).access_token);
+      /* Recusa (teto da sessao atingido) nao derruba a tela aqui: o token atual
+         ainda vale por algum tempo. Quando ele expirar, o 401 do fluxo normal
+         leva ao login com a mensagem correta. */
+    } catch (_) {
+      /* Rede oscilou: segue com o token atual e tenta na proxima requisicao. */
+    } finally {
+      renovacaoEmCurso = null;
+    }
+  })();
+  return renovacaoEmCurso;
+}
+
+/* =========================================================================
+   Cliente HTTP
+   ========================================================================= */
+async function api(caminho, opcoes = {}) {
+  await renovarSePreciso();
+
+  const cabecalhos = Object.assign({}, opcoes.headers || {});
+  const token = pegarToken();
+  if (token) cabecalhos['Authorization'] = 'Bearer ' + token;
+
+  const resposta = await fetch(API + caminho, Object.assign({}, opcoes, { headers: cabecalhos }));
+
+  // 401 significa token ausente/expirado: volta ao login em vez de falhar em silencio.
+  if (resposta.status === 401) { sair(true); throw new Error('Sessão expirada. Entre novamente.'); }
+
+  if (!resposta.ok) {
+    let detalhe = 'Erro ' + resposta.status;
+    try { const j = await resposta.json(); if (j.detail) detalhe = j.detail; } catch (_) {}
+    throw new Error(detalhe);
+  }
+  return resposta;
+}
+
+const apiJson = (caminho, opcoes) => api(caminho, opcoes).then((r) => r.json());
+
+/* =========================================================================
+   TELA 1 · Login
+   ========================================================================= */
+el('form-login').addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  mostrar('erro-login', false);
+  el('btn-login').disabled = true;
+  el('btn-login').textContent = 'Entrando…';
+
+  try {
+    // O endpoint segue o padrao OAuth2: formulario com "username" e "password".
+    const corpo = new URLSearchParams({ username: el('email').value.trim(), password: el('senha').value });
+    const resposta = await fetch(API + '/api/v1/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: corpo
+    });
+    if (!resposta.ok) throw new Error('E-mail ou senha incorretos.');
+
+    const dados = await resposta.json();
+    salvarToken(dados.access_token);
+    el('senha').value = '';
+    await iniciarApp();
+  } catch (erro) {
+    el('erro-login').textContent = erro.message;
+    mostrar('erro-login', true);
+  } finally {
+    el('btn-login').disabled = false;
+    el('btn-login').textContent = 'Entrar';
+  }
+});
+
+function sair(porExpiracao = false) {
+  limparToken();
+  pararPolling();
+  mostrar('app', false);
+  mostrar('tela-login', true);
+  if (porExpiracao) {
+    el('erro-login').textContent = 'Sua sessão expirou. Entre novamente.';
+    mostrar('erro-login', true);
+  }
+}
+el('btn-sair').addEventListener('click', () => sair(false));
+
+/* =========================================================================
+   TELA 2 · Projetos e upload
+   ========================================================================= */
+async function iniciarApp() {
+  mostrar('tela-login', false);
+  mostrar('app', true);
+  el('rotulo-usuario').textContent = el('email').value.trim();
+  irPara('tela-upload');
+  await carregarProjetos();
+}
+
+async function carregarProjetos() {
+  const seletor = el('projeto');
+  try {
+    const projetos = await apiJson('/api/v1/meus-projetos');
+    if (!projetos.length) {
+      seletor.innerHTML = '<option value="">Nenhum projeto atribuído a você</option>';
+      return;
+    }
+    seletor.innerHTML = '<option value="">Selecione…</option>' + projetos.map(
+      (p) => `<option value="${p.projeto_id}">${p.cliente_nome} — ${p.projeto_nome}</option>`
+    ).join('');
+  } catch (erro) {
+    seletor.innerHTML = `<option value="">Erro ao carregar: ${erro.message}</option>`;
+  }
+  seletor.addEventListener('change', avaliarBotaoEnviar);
+}
+
+/* --- Drag and drop ------------------------------------------------------ */
+const area = el('area-solta');
+
+/* Clicar em qualquer ponto da area abre o seletor — comodidade de mouse.
+   O <label> e o proprio <input> ja fazem isso por conta propria, entao sao
+   excluidos: sem esta guarda o clique no rotulo abriria a janela DUAS vezes
+   (uma pelo comportamento nativo do label, outra por este tratador). */
+area.addEventListener('click', (ev) => {
+  if (ev.target.closest('label, input')) return;
+  el('arquivo').click();
+});
+el('arquivo').addEventListener('change', (ev) => escolherArquivo(ev.target.files[0]));
+
+['dragenter', 'dragover'].forEach((evento) => area.addEventListener(evento, (ev) => {
+  ev.preventDefault();
+  area.classList.add('border-marca-500', 'bg-marca-100/60');
+}));
+['dragleave', 'drop'].forEach((evento) => area.addEventListener(evento, (ev) => {
+  ev.preventDefault();
+  area.classList.remove('border-marca-500', 'bg-marca-100/60');
+}));
+area.addEventListener('drop', (ev) => escolherArquivo(ev.dataTransfer.files[0]));
+
+const LIMITE_BYTES = 1024 * 1024 * 1024; // 1 GB (RF-005)
+
+function formatarTamanho(bytes) {
+  const unidades = ['B', 'KB', 'MB', 'GB'];
+  let i = 0, valor = bytes;
+  while (valor >= 1024 && i < unidades.length - 1) { valor /= 1024; i++; }
+  return valor.toFixed(i === 0 ? 0 : 1) + ' ' + unidades[i];
+}
+
+function escolherArquivo(arquivo) {
+  mostrar('erro-upload', false);
+  if (!arquivo) return;
+
+  // Validacoes no navegador para dar retorno imediato. O servidor valida de
+  // novo — checagem de cliente nunca substitui checagem de servidor.
+  const nomeBaixo = arquivo.name.toLowerCase();
+  if (!nomeBaixo.endsWith('.zip') && !nomeBaixo.endsWith('.pptx') && !nomeBaixo.endsWith('.docx')) {
+    return falharUpload('Formato inválido: envie um arquivo .zip, .pptx ou .docx.');
+  }
+  if (arquivo.size > LIMITE_BYTES) {
+    return falharUpload(`O arquivo tem ${formatarTamanho(arquivo.size)} e excede o limite de 1 GB.`);
+  }
+
+  arquivoEscolhido = arquivo;
+  el('nome-arquivo').textContent = arquivo.name;
+  el('tamanho-arquivo').textContent = formatarTamanho(arquivo.size);
+  mostrar('info-arquivo', true);
+  avaliarBotaoEnviar();
+}
+
+function falharUpload(mensagem) {
+  el('erro-upload').textContent = mensagem;
+  mostrar('erro-upload', true);
+  arquivoEscolhido = null;
+  mostrar('info-arquivo', false);
+  avaliarBotaoEnviar();
+}
+
+el('btn-remover').addEventListener('click', (ev) => {
+  ev.stopPropagation();
+  arquivoEscolhido = null;
+  el('arquivo').value = '';
+  mostrar('info-arquivo', false);
+  avaliarBotaoEnviar();
+});
+
+function avaliarBotaoEnviar() {
+  el('btn-enviar').disabled = !(arquivoEscolhido && el('projeto').value);
+}
+
+/* --- Envio com progresso ------------------------------------------------ */
+el('btn-enviar').addEventListener('click', async () => {
+  if (!arquivoEscolhido || !el('projeto').value) return;
+
+  /* Renova ANTES de comecar. O upload nao passa por `api()` (usa XHR, veja
+     abaixo) e e a operacao mais longa da tela: com 1 GB pode levar minutos,
+     e um token perto do fim da validade morreria no meio da transferencia. */
+  await renovarSePreciso();
+
+  mostrar('erro-upload', false);
+  mostrar('bloco-envio', true);
+  el('btn-enviar').disabled = true;
+
+  const dados = new FormData();
+  dados.append('projeto_id', el('projeto').value);
+  dados.append('arquivo', arquivoEscolhido);
+
+  /* XMLHttpRequest em vez de fetch: e a unica forma de obter o progresso do
+     UPLOAD no navegador (fetch nao expõe upload.onprogress). O RF-005 exige
+     exibir progresso, e com 1 GB isso pode levar minutos. */
+  const xhr = new XMLHttpRequest();
+  xhr.open('POST', API + '/api/v1/upload/scorm');
+  xhr.setRequestHeader('Authorization', 'Bearer ' + pegarToken());
+
+  xhr.upload.addEventListener('progress', (ev) => {
+    if (!ev.lengthComputable) return;
+    const pct = Math.round((ev.loaded / ev.total) * 100);
+    el('pct-upload').textContent = pct + '%';
+    el('barra-upload').style.width = pct + '%';
+    // A largura do <div> nao chega ao leitor de tela; aria-valuenow, sim.
+    el('barra-upload-trilho').setAttribute('aria-valuenow', String(pct));
+  });
+
+  xhr.addEventListener('load', () => {
+    mostrar('bloco-envio', false);
+    el('barra-upload').style.width = '0%';
+    el('pct-upload').textContent = '0%';
+    el('barra-upload-trilho').setAttribute('aria-valuenow', '0');
+    el('btn-enviar').disabled = false;
+
+    if (xhr.status === 401) return sair(true);
+
+    if (xhr.status >= 200 && xhr.status < 300) {
+      const resposta = JSON.parse(xhr.responseText);
+      revisaoAtual = resposta.revisao_id;
+      iniciarProcessamento(resposta.revisao_id, arquivoEscolhido.name);
+      return;
+    }
+
+    let detalhe = 'Falha no envio (HTTP ' + xhr.status + ').';
+    try { const j = JSON.parse(xhr.responseText); if (j.detail) detalhe = j.detail; } catch (_) {}
+    falharUpload(detalhe);
+  });
+
+  xhr.addEventListener('error', () => {
+    mostrar('bloco-envio', false);
+    el('btn-enviar').disabled = false;
+    falharUpload('Erro de rede durante o envio.');
+  });
+
+  xhr.send(dados);
+});
+
+/* =========================================================================
+   Processamento · polling da barra de progresso
+   ========================================================================= */
+const ETAPAS = ['Na fila', 'Extraindo textos', 'Revisando com IA', 'Finalizando', 'Concluído'];
+
+function irPara(idSecao) {
+  ['tela-upload', 'tela-processando', 'tela-resultados'].forEach((s) => mostrar(s, s === idSecao));
+}
+
+function desenharTrilha(etapaAtual, falhou) {
+  el('trilha').innerHTML = ETAPAS.map((rotulo, i) => {
+    let bola, texto;
+    if (falhou && i === etapaAtual) {
+      bola = '<span class="h-6 w-6 rounded-full bg-red-100 text-red-700 grid place-items-center text-xs font-bold">!</span>';
+      texto = 'text-red-600 font-medium';
+    } else if (i < etapaAtual) {
+      bola = '<span class="h-6 w-6 rounded-full bg-emerald-100 text-emerald-700 grid place-items-center"><svg aria-hidden="true" class="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="3"><path stroke-linecap="round" stroke-linejoin="round" d="m4.5 12.75 6 6 9-13.5"/></svg></span>';
+      texto = 'text-slate-500';
+    } else if (i === etapaAtual) {
+      bola = '<span class="h-6 w-6 rounded-full bg-marca-900 text-white grid place-items-center text-xs font-semibold animate-pulse">' + (i + 1) + '</span>';
+      texto = 'text-marca-900 font-semibold';
+    } else {
+      bola = '<span class="h-6 w-6 rounded-full bg-slate-200 text-slate-700 grid place-items-center text-xs">' + (i + 1) + '</span>';
+      texto = 'text-slate-400';
+    }
+    return `<li class="flex items-center gap-3">${bola}<span class="text-sm ${texto}">${rotulo}</span></li>`;
+  }).join('');
+}
+
+function pararPolling() {
+  if (timerPolling) { clearInterval(timerPolling); timerPolling = null; }
+}
+
+function iniciarProcessamento(revisaoId, nomeArquivo) {
+  el('proc-id').textContent = '#' + revisaoId;
+  el('proc-arquivo').textContent = nomeArquivo;
+  mostrar('erro-proc', false);
+  mostrar('barra-proc', true);
+  mostrar('btn-cancelar', true);
+  mostrar('btn-voltar', false);
+  desenharTrilha(0, false);
+  irPara('tela-processando');
+
+  consultarStatus(revisaoId);
+  pararPolling();
+  timerPolling = setInterval(() => consultarStatus(revisaoId), 3000);
+}
+
+async function consultarStatus(revisaoId) {
+  try {
+    const s = await apiJson('/api/v1/revisoes/' + revisaoId + '/status');
+    const falhou = s.status === 'Falha';
+    desenharTrilha(falhou ? 2 : s.etapa, falhou);
+
+    // Detalhe fino: evita que a tela pareça travada durante os minutos em
+    // que a IA analisa lote por lote num pacote grande.
+    if (s.etapa_detalhe) {
+      el('proc-detalhe').textContent = s.etapa_detalhe;
+      mostrar('proc-detalhe', true);
+    } else {
+      mostrar('proc-detalhe', false);
+    }
+
+    if (!s.terminal) return;   // continua o polling
+
+    pararPolling();
+    mostrar('barra-proc', false);
+    mostrar('proc-detalhe', false);
+
+    if (falhou) {
+      el('erro-proc').textContent =
+        'O processamento não foi concluído. Verifique o terminal do worker para o motivo (arquivo inválido, manifesto ausente, erro na chamada à IA — ou a revisão foi cancelada).';
+      mostrar('erro-proc', true);
+      mostrar('btn-cancelar', false);
+      mostrar('btn-voltar', true);
+      return;
+    }
+    await carregarResultados(revisaoId, s);
+  } catch (erro) {
+    pararPolling();
+    mostrar('barra-proc', false);
+    el('erro-proc').textContent = erro.message;
+    mostrar('erro-proc', true);
+    mostrar('btn-cancelar', false);
+    mostrar('btn-voltar', true);
+  }
+}
+
+/* --- Cancelar revisão --------------------------------------------------- */
+el('btn-cancelar').addEventListener('click', async () => {
+  if (!revisaoAtual) return;
+  if (!confirm('Cancelar esta revisão? O processamento em andamento será descartado.')) return;
+
+  const botao = el('btn-cancelar');
+  botao.disabled = true;
+  botao.textContent = 'Cancelando…';
+  try {
+    await apiJson('/api/v1/revisoes/' + revisaoAtual + '/cancelar', { method: 'POST' });
+    pararPolling();
+    mostrar('barra-proc', false);
+    mostrar('proc-detalhe', false);
+    desenharTrilha(2, true);
+    el('erro-proc').textContent = 'Revisão cancelada.';
+    mostrar('erro-proc', true);
+    mostrar('btn-voltar', true);
+  } catch (erro) {
+    alert('Não foi possível cancelar: ' + erro.message);
+  } finally {
+    botao.disabled = false;
+    botao.textContent = 'Cancelar revisão';
+    mostrar('btn-cancelar', false);
+  }
+});
+
+el('btn-voltar').addEventListener('click', () => el('btn-nova').click());
+
+/* =========================================================================
+   TELA 3 · Resultados
+   ========================================================================= */
+const CORES_SEVERIDADE = {
+  Alta:  'bg-red-100 text-red-700',
+  Media: 'bg-amber-100 text-amber-700',
+  Baixa: 'bg-slate-100 text-slate-600'
+};
+const CORES_STATUS = {
+  Pendente:  'bg-slate-100 text-slate-600',
+  Aceito:    'bg-emerald-100 text-emerald-700',
+  Rejeitado: 'bg-red-100 text-red-700',
+  Ignorado:  'bg-slate-200 text-slate-700'
+};
+
+async function carregarResultados(revisaoId, statusInfo) {
+  revisaoAtual = revisaoId;
+  const dados = await apiJson('/api/v1/revisoes/' + revisaoId + '/apontamentos');
+  apontamentosCache = dados.apontamentos;
+  const resumo = dados.resumo;
+
+  const parcial = statusInfo && statusInfo.status === 'Concluido Parcial';
+  el('res-subtitulo').innerHTML =
+    esc(resumo.nome_arquivo_original) + ' · ' + resumo.total_apontamentos + ' apontamento(s)' +
+    (parcial
+      ? ' · <span class="text-amber-700 font-medium">relatório parcial: o pacote excedeu o limite de análise e parte dele não foi revisada</span>'
+      : '');
+
+  // Cartoes de contagem
+  const sev = resumo.por_severidade || {};
+  el('cartoes').innerHTML = [
+    ['Total',      resumo.total_apontamentos, 'text-marca-900'],
+    ['Alta',       sev['Alta']  || 0,         'text-red-600'],
+    ['Média',      sev['Media'] || 0,         'text-amber-600'],
+    ['Baixa',      sev['Baixa'] || 0,         'text-slate-500']
+  ].map(([rotulo, valor, cor]) => `
+    <div class="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">
+      <p class="text-xs uppercase tracking-wide text-slate-500">${rotulo}</p>
+      <p class="text-2xl font-semibold ${cor}">${valor}</p>
+    </div>`).join('');
+
+  // Filtro de categoria montado a partir do que realmente apareceu
+  const categorias = Object.keys(resumo.por_categoria || {}).sort();
+  el('f-categoria').innerHTML = '<option value="">Todas as categorias</option>' +
+    categorias.map((c) => `<option value="${c}">${c} (${resumo.por_categoria[c]})</option>`).join('');
+
+  abaAtual = '';
+  selecionados.clear();
+  desenharAbas(resumo.por_aba);
+  desenharTabela();
+  // Se esta revisão já tiver um pacote gerado antes, o bloco reaparece com o
+  // resumo e o botão de download — sem precisar gerar de novo.
+  atualizarBlocoPacote(statusInfo);
+  irPara('tela-resultados');
+}
+
+/* Escapa texto antes de inserir no HTML: o conteudo vem do SCORM do cliente,
+   portanto e entrada nao confiavel. Sem isso, um trecho com "<script>" seria
+   executado pelo navegador (XSS). */
+function esc(texto) {
+  return String(texto == null ? '' : texto)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+/* Limite de linhas desenhadas de uma vez. Um pacote real pode gerar milhares
+   de apontamentos, e montar tudo no DOM travaria o navegador. */
+const MAX_LINHAS = 300;
+
+function desenharTabela() {
+  const fSev = el('f-severidade').value;
+  const fCat = el('f-categoria').value;
+  const fSta = el('f-status').value;
+  const agrupar = el('f-agrupar').checked;
+
+  let linhas = apontamentosCache.filter((a) =>
+    (!abaAtual || a.aba === abaAtual) &&
+    (!fSev || a.severidade === fSev) &&
+    (!fCat || a.categoria === fCat) &&
+    (!fSta || a.status === fSta)
+  );
+
+  /* Agrupamento: o mesmo erro em varias telas vira uma linha, com a contagem
+     de ocorrencias. Feito no navegador sobre os dados ja carregados — o
+     endpoint tambem sabe agrupar (agrupar=true), mas aqui o usuario alterna
+     sem nova requisicao. */
+  let ocorrenciasPorGrupo = null;
+  if (agrupar) {
+    ocorrenciasPorGrupo = {};
+    const representantes = [];
+    for (const a of linhas) {
+      if (ocorrenciasPorGrupo[a.grupo_ocorrencia] === undefined) {
+        ocorrenciasPorGrupo[a.grupo_ocorrencia] = 0;
+        representantes.push(a);
+      }
+      ocorrenciasPorGrupo[a.grupo_ocorrencia]++;
+    }
+    linhas = representantes;
+  }
+
+  const total = apontamentosCache.length;
+  const cortou = linhas.length > MAX_LINHAS;
+  const visiveis = cortou ? linhas.slice(0, MAX_LINHAS) : linhas;
+
+  el('contagem-tabela').textContent =
+    (agrupar ? `${linhas.length} grupo(s) de ${total} apontamento(s)`
+             : `${linhas.length} de ${total} apontamento(s)`) +
+    (cortou ? ` · exibindo ${MAX_LINHAS}` : '');
+  mostrar('tabela-vazia', linhas.length === 0);
+
+  el('corpo-tabela').innerHTML = visiveis.map((a) => {
+    const qtd = ocorrenciasPorGrupo ? ocorrenciasPorGrupo[a.grupo_ocorrencia] : 1;
+    const marcaOcorrencias = qtd > 1
+      ? `<span class="ml-1 text-[10px] rounded bg-slate-800 text-white px-1.5 py-0.5">${qtd}×</span>`
+      : '';
+    const marcaAuto = a.auto_aplicavel
+      ? '<span class="ml-1 text-[10px] uppercase tracking-wide rounded bg-marca-100 text-marca-700 px-1.5 py-0.5">auto</span>'
+      : '';
+    const marcaEscopo = a.escopo !== 'Texto'
+      ? `<span class="ml-1 text-[10px] uppercase tracking-wide rounded bg-purple-100 text-purple-700 px-1.5 py-0.5">${esc(a.escopo)}</span>`
+      : '';
+    /* Agrupado, um clique decide TODAS as ocorrências daquele texto — então a
+       caixa carrega os ids do grupo inteiro, não só o do representante. Sem
+       isso o revisor aceitaria uma linha e o pacote corrigiria uma tela de 30. */
+    const ids = agrupar
+      ? apontamentosCache.filter((x) => x.grupo_ocorrencia === a.grupo_ocorrencia).map((x) => x.id)
+      : [a.id];
+    const marcado = ids.every((id) => selecionados.has(id)) ? ' checked' : '';
+    return `
+      <tr class="hover:bg-slate-50/70 align-top">
+        <td class="px-4 py-3">
+          <input type="checkbox" class="sel rounded border-traco text-marca-700 focus:ring-marca-100"
+                 data-ids="${ids.join(',')}"${marcado}
+                 aria-label="Selecionar apontamento em ${esc(a.arquivo)}">
+        </td>
+        <td class="px-4 py-3">
+          <p class="font-medium text-slate-800">${esc(a.tela_estimada || '—')}${marcaOcorrencias}</p>
+          <p class="text-xs text-slate-500">${esc(a.arquivo)}</p>
+          <p class="text-xs text-slate-400">${esc(a.tipo_elemento || '')}</p>
+        </td>
+        <td class="px-4 py-3 whitespace-nowrap">
+          <span class="text-xs font-medium rounded-full px-2 py-0.5 ${CORES_SEVERIDADE[a.severidade] || ''}">${esc(a.severidade)}</span>
+          <p class="text-xs text-slate-600 mt-1">${esc(a.categoria)}${marcaEscopo}${marcaAuto}</p>
+        </td>
+        <td class="px-4 py-3 max-w-md">
+          <p class="text-slate-500 line-through decoration-red-400">${esc(a.trecho_original)}</p>
+          <p class="text-emerald-700 font-medium">${esc(a.sugestao)}</p>
+          <p class="text-xs text-slate-500 mt-1">${esc(a.justificativa)}</p>
+          ${a.regra_origem ? `<p class="text-xs text-marca-700 mt-1">regra: ${esc(a.regra_origem)}</p>` : ''}
+        </td>
+        <td class="px-4 py-3 whitespace-nowrap">
+          <span class="text-xs font-medium rounded-full px-2 py-0.5 ${CORES_STATUS[a.status] || ''}">${esc(a.status)}</span>
+        </td>
+        <td class="px-4 py-3 text-right whitespace-nowrap">
+          <button data-id="${a.id}" data-acao="Aceito"
+                  class="acao text-xs rounded-md border border-emerald-300 text-emerald-700 px-2 py-1 hover:bg-emerald-50">Aceitar</button>
+          <button data-id="${a.id}" data-acao="Rejeitado"
+                  class="acao text-xs rounded-md border border-red-300 text-red-700 px-2 py-1 hover:bg-red-50 ml-1">Rejeitar</button>
+        </td>
+      </tr>`;
+  }).join('');
+
+  document.querySelectorAll('#corpo-tabela .acao').forEach((botao) => {
+    botao.addEventListener('click', () => triar(Number(botao.dataset.id), botao.dataset.acao));
+  });
+  document.querySelectorAll('#corpo-tabela .sel').forEach((caixa) => {
+    caixa.addEventListener('change', () => {
+      const ids = caixa.dataset.ids.split(',').map(Number);
+      ids.forEach((id) => caixa.checked ? selecionados.add(id) : selecionados.delete(id));
+      atualizarSelecao();
+    });
+  });
+  atualizarSelecao();
+}
+
+/* =========================================================================
+   Abas de aprovação e ação em massa (v1.3 §2)
+   ========================================================================= */
+const ABAS = [
+  ['Objetiva',  'Ortografia e gramática'],
+  ['Qualidade', 'Qualidade do texto'],
+  ['Interface', 'Interface (DG)'],
+  ['Visual',    'Visual']
+];
+
+let abaAtual = '';                    // '' = todas
+const selecionados = new Set();
+
+function desenharAbas(porAba) {
+  const totalPendentes = Object.values(porAba || {})
+    .reduce((s, v) => s + (v.pendentes || 0), 0);
+
+  const botao = (valor, rotulo, pendentes, total) => {
+    const ativa = abaAtual === valor;
+    const classes = ativa
+      ? 'bg-white border-slate-200 text-marca-900 font-semibold'
+      : 'bg-transparent border-transparent text-slate-600 hover:bg-white/70';
+    /* O número no rótulo é o de PENDENTES, não o total: é o trabalho que
+       resta. O total não muda conforme o revisor decide, e por isso não
+       informa nada sobre progresso. */
+    const selo = pendentes > 0
+      ? `<span class="ml-1 text-[10px] rounded-full bg-marca-900 text-white px-1.5 py-0.5">${pendentes}</span>`
+      : (total > 0
+          ? '<span class="ml-1 text-[10px] rounded-full bg-emerald-100 text-emerald-700 px-1.5 py-0.5">ok</span>'
+          : '');
+    return `<button role="tab" aria-selected="${ativa}" data-aba="${valor}"
+              class="aba rounded-t-lg border px-3 py-2 text-sm transition ${classes}">
+              ${esc(rotulo)}${selo}</button>`;
+  };
+
+  // "Todas" primeiro; depois só as abas que têm conteúdo — uma aba vazia
+  // ocuparia espaço e sugeriria trabalho que não existe.
+  const html = [botao('', 'Todas', totalPendentes, apontamentosCache.length)]
+    .concat(ABAS
+      .filter(([valor]) => (porAba || {})[valor])
+      .map(([valor, rotulo]) => {
+        const c = porAba[valor];
+        return botao(valor, rotulo, c.pendentes || 0, c.total || 0);
+      }));
+
+  el('abas').innerHTML = html.join('');
+  document.querySelectorAll('#abas .aba').forEach((b) => {
+    b.addEventListener('click', () => {
+      abaAtual = b.dataset.aba;
+      // Troca de aba limpa a seleção: manter itens marcados fora da vista
+      // faria o revisor aplicar em massa sobre o que não está enxergando.
+      selecionados.clear();
+      desenharAbas(porAba);
+      desenharTabela();
+    });
+  });
+}
+
+function atualizarSelecao() {
+  const n = selecionados.size;
+  el('sel-contagem').textContent = n ? `${n} selecionado(s)` : '';
+  el('btn-massa-aceitar').disabled = n === 0;
+  el('btn-massa-rejeitar').disabled = n === 0;
+
+  // A caixa "selecionar visíveis" reflete o estado real das linhas na tela.
+  const caixas = Array.from(document.querySelectorAll('#corpo-tabela .sel'));
+  el('sel-todos').checked = caixas.length > 0 && caixas.every((c) => c.checked);
+}
+
+el('sel-todos').addEventListener('change', () => {
+  const marcar = el('sel-todos').checked;
+  document.querySelectorAll('#corpo-tabela .sel').forEach((caixa) => {
+    caixa.checked = marcar;
+    caixa.dataset.ids.split(',').map(Number).forEach(
+      (id) => marcar ? selecionados.add(id) : selecionados.delete(id)
+    );
+  });
+  atualizarSelecao();
+});
+
+async function triarEmMassa(novoStatus) {
+  const ids = Array.from(selecionados);
+  if (!ids.length) return;
+
+  const aceitar = novoStatus === 'Aceito';
+  const botao = el(aceitar ? 'btn-massa-aceitar' : 'btn-massa-rejeitar');
+  const rotulo = botao.textContent;
+  botao.disabled = true;
+  botao.textContent = 'Salvando…';
+
+  try {
+    const r = await apiJson('/api/v1/revisoes/' + revisaoAtual + '/triagem', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ids: ids, status: novoStatus })
+    });
+    // Atualiza o cache local em vez de recarregar: com centenas de linhas,
+    // recarregar tudo piscaria a tela e perderia a posição de leitura.
+    const alvo = new Set(ids);
+    apontamentosCache.forEach((a) => { if (alvo.has(a.id)) a.status = novoStatus; });
+    selecionados.clear();
+    desenharTabela();
+    await recarregarResumoAbas();
+    atualizarBlocoPacote();
+    if (r.ignorados) {
+      console.warn(r.ignorados + ' id(s) ignorados por não pertencerem à revisão.');
+    }
+  } catch (erro) {
+    alert('Não foi possível salvar as decisões: ' + erro.message);
+  } finally {
+    botao.disabled = false;
+    botao.textContent = rotulo;
+  }
+}
+
+el('btn-massa-aceitar').addEventListener('click', () => triarEmMassa('Aceito'));
+el('btn-massa-rejeitar').addEventListener('click', () => triarEmMassa('Rejeitado'));
+
+/* As contagens das abas vêm do servidor, para tela e planilha agruparem igual.
+   Recalculá-las no navegador duplicaria a regra e as duas divergiriam. */
+async function recarregarResumoAbas() {
+  try {
+    const dados = await apiJson(
+      '/api/v1/revisoes/' + revisaoAtual + '/apontamentos?limite=1'
+    );
+    desenharAbas(dados.resumo.por_aba);
+  } catch (_) {
+    /* Falha aqui só deixa os números das abas velhos; não vale interromper. */
+  }
+}
+
+['f-severidade', 'f-categoria', 'f-status', 'f-agrupar'].forEach((id) =>
+  el(id).addEventListener('change', desenharTabela)
+);
+
+/* --- Triagem (RF-016) --------------------------------------------------- */
+async function triar(apontamentoId, novoStatus) {
+  try {
+    const atualizado = await apiJson('/api/v1/apontamentos/' + apontamentoId, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status: novoStatus, observacao_revisor: null })
+    });
+    // Atualiza apenas o item alterado, sem recarregar a lista inteira.
+    const i = apontamentosCache.findIndex((a) => a.id === apontamentoId);
+    if (i >= 0) apontamentosCache[i] = atualizado;
+    desenharTabela();
+    // A quantidade de aprovados mudou: as contagens das abas e o bloco do
+    // pacote precisam refletir isso.
+    recarregarResumoAbas();
+    atualizarBlocoPacote();
+  } catch (erro) {
+    alert('Não foi possível salvar a decisão: ' + erro.message);
+  }
+}
+
+/* =========================================================================
+   Pacote SCORM revisado (RF-035)
+
+   Fluxo invertido da v1.3: o sistema nunca corrige sozinho. O revisor aceita
+   os ajustes que quer, e SO ENTAO pede a geração.
+   ========================================================================= */
+let pollPacote = null;
+
+/* Conta os aceitos, separando o que o sistema sabe escrever do que exige mão
+   humana. É a mesma regra do servidor (`auto_aplicavel`), e por isso o botão
+   nunca oferece uma ação que o backend recusaria com 422. */
+function contarAprovados() {
+  const aceitos = apontamentosCache.filter((a) => a.status === 'Aceito');
+  return {
+    aceitos: aceitos.length,
+    aplicaveis: aceitos.filter((a) => a.auto_aplicavel).length,
+    manuais: aceitos.filter((a) => !a.auto_aplicavel)
+  };
+}
+
+function atualizarBlocoPacote(statusInfo) {
+  const { aceitos, aplicaveis, manuais } = contarAprovados();
+  const prontoAntes = statusInfo && statusInfo.pacote_pronto;
+
+  // Sem nada aceito, o bloco inteiro fica fora da tela: oferecer "gerar" antes
+  // de haver o que aplicar só produziria um erro.
+  if (aceitos === 0 && !prontoAntes) {
+    mostrar('bloco-pacote', false);
+    return;
+  }
+  mostrar('bloco-pacote', true);
+
+  el('btn-gerar-pacote').disabled = aplicaveis === 0;
+
+  let texto;
+  if (aplicaveis === 0) {
+    texto = `${aceitos} ajuste(s) aprovado(s), mas nenhum pode ser aplicado automaticamente.`;
+  } else {
+    texto = `${aplicaveis} de ${aceitos} ajuste(s) aprovado(s) podem ser escritos no pacote.`;
+  }
+  el('pacote-texto').textContent = texto;
+
+  // Lista os que exigem correção manual, com o motivo de cada um.
+  const lista = el('pacote-motivos');
+  if (manuais.length) {
+    lista.innerHTML = manuais
+      .map((a) => `<li>· <span class="font-medium">${esc(a.trecho_original.slice(0, 60))}</span>`
+                + ` — ${esc(a.motivo_nao_aplicavel || 'não aplicável automaticamente')}</li>`)
+      .join('');
+    mostrar('pacote-recusas', true);
+  } else {
+    mostrar('pacote-recusas', false);
+  }
+
+  mostrar('btn-baixar-pacote', Boolean(prontoAntes));
+  if (statusInfo && statusInfo.resumo_aplicacao) {
+    mostrarResumoAplicacao(statusInfo.resumo_aplicacao);
+  }
+}
+
+function mostrarResumoAplicacao(resumo) {
+  if (resumo.erro) {
+    el('pacote-texto').textContent = 'Pacote não gerado: ' + resumo.erro;
+    return;
+  }
+  if (typeof resumo.aplicados !== 'number') return;
+
+  const mb = (resumo.tamanho_bytes / 1048576).toFixed(1);
+  el('pacote-texto').textContent =
+    `Pacote gerado: ${resumo.aplicados} de ${resumo.aprovados} ajuste(s) aplicado(s)`
+    + ` em ${resumo.arquivos_alterados} arquivo(s) · ${mb} MB`;
+
+  if (resumo.recusados > 0 && Array.isArray(resumo.motivos) && resumo.motivos.length) {
+    el('pacote-motivos').innerHTML = resumo.motivos
+      .map((m) => `<li>· ${esc(m)}</li>`).join('');
+    mostrar('pacote-recusas', true);
+  }
+}
+
+el('btn-gerar-pacote').addEventListener('click', async () => {
+  const botao = el('btn-gerar-pacote');
+  botao.disabled = true;
+  botao.textContent = 'Gerando…';
+  mostrar('btn-baixar-pacote', false);
+  mostrar('pacote-recusas', false);
+  el('pacote-texto').textContent = 'Aplicando os ajustes aprovados…';
+
+  try {
+    const r = await apiJson('/api/v1/revisoes/' + revisaoAtual + '/aplicar', { method: 'POST' });
+    el('pacote-texto').textContent = r.mensagem;
+    acompanharPacote();
+  } catch (erro) {
+    el('pacote-texto').textContent = 'Não foi possível gerar: ' + erro.message;
+    botao.disabled = false;
+    botao.textContent = 'Gerar pacote revisado';
+  }
+});
+
+/* A geração roda no worker, então a tela consulta o status até o pacote
+   aparecer — mesmo mecanismo do processamento da revisão. */
+function acompanharPacote() {
+  clearInterval(pollPacote);
+  let tentativas = 0;
+  pollPacote = setInterval(async () => {
+    tentativas += 1;
+    try {
+      const st = await apiJson('/api/v1/revisoes/' + revisaoAtual + '/status');
+      const emAndamento = st.status === 'Aplicando Ajustes' || st.status === 'Gerando Pacote';
+
+      if (!emAndamento) {
+        clearInterval(pollPacote);
+        el('btn-gerar-pacote').disabled = false;
+        el('btn-gerar-pacote').textContent = 'Gerar pacote revisado';
+        mostrar('btn-baixar-pacote', Boolean(st.pacote_pronto));
+        if (st.resumo_aplicacao) mostrarResumoAplicacao(st.resumo_aplicacao);
+        else if (!st.pacote_pronto) el('pacote-texto').textContent = 'Pacote não foi gerado.';
+      }
+    } catch (erro) {
+      clearInterval(pollPacote);
+      el('pacote-texto').textContent = 'Erro ao acompanhar: ' + erro.message;
+      el('btn-gerar-pacote').disabled = false;
+      el('btn-gerar-pacote').textContent = 'Gerar pacote revisado';
+    }
+
+    // Guarda contra polling eterno se o worker morrer sem atualizar o status.
+    if (tentativas > 150) {
+      clearInterval(pollPacote);
+      el('btn-gerar-pacote').disabled = false;
+      el('btn-gerar-pacote').textContent = 'Gerar pacote revisado';
+    }
+  }, 2000);
+}
+
+el('btn-baixar-pacote').addEventListener('click', async () => {
+  const botao = el('btn-baixar-pacote');
+  const original = botao.innerHTML;
+  botao.disabled = true;
+  botao.textContent = 'Baixando…';
+  try {
+    // Mesmo motivo do XLSX: navegação do browser não envia o Authorization.
+    const resposta = await api('/api/v1/revisoes/' + revisaoAtual + '/pacote');
+    const blob = await resposta.blob();
+
+    // Nome vindo do servidor: ele o deriva do arquivo original e higieniza.
+    let nome = 'pacote-revisado.zip';
+    const disposicao = resposta.headers.get('content-disposition') || '';
+    const achado = /filename="?([^"]+)"?/.exec(disposicao);
+    if (achado) nome = achado[1];
+
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = nome;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  } catch (erro) {
+    alert('Não foi possível baixar o pacote: ' + erro.message);
+  } finally {
+    botao.disabled = false;
+    botao.innerHTML = original;
+  }
+});
+
+/* --- Download do XLSX --------------------------------------------------- */
+el('btn-xlsx').addEventListener('click', async () => {
+  const botao = el('btn-xlsx');
+  const original = botao.innerHTML;
+  botao.disabled = true;
+  botao.textContent = 'Gerando…';
+
+  try {
+    /* Nao da para usar window.location aqui: uma navegacao do navegador nao
+       envia o header Authorization, e o endpoint responderia 401. Buscamos o
+       arquivo com o token, viramos blob e disparamos um link de download. */
+    const resposta = await api('/api/v1/revisoes/' + revisaoAtual + '/exportar');
+    const blob = await resposta.blob();
+
+    // Aproveita o nome sugerido pelo servidor (Content-Disposition).
+    let nome = 'relatorio-revisao-' + revisaoAtual + '.xlsx';
+    const disposicao = resposta.headers.get('content-disposition') || '';
+    const achado = /filename="?([^"]+)"?/.exec(disposicao);
+    if (achado) nome = achado[1];
+
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = nome;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);   // libera a memoria do blob
+  } catch (erro) {
+    alert('Falha ao gerar o Excel: ' + erro.message);
+  } finally {
+    botao.disabled = false;
+    botao.innerHTML = original;
+  }
+});
+
+/* --- Nova revisão ------------------------------------------------------- */
+el('btn-nova').addEventListener('click', () => {
+  arquivoEscolhido = null;
+  revisaoAtual = null;
+  apontamentosCache = [];
+  el('arquivo').value = '';
+  mostrar('info-arquivo', false);
+  mostrar('erro-upload', false);
+  // Sem isto, o polling da revisão anterior continuaria rodando em segundo
+  // plano e escreveria na tela da revisão nova.
+  clearInterval(pollPacote);
+  mostrar('bloco-pacote', false);
+  mostrar('btn-baixar-pacote', false);
+  mostrar('pacote-recusas', false);
+  el('btn-gerar-pacote').disabled = false;
+  el('btn-gerar-pacote').textContent = 'Gerar pacote revisado';
+  avaliarBotaoEnviar();
+  irPara('tela-upload');
+});
+
+/* =========================================================================
+   Inicializacao: se ja havia token salvo, entra direto
+   ========================================================================= */
+(async function inicio() {
+  if (!pegarToken()) return;
+  try {
+    // Chamada leve so para validar o token antes de trocar de tela.
+    await apiJson('/api/v1/meus-projetos');
+    mostrar('tela-login', false);
+    mostrar('app', true);
+    irPara('tela-upload');
+    await carregarProjetos();
+  } catch (_) {
+    limparToken();   // token invalido ou expirado: segue no login
+  }
+})();
+</script>
+</body>
+</html>

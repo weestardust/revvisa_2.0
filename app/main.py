@@ -1,0 +1,77 @@
+"""
+main.py
+=======
+
+Ponto de entrada da API FastAPI: registra os routers construidos nos passos
+anteriores e expoe a documentacao interativa.
+
+Como executar (a partir da pasta do projeto, com o ambiente virtual ativo):
+
+    uvicorn app.main:app --reload
+
+Depois abra http://127.0.0.1:8000/docs — a documentacao interativa permite
+testar todos os endpoints pelo navegador, inclusive o login e o upload.
+"""
+
+import logging
+import os
+
+from fastapi import FastAPI
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+
+from app.api.routers import auth, relatorio, revisoes, upload
+
+# Log em nivel INFO: e assim que as mensagens do worker e da auditoria
+# aparecem no terminal.
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+)
+
+app = FastAPI(
+    title="Revisao Linguistica de SCORM",
+    description=(
+        "API de revisao automatizada de pacotes SCORM por IA. "
+        "Base: Caderno de Requisitos v1.0 + adendos v1.1 e v1.2."
+    ),
+    version="0.6.0",
+)
+
+# Ordem dos routers e irrelevante para o roteamento; agrupa a documentacao.
+app.include_router(auth.router)
+app.include_router(upload.router)
+app.include_router(relatorio.router)
+app.include_router(revisoes.router)
+
+
+@app.get("/health", tags=["Infraestrutura"], summary="Verificacao de saude")
+def health() -> dict:
+    """
+    Responde se a API esta no ar.
+
+    Nao verifica banco nem Redis de proposito: e um teste de liveness, usado
+    para saber se o processo web esta respondendo.
+    """
+    return {"status": "ok"}
+
+
+# ---------------------------------------------------------------------------
+# Interface web
+# ---------------------------------------------------------------------------
+# Montada em /static (e nao em "/") de proposito: um mount na raiz captura
+# TODAS as URLs e passaria na frente das rotas da API. A pagina inicial e
+# servida por uma rota explicita abaixo.
+_DIR_ESTATICO = os.path.join(os.path.dirname(__file__), "static")
+
+# `StaticFiles` levanta RuntimeError se a pasta nao existir, o que derruba a
+# aplicacao inteira no import. Garantir a pasta aqui evita que uma instalacao
+# limpa (ou um checkout sem os estaticos) impeca a API de subir.
+os.makedirs(_DIR_ESTATICO, exist_ok=True)
+app.mount("/static", StaticFiles(directory=_DIR_ESTATICO), name="static")
+
+
+@app.get("/", tags=["Interface"], include_in_schema=False)
+def pagina_inicial() -> FileResponse:
+    """Entrega a interface web (SPA de arquivo unico)."""
+    return FileResponse(os.path.join(_DIR_ESTATICO, "index.html"))

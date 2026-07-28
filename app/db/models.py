@@ -1,0 +1,815 @@
+"""
+models.py
+=========
+
+Modelos ORM (SQLAlchemy 2.0) do MVP de Revisao Linguistica de SCORM.
+
+Base: Caderno de Requisitos v1.0 + Adendo Consolidado v1.1 (2026-07-25).
+
+Cobertura de requisitos:
+    RF-002 : Cadastro de usuarios com papeis.
+    RF-040 : Perfis DI, DG e Equipe de Revisao (v1.1) + AdminGlobal.
+    RF-003 : Permissao granular — o usuario revisor so acessa Projetos aos
+             quais foi explicitamente vinculado (tabela UsuarioProjeto).
+    RF-004 : Hierarquia Cliente -> ProjetoCurso.
+    RF-005 : Upload de .zip de ate 1 GB (limite validado no endpoint).
+    RF-026 : Rastreabilidade das revisoes SCORM (quem enviou, para qual
+             projeto, status do pipeline e data de criacao).
+
+ENTIDADES PENDENTES (v1.1, secao 10 — proximos passos):
+    Apontamento, AjusteAplicado, Relatorio, VersaoSCORMGerada,
+    RegraEstilo + GuiaEstilo, CriterioQualidade, LogAuditoria.
+
+Diagrama simplificado:
+
+    Usuario  ──< UsuarioProjeto >── ProjetoCurso >── Cliente
+       │                                  │
+       └────────────< RevisaoSCORM >──────┘
+"""
+
+import enum
+from datetime import datetime
+from typing import List, Optional
+
+from sqlalchemy import (
+    Boolean,
+    DateTime,
+    Enum,
+    ForeignKey,
+    String,
+    Text,
+    UniqueConstraint,
+    func,
+)
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from app.db.database import Base
+
+
+# ---------------------------------------------------------------------------
+# Enums de dominio
+# ---------------------------------------------------------------------------
+class RoleUsuario(str, enum.Enum):
+    """
+    Papeis de acesso do sistema (RF-002, RF-040 da v1.1).
+
+    Os tres perfis operacionais (DI, DG, EquipeRevisao) compartilham o MESMO
+    modelo de permissao: so operam clientes/projetos vinculados via
+    `UsuarioProjeto` (RF-003). A diferenca entre eles e de FOCO da revisao,
+    nao de mecanismo de acesso.
+    """
+
+    DI = "DI"                        # Designer Instrucional: foco em pontos de
+                                     # TEXTO (conteudo, linguagem, terminologia).
+                                     # Dono padrao dos guias de estilo textuais.
+    DG = "DG"                        # Designer Grafico (v1.1): foco em pontos
+                                     # GRAFICOS descritos em guias (nomenclatura
+                                     # de elementos, textos de interface).
+                                     # Dono padrao dos guias graficos.
+    EQUIPE_REVISAO = "EquipeRevisao" # Revisor (v1.1): mesmo fluxo operacional
+                                     # do DI (enviar, analisar, decidir status,
+                                     # exportar, gerar versao revisada).
+    ADMIN_GLOBAL = "AdminGlobal"     # Administrador: acesso irrestrito; valida
+                                     # regras/criterios persistentes e auditoria.
+
+
+# Perfis que executam revisao (uteis em checagens de autorizacao futuras).
+PERFIS_REVISORES: frozenset[RoleUsuario] = frozenset(
+    {RoleUsuario.DI, RoleUsuario.DG, RoleUsuario.EQUIPE_REVISAO}
+)
+
+
+class StatusRevisao(str, enum.Enum):
+    """
+    Estados do pipeline assincrono de revisao (Celery) — RF-026.
+
+    Fluxo do PRD v1.1 (secao 4, etapa 5):
+        upload -> extracao -> leitura -> revisao IA
+              -> aplicacao de ajustes -> geracao do pacote revisado -> relatorio
+    """
+
+    PENDENTE = "Pendente"                    # Upload recebido; aguardando worker.
+    EXTRAINDO = "Extraindo"                  # Descompactando/parseando o SCORM.
+    REVISANDO_IA = "Revisando IA"            # Conteudo textual em analise pela IA.
+    RENDERIZANDO = "Renderizando"            # (v1.2/RF-044) Capturando as telas
+                                             # em navegador headless + stub SCORM.
+    REVISANDO_VISUAL = "Revisando Visual"    # (v1.2/RF-045) Capturas em analise
+                                             # por modelo de visao.
+    APLICANDO_AJUSTES = "Aplicando Ajustes"  # (v1.1/RF-035) Correcoes objetivas
+                                             # gravadas numa COPIA do pacote.
+    GERANDO_PACOTE = "Gerando Pacote"        # (v1.1/RF-035) Novo .zip SCORM +
+                                             # validacao de integridade (RNF-020).
+    CONCLUIDO = "Concluido"                  # Relatorio completo disponivel.
+    CONCLUIDO_PARCIAL = "Concluido Parcial"  # (v1.1/RNF-001, v1.2/RNF-021)
+                                             # Relatorio parcial: parte do pacote
+                                             # falhou ou a cobertura de captura
+                                             # ficou abaixo do minimo.
+    FALHA = "Falha"                          # Erro em qualquer etapa.
+
+
+class AcaoAuditoria(str, enum.Enum):
+    """
+    Eventos auditaveis (RNF-012, retencao de 180 dias).
+
+    Enum, e nao texto livre, para que o relatorio de auditoria possa filtrar
+    por tipo sem depender de convencao de escrita.
+    """
+
+    LOGIN = "login"
+    UPLOAD = "upload"
+    APONTAMENTO_TRIAGEM = "apontamento.triagem"
+    RELATORIO_EXPORTAR = "relatorio.exportar"
+    REVISAO_CANCELAR = "revisao.cancelar"
+    REVISAO_REPROCESSAR = "revisao.reprocessar"
+    # RF-035: geracao do pacote revisado e o download dele. Auditados
+    # separadamente porque quem gera e quem baixa podem ser pessoas
+    # diferentes, e o pacote e o artefato que vai para o LMS do cliente.
+    PACOTE_GERAR = "pacote.gerar"
+    PACOTE_BAIXAR = "pacote.baixar"
+
+
+class StatusApontamento(str, enum.Enum):
+    """Decisao do usuario revisor sobre cada apontamento (RF-016/RF-022)."""
+
+    PENDENTE = "Pendente"      # Ainda nao triado pelo revisor (default).
+    ACEITO = "Aceito"          # Revisor concorda; entra na regeracao do pacote.
+    REJEITADO = "Rejeitado"     # Revisor discorda (metrica de falso positivo).
+    IGNORADO = "Ignorado"      # Valido, mas nao sera corrigido nesta revisao.
+
+
+class CategoriaApontamento(str, enum.Enum):
+    """
+    Categorias de revisao (RF-010 a RF-018, RF-031 a RF-034, RF-042).
+
+    Enum de proposito: mantem o banco em sincronia com o schema JSON imposto
+    a IA em `app/worker/tasks.py`. Se as duas listas divergirem, a gravacao
+    falha de imediato em vez de poluir o relatorio com categorias invalidas.
+    """
+
+    # --- Linguisticas (v1.0) ---
+    ORTOGRAFIA = "Ortografia"
+    GRAMATICA = "Gramatica"
+    PONTUACAO = "Pontuacao"
+    TERMINOLOGIA = "Terminologia"
+    # --- Qualidade (RF-031 a RF-034 e RF-042, MUST na v1.1) ---
+    CLAREZA = "Clareza"
+    COERENCIA = "Coerencia"
+    SINTAXE = "Sintaxe"
+    REPETICAO = "Repeticao"
+    FLUIDEZ = "Fluidez"
+    TOM = "Tom"
+    QUALIDADE_INSTRUCIONAL = "Qualidade Instrucional"
+    INCLUSIVIDADE = "Inclusividade"
+    # --- Regras/criterios do cliente (RF-028 a RF-030) ---
+    REGRA_CLIENTE = "Regra do Cliente"
+
+
+class AbaRevisao(str, enum.Enum):
+    """
+    Agrupamento dos apontamentos na tela de aprovacao (v1.3, secao 2).
+
+    As abas separam por TIPO DE DECISAO que o revisor precisa tomar, nao por
+    categoria tecnica. E o que torna a acao em massa segura: "aceitar todos" faz
+    sentido numa aba de correcoes inequivocas e nao faz sentido numa aba de
+    julgamento de redacao.
+
+        OBJETIVA  : ortografia, gramatica, pontuacao, terminologia e regra do
+                    cliente. Ha uma resposta certa; revisar e conferir.
+        QUALIDADE : clareza, tom, fluidez, coerencia. Exige ler o contexto e
+                    concordar ou nao com a redacao proposta.
+        INTERFACE : padroes grafico-textuais. Dominio do DG (RF-040a), nao do DI.
+        VISUAL    : aspectos renderizados. Fase 2 (v1.2); nunca auto-aplicavel.
+    """
+
+    OBJETIVA = "Objetiva"
+    QUALIDADE = "Qualidade"
+    INTERFACE = "Interface"
+    VISUAL = "Visual"
+
+
+# Categorias cuja correcao e inequivoca. Ficam na aba OBJETIVA, a unica onde
+# "aceitar todos" e uma acao defensavel.
+#
+# `REGRA_CLIENTE` entra aqui de proposito: uma regra do cliente e uma
+# substituicao de termo com resposta definida ("o botao se chama Avancar"), nao
+# uma questao de estilo — e na pratica sao os apontamentos de maior valor.
+CATEGORIAS_OBJETIVAS: frozenset[CategoriaApontamento] = frozenset(
+    {
+        CategoriaApontamento.ORTOGRAFIA,
+        CategoriaApontamento.GRAMATICA,
+        CategoriaApontamento.PONTUACAO,
+        CategoriaApontamento.TERMINOLOGIA,
+        CategoriaApontamento.REGRA_CLIENTE,
+    }
+)
+
+
+class SeveridadeApontamento(str, enum.Enum):
+    """Severidade atribuida pela IA ou pela regra de origem."""
+
+    ALTA = "Alta"
+    MEDIA = "Media"
+    BAIXA = "Baixa"
+
+
+class EscopoApontamento(str, enum.Enum):
+    """
+    Dominio do apontamento — define de quem e a responsabilidade e o que pode
+    ser auto-aplicado.
+
+        TEXTO    : conteudo lido pelo aluno. Dominio do DI. Auto-aplicavel
+                   quando objetivo e a origem for HTML (nunca JS).
+        INTERFACE: padroes grafico-textuais (rotulos, nomenclatura). Dominio
+                   do DG (RF-040a). Verificavel no pipeline de texto.
+        VISUAL   : aspectos renderizados (layout, imagens). Dominio do DG
+                   (RF-045, v1.2). NUNCA auto-aplicavel — exige alterar CSS.
+    """
+
+    TEXTO = "Texto"
+    INTERFACE = "Interface"
+    VISUAL = "Visual"
+
+
+# `values_callable` garante que o BANCO armazene o VALOR do enum
+# ("AdminGlobal", "Revisando IA"...) e nao o NOME do membro Python
+# ("ADMIN_GLOBAL", "REVISANDO_IA"...). Mantem o dado legivel em consultas SQL.
+def _enum_col(enum_cls, nome: str) -> Enum:
+    """
+    Fabrica de colunas Enum que persistem o VALOR legivel do membro.
+
+    `create_constraint=True` (auditoria tecnica, achado D.2): sem isto, um
+    banco SEM enum nativo (SQLite, usado em dev) grava o campo como VARCHAR
+    livre, sem checagem nenhuma — um bug que grava status invalido passa
+    silencioso em dev e so estoura em producao (Postgres, `native_enum=True`
+    por padrao, onde o mesmo campo vira ENUM de verdade). Esta flag faz o
+    SQLAlchemy emitir um CHECK constraint para bancos sem enum nativo; em
+    Postgres nao tem efeito (o ENUM nativo ja garante isso sozinho).
+    """
+    return Enum(
+        enum_cls, name=nome, values_callable=lambda e: [m.value for m in e],
+        create_constraint=True,
+    )
+
+
+_acao_auditoria_enum = _enum_col(AcaoAuditoria, "acao_auditoria")
+_role_enum = _enum_col(RoleUsuario, "role_usuario")
+_status_enum = _enum_col(StatusRevisao, "status_revisao")
+_status_apontamento_enum = _enum_col(StatusApontamento, "status_apontamento")
+_categoria_enum = _enum_col(CategoriaApontamento, "categoria_apontamento")
+_severidade_enum = _enum_col(SeveridadeApontamento, "severidade_apontamento")
+_escopo_enum = _enum_col(EscopoApontamento, "escopo_apontamento")
+
+
+# ---------------------------------------------------------------------------
+# Usuario (RF-002)
+# ---------------------------------------------------------------------------
+class Usuario(Base):
+    """Usuario autenticavel do sistema (login via JWT nos proximos passos)."""
+
+    __tablename__ = "usuarios"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+
+    # E-mail e a credencial de login: unico e indexado.
+    email: Mapped[str] = mapped_column(String(255), unique=True, index=True, nullable=False)
+
+    # NUNCA armazenamos senha em texto plano — apenas o hash (bcrypt/argon2).
+    senha_hash: Mapped[str] = mapped_column(String(255), nullable=False)
+
+    # Desativacao logica (soft delete): preserva historico de revisoes.
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+
+    role: Mapped[RoleUsuario] = mapped_column(_role_enum, nullable=False, default=RoleUsuario.DI)
+
+    # --- Relacionamentos -------------------------------------------------
+    # Vinculos explicitos usuario<->projeto (objeto de associacao, RF-003).
+    vinculos_projetos: Mapped[List["UsuarioProjeto"]] = relationship(
+        back_populates="usuario",
+        cascade="all, delete-orphan",
+    )
+
+    # Atalho de leitura M:N: projetos que este usuario pode acessar.
+    # `viewonly=True` porque a ESCRITA do vinculo e feita via UsuarioProjeto.
+    projetos: Mapped[List["ProjetoCurso"]] = relationship(
+        secondary="usuarios_projetos",
+        back_populates="usuarios",
+        viewonly=True,
+    )
+
+    # Historico de revisoes enviadas por este usuario (RF-026).
+    revisoes: Mapped[List["RevisaoSCORM"]] = relationship(back_populates="usuario")
+
+    def __repr__(self) -> str:  # pragma: no cover — apenas para debug/logs
+        return f"<Usuario id={self.id} email={self.email!r} role={self.role.value}>"
+
+
+# ---------------------------------------------------------------------------
+# Cliente (RF-004)
+# ---------------------------------------------------------------------------
+class Cliente(Base):
+    """Cliente final (empresa) dono dos projetos/cursos."""
+
+    __tablename__ = "clientes"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+
+    nome: Mapped[str] = mapped_column(String(255), unique=True, nullable=False)
+
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+
+    # `server_default=func.now()`: o timestamp e gerado pelo BANCO, garantindo
+    # consistencia mesmo com multiplos servidores de aplicacao/workers.
+    data_criacao: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+    # Um cliente possui N projetos.
+    #
+    # SEM `cascade="all, delete-orphan"` de proposito (auditoria tecnica,
+    # achado D.1): o RF-002 nunca pede para EXCLUIR cliente/projeto, so
+    # ativar/inativar — exclusao definitiva nao e uma operacao do produto.
+    # Com o cascade, `db.delete(cliente)` faria o SQLAlchemy tentar apagar
+    # cada `ProjetoCurso` em Python, e um projeto com revisoes bateria no
+    # `ondelete="RESTRICT"` de `revisoes_scorm.projeto_id` no meio da
+    # cascata — IntegrityError confuso, em vez de uma falha previsivel logo
+    # na FK `clientes.id` (que so cascade= no nivel do banco, nao aqui).
+    projetos: Mapped[List["ProjetoCurso"]] = relationship(
+        back_populates="cliente",
+    )
+
+    def __repr__(self) -> str:  # pragma: no cover
+        return f"<Cliente id={self.id} nome={self.nome!r}>"
+
+
+# ---------------------------------------------------------------------------
+# ProjetoCurso (RF-004)
+# ---------------------------------------------------------------------------
+class ProjetoCurso(Base):
+    """Projeto/curso de um Cliente; unidade de permissao do usuario revisor."""
+
+    __tablename__ = "projetos_cursos"
+
+    # Evita projetos homonimos dentro do MESMO cliente (permitido entre
+    # clientes diferentes).
+    __table_args__ = (
+        UniqueConstraint("cliente_id", "nome", name="uq_projeto_cliente_nome"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+
+    cliente_id: Mapped[int] = mapped_column(
+        ForeignKey("clientes.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+
+    nome: Mapped[str] = mapped_column(String(255), nullable=False)
+
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+
+    # --- Relacionamentos -------------------------------------------------
+    cliente: Mapped["Cliente"] = relationship(back_populates="projetos")
+
+    # Vinculos explicitos com usuarios (RF-003).
+    vinculos_usuarios: Mapped[List["UsuarioProjeto"]] = relationship(
+        back_populates="projeto",
+        cascade="all, delete-orphan",
+    )
+
+    # Atalho de leitura M:N: usuarios (DIs) com acesso a este projeto.
+    usuarios: Mapped[List["Usuario"]] = relationship(
+        secondary="usuarios_projetos",
+        back_populates="projetos",
+        viewonly=True,
+    )
+
+    # Revisoes SCORM submetidas a este projeto (RF-026).
+    revisoes: Mapped[List["RevisaoSCORM"]] = relationship(back_populates="projeto")
+
+    def __repr__(self) -> str:  # pragma: no cover
+        return f"<ProjetoCurso id={self.id} nome={self.nome!r} cliente_id={self.cliente_id}>"
+
+
+# ---------------------------------------------------------------------------
+# UsuarioProjeto — tabela associativa M:N (RF-003)
+# ---------------------------------------------------------------------------
+class UsuarioProjeto(Base):
+    """
+    Vinculo explicito Usuario revisor <-> Projeto.
+
+    Regra de negocio (RF-003 + RF-040): um usuario revisor (DI, DG ou Equipe
+    de Revisao) SO pode visualizar/enviar revisoes para projetos presentes
+    nesta tabela. Os tres perfis usam o MESMO modelo de permissao, por isso a
+    v1.1 nao exigiu mudanca estrutural aqui.
+
+    Modelada como "association object" (e nao Table anonima) para permitir,
+    no futuro, campos de auditoria (ex.: quem concedeu o acesso e quando).
+    """
+
+    __tablename__ = "usuarios_projetos"
+
+    # Chave primaria composta: impede vinculos duplicados por construcao.
+    usuario_id: Mapped[int] = mapped_column(
+        ForeignKey("usuarios.id", ondelete="CASCADE"), primary_key=True
+    )
+    projeto_id: Mapped[int] = mapped_column(
+        ForeignKey("projetos_cursos.id", ondelete="CASCADE"), primary_key=True
+    )
+
+    # Auditoria minima do vinculo.
+    data_vinculo: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+    # --- Relacionamentos -------------------------------------------------
+    usuario: Mapped["Usuario"] = relationship(back_populates="vinculos_projetos")
+    projeto: Mapped["ProjetoCurso"] = relationship(back_populates="vinculos_usuarios")
+
+    def __repr__(self) -> str:  # pragma: no cover
+        return f"<UsuarioProjeto usuario_id={self.usuario_id} projeto_id={self.projeto_id}>"
+
+
+# ---------------------------------------------------------------------------
+# RevisaoSCORM (RF-026)
+# ---------------------------------------------------------------------------
+class RevisaoSCORM(Base):
+    """
+    Registro de uma submissao de pacote SCORM para revisao linguistica.
+
+    O arquivo .zip (ate 1GB — RF-005) NAO e armazenado no banco: apenas o
+    caminho em disco. O processamento pesado (extracao + IA) ocorre em
+    background via Celery, que atualiza o campo `status` a cada etapa.
+
+    Serve tambem como o "relatorio" do RF-022: a expiracao de 30 dias
+    (RNF-009) e um campo desta tabela, em vez de uma entidade separada —
+    o conjunto (revisao + apontamentos) E o relatorio.
+    """
+
+    __tablename__ = "revisoes_scorm"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+
+    # Quem enviou. `RESTRICT` preserva a trilha de auditoria: um usuario com
+    # revisoes nao pode ser excluido fisicamente (usar is_active=False).
+    usuario_id: Mapped[int] = mapped_column(
+        ForeignKey("usuarios.id", ondelete="RESTRICT"), index=True, nullable=False
+    )
+
+    # Para qual projeto a revisao foi submetida.
+    projeto_id: Mapped[int] = mapped_column(
+        ForeignKey("projetos_cursos.id", ondelete="RESTRICT"), index=True, nullable=False
+    )
+
+    # Nome original do upload (exibicao ao usuario). O arquivo fisico usa um
+    # nome interno seguro/aleatorio para evitar path traversal e colisoes.
+    nome_arquivo_original: Mapped[str] = mapped_column(String(255), nullable=False)
+
+    # Caminho do .zip na area temporaria do servidor (limpo apos conclusao).
+    # 1024 chars comporta caminhos longos de diretorios temporarios.
+    caminho_arquivo_temp: Mapped[str] = mapped_column(String(1024), nullable=False)
+
+    # Estado do pipeline assincrono — indexado, pois o dashboard filtra por
+    # status ("minhas revisoes em andamento") com frequencia.
+    status: Mapped[StatusRevisao] = mapped_column(
+        _status_enum, nullable=False, default=StatusRevisao.PENDENTE, index=True
+    )
+
+    data_criacao: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+    # Retencao de 30 dias do relatorio (RNF-009). Preenchido pelo worker ao
+    # concluir; o job de limpeza remove revisoes com data_expiracao no passado.
+    # Indexado porque o job varre exatamente por este campo.
+    data_expiracao: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True, index=True
+    )
+
+    # --- Pacote revisado (RF-035) ----------------------------------------
+    # Caminho do .zip GERADO com os ajustes aprovados. Nulo enquanto ninguem
+    # pediu a aplicacao. O .zip ORIGINAL nunca e sobrescrito: sao dois
+    # arquivos distintos, para que uma aplicacao ruim jamais destrua a entrada.
+    caminho_pacote_revisado: Mapped[Optional[str]] = mapped_column(
+        String(1024), nullable=True
+    )
+
+    # Resumo da ultima aplicacao, para a tela explicar o que aconteceu:
+    # quantos ajustes entraram, quantos foram recusados e por que.
+    # JSON em texto: e um resumo de exibicao, nao dado consultavel.
+    resumo_aplicacao: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+
+    data_aplicacao: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+    # --- Relacionamentos -------------------------------------------------
+    usuario: Mapped["Usuario"] = relationship(back_populates="revisoes")
+    projeto: Mapped["ProjetoCurso"] = relationship(back_populates="revisoes")
+
+    # Apontamentos do relatorio. `cascade` porque um apontamento nao existe
+    # fora da sua revisao; `lazy="selectin"` evita N+1 ao montar o relatorio.
+    apontamentos: Mapped[List["Apontamento"]] = relationship(
+        back_populates="revisao",
+        cascade="all, delete-orphan",
+        order_by="Apontamento.id",
+    )
+
+    def __repr__(self) -> str:  # pragma: no cover
+        return (
+            f"<RevisaoSCORM id={self.id} arquivo={self.nome_arquivo_original!r} "
+            f"status={self.status.value}>"
+        )
+
+
+# ---------------------------------------------------------------------------
+# Apontamento (RF-016, RF-022, RF-026, RF-042, RF-043)
+# ---------------------------------------------------------------------------
+class Apontamento(Base):
+    """
+    Um problema identificado pela revisao — a linha do relatorio.
+
+    Ciclo de vida:
+        1. Criado pelo worker (status 'Pendente') a partir da resposta da IA.
+        2. Triado pelo usuario revisor via PUT (Aceito/Rejeitado/Ignorado)
+           com observacao opcional.
+        3. Os 'Aceito' + objetivos alimentam a aplicacao de ajustes (RF-035);
+           `AjusteAplicado` referenciara este registro para o diff (RF-043).
+
+    Os campos `escopo`, `captura_ref` e `coordenadas` existem desde ja, nulos
+    no pipeline de texto, para que a revisao visual (v1.2/RF-045 e RF-047)
+    entre sem migracao de esquema.
+    """
+
+    __tablename__ = "apontamentos"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+
+    revisao_id: Mapped[int] = mapped_column(
+        ForeignKey("revisoes_scorm.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+
+    # --- Localizacao -----------------------------------------------------
+    # Caminho relativo dentro do pacote (ex.: "conteudo/aula1.html").
+    arquivo: Mapped[str] = mapped_column(String(1024), nullable=False)
+
+    # Nome da tela conforme percebido pelo aluno — derivado do <title> do HTML.
+    # Nulo quando a origem nao tem titulo (ex.: arquivos .js).
+    tela_estimada: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+
+    # Tipo do elemento de origem: "html", "js" ou o atributo especifico
+    # (ex.: "img[alt]", "input[placeholder]"). Alimenta o filtro do relatorio.
+    tipo_elemento: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+
+    # Ancora para escrever de volta no pacote (RF-035), em JSON.
+    #
+    # `tipo_elemento` diz QUE COISA e ("js:config", "img[alt]") e serve ao
+    # relatorio. A ancora diz ONDE EXATAMENTE aquele texto vive no arquivo, e
+    # serve a aplicacao do ajuste. Sao propositos diferentes, e por isso duas
+    # colunas: o `tipo_elemento` tem 64 caracteres e truncava caminhos JSON
+    # profundos do Storyline — perda inofensiva no relatorio, fatal para
+    # escrever no lugar certo.
+    #
+    # Nulo quando a IA aponta um trecho que nao foi possivel localizar no
+    # conteudo extraido. Nesse caso `objetivo` tambem cai para False.
+    # Ver `app/services/ancoragem.py` para o formato.
+    ancora: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+
+    # --- Conteudo do apontamento -----------------------------------------
+    # Text (nao String) porque um trecho pode ser um paragrafo inteiro.
+    trecho_original: Mapped[str] = mapped_column(Text, nullable=False)
+    sugestao: Mapped[str] = mapped_column(Text, nullable=False)
+    justificativa: Mapped[str] = mapped_column(Text, nullable=False)
+
+    categoria: Mapped[CategoriaApontamento] = mapped_column(
+        _categoria_enum, nullable=False, index=True
+    )
+    severidade: Mapped[SeveridadeApontamento] = mapped_column(
+        _severidade_enum, nullable=False, index=True
+    )
+    escopo: Mapped[EscopoApontamento] = mapped_column(
+        _escopo_enum, nullable=False, default=EscopoApontamento.TEXTO, index=True
+    )
+
+    # --- Politica de aplicacao automatica (RF-035) -----------------------
+    # True apenas para correcoes inequivocas (ortografia, gramatica, pontuacao,
+    # termo proibido com substituto). Ver `auto_aplicavel` abaixo: ser objetivo
+    # e necessario, mas nao suficiente.
+    objetivo: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+
+    # Regra/criterio que motivou o apontamento (RF-043). Texto por enquanto;
+    # vira FK para `regras_estilo`/`criterios_qualidade` quando existirem.
+    regra_origem: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+
+    # --- Agrupamento de ocorrencias (v1.1, secao 10) ---------------------
+    # Hash de (categoria + trecho + sugestao): o mesmo erro repetido em 30
+    # telas compartilha a chave, permitindo colapsar 30 linhas em 1 no
+    # relatorio (RNF: ate 5.000 apontamentos em <=5s).
+    grupo_ocorrencia: Mapped[str] = mapped_column(String(40), nullable=False, index=True)
+
+    # --- Triagem pelo revisor (RF-016/RF-022) ----------------------------
+    status: Mapped[StatusApontamento] = mapped_column(
+        _status_apontamento_enum,
+        nullable=False,
+        default=StatusApontamento.PENDENTE,
+        index=True,
+    )
+    # Observacao livre do revisor (DI, DG ou Equipe de Revisao).
+    observacao_revisor: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+
+    # --- Ancoragem visual (v1.2/RF-047) — nulo no pipeline de texto -------
+    # Referencia da captura de tela que originou o apontamento visual.
+    captura_ref: Mapped[Optional[str]] = mapped_column(String(1024), nullable=True)
+    # Regiao com o problema, como "x,y,largura,altura" em pixels da captura.
+    coordenadas: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+
+    data_criacao: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+    revisao: Mapped["RevisaoSCORM"] = relationship(back_populates="apontamentos")
+
+    # Origens em JavaScript que NUNCA podem ser reescritas automaticamente.
+    # `js` (sem sufixo) e a marcacao antiga, mantida para nao reabilitar
+    # registros gravados antes da classificacao por contexto.
+    _JS_BLOQUEADOS = ("js", "js:codigo", "js:chave")
+
+    @property
+    def auto_aplicavel(self) -> bool:
+        """
+        Indica se este apontamento pode ser gravado automaticamente na copia
+        do pacote (RF-035).
+
+        Condicoes cumulativas, refletindo as decisoes registradas:
+
+            1. ser objetivo (nao subjetivo);
+            2. NAO ser visual: layout exige alterar CSS, que e codigo
+               (v1.2, secao 5);
+            3. se vier de JavaScript, ser texto de CONTEUDO (`js:config`);
+            4. ter ANCORA: sem ela nao se sabe ONDE escrever, e um
+               buscar-e-substituir pelo texto trocaria a ocorrencia errada
+               num arquivo onde o mesmo trecho aparece varias vezes.
+
+        Sobre a condicao 3: a regra original bloqueava todo JavaScript. Ao
+        testar um SCORM real de pagina unica, ficou claro que o conteudo do
+        curso pode viver inteiro num arquivo de dados (`config.js`) — bloquear
+        tudo tornaria a geracao do pacote revisado inutil nesses cursos.
+        A extracao agora distingue:
+
+            js:config -> texto em arquivo de conteudo, usado como VALOR
+            js:chave  -> chave de objeto, indice ou valor de comparacao
+            js:codigo -> string dentro de arquivo de logica
+
+        Apenas `js:config` e liberado: nos outros dois casos, corrigir a grafia
+        quebraria a logica do curso (risco "Quebra funcional do SCORM",
+        v1.1 secao 9).
+        """
+        return self.motivo_nao_aplicavel is None
+
+    @property
+    def aba(self) -> AbaRevisao:
+        """
+        Em qual aba da tela de aprovacao este apontamento entra (v1.3 §2).
+
+        Derivado, e nao coluna, porque e uma decisao de APRESENTACAO sobre dados
+        que ja existem (`escopo` + `categoria`). Mudar o agrupamento amanha nao
+        deve exigir migracao nem reprocessar revisao antiga.
+
+        A ordem das condicoes importa: o escopo tem precedencia sobre a
+        categoria, porque define de QUEM e a decisao. Um erro de ortografia num
+        rotulo de botao e assunto do DG, nao do DI.
+        """
+        if self.escopo == EscopoApontamento.VISUAL:
+            return AbaRevisao.VISUAL
+        if self.escopo == EscopoApontamento.INTERFACE:
+            return AbaRevisao.INTERFACE
+        if self.categoria in CATEGORIAS_OBJETIVAS:
+            return AbaRevisao.OBJETIVA
+        return AbaRevisao.QUALIDADE
+
+    @property
+    def motivo_nao_aplicavel(self) -> Optional[str]:
+        """
+        Por que este apontamento NAO pode ser aplicado — None se pode.
+
+        Existe para que a recusa seja EXPLICAVEL. `auto_aplicavel` responde
+        sim/nao, o que basta para decidir; nao basta para o revisor, que
+        aprovou 40 ajustes, recebeu 37 e precisa saber o que fazer com os 3
+        restantes. A mensagem e escrita para ele ler, nao para log.
+
+        As duas propriedades compartilham esta unica implementacao de proposito:
+        se ficassem separadas, uma condicao nova entraria em so uma delas e o
+        motivo exibido passaria a mentir.
+        """
+        if not self.objetivo:
+            return (
+                "ajuste subjetivo (ou trecho nao localizado no pacote) — "
+                "precisa de decisao humana sobre a redacao"
+            )
+        if self.escopo == EscopoApontamento.VISUAL:
+            return "apontamento visual — corrigir exige alterar CSS, que e codigo"
+        if (self.tipo_elemento or "").lower() in self._JS_BLOQUEADOS:
+            return (
+                "texto em codigo JavaScript ou em chave de objeto — reescrever "
+                "quebraria a logica do curso"
+            )
+        if not self.ancora:
+            return (
+                "sem ancora: o mesmo trecho aparece mais de uma vez no arquivo "
+                "e nao ha como saber qual ocorrencia corrigir"
+            )
+        return None
+
+    def __repr__(self) -> str:  # pragma: no cover
+        return (
+            f"<Apontamento id={self.id} revisao={self.revisao_id} "
+            f"{self.categoria.value}/{self.severidade.value} status={self.status.value}>"
+        )
+
+
+# ---------------------------------------------------------------------------
+# AjusteAplicado (RF-035 e RF-043 — o diff do que foi escrito no pacote)
+# ---------------------------------------------------------------------------
+class AjusteAplicado(Base):
+    """
+    Registro de UMA tentativa de escrever um ajuste no pacote revisado.
+
+    Grava tanto o que deu certo quanto o que foi RECUSADO, e por que. Esse
+    segundo caso e o mais importante na pratica: o revisor aprovou 40 ajustes,
+    o sistema aplicou 37, e ele precisa saber exatamente quais 3 ficaram de
+    fora para corrigir a mao — em vez de descobrir depois, no LMS.
+
+    Guarda `texto_antes` e `texto_depois` em copia, e nao apenas a FK para o
+    apontamento, porque o diff do RF-043 precisa continuar exato mesmo que o
+    apontamento seja triado de novo depois.
+    """
+
+    __tablename__ = "ajustes_aplicados"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+
+    revisao_id: Mapped[int] = mapped_column(
+        ForeignKey("revisoes_scorm.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    # SET NULL: o historico do que foi escrito no pacote sobrevive a exclusao
+    # do apontamento que o originou.
+    apontamento_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("apontamentos.id", ondelete="SET NULL"), index=True, nullable=True
+    )
+
+    arquivo: Mapped[str] = mapped_column(String(1024), nullable=False)
+    texto_antes: Mapped[str] = mapped_column(Text, nullable=False)
+    texto_depois: Mapped[str] = mapped_column(Text, nullable=False)
+
+    aplicado: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+
+    # Preenchido somente quando `aplicado` e False: a mensagem da
+    # `ErroAplicacao` que explica a recusa, em linguagem util ao revisor.
+    motivo_recusa: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+
+    data_criacao: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+    def __repr__(self) -> str:  # pragma: no cover
+        estado = "aplicado" if self.aplicado else f"recusado ({self.motivo_recusa})"
+        return f"<AjusteAplicado id={self.id} {self.arquivo} {estado}>"
+
+
+# ---------------------------------------------------------------------------
+# LogAuditoria (RNF-012 — retencao de 180 dias)
+# ---------------------------------------------------------------------------
+class LogAuditoria(Base):
+    """
+    Trilha de auditoria dos eventos relevantes.
+
+    Guarda QUEM fez, O QUE fez, EM QUE recurso e QUANDO — o minimo exigido
+    pelo RNF-012. O e-mail do usuario e copiado (nao apenas a FK) porque a
+    trilha precisa continuar legivel mesmo se o usuario for renomeado; e o
+    `usuario_id` usa `SET NULL` para que a exclusao de um usuario nunca
+    apague o historico do que ele fez.
+    """
+
+    __tablename__ = "logs_auditoria"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+
+    usuario_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("usuarios.id", ondelete="SET NULL"), index=True, nullable=True
+    )
+    # Copia do e-mail no momento do evento — a trilha nao pode depender de join.
+    usuario_email: Mapped[str] = mapped_column(String(255), nullable=False)
+
+    acao: Mapped[AcaoAuditoria] = mapped_column(
+        _acao_auditoria_enum, nullable=False, index=True
+    )
+    # Recurso no formato "tipo:id" (ex.: "revisao:42", "apontamento:317").
+    recurso: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
+    detalhe: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+
+    data_evento: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False, index=True
+    )
+
+    def __repr__(self) -> str:  # pragma: no cover
+        return (
+            f"<LogAuditoria {self.data_evento} {self.usuario_email} "
+            f"{self.acao.value} {self.recurso}>"
+        )

@@ -1,0 +1,446 @@
+# Relatório Executivo — Sistema de Revisão de SCORM por IA
+
+> Emissão: 2026-07-26 · Autor: sessão de desenvolvimento assistido
+> Base de medição: 8 revisões executadas, 4 pacotes SCORM reais de origens distintas
+> Modelo utilizado nas medições: `claude-sonnet-5`
+
+---
+
+## 1. Sumário executivo
+
+O sistema está **funcional de ponta a ponta**: o revisor faz login, seleciona cliente e
+projeto, envia o pacote SCORM, acompanha o processamento em tempo real, analisa os
+apontamentos na tela, aceita ou rejeita cada um e exporta o relatório em Excel.
+
+**Três números que resumem o estado:**
+
+| Indicador | Valor medido |
+|---|---|
+| Tempo de revisão de um curso médio (868 textos) | **2 min 37 s** |
+| Custo por revisão desse curso | **US$ 0,74** (preço promocional vigente) |
+| Sobreposição entre duas revisões do mesmo curso | **52%** |
+
+Os dois primeiros são bons e melhoraram 4× nesta sessão. **O terceiro é o principal
+achado deste relatório e exige decisão de produto** — está detalhado na seção 4.
+
+---
+
+## 2. Desempenho: tempo de execução
+
+### 2.1 Onde o tempo é gasto
+
+Medição do curso de 43 MB (868 fragmentos de texto):
+
+| Etapa | Tempo | Proporção |
+|---|---|---|
+| Descompactar, varrer 72 arquivos e extrair 868 textos | **2 s** | 0,3% |
+| Deduplicar e preparar lotes | < 1 s | — |
+| **Chamadas à IA (9 lotes)** | **151 s** | **96%** |
+| Gravar 37 apontamentos no banco | < 1 s | — |
+| **Total** | **157 s** | |
+
+**O código próprio não é o gargalo.** Praticamente todo o tempo é espera pela resposta
+da IA. Qualquer otimização de tempo passa por como essas chamadas são feitas, não por
+melhorar o processamento local.
+
+### 2.2 O ganho obtido nesta sessão
+
+A implementação original enviava um lote, esperava a resposta, enviava o próximo. Como os
+lotes são independentes, passaram a ser enviados em paralelo:
+
+| | Antes (em fila) | Depois (paralelo) | Ganho |
+|---|---|---|---|
+| Fase de IA | 625 s | **151 s** | 4,1× |
+| Tempo total da revisão | 11 min 04 s | **2 min 37 s** | **4,2×** |
+| Custo | US$ 1,25 | US$ 1,11 | igual (variação normal) |
+| Qualidade | 29 achados | 36 achados | igual (ver seção 4) |
+
+**Ganho de 4,2× sem custo adicional e sem perda de qualidade.**
+
+Detalhe de implementação que preserva a economia: o primeiro lote é enviado **isolado**,
+porque é ele que grava o cache do prompt (instruções + regras do cliente, ~2.500 tokens).
+Os oito seguintes vão em paralelo e leem esse cache a 10% do preço. Se todos saíssem
+juntos, nenhum encontraria o cache e o prefixo seria cobrado nove vezes.
+
+### 2.3 Projeção por tamanho de curso
+
+| Curso | Textos distintos | Lotes | Tempo estimado | Custo estimado¹ |
+|---|---|---|---|---|
+| Pequeno | ~120 | 2 | **~35 s** | US$ 0,08 |
+| Médio | ~820 | 9 | **~2,5 min** | US$ 0,74 |
+| Grande | ~3.000 | 30 | **~6 min** | US$ 2,70 |
+| Muito grande | ~8.000 | 40² | **~8 min** | US$ 3,60 |
+
+¹ Preço promocional vigente do Sonnet 5. Ver seção 3.2.
+² Teto de segurança configurado: acima de 40 lotes a revisão conclui como **parcial**,
+para evitar custo inesperado. O limite é ajustável.
+
+### 2.4 Como acelerar ainda mais
+
+| Alavanca | Ganho | Custo | Risco |
+|---|---|---|---|
+| ✅ **Paralelizar lotes** — *implementado* | **4,2×** | zero | nenhum |
+| Aumentar o paralelismo (6 → 10) | ~1,3× | zero | erros 429 de limite de taxa |
+| Reduzir o raciocínio do modelo | ~2× | −50% | **perda de qualidade — ver 4.3** |
+| Lotes maiores (100 → 200 textos) | ~1,3× | pequena redução | resposta truncada |
+| Triagem prévia com modelo leve | variável | −40% | complexidade de implementação |
+
+**Meta proposta para o RNF-001:** 95% das revisões concluídas em até **10 minutos**. A meta
+vigente no caderno é 12 horas, herdada da época em que o limite de upload era 10 GB.
+
+---
+
+## 3. Custo
+
+### 3.1 Medições reais
+
+| Revisão | Pacote | Textos | Entrada | Cache lido | Saída | Custo¹ |
+|---|---|---|---|---|---|---|
+| #6 | builder (21 MB) | 119 | 7.718 | 2.486 | 6.036 | **US$ 0,08** |
+| #8 | CAIXA (43 MB) | 821 | 75.472 | 19.888 | 58.566 | **US$ 0,74** |
+
+¹ Preço promocional vigente. Com o preço cheio: US$ 0,115 e US$ 1,11.
+
+**A saída domina o custo.** No curso médio, a saída representou 79% do valor. E há um dado
+importante: com apenas 36 apontamentos gerados, os 58.566 tokens de saída significam
+**~1.600 tokens por apontamento**, quando o texto de um apontamento ocupa ~200. Ou seja,
+**cerca de 85% da saída é raciocínio interno do modelo**, não conteúdo entregue.
+
+### 3.2 ⚠️ Alerta de preço
+
+O Sonnet 5 está em **preço promocional até 31/08/2026**: US$ 2 / US$ 10 por milhão de
+tokens, contra US$ 3 / US$ 15 do preço cheio.
+
+**A partir de 01/09/2026 o custo por revisão sobe cerca de 50%** sem que nada mude no
+sistema. Vale considerar isso em qualquer projeção comercial.
+
+### 3.3 Comparação entre modelos
+
+Mesmo volume de tokens do curso médio (821 textos), para comparação direta:
+
+| Modelo | Preço (entrada/saída por Mtok) | Custo da revisão | Perfil |
+|---|---|---|---|
+| **Haiku 4.5** | US$ 1 / US$ 5 | **US$ 0,37** | Mais rápido e barato. Adequado a triagem, não a julgamento linguístico fino |
+| **Sonnet 5** *(em uso)* | US$ 2 / US$ 10 promocional<br>US$ 3 / US$ 15 cheio | **US$ 0,74**<br>US$ 1,11 | Melhor equilíbrio. Entregou os achados de domínio (terminologia ANBIMA, semântica de "sócios PJ") |
+| **Opus 5** | US$ 5 / US$ 25 | **US$ 1,85** | Maior capacidade de raciocínio. Indicado se a medição contra gabarito mostrar recall insuficiente |
+| Fable 5 | US$ 10 / US$ 50 | US$ 3,70 | Fora de proporção para esta tarefa |
+
+⚠️ **Ressalva metodológica:** a tabela mantém os tokens fixos para permitir comparação,
+mas modelos diferentes geram volumes de saída diferentes (raciocinam mais ou menos). Os
+valores são ordem de grandeza, não previsão exata. **Não medimos qualidade comparativa
+entre modelos** — fazê-lo exige o gabarito (seção 6.2).
+
+### 3.4 Projeção de custo mensal
+
+Considerando distribuição de 50% cursos pequenos, 40% médios e 10% grandes:
+
+| Volume mensal | Preço promocional | Preço cheio (após 31/08) | Com Batch API¹ |
+|---|---|---|---|
+| 10 cursos | US$ 5 | US$ 7 | US$ 4 |
+| 50 cursos | US$ 24 | US$ 36 | US$ 18 |
+| 200 cursos | US$ 96 | US$ 145 | US$ 72 |
+| 1.000 cursos | US$ 480 | US$ 725 | US$ 363 |
+
+¹ A Batch API oferece **50% de desconto** com latência de até 24 h. Inútil para revisão
+interativa, adequada para processar acervo em lote durante a noite.
+
+**Conclusão de custo: não é o fator limitante.** Mesmo a 200 cursos por mês, o gasto com
+IA fica na ordem de US$ 150. O custo relevante do projeto continua sendo o
+desenvolvimento e o tempo dos revisores.
+
+### 3.5 Esclarecimento: "plano" da Anthropic e "revisão sem custo"
+
+Pergunta recorrente: qual plano contratar, e se é possível zerar o custo de IA tendo uma
+"IA revisora interna". Duas confusões valem desfazer.
+
+**Não existe "plano" a escolher aqui — é billing por uso.** Os planos Pro/Team/Enterprise
+da Claude.ai são assentos para uso humano na interface de chat (SSO, controles admin,
+retenção de dados) e não se aplicam a um sistema que chama a API programaticamente. O que
+o sistema usa — e o que está medido nas seções 2 e 3 — é a **API paga por token
+consumido**, sem assinatura fixa. "Empresarial" nesse contexto (billing corporativo,
+faturamento consolidado) é uma configuração de conta, não uma alavanca de custo por
+revisão.
+
+**"IA revisora interna" é exatamente o que já existe** — um serviço próprio, dentro da
+infraestrutura da Revvo, que chama a API da Anthropic. É interno no sentido de pertencer
+ao produto; o custo por token cobrado pela Anthropic continua existindo (é o que a seção 3
+mede). **Custo zero de inferência só existiria trocando o Claude por um modelo open-weight
+auto-hospedado** — troca-se custo por token por custo de GPU/infraestrutura própria, com
+qualidade de detecção desconhecida (nada medido) e manutenção adicional. Não recomendado:
+a conclusão da seção 3.4 já é que o custo de IA não é o fator limitante do projeto, então
+essa troca reduziria previsibilidade sem resolver um problema real.
+
+**Alavancas de redução de custo que já se aplicam aqui**, todas já registradas neste
+relatório:
+
+| Alavanca | Onde já está medido/decidido |
+|---|---|
+| Cache de prompt (instruções + regras do cliente) | §2.2 — 8 dos 9 lotes já leem do cache |
+| Batch API (−50%, latência até 24h) | §3.4 — não serve para revisão interativa |
+| Modelo mais barato por tipo de checagem (Haiku para objetiva, Sonnet/Opus para julgamento) | §3.3 — comparação feita, mas recall por modelo depende do gabarito (§6.2) |
+
+Nenhuma alavanca nova além destas três é necessária agora; a pendência é medir recall por
+modelo (item 6 da seção 7), não buscar mecanismo de custo zero.
+
+### 3.6 Comparação com outros fabricantes (Google Gemini, OpenAI, GitHub Copilot)
+
+Pesquisa feita em 2026-07-27 (preço vigente nessa data — todos os três fabricantes revisam
+tabela com frequência; fontes ao final desta seção). Mesma metodologia da §3.3: tokens fixos
+do curso médio medido (821 textos — 75.472 de entrada nova, 19.888 lidos de cache, 58.566 de
+saída), preço de cache aproximado a 10% do preço de entrada nos três fabricantes (padrão que
+os três praticam). **Validação do método:** aplicada ao Sonnet 5 promocional, a fórmula
+reproduz exatamente os US$ 0,74 já medidos na §3.1.
+
+| Fabricante | Modelo | Entrada / Saída (por Mtok) | Custo do curso médio |
+|---|---|---|---|
+| Anthropic *(em uso)* | Haiku 4.5 | $1 / $5 | US$ 0,37 |
+| Anthropic *(em uso)* | **Sonnet 5** | $2 / $10 (promo) | **US$ 0,74** |
+| Google | Gemini 3.5 Flash-Lite | $0,30 / $2,50 | US$ 0,17 |
+| Google | Gemini 3.6 Flash | $1,50 / $7,50 | US$ 0,56 |
+| OpenAI | GPT-5.6 Luna | $1 / $6 | US$ 0,43 |
+| Google | Gemini 3.1 Pro | $2 / $12 | US$ 0,86 |
+| OpenAI | GPT-5.6 Terra | $2,50 / $15 | US$ 1,07 |
+| Anthropic | Opus 5 | $5 / $25 | US$ 1,85 |
+| OpenAI | GPT-5.6 Sol | $5 / $30 | US$ 2,14 |
+| Anthropic | Fable 5 | $10 / $50 | US$ 3,70 |
+
+**Projeção mensal (200 cursos/mês, mesma mistura pequeno/médio/grande da §3.4)**, extrapolada
+do custo do curso médio pela mesma razão observada entre o Sonnet promocional e o valor
+blended da §3.4 (0,65×):
+
+| Fabricante | Tier econômico | Tier equivalente ao Sonnet | Tier frontier |
+|---|---|---|---|
+| Anthropic | Haiku ≈ US$ 48 | **Sonnet ≈ US$ 96** *(em produção)* | Opus ≈ US$ 240 · Fable ≈ US$ 481 |
+| Google | Flash-Lite ≈ US$ 22 | Gemini 3.6 Flash ≈ US$ 73 | Gemini 3.1 Pro ≈ US$ 112 |
+| OpenAI | Luna ≈ US$ 56 | GPT-5.6 Terra ≈ US$ 139 | GPT-5.6 Sol ≈ US$ 278 |
+
+**Leitura:** no tier equivalente ao que já roda em produção, Gemini 3.6 Flash sairia mais
+barato (~US$ 73 vs. US$ 96) e GPT-5.6 Terra mais caro (~US$ 139). A diferença entre o extremo
+mais barato e o mais caro da tabela toda (US$ 22 a US$ 481/mês) é pequena em impacto de
+negócio frente à conclusão já registrada na §3.4 ("não é o fator limitante") — e, mais
+importante, **nenhum desses fabricantes tem recall medido contra o gabarito** (§6.2): trocar
+de fabricante por economia de dezenas de dólares por mês, sem medir qualidade, é o mesmo erro
+metodológico já apontado na §3.3 para trocar de modelo dentro da própria Anthropic.
+
+**GitHub Copilot não é comparável do mesmo jeito.** Desde 01/06/2026 o Copilot cobra por
+token consumido via "AI Credits", ao preço do modelo por trás (pode ser GPT, Claude ou
+Gemini) — mas esse consumo acontece **dentro do produto Copilot** (chat/agent mode no IDE,
+chat no GitHub.com), não por uma API HTTP genérica que um worker Celery possa chamar em lote
+como este sistema já faz com `anthropic.Anthropic()`. Não existe rota equivalente a
+`POST /v1/messages` no Copilot para este tipo de automação de backend. Soma-se a assinatura
+de assento obrigatória (Business US$ 19/usuário/mês, Enterprise US$ 39/usuário/mês — por
+pessoa, não por revisão, o que não faz sentido para este caso de uso). Na prática, "usar
+Copilot" aqui equivaleria a usar o fabricante por trás dele (ex. OpenAI, já na tabela acima)
+direto pela API, só que com um markup de assento por cima, sem necessidade.
+**Não recomendado como opção para este pipeline.**
+
+**Fontes** (pesquisa web em 2026-07-27; preços mudam com frequência, revalidar antes de
+decisão de compra): [Gemini API Pricing — Google (oficial)](https://ai.google.dev/gemini-api/docs/pricing) ·
+[OpenAI API Pricing — BenchLM.ai](https://benchlm.ai/openai/api-pricing) ·
+[Gemini API Pricing — BenchLM.ai](https://benchlm.ai/google/api-pricing) ·
+[GitHub Copilot is moving to usage-based billing — GitHub Blog (oficial)](https://github.blog/news-insights/company-news/github-copilot-is-moving-to-usage-based-billing/).
+
+---
+
+## 4. Qualidade da revisão
+
+### 4.1 O que o sistema encontra bem
+
+Exemplos reais extraídos das revisões, em curso corporativo do setor financeiro:
+
+**Conhecimento de domínio**
+> `CPA – Certificado Profissional ANBIMA` → **`Certificação Profissional ANBIMA`**
+> *O nome oficial da certificação da ANBIMA é "Certificação", não "Certificado".*
+
+**Precisão semântica**
+> `sócios PJ` → **`sócios de PJ`**
+> *"Sócios PJ" sugere que os próprios sócios são Pessoa Jurídica, contradizendo o
+> conteúdo posterior, que os trata como pessoas físicas.*
+
+**Consistência interna do curso** — exigiu cruzar informação de todo o material:
+> `Escala: Tenho Insegurança · Regular · Bom · Domínio`
+> *Os rótulos não coincidem com as opções reais de autoavaliação ("Tenho insegurança",
+> "Boa segurança", "Tenho domínio").*
+
+Esse é um **defeito de conteúdo real**, não uma questão de estilo.
+
+**Conteúdo não finalizado publicado** — em pacote de outra ferramenta, **52 apontamentos
+de severidade Alta**: Lorem Ipsum em 5 telas, um modal inteiro de preenchimento e o
+`<title>` da página com o valor padrão da ferramenta (`Document`). **Esse curso havia
+passado por revisão humana.**
+
+**Regras do cliente** aplicadas com generalização: a regra "o botão de avanço deve se
+chamar Avançar" capturou as variações `Próximo Cliente`, `Próxima tela` e `Próxima Página`
+em arquivos diferentes.
+
+### 4.2 🔴 O achado crítico: as revisões não são reproduzíveis
+
+**Experimento executado:** três revisões do **mesmo pacote**, com a **mesma configuração**
+(revisões #8, #9 e #10).
+
+| | #8 | #9 | #10 |
+|---|---|---|---|
+| Problemas distintos encontrados | 36 | 24 | 29 |
+
+| Métrica | Valor |
+|---|---|
+| Média por execução | 29,7 |
+| Amplitude | 24 a 36 (**variação de 50%**) |
+| Sobreposição média entre pares | **58%** |
+| **União das 3 execuções** | **54 problemas distintos** |
+| **Núcleo — presentes nas 3** | **11 problemas (20% da união)** |
+| Cobertura de UMA execução | **55% da união** |
+
+A comparação usa casamento tolerante (texto semelhante), e a inspeção manual confirma que
+são problemas genuinamente diferentes, não o mesmo achado reescrito.
+
+**A descoberta mais útil é a existência de um núcleo estável.** Os 11 problemas
+encontrados nas três execuções são justamente os de maior valor:
+
+- os três marcadores de conteúdo não finalizado (`[DEFINIR COM DI]`, "rascunho da tela",
+  "confirmar com o cliente");
+- a escala que não coincide com as opções de autoavaliação;
+- o anglicismo `INICIAR ASSESSMENT`;
+- **as duas violações de regra do cliente** (`Próximo Cliente`, `Próxima tela`);
+- a quebra de paralelismo entre as descrições de dimensão.
+
+Ou seja: **o que importa é achado de forma confiável; a variação está nos apontamentos
+marginais** — vírgulas, ajustes finos de clareza, preferências de estilo.
+
+**Consequências práticas:**
+
+1. **Uma execução encontra ~55% do que três execuções encontram.** O recall real contra a
+   lista verdadeira de erros continua desconhecido — depende do gabarito.
+2. **Dois revisores que processem o mesmo curso recebem relatórios diferentes.** Os
+   achados graves coincidem; os menores, não.
+3. **A meta "detectar 80% dos erros conhecidos" precisa ser medida em várias execuções**
+   para não oscilar.
+4. **Regenerar após rejeições trará achados novos**, não apenas os aprovados.
+
+**Mitigação: execução múltipla com união dos resultados.** O sistema já deduplica por
+conteúdo, então a união é automática.
+
+| Estratégia | Problemas encontrados | Custo (curso médio) |
+|---|---|---|
+| 1 execução | ~30 | US$ 0,74 |
+| 2 execuções | ~44 (+47%) | US$ 1,48 |
+| 3 execuções | 54 (+80%) | US$ 2,22 |
+
+Com o paralelismo já implementado, o tempo cresce pouco. **Recomendação: duas execuções**
+— captura a maior parte do ganho com o menor acréscimo de custo.
+
+Observação técnica: os modelos Claude 5 não expõem mais parâmetros de amostragem
+(`temperature`), então não há como forçar determinismo por configuração.
+
+### 4.3 Sobre a redução de esforço de raciocínio
+
+Ao comparar o esforço padrão contra `medium` (pacote `builder.zip`), a contagem caiu de 13
+para 8 achados. Os 8 mantidos eram **todos** de detecção por padrão (Lorem Ipsum); os 5
+perdidos eram **todos** os que exigem julgamento — incluindo uma violação de regra do
+cliente.
+
+Cheguei a considerar essa comparação inconclusiva, por estar dentro da faixa de variação
+medida na seção 4.2. **O dado do núcleo estável muda a leitura:** as violações de regra do
+cliente aparecem nas **três** execuções com esforço padrão — são achado confiável, não
+marginal. Perdê-las com `medium` é, portanto, sinal de efeito real do esforço, e não
+flutuação.
+
+**Decisão: manter o esforço padrão.** A economia de 52% não compensa perder justamente as
+regras de estilo do cliente, que são o diferencial contratado. Uma medição definitiva
+exigiria 3 execuções por configuração no mesmo pacote (~US$ 5); a evidência atual já
+aponta na mesma direção.
+
+### 4.4 Falsos positivos
+
+Não houve falso positivo nas revisões analisadas — todos os apontamentos correspondiam a
+problemas reais. Dois apontamentos vindos de arquivo de código (`engine.js`) tinham baixo
+valor: fragmentos de texto fora de contexto, com sugestão vaga. São ruído, não erro.
+
+O sistema já classifica esses casos como **não aplicáveis automaticamente**.
+
+---
+
+## 5. Cobertura por ferramenta de autoria
+
+Quatro pacotes reais analisados sem custo de IA, por ferramenta de diagnóstico criada para
+isso (`perfilar.bat`):
+
+| Pacote | Origem | Textos extraídos | Elegíveis a correção automática | Situação |
+|---|---|---|---|---|
+| CAIXA | Gerado por IA | 868 | **77%** | ✅ Coberto |
+| builder | Ferramenta própria | 235 | **72%** | ✅ Coberto |
+| gomo | Gomo | 2.004 | 17% | ⚠️ Conteúdo provável em arquivos `.json` não lidos |
+| storyline | Articulate Storyline | 25 | 28% | 🔴 Conteúdo é um JSON dentro de string JavaScript |
+
+**Este é o principal risco de escopo do projeto.** O caderno de requisitos assume
+implicitamente que ler HTML e JavaScript basta. Não basta:
+
+- O **Articulate Storyline** — a ferramenta de autoria mais usada do mercado — guarda o
+  curso inteiro como um JSON gigante dentro de uma variável JavaScript. Hoje extraímos
+  esse bloco como *um único* fragmento, inutilizável.
+- O **Gomo** guarda conteúdo em 21 arquivos `.json` que o sistema não lê.
+
+Ambos se resolvem com o mesmo trabalho: interpretar JSON, tanto em arquivo próprio quanto
+embutido em string. Está registrado como P2.1 e P2.2 no backlog, com esforço médio.
+
+**Enquanto isso não for feito, o sistema atende cursos feitos sob medida e ferramentas
+próprias, mas não atende clientes que usam Storyline.**
+
+---
+
+## 6. Riscos e recomendações
+
+### 6.1 Riscos operacionais identificados em uso
+
+| Risco | Evidência | Situação |
+|---|---|---|
+| **Revisão travada sem saída** | Interromper o worker deixou uma revisão presa em estado intermediário; só saiu com intervenção no banco | ✅ **Resolvido**: endpoint e botão de cancelar + encerramento automático após 45 min sem progresso |
+| **Um lote instável derruba a revisão inteira** | Uma conexão caiu no meio da resposta (`incomplete chunked read`) e descartou o resultado dos outros 8 lotes já pagos | ✅ **Resolvido**: 3 tentativas por lote com espera progressiva; se ainda falhar, a revisão conclui como **parcial** em vez de perder tudo |
+| **Um usuário pode monopolizar a fila** | Processamento é sequencial | ✅ **Resolvido**: máximo de 3 revisões em andamento por usuário (429 com mensagem clara) |
+| **Sem trilha de auditoria** | RNF-012 exige 180 dias | ✅ **Resolvido**: tabela `logs_auditoria` registrando upload, triagem, exportação e cancelamento |
+| **Reprocessamento cobra novamente** | Uma interrupção acidental gerou US$ 1,25 de trabalho duplicado | ⏳ Retomada por lote (backlog P0.6) |
+| **Sem versionamento de esquema** | Qualquer alteração de coluna exige apagar o banco | ⏳ Adotar Alembic (backlog P0.2) |
+| **Acessibilidade não verificada** | WCAG 2.1 AA é requisito Must e ninguém auditou | ⏳ Auditoria (backlog P0.8) |
+| **Custo sem teto por período** | Existe teto por revisão, não por mês | ⏳ Alerta e limite (backlog P0.12) |
+
+### 6.2 A ação mais importante e que não depende de código
+
+**Construir o gabarito com 5 SCORMs reais.** Sem ele:
+
+- as metas de aceite (80% de detecção, 95% de extração) são **incalculáveis**;
+- não há como comparar modelos ou configurações com objetividade;
+- não há como quantificar o problema de reprodutibilidade da seção 4.2;
+- a calibração do extrator para cada ferramenta de autoria segue sendo suposição.
+
+Método recomendado: entregar os pacotes ao sistema **sem** o gabarito, gerar a análise
+automática, e só então comparar com a lista feita pelo revisor especialista. Comparação às
+cegas evita que a referência contamine o resultado.
+
+### 6.3 Recomendações priorizadas
+
+| # | Recomendação | Prazo | Justificativa |
+|---|---|---|---|
+| 1 | Construir o gabarito (5 pacotes de ferramentas diferentes) | Imediato | Desbloqueia todas as decisões de qualidade |
+| 2 | Rodar 3 a 5 revisões por configuração e comparar uniões | Semana | Resolve a seção 4.2 e 4.3 com dados; custo ~US$ 8 |
+| 3 | Decidir a política de execução dupla | Após #2 | Trade-off custo × cobertura |
+| 4 | Implementar leitura de JSON | Sprint | Abre Storyline e Gomo |
+| 5 | Endurecimento operacional (P0.2 a P0.12) | Antes de produção | Requisitos e robustez |
+| 6 | Revisar RNF-001 de 12 h para 10 min | Documental | Meta atual é obsoleta |
+
+---
+
+## 7. Decisões pendentes de negócio
+
+1. **Execução dupla para maior cobertura** (seção 4.2): dobrar o custo em troca de
+   encontrar cerca de 70% mais problemas?
+2. **Suporte a Storyline**: é requisito de atendimento a clientes ou pode aguardar?
+3. **Legendas** (`.vtt`, `.srt`): estão no escopo? O caderno exclui "revisão de áudio e
+   vídeo", mas legenda é texto.
+4. **Meta de tempo**: confirmar 10 minutos para 95% das revisões.
+5. **Teto de custo mensal** e política de alerta.
+6. **Modelo padrão**: manter Sonnet 5 ou testar Opus 5 contra o gabarito antes de decidir?
+   Lembrando que o preço do Sonnet sobe ~50% em 01/09/2026.
+
+---
+
+*Documentos relacionados: [BACKLOG.md](BACKLOG.md) · [REQUISITOS-v1.3.md](REQUISITOS-v1.3.md) · [REQUISITOS-v1.2.md](REQUISITOS-v1.2.md) · [REQUISITOS-v1.1.md](REQUISITOS-v1.1.md)*

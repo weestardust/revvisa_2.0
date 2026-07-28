@@ -1,0 +1,160 @@
+"""
+core/progresso.py
+=================
+
+Progresso fino do processamento ("Lote 3 de 12"), compartilhado entre o worker
+que escreve e a API que le.
+
+Por que no Redis e nao no banco:
+    - e informacao efemera e de alta frequencia (uma escrita por lote); gravar
+      no banco a cada passo sujaria a tabela e criaria contencao inutil;
+    - nao exige alterar o esquema, o que evitaria migracao numa base existente;
+    - o Redis ja e dependencia obrigatoria do projeto (fila do Celery).
+
+Regra de ouro deste modulo: NUNCA pode derrubar o processamento. Se o Redis
+estiver indisponivel, o detalhe simplesmente nao aparece na tela — o status
+principal continua vindo da tabela `revisoes_scorm`, que e a fonte de verdade.
+"""
+
+import logging
+import os
+
+import redis
+
+logger = logging.getLogger(__name__)
+
+_URL_REDIS = os.getenv("CELERY_BROKER_URL", "redis://localhost:6379/0")
+
+# O detalhe expira sozinho: se a revisao terminou ou o worker morreu, a chave
+# desaparece em vez de mostrar informacao velha na interface.
+_TTL_SEGUNDOS = int(os.getenv("PROGRESSO_TTL_SEGUNDOS", str(6 * 60 * 60)))
+
+_cliente: redis.Redis | None = None
+
+
+def _conexao() -> redis.Redis | None:
+    """Cliente Redis reaproveitado; None se nao houver como conectar."""
+    global _cliente
+    if _cliente is None:
+        try:
+            _cliente = redis.Redis.from_url(
+                _URL_REDIS, socket_connect_timeout=2, socket_timeout=2,
+                decode_responses=True,
+            )
+        except Exception:  # pragma: no cover - degradacao silenciosa
+            logger.debug("Progresso: nao foi possivel criar o cliente Redis.", exc_info=True)
+            return None
+    return _cliente
+
+
+def _chave(revisao_id: int) -> str:
+    return f"revisao:{revisao_id}:detalhe"
+
+
+def definir_detalhe(revisao_id: int, texto: str) -> None:
+    """Publica o detalhe da etapa atual (chamado pelo worker)."""
+    con = _conexao()
+    if con is None:
+        return
+    try:
+        con.set(_chave(revisao_id), texto, ex=_TTL_SEGUNDOS)
+    except Exception:  # pragma: no cover - degradacao silenciosa
+        logger.debug("Progresso: falha ao gravar detalhe.", exc_info=True)
+
+
+def obter_detalhe(revisao_id: int) -> str | None:
+    """Le o detalhe da etapa atual (chamado pela API no polling)."""
+    con = _conexao()
+    if con is None:
+        return None
+    try:
+        return con.get(_chave(revisao_id))
+    except Exception:  # pragma: no cover - degradacao silenciosa
+        return None
+
+
+def limpar_detalhe(revisao_id: int) -> None:
+    """Remove o detalhe ao concluir, para a tela nao exibir residuo."""
+    con = _conexao()
+    if con is None:
+        return
+    try:
+        con.delete(_chave(revisao_id))
+    except Exception:  # pragma: no cover - degradacao silenciosa
+        pass
+
+
+# ---------------------------------------------------------------------------
+# Cancelamento cooperativo
+# ---------------------------------------------------------------------------
+# A API deposita um pedido de cancelamento; o worker o consulta nos pontos
+# seguros do processamento e para por vontade propria.
+#
+# Por que nao `revoke(terminate=True)` do Celery:
+#     - no Windows o pool obrigatorio e `solo`, um unico processo; terminar a
+#       tarefa mata o worker inteiro e as demais revisoes da fila caem com ele;
+#     - com `task_acks_late=True` a tarefa morta volta para a fila e o pacote e
+#       reprocessado — o cancelamento COBRARIA a API de novo, o oposto do que
+#       o usuario pediu;
+#     - matar o processo no meio de uma chamada deixa o arquivo temporario e a
+#       linha do banco em estado intermediario.
+#
+# O modo cooperativo para na fronteira do lote, que e exatamente a unidade de
+# custo: o lote em curso e pago, nenhum dos seguintes e.
+_TTL_CANCELAMENTO = int(os.getenv("CANCELAMENTO_TTL_SEGUNDOS", str(6 * 60 * 60)))
+
+
+def _chave_cancelamento(revisao_id: int) -> str:
+    return f"revisao:{revisao_id}:cancelar"
+
+
+def pedir_cancelamento(revisao_id: int) -> bool:
+    """
+    Registra o pedido de cancelamento. Devolve True se ficou gravado.
+
+    O retorno importa: sem Redis nao ha como avisar o worker, e a API deve
+    dizer isso ao usuario em vez de prometer uma interrupcao que nao vira.
+    """
+    con = _conexao()
+    if con is None:
+        return False
+    try:
+        con.set(_chave_cancelamento(revisao_id), "1", ex=_TTL_CANCELAMENTO)
+        return True
+    except Exception:
+        logger.warning("Cancelamento: falha ao gravar pedido da revisao %s.", revisao_id)
+        return False
+
+
+def cancelamento_pedido(revisao_id: int) -> bool:
+    """
+    Consulta o pedido (chamado pelo worker entre etapas).
+
+    Falha para False de proposito: se o Redis oscilar, o pior resultado e
+    concluir uma revisao que seria cancelada — desperdicio de alguns centavos.
+    Falhar para True abortaria trabalho legitimo e ja pago.
+    """
+    con = _conexao()
+    if con is None:
+        return False
+    try:
+        return con.exists(_chave_cancelamento(revisao_id)) == 1
+    except Exception:
+        return False
+
+
+def limpar_cancelamento(revisao_id: int) -> None:
+    """
+    Remove o pedido.
+
+    Necessario porque os ids de revisao nao sao reaproveitados, mas a chave
+    tem TTL longo: sem a limpeza, um pedido antigo poderia sobreviver a um
+    reenvio do mesmo pacote e abortar a nova revisao sem motivo.
+    """
+    con = _conexao()
+    if con is None:
+        return
+    try:
+        con.delete(_chave_cancelamento(revisao_id))
+    except Exception:  # pragma: no cover - degradacao silenciosa
+        pass

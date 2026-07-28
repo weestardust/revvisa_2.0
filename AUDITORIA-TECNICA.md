@@ -1,0 +1,226 @@
+# Auditoria Técnica — Sistema de Revisão de SCORM por IA
+
+> Realizada em: 2026-07-27
+> Escopo: infraestrutura do projeto, segurança, pipeline do worker, camada de serviços, banco de dados/migrações, ferramentas operacionais e verificação cruzada do [BACKLOG.md](BACKLOG.md).
+> Método: leitura integral do código-fonte (`app/`, `alembic/`, `scripts/`) por múltiplos agentes especializados, com verificação de cada achado no arquivo real (`arquivo:linha`).
+
+## Resumo executivo
+
+O sistema está em estado bem mais maduro do que o comum para um projeto sem testes automatizados formais: a lógica de negócio (ancoragem de texto, remontagem de pacote, permissões, auditoria) é sólida, a autorização é centralizada e consistente, não há injeção de SQL, e a maior parte dos 7 itens verificados do BACKLOG como "✅ concluído" **de fato confere com o código**. Os problemas reais encontrados se concentram em três frentes:
+
+1. **Infraestrutura do projeto** (fora do código): não há controle de versão, os segredos reais de produção estão em texto puro dentro de uma pasta sincronizada na nuvem (OneDrive), e há um arquivo de cliente real de 43 MB solto na raiz do projeto.
+2. **Robustez do worker sob falha**: o mecanismo de redelivery do Celery (`task_acks_late`) pode duplicar apontamentos e **cobrar a IA em dobro** se o worker cair no meio de uma revisão — um risco de custo real, não teórico, já que o próprio backlog registra que isso já aconteceu uma vez (`Ctrl+C` na revisão #4).
+3. **Um gap entre o que o BACKLOG.md declara e o que o código faz**: o log de auditoria de **login nunca é chamado**, apesar de estar listado como coberto.
+
+Nenhum achado crítico de segurança clássica (SQLi, XSS, IDOR, zip-slip) foi confirmado — essas defesas existem e funcionam. Os achados de maior severidade são de **disponibilidade/custo** (zip bomb, duplicação de cobrança de IA) e de **integridade de dados sob concorrência/falha**, não de exposição de dados de terceiros.
+
+---
+
+## 1. Infraestrutura do projeto (achados fora do código)
+
+| # | Achado | Severidade | Detalhe |
+|---|---|---|---|
+| I.1 | **Não é repositório Git** | Alto | `Sistema de RO-RQ` não está sob controle de versão (confirmado: nenhum `.git`). Existe um `.gitignore` bem escrito (cobre `.env`, `*.db`, `*.zip`, `validacao/`) mas ele não protege nada porque não há repositório para versionar. Não há histórico, não há como reverter uma mudança quebrada, não há como colaborar com outra pessoa sem trocar a pasta inteira. |
+| I.2 | **Segredos reais em texto puro numa pasta sincronizada na nuvem** | Alto | O `.env` real (não o `.env.example`) contém a chave de produção da API Anthropic e o `SECRET_KEY` de assinatura JWT em texto puro, dentro de `OneDrive\Desktop\...` — ou seja, esses segredos são replicados para qualquer outro dispositivo/conta vinculado ao mesmo OneDrive, ficam em cache do próprio serviço de sincronização, e não têm camada de criptografia adicional. Não há evidência de comprometimento, mas o desenho é frágil: rotação de chave nunca foi testada e não há cofre de segredos (Vault, Key Vault, etc.). |
+| I.3 | **`.env` desatualizado em relação ao `.env.example`** | Médio | `.env.example` (26/07 20:53) já lista `SESSAO_MAXIMA_HORAS`, `CANCELAMENTO_TTL_SEGUNDOS`, `IA_PARALELISMO`, `RETENCAO_FALHA_HORAS`, `MAX_REVISOES_SIMULTANEAS`, `REVISAO_MINUTOS_ABANDONO`, `JS_ARQUIVOS_CONTEUDO/BIBLIOTECA`; o `.env` real (26/07 17:12) não tem nenhuma dessas variáveis. O sistema depende inteiramente dos defaults hardcoded em `os.getenv(..., "valor")` espalhados pelo código para não quebrar — funciona hoje, mas é fácil um novo default futuro divergir silenciosamente do que o time acha que está configurado. Recomendo consolidar todas as variáveis realmente ajustáveis em um único `.env`, com o valor efetivo explícito. |
+| I.4 | **Arquivo de cliente real de 43 MB na raiz do projeto** | Médio | `atendimento-pj-varejo-REAL-ZIP.zip` (43 MB, nome sugere conteúdo real de cliente) está na raiz, junto com `relatorio-revisao-2.xlsx`. O `.gitignore` exclui `*.zip`, mas — de novo — não há Git. Esse conteúdo potencialmente confidencial vive só na sincronização do OneDrive, sem controle de acesso próprio. |
+| I.5 | **Dois ambientes virtuais duplicados** | Baixo | `.venv/` (104 MB) e `.venv-1/` (55 MB) coexistem — provavelmente um resquício de recriação do ambiente. Não é um risco, mas é 150+ MB de lixo e uma fonte plausível de "funciona no meu venv mas não no outro". |
+| I.6 | **Banco de produção/dev é SQLite num único arquivo local** | Info | Esperado para o estágio atual (o próprio `.env.example` já documenta a URL de Postgres para produção), mas reforça que hoje não há backup automatizado do `scorm_review.db` — a cópia `scorm_review.db.antes-alembic` existe só porque foi feita manualmente antes da migração. |
+
+---
+
+## 2. Segurança (API, autenticação, upload)
+
+| # | Achado | Severidade | Local |
+|---|---|---|---|
+| S.1 | **Proteção contra zip bomb pode ser contornada** | Alto — ✅ **Corrigido em 2026-07-27** | `app/worker/tasks.py:355-364`. A checagem soma `file_size` do cabeçalho do ZIP (dado não confiável, controlado pelo atacante) e compara a `MAX_EXTRACTED_BYTES` **antes** de `extractall()`. O `zipfile` do Python não trunca a descompressão pelo `file_size` declarado — só é limitado pelo `compress_size`. Um ZIP malicioso pode declarar `file_size` pequeno e ter um stream DEFLATE que expande para gigabytes, passando pela checagem e estourando disco durante a extração real. (O caminho TAR, linhas 367-380, não tem esse problema porque `tarfile` respeita o tamanho do cabeçalho mesmo com compressão.) **Correção:** a checagem de `file_size` declarado foi mantida como rejeição rápida e barata, mas a defesa real agora é extrair membro a membro contando os bytes REAIS que saem do stream DEFLATE (blocos de 1 MiB), abortando no meio da extração se o total ultrapassar `MAX_EXTRACTED_BYTES` — em vez de confiar no valor declarado e chamar `extractall()` de uma vez. |
+| S.2 | **Corrida (TOCTOU) no limite de 3 revisões simultâneas** | Médio — ✅ **Corrigido em 2026-07-27** | `app/api/routers/upload.py:83-107` conta revisões em andamento e só depois insere a nova linha, sem lock/constraint no banco entre as duas operações. Uploads paralelos do mesmo usuário podem furar o limite de `MAX_REVISOES_SIMULTANEAS`. **Correção:** `SELECT ... FOR UPDATE` na linha do próprio usuário antes de contar, travando pela duração da transação (até o commit do INSERT) — serializa uploads simultâneos do MESMO usuário sem afetar usuários diferentes entre si. Real em Postgres; no-op em SQLite (dev), onde o próprio arquivo já serializa escritores. |
+| S.3 | **Sem rate limiting em nenhum endpoint, inclusive `/auth/login`** | Médio — ✅ **Corrigido em 2026-07-27** | `app/api/routers/auth.py:68-107`, `app/main.py` (geral). A comparação de hash em tempo constante (linhas 91-93) evita side-channel de tempo, mas não impede força bruta/credential stuffing ilimitados — não há throttling nem bloqueio de conta. **Correção:** `app/core/rate_limit.py` (novo módulo, janela fixa via Redis — sem biblioteca nova, reaproveita a dependência já obrigatória do Celery) aplicado em `/auth/login`: 10 tentativas/IP a cada 5 min, 429 acima disso. Testado ao vivo: 10 tentativas passam, a 11ª bloqueia. Fail-open se o Redis cair (mesma filosofia de `app/core/progresso.py`). Demais endpoints seguem sem limite — este era o caso mais crítico (login). |
+| S.4 | **Sem CORS/security headers explícitos** | Baixo/Info | `app/main.py` não define `CORSMiddleware` nem `X-Frame-Options`/`CSP`/`HSTS`. Não é explorável no desenho atual (SPA same-origin), mas é ausência de defesa em profundidade caso a infraestrutura na frente mude. |
+| S.5 | **Truncamento de senha do bcrypt sem tratamento explícito** | Info | `app/core/security.py:77`. Sem `truncate_error=False` explícito; senha muito longa pode gerar erro em vez de comportamento previsível. Baixo risco prático. |
+
+**Pontos verificados e sólidos** (não precisam de ação): autorização por projeto (`validar_acesso_projeto`/`validar_acesso_revisao`) aplicada de forma consistente, com 404 (não 403) contra enumeração; JWT com algoritmo fixo, assinatura e expiração validadas em toda requisição; proteção contra zip-slip (`_validar_caminhos`, realpath) antes de qualquer `extractall`; upload em streaming de 1 MB com limite real de bytes (não `Content-Length` mentido); nomes de arquivo temporário por UUID; nenhuma SQL crua, nenhum `eval`/`exec`/`pickle`; Celery configurado para rejeitar pickle; nenhum `except:` mudo; nenhuma stack trace vazada ao cliente; nenhuma credencial hardcoded.
+
+---
+
+## 3. Pipeline do worker (`app/worker/tasks.py`, ~2000 linhas)
+
+| # | Achado | Severidade | Local |
+|---|---|---|---|
+| W.1 | **Redelivery do Celery pode duplicar apontamentos e cobrar a IA em dobro** | **Crítico** — ✅ **Corrigido em 2026-07-27** | `app/core/celery_app.py:59,64` (`task_acks_late=True` + `task_reject_on_worker_lost=True`) + `app/worker/tasks.py:1597-1706` (`_persistir_apontamentos` só faz `add_all`/`commit`, nunca verifica/limpa apontamentos existentes da mesma revisão). Se o worker morrer (OOM, `kill -9`) depois do commit dos apontamentos mas antes do ACK da mensagem, o Celery reentrega a tarefa inteira: reextrai, **chama a IA de novo em todos os lotes** (custo pago duas vezes) e insere um segundo conjunto completo de apontamentos para a mesma revisão. Não é hipotético — é exatamente a classe de bug que já causou a revisão #4 travada (registrada no BACKLOG). |
+| W.2 | **Lote 1 sem isolamento de falha** | Alto — ✅ **Corrigido em 2026-07-27** | `app/worker/tasks.py:1479`. Só os lotes 2+ têm tratamento de "um lote ruim não derruba a revisão inteira" (linhas 1519-1529). Uma exceção no lote 1 (ex.: resposta da IA sem bloco de texto, JSON malformado) aborta a revisão inteira com zero apontamentos — contradiz a intenção de resiliência do resto do código. **Correção:** lote 1 agora tem o mesmo `try/except` dos lotes 2+ (conta como lote perdido, revisão segue PARCIAL). Efeito colateral aceito: se o lote 1 falhar antes de gravar o cache do prompt, os lotes seguintes rodam em paralelo sem o desconto de cache — mais caro nesse cenário raro, mas nunca mais perde a revisão inteira. |
+| W.3 | **Reaplicação de ajustes também duplica trilha em redelivery** | Alto — ✅ **Corrigido em 2026-07-27** | `app/services/pacote.py:351-375` (`gerar`) sempre insere novas linhas de `AjusteAplicado` sem apagar as anteriores da mesma revisão — mesmo cenário de redelivery do item W.1, aplicado ao histórico de ajustes. **Correção:** mesmo padrão `delete()`-antes-de-`add_all()` do W.1, aplicado a `AjusteAplicado`; o dublê de sessão de `scripts/testar_aplicacao.py` foi atualizado para suportar a nova chamada (`.query().filter().delete()`) sem custo de banco. |
+| W.4 | **Cliente Anthropic nunca fechado explicitamente** | Médio | `app/worker/tasks.py:1438`. `anthropic.Anthropic()` criado por invocação sem `with`/`.close()`; em um worker de vida longa processando muitas revisões, pode acumular conexões abertas. |
+| W.5 | **Log de auditoria de LOGIN nunca é chamado, apesar de listado como coberto** | Alto (discrepância de documentação) — ✅ **Corrigido em 2026-07-27** | `app/db/models.py` define `AcaoAuditoria.LOGIN` e `REVISAO_REPROCESSAR`, mas nenhum dos dois tem chamada real em lugar nenhum do código — `auth.py` nem importa `auditoria`. O BACKLOG.md (item P0.4) afirma explicitamente "Registra login, upload, triagem, exportação e cancelamento". Login é o único da lista que **não é** registrado de fato. **Correção:** `POST /auth/login` agora chama `registrar_auditoria(..., AcaoAuditoria.LOGIN, recurso=f"usuario:{usuario.id}")` após emitir o token. `REVISAO_REPROCESSAR` continua sem chamada — não existe funcionalidade de reprocessamento no código hoje (backlog P0.6). |
+
+**Pontos sólidos**: paralelismo de lotes via `ThreadPoolExecutor` sem estado mutável compartilhado além de um contador protegido por `Lock`; teto de custo (`IA_MAX_LOTES`) aplicado antes de qualquer lote rodar; cancelamento cooperativo checado em todas as fronteiras razoáveis (antes/depois da extração, antes do lote 1, dentro de cada lote paralelo antes da chamada paga); pasta de extração sempre limpa via `finally`; sessão de banco sempre fechada; zip-slip e limite de tamanho tratados antes da extração real (mitigado pelo achado S.1 acima, que é sobre o *tamanho declarado* mentir, não sobre o *caminho*).
+
+---
+
+## 4. Camada de serviços (ancoragem, remontagem de pacote, permissões, auditoria)
+
+| # | Achado | Severidade | Local |
+|---|---|---|---|
+| V.1 | **Apóstrofo não escapado em atributo HTML âncora** | Alto — ✅ **Corrigido em 2026-07-27** | `app/services/ancoragem.py:185-188` + `app/worker/tasks.py:500-501,516`. `codificar()` só escapa `&` e `"` no ramo `COD_ATRIBUTO`, nunca `'`. Um atributo delimitado por aspas simples (`alt='...'`) corrigido para um texto com apóstrofo — comum em português ("d'água") — grava o `'` cru e fecha o atributo prematuramente, corrompendo a tag. **Correção:** novo código `COD_ATRIBUTO_SIMPLES` (escapa `'` → `&#39;`), gravado na extração conforme o delimitador REAL do atributo (grupo 2 = aspas duplas → `COD_ATRIBUTO`; grupo 3 = simples → `COD_ATRIBUTO_SIMPLES`). `COD_ATRIBUTO` original preservado sem alteração, para não invalidar âncoras já persistidas de revisões antigas. |
+| V.2 | **Validação de HTML pós-edição não pega corrupção de atributo** | Médio | `app/services/pacote.py:115-123`. `_validar_html` só compara a lista ordenada de nomes de tag antes/depois; não valida atributos nem aninhamento. O bug V.1 passa por essa validação sem ser detectado. |
+| V.3 | **Regra de autorização duplicada fora da fonte única** | Médio | `app/api/routers/revisoes.py:229-232, 277-280` reimplementam inline a mesma regra que `permissoes.py` centraliza, para dois endpoints de listagem. Uma mudança futura de política aplicada só em `permissoes.py` não propagaria para esses dois pontos. |
+| V.4 | **Detecção de conflito não cobre âncoras estruturais (JSON)** | Baixo | `app/services/ancoragem.py:450-464`. `separar_sobrepostos` só compara `ini`/`fim` (âncoras tipo `span`); dois ajustes aprovados no mesmo caminho JSON não são pegos aqui, e só falham depois com uma mensagem genérica ("Conteúdo divergente") — seguro, mas inconsistente com a UX pretendida. |
+
+**Pontos sólidos**: o zip original nunca é mutado (a remontagem sempre extrai para uma pasta de trabalho separada); offsets calculados de forma consistente em codepoints Python (sem mistura byte/codepoint); reaplicação em ordem reversa evita drift de offset; permissões aplicadas de forma uniforme e escopadas por projeto (não por dono) em `upload.py`/`revisoes.py`/`relatorio.py`; falha ao gravar log de auditoria (quando o evento *é* chamado) nunca desfaz a operação de negócio já commitada — a invariante declarada no BACKLOG se confirma nesse ponto.
+
+---
+
+## 5. Banco de dados e migrações
+
+| # | Achado | Severidade | Local |
+|---|---|---|---|
+| D.1 | **Cascade de `Cliente` pode falhar em runtime se houver revisões** | Alto — ✅ **Corrigido em 2026-07-27** | `app/db/models.py:316` define cascade `all, delete-orphan` de `Cliente` para `ProjetoCurso`, mas a FK `revisoes_scorm.projeto_id` é `ondelete="RESTRICT"` (`models.py:437`, migração `651a7cf673b5:105`). Apagar um `Cliente` cujo projeto ainda tem revisões dispara `IntegrityError` no meio do cascade, em vez de uma falha limpa e previsível. **Correção:** removido `cascade="all, delete-orphan"` do relacionamento `Cliente.projetos` — o RF-002 nunca pede exclusão definitiva de cliente/projeto, só ativar/inativar, então o cascade nunca correspondia a uma operação real do produto. Mudança só de ORM (sem migração: não altera o schema do banco); nenhum código hoje chama `db.delete(cliente)`, então era um risco latente, não um bug em produção. |
+| D.2 | **Enums não são reforçados no nível do banco em SQLite** | Médio-Alto — ✅ **Corrigido em 2026-07-27** | `app/db/models.py:236-238` (`_enum_col`) não usa `create_constraint=True`; em SQLite os campos de status/categoria/role viram `VARCHAR` livre, sem CHECK. Em Postgres (`native_enum=True` por padrão) o mesmo campo vira um ENUM real que rejeita valores inválidos. Ou seja: um bug que grava um status inválido passa silenciosamente em dev (SQLite) e só quebra em produção (Postgres) — divergência de ambiente que esconde bugs até o pior momento. **Correção:** `create_constraint=True` no modelo + migração `c0a844379d17` (escrita à mão — `autogenerate` não detecta CHECK embutido em Enum), testada numa cópia do banco antes de aplicar no real: CHECK confirmado nas 4 tabelas (`usuarios`, `revisoes_scorm`, `apontamentos`, `logs_auditoria`), índices preservados, 100% das linhas intactas (30 revisões, 348 apontamentos, 95 logs), inserção de status inválido agora rejeitada pelo SQLite. |
+| D.3 | **Índices faltando para consultas de dashboard declaradas no próprio código** | Baixo | `app/db/models.py:448-449` comenta que o dashboard filtra por status "com frequência", mas só há índices simples em `usuario_id`, `projeto_id`, `status` — não um composto `(usuario_id, status)`. Mesmo padrão em `apontamentos` (linhas 560-592): índices individuais em vez de um composto `(revisao_id, status)`. |
+| D.4 | **`UsuarioProjeto` sem índice utilizável por `projeto_id` isolado** | Médio | `app/db/models.py:389-394`. PK composta `(usuario_id, projeto_id)` só serve buscas que começam por `usuario_id`; "quais usuários têm acesso ao projeto X" faz varredura completa. |
+| D.5 | **Conteúdo de cliente armazenado em texto puro** | Info | `app/db/models.py:556-558` (`trecho_original`, `sugestao`, `justificativa`) guardam texto de curso do cliente sem criptografia em repouso — provavelmente aceitável para o produto, mas vale confirmar contra qualquer cláusula contratual de confidencialidade. |
+
+**Pontos sólidos**: as duas migrações Alembic reproduzem `models.py` campo a campo, sem divergência, para as 8 tabelas; `render_as_batch` corretamente condicionado a SQLite; a migração do RF-035 só adiciona colunas anuláveis (segura contra tabela não vazia, e de fato já foi aplicada preservando 19 revisões/297 apontamentos/18 registros de auditoria reais); `alembic.ini` não contém credencial real, só o placeholder padrão — a URL vem do ambiente, como o próprio código documenta.
+
+---
+
+## 6. Cobertura de testes e ferramentas operacionais
+
+Confirmado: **não existe suíte pytest/unittest no projeto** (nenhum `test_*.py`, `*_test.py` ou pasta `tests/` fora do `.venv`). Toda verificação depende de scripts manuais em `scripts/`.
+
+| # | Achado | Severidade | Local |
+|---|---|---|---|
+| T.1 | **Limpeza de pastas órfãs sem checagem de idade** | Alto — ✅ **Corrigido em 2026-07-27** | `scripts/limpeza.py:135-163` (`limpar_pastas_orfas`) apaga qualquer subpasta `extract_*`/`aplicar_*` só por existir, sem checar `mtime`. Rodado (ex.: cron diário) enquanto um worker está extraindo/aplicando de verdade, derruba a tarefa em andamento. **Correção:** nova variável `LIMPEZA_IDADE_MINIMA_PASTA_MINUTOS` (default 60 — maior que o pior tempo de processamento já medido e que o teto do detector de abandono); pastas mais recentes que o limite são puladas, não apagadas. |
+| T.2 | **Sem CI real possível hoje** | Alto | `testar_fluxo.py`, `testar_aplicacao.py` e `verificar.py` — os três scripts que têm valor de verificação real — exigem API rodando manualmente, worker Celery ativo, Redis real e (para `testar_fluxo.py`) uma chave real da Anthropic que gasta dinheiro a cada execução. Na prática, é improvável que rodem antes de toda mudança; não há rede de segurança automatizada contra regressão. |
+| T.3 | **`limpar_expirados` não exclui status em andamento** | Médio | `scripts/limpeza.py:106-132` apaga por `data_expiracao < now` sem checar se o status ainda é ativo (ex.: "Aplicando Ajustes"), podendo apagar uma revisão em voo cujo prazo apenas coincidiu. |
+| T.4 | **`testar_fluxo.py` polui o banco real a cada execução** | Médio | Nenhuma limpeza da revisão/apontamentos/log de auditoria/pacote criados no teste; 5 uploads extras do passo 8 só são marcados "Falha", nunca removidos. Acúmulo permanente a cada rodada. |
+| T.5 | **Credenciais hardcoded em `scripts/inicializar.py`** | Baixo | Senhas fixas (`Admin@123`, `Designer@123`) protegidas só por comentário, sem guarda de execução (ex.: recusar se `DATABASE_URL` parecer produção). O script em si é idempotente (bom). |
+
+**Pontos sólidos**: `scripts/testar_aplicacao.py` usa fakes em memória — zero custo, zero poluição, e ainda assim testa conteúdo real do zip gerado (o mais confiável do conjunto); `scripts/verificar.py` faz checagem real de migração (compara `alembic heads` com o estado do banco, não só "processo rodando") e diff de conteúdo do CSS gerado; as asserções de `testar_fluxo.py`, apesar de não terem teardown, são genuinamente específicas (códigos HTTP, campos exatos, integridade do XLSX, presença de log de auditoria, corrida de cancelamento) — não são testes de fachada.
+
+---
+
+## 7. Verificação cruzada: BACKLOG.md "✅ concluído" vs. código real
+
+Sete itens marcados como concluídos foram verificados linha a linha:
+
+| Item | Veredito | Observação |
+|---|---|---|
+| P0.1 Paralelizar lotes de IA | ✅ Confirmado | `IA_PARALELISMO`, lote 1 isolado, `ThreadPoolExecutor` — bate exatamente com a descrição. |
+| P0.4 Tabela `LogAuditoria` | 🟡 Parcialmente confirmado | Tabela e mecanismo existem e a falha é isolada corretamente **(W.5 acima é a exceção)** — login está listado mas nunca é chamado na prática. |
+| P0.5/P0.6b Cancelar + detector de abandono | ✅ Confirmado | Endpoint, Redis, checagem cooperativa em fronteiras de lote, abandono lazy no polling — tudo bate. |
+| P0.7 Máx. 3 revisões simultâneas | ✅ Confirmado (com ressalva S.2) | Refusal antes da gravação do arquivo confere; a corrida TOCTOU é uma lacuna não mencionada no backlog. |
+| P0.9 Fim da CDN do Tailwind | ✅ Confirmado | Nenhuma referência viva a `cdn.tailwindcss` — só comentários históricos explicando a remoção. |
+| P0.11 Renovação de sessão | ✅ Confirmado, inclusive a ressalva que o próprio backlog já assume | `POST /auth/renovar`, claim `sli`, teto absoluto, renovação automática no cliente — "não é refresh token de verdade" é reconhecido no próprio backlog. |
+| P1.1 Aplicar ajustes / RF-035 | ✅ Confirmado | Endpoints existem, só grava `Aceito` + `auto_aplicavel`, zip original nunca tocado; contei **9** barreiras de validação distintas antes do download (o backlog diz "7" — diferença de agrupamento, não uma alegação falsa). |
+
+**Conclusão da verificação cruzada:** o BACKLOG.md é confiável — 6 dos 7 itens conferem integralmente, e o único desvio real (auditoria de login) é pontual e fácil de corrigir. Isso é um sinal positivo sobre a disciplina de documentação do projeto, não um padrão de exagero.
+
+---
+
+## 8. Tabela consolidada de achados por severidade
+
+| Severidade | Qtde | Itens |
+|---|---|---|
+| **Crítico** | 1 | W.1 (duplicação de apontamentos + cobrança dupla de IA em redelivery do Celery) — ✅ corrigido |
+| **Alto** | 8 | I.1, I.2, S.1 ✅, W.2 ✅, W.3 ✅, W.5 ✅, V.1 ✅, D.1 ✅, T.1 ✅, T.2 *(9 no total contando infraestrutura — só I.1/I.2/T.2 seguem abertos)* |
+| **Médio** | 9 | I.3, I.4, S.2 ✅, S.3 ✅, W.4, V.2, V.3, D.2 ✅, D.4, T.3, T.4 |
+| **Baixo/Info** | 10 | I.5, I.6, S.4, S.5, V.4, D.3, D.5, T.5 |
+
+**Estado em 2026-07-27, fim do dia: 11 dos 28 achados corrigidos e verificados** (o crítico inteiro, 6 dos 8 "Alto" contando infraestrutura, e 3 dos 9 "Médio"). Abertos e sem mudança: I.1, I.2, T.2 (Alto/infraestrutura — decisão de time, não código), I.3, I.4, W.4, V.2, V.3, D.4, T.3, T.4 (Médio), e todos os Baixo/Info.
+
+---
+
+## 9. Recomendação de ordem de ataque
+
+1. **W.1** (duplicação/cobrança dupla de IA) — é o único achado crítico e afeta dinheiro real a cada crash de worker. Corrigir exige tornar `_persistir_apontamentos` e `pacote.gerar` idempotentes (apagar/`upsert` por `revisao_id` antes de gravar) ou trocar para `task_acks_late=False` com uma estratégia de idempotência mais simples.
+
+   **✅ Corrigido em 2026-07-27** (`app/worker/tasks.py`), mantendo `task_acks_late=True` — o auto-recovery em crash do worker continua existindo, só ficou seguro:
+   - `_persistir_apontamentos` agora apaga qualquer `Apontamento` pré-existente do mesmo `revisao_id` antes de inserir o novo conjunto (`delete()` + `add_all()` no mesmo commit). Isso zera a duplicação de linhas em qualquer redelivery, independente de em qual ponto o worker morreu. Seguro porque, por desenho, nenhum apontamento fica visível para triagem humana antes deste método retornar e o status virar Concluído/Concluído Parcial — logo, uma linha pré-existente aqui só pode vir de uma tentativa anterior que nunca terminou com sucesso.
+   - `processar_scorm_task` agora sai imediatamente, sem reprocessar nada, se a revisão buscada no banco já está `CONCLUIDO`/`CONCLUIDO_PARCIAL` — cobre o caso em que a tentativa anterior chegou a terminar (commit final feito) e só o ACK que faltou, evitando uma chamada de IA inteiramente redundante.
+   - **Residual conhecido, não corrigido aqui:** se o crash acontece *depois* da IA responder mas *antes* do commit de `_persistir_apontamentos` (janela estreita), a IA ainda é cobrada duas vezes na redelivery — só não duplica mais os dados. Fechar esse último trecho exigiria persistir um checkpoint de "IA já concluída para este `revisao_id`" (novo campo/coluna), o que é mudança de esquema, não o ajuste barato pedido aqui. Vale registrar como item de backlog se o time quiser fechar 100% do custo.
+   - **✅ W.3 também corrigido em 2026-07-27** — mesmo padrão `delete()`-antes-de-`add_all()`, aplicado a `AjusteAplicado`.
+2. **✅ S.1 corrigido em 2026-07-27** (zip bomb real) — a checagem de `file_size` declarado foi mantida como rejeição rápida, mas a defesa real agora e um contador cumulativo de bytes REAIS durante a extração membro a membro, abortando ao ultrapassar `MAX_EXTRACTED_BYTES`.
+3. **✅ W.5 corrigido em 2026-07-27** (login não auditado) — `registrar_auditoria(..., AcaoAuditoria.LOGIN, ...)` chamado em `auth.py` após emitir o token.
+4. **I.1/I.2** (sem Git, segredos em pasta de nuvem) — decisão do time, não código: iniciar um repositório Git privado e mover segredos para um cofre (mesmo que simples, tipo variável de ambiente do servidor de produção em vez de arquivo). **Ainda aberto** — nenhuma mudança de código substitui essa decisão.
+5. **✅ V.1 corrigido em 2026-07-27** (apóstrofo não escapado) — novo código `COD_ATRIBUTO_SIMPLES`, gravado conforme o delimitador real do atributo. V.2 (validação que não pega corrupção de atributo) segue aberto como hardening geral, mas o caso concreto que V.1 descrevia não corrompe mais.
+6. **✅ D.1 e T.1 também corrigidos em 2026-07-27** — ver detalhe nas seções 5 e 6. Os demais achados de médio/baixo impacto (D.2–D.4, T.2–T.5, S.2/S.3, V.2/V.3/V.4) seguem abertos e podem entrar no P0/P1 do próprio BACKLOG.md conforme prioridade do time.
+
+---
+
+## 10. Nota geral do projeto
+
+Escala 0–10 por dimensão. Nota reflete o estado **hoje**, não o potencial — um item com boa
+solução pendente de aplicar (ex.: retomada por lote, já mapeada no backlog) pontua pelo que
+está implementado, não pelo plano.
+
+| Dimensão | Nota | Justificativa |
+|---|---|---|
+| Arquitetura e qualidade de código | **8,0** | Camadas bem separadas (routers / services / worker), permissões centralizadas e reutilizadas quase em toda parte, sem gambiarra visível. Perde ponto pela duplicação pontual de regra de autorização (V.3) e pela ausência de teste automatizado para travar essa qualidade ao longo do tempo. |
+| Segurança | **7,0** | Fundamentos corretos e verificados: zero SQLi, zero IDOR, JWT bem implementado, zip-slip bloqueado, sem segredo hardcoded. Perde ponto por uma proteção de zip bomb que pode ser contornada (S.1), ausência total de rate limiting (S.3) e uma corrida TOCTOU no limite de concorrência (S.2) — nenhum é trivial de explorar de fora, mas nenhum está de fato fechado. |
+| Robustez do pipeline / integridade de dados | **5,0** | É a dimensão mais frágil. O bug de duplicação em redelivery do Celery (W.1) é crítico porque combina dinheiro real com um gatilho banal (queda do worker) e já tem precedente registrado no próprio backlog. Some a isso o lote 1 sem isolamento de falha (W.2) e a mesma classe de duplicação na trilha de ajustes aplicados (W.3). |
+| Banco de dados e migrações | **7,5** | Migrações corretas e já validadas em banco real com dados de produção preservados — trabalho sério. Perde ponto pela divergência de enforcement de enum entre SQLite e Postgres (D.2, esconde bug em dev até estourar em produção) e pelo conflito cascade/RESTRICT não tratado (D.1). |
+| Testes e integração contínua | **4,0** | Não existe suíte automatizada, e os três scripts que têm valor real de verificação exigem infraestrutura manual (API, worker, Redis, chave paga) — na prática não rodam a cada mudança. Compensa parcialmente a qualidade real das asserções em `testar_fluxo.py` e o design em memória de `testar_aplicacao.py`, que são bons exemplos apesar do contexto. |
+| Disciplina operacional e infraestrutura | **4,0** | Sem controle de versão é o achado mais estrutural da auditoria — não é um bug, é a ausência da rede de segurança que tornaria qualquer outro bug reversível. Some a isso segredos reais em pasta de nuvem sem cofre e `.env` desatualizado em relação ao `.env.example`. |
+| Documentação e honestidade do backlog | **9,0** | Ponto mais forte do projeto. BACKLOG.md e RELATORIO-EXECUTIVO.md são específicos, datados, mensuráveis e — confirmado nesta auditoria — **precisos**: 6 de 7 alegações de "concluído" conferem exatamente com o código, com a única exceção (auditoria de login) sendo pequena e de baixo esforço para corrigir. |
+
+### Nota final: **6,4 / 10**
+
+**Leitura da nota:** o sistema é um **MVP tecnicamente bem construído, mas não pronto para
+produção com cliente real** — exatamente o diagnóstico que o próprio BACKLOG.md já fazia em
+sua seção "P0 — Bloqueiam produção", agora com evidência de código para cada bloqueio. Os
+fundamentos (arquitetura, segurança de acesso, modelagem de dados, disciplina de
+documentação) são consistentemente bons a muito bons. O que puxa a nota para baixo não é
+qualidade de engenharia — é **ausência de rede de segurança**: sem Git, sem CI, sem
+idempotência garantida sob falha do worker. São exatamente os três tipos de proteção que
+só aparecem quando um projeto já level up de protótipo para produto, e é para lá que este
+projeto está indo, não de onde ele partiu mal.
+
+### Nota de atualização — 2026-07-27, mesmo dia
+
+Sete achados foram corrigidos e verificados nesta sessão: **W.1, W.3, W.5, S.1, V.1, D.1 e
+T.1** — o crítico inteiro e a maior parte dos "Alto" que ancoravam as notas de Robustez,
+Segurança, Banco de dados e Testes/operacional acima. Verificação feita com os próprios
+scripts de custo zero do projeto (`scripts/testar_aplicacao.py`, ampliado com dublê de sessão
+para o novo `delete()` do W.3, mais um script equivalente para os dois novos formatos PPTX/
+DOCX do item 11 abaixo) — não com chamada real a IA nem com a suíte completa `testar_fluxo.py`.
+
+**Deliberadamente não recalculei as notas numéricas da tabela acima.** Quem corrigiu o achado
+não é a fonte independente que deveria reavaliar a nota — isso pediria uma nova passada de
+auditoria (leitura do código do zero, como a original), não uma autoavaliação de quem fez a
+correção. Ficam registrados os achados como corrigidos, com o resíduo conhecido em cada um
+(ex.: W.1/W.3 ainda tem uma janela estreita onde a IA pode ser cobrada em dobro sem duplicar
+dados — ver seção 9, item 1), para quem for reauditar decidir a nota com informação completa.
+
+---
+
+## 11. PPTX e DOCX como pacote de entrada (P5.1/P5.2, construído em 2026-07-27)
+
+Pedido do cliente, analisado e estrategizado em [BACKLOG.md](BACKLOG.md) §"P5", e implementado
+nesta sessão. Registro rápido do que foi feito, para a próxima auditoria não precisar
+redescobrir:
+
+- **Deteccão**: `_validar_e_extrair_pacote` (worker) reconhece PPTX (`ppt/presentation.xml`)
+  e DOCX (`word/document.xml`) como pacote de pleno direito, sem exigir `imsmanifest.xml` —
+  ambos já passam pela mesma defesa anti-zip-bomb do achado S.1, de brinde, por serem `.zip`.
+- **Extração**: dois extratores novos (`_extrair_de_pptx_slide`, `_extrair_de_docx_documento`)
+  seguem o mesmo padrão de âncora por intervalo bruto (`span`) já usado em HTML — sem
+  dependência nova (`python-pptx`/`python-docx` foram deliberadamente evitados: reescrevem o
+  arquivo inteiro ao salvar, o que contradiria a decisão do RF-035 de nunca reformatar).
+- **Escrita/validação**: `pacote.gerar`/`_validar_zip` passam a saber qual arquivo-assinatura
+  exigir no pacote remontado conforme o formato de origem; a validação pós-edição usa
+  `ET.fromstring` (bem-formação XML), mais estrita que a comparação de tags do HTML.
+- **Nome/tipo do arquivo baixado**: corrigido para preservar `.pptx`/`.docx` (e o
+  `Content-Type` correspondente) em vez de forçar `.zip` — sem isso, o Word/PowerPoint não
+  abririam o arquivo revisado por duplo clique.
+- **Verificado ponta a ponta** com PPTX e DOCX reais mínimos (fabricados por
+  `zipfile.ZipFile`, sem chamar IA): detecção → extração → aplicação de ajuste fabricado →
+  validação → reabertura confirmando texto novo presente e antigo ausente.
+- **Não coberto nesta rodada**: leitura de outros XML do PPTX (notas do apresentador,
+  `layout`/`master`), e a decisão de produto sobre o nome/proposta de valor do sistema ao
+  aceitar entrada que não é SCORM (`BACKLOG.md` §P5 já registra a pendência).
+
+**Se eu tivesse que escolher UM item para justificar a nota não ser mais alta:** W.1 (duplicação
+de apontamentos e cobrança dupla de IA em redelivery do worker) — é o único achado desta
+auditoria que é simultaneamente crítico, barato de corrigir e já tem precedente real
+registrado no histórico do próprio projeto.

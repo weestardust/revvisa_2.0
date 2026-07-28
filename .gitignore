@@ -1,0 +1,40 @@
+# --- Segredos --------------------------------------------------------------
+.env
+*.pem
+*.key
+
+# --- Conteudo confidencial de clientes (NUNCA versionar) -------------------
+# Pacotes de entrada (SCORM/PPTX/DOCX — P5.1/P5.2) e relatorios exportados
+# (RF-022) sao sempre conteudo do cliente, nunca artefato de codigo.
+validacao/
+*.zip
+*.pptx
+*.docx
+*.xlsx
+
+# --- Banco de dados local --------------------------------------------------
+*.db
+# Copia de seguranca feita antes de adotar o Alembic no banco existente.
+*.db.antes-alembic
+*.sqlite
+*.sqlite3
+
+# --- Ambiente virtual e cache do Python -----------------------------------
+# `.venv*/` cobre `.venv/` e o `.venv-1/` que existe hoje como resquicio de
+# recriacao do ambiente (achado I.5 da auditoria), mais qualquer outro no
+# futuro com esse prefixo.
+.venv*/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# --- Arquivos temporarios do processamento --------------------------------
+scorms/
+extract_*/
+
+# --- Editor / sistema operacional -----------------------------------------
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini

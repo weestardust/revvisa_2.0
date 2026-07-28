@@ -1,0 +1,33 @@
+# Dependencias do MVP de Revisao Linguistica de SCORM
+# Instalar com:  pip install -r requirements.txt
+
+# --- API web ---------------------------------------------------------------
+fastapi>=0.115
+uvicorn[standard]>=0.30
+python-multipart>=0.0.9      # exigido pelo formulario OAuth2 e pelo upload
+
+# --- Banco de dados --------------------------------------------------------
+sqlalchemy>=2.0
+
+# --- Seguranca / autenticacao ---------------------------------------------
+PyJWT>=2.9
+passlib[bcrypt]>=1.7.4
+bcrypt<4.1                   # IMPORTANTE: passlib 1.7.4 nao le a versao do
+                             # bcrypt >= 4.1 e emite erro no startup.
+
+# --- Processamento assincrono ---------------------------------------------
+celery>=5.4
+redis>=5.0
+
+# --- Extracao de textos do SCORM -----------------------------------------
+beautifulsoup4>=4.12
+
+# --- Revisao por IA -------------------------------------------------------
+anthropic>=0.116            # se o parametro output_config falhar,
+                            # atualize com: pip install -U anthropic
+
+# --- Exportacao do relatorio ---------------------------------------------
+openpyxl>=3.1
+
+# --- Configuracao por arquivo .env ---------------------------------------
+python-dotenv>=1.0

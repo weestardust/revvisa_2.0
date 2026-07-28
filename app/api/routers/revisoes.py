@@ -1,0 +1,631 @@
+"""
+api/routers/revisoes.py
+=======================
+
+Endpoints de apoio a interface web:
+
+    GET /api/v1/meus-projetos            -> preenche o seletor de cliente/projeto
+    GET /api/v1/revisoes                 -> historico do usuario (RF-022)
+    GET /api/v1/revisoes/{id}/status     -> polling da barra de progresso
+
+O endpoint de projetos aplica a MESMA regra de permissao do upload (RF-003 +
+RF-040): o usuario revisor ve apenas os projetos aos quais foi vinculado; o
+AdminGlobal ve todos. Assim o seletor da tela nao pode oferecer um projeto que
+o proprio upload recusaria.
+"""
+
+import json
+import logging
+import os
+import re
+from datetime import datetime, timedelta, timezone
+from typing import Optional
+
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi.responses import FileResponse
+from pydantic import BaseModel
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from app.api.dependencies import get_current_active_user
+from app.core.progresso import limpar_detalhe, obter_detalhe, pedir_cancelamento
+from app.db.database import get_db
+from app.db.models import (
+    AcaoAuditoria,
+    Apontamento,
+    Cliente,
+    ProjetoCurso,
+    RevisaoSCORM,
+    RoleUsuario,
+    StatusRevisao,
+    Usuario,
+    UsuarioProjeto,
+)
+from app.services.auditoria import registrar as registrar_auditoria
+from app.services.permissoes import validar_acesso_revisao
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(prefix="/api/v1", tags=["Revisoes"])
+
+
+# ---------------------------------------------------------------------------
+# Etapas do pipeline para a barra de progresso
+# ---------------------------------------------------------------------------
+# (indice na barra, rotulo amigavel, terminal?)
+# Os estados de renderizacao/ajustes ja aparecem aqui porque estao reservados
+# no enum (v1.1 e v1.2); quando forem implementados, a barra ja os entende.
+_ETAPAS: dict[StatusRevisao, tuple[int, str, bool]] = {
+    StatusRevisao.PENDENTE: (0, "Na fila", False),
+    StatusRevisao.EXTRAINDO: (1, "Extraindo textos", False),
+    StatusRevisao.REVISANDO_IA: (2, "Revisando com IA", False),
+    StatusRevisao.RENDERIZANDO: (3, "Renderizando telas", False),
+    StatusRevisao.REVISANDO_VISUAL: (3, "Revisao visual", False),
+    StatusRevisao.APLICANDO_AJUSTES: (3, "Aplicando ajustes", False),
+    StatusRevisao.GERANDO_PACOTE: (3, "Gerando pacote", False),
+    StatusRevisao.CONCLUIDO: (4, "Concluido", True),
+    StatusRevisao.CONCLUIDO_PARCIAL: (4, "Concluido parcialmente", True),
+    StatusRevisao.FALHA: (-1, "Falha no processamento", True),
+}
+
+# Rotulos das etapas exibidas na barra (o frontend desenha nesta ordem).
+ETAPAS_VISIVEIS: list[str] = [
+    "Na fila",
+    "Extraindo textos",
+    "Revisando com IA",
+    "Finalizando",
+    "Concluido",
+]
+
+
+# ---------------------------------------------------------------------------
+# Schemas
+# ---------------------------------------------------------------------------
+class ProjetoOut(BaseModel):
+    """Item do seletor de cliente/projeto (RF-004)."""
+
+    projeto_id: int
+    projeto_nome: str
+    cliente_id: int
+    cliente_nome: str
+
+
+class RevisaoResumoOut(BaseModel):
+    """Linha do historico de revisoes."""
+
+    id: int
+    nome_arquivo_original: str
+    status: str
+    projeto_id: int
+    projeto_nome: str
+    data_criacao: datetime
+    total_apontamentos: int
+
+
+class StatusOut(BaseModel):
+    """Resposta do polling da barra de progresso."""
+
+    revisao_id: int
+    status: str
+    etapa: int              # indice em ETAPAS_VISIVEIS; -1 = falha
+    etapa_rotulo: str
+    etapa_detalhe: Optional[str]   # ex.: "Analisando lote 3 de 12"
+    total_etapas: int
+    terminal: bool          # True quando nao ha mais o que esperar
+    total_apontamentos: int
+    nome_arquivo_original: str
+
+    # --- Pacote revisado (RF-035) ---------------------------------------
+    # A tela usa estes dois para decidir se mostra o botao de download e o
+    # resumo do que entrou. `pacote_pronto` e derivado do arquivo existir em
+    # disco, nao apenas do caminho estar gravado: um .zip removido pela
+    # limpeza nao pode continuar sendo oferecido.
+    pacote_pronto: bool = False
+    resumo_aplicacao: Optional[dict] = None
+
+
+def _pacote_disponivel(revisao: RevisaoSCORM) -> bool:
+    """
+    O pacote revisado existe E esta em disco?
+
+    Conferir o disco, e nao apenas a coluna, e o que impede a tela de oferecer
+    um download que devolveria 404: o job de limpeza remove os arquivos das
+    revisoes expiradas, mas nao volta para apagar o caminho de cada linha.
+    """
+    caminho = revisao.caminho_pacote_revisado
+    return bool(caminho) and os.path.isfile(caminho)
+
+
+def _resumo_aplicacao(revisao: RevisaoSCORM) -> Optional[dict]:
+    """Le o resumo gravado pelo worker. Resumo ilegivel e tratado como ausente."""
+    if not revisao.resumo_aplicacao:
+        return None
+    try:
+        valor = json.loads(revisao.resumo_aplicacao)
+        return valor if isinstance(valor, dict) else None
+    except json.JSONDecodeError:
+        return None
+
+
+# Estados nao-terminais: se a revisao ficar parada num deles, ninguem esta
+# trabalhando nela e ela precisa ser encerrada.
+_ESTADOS_EM_ANDAMENTO = frozenset(
+    {
+        StatusRevisao.PENDENTE,
+        StatusRevisao.EXTRAINDO,
+        StatusRevisao.REVISANDO_IA,
+        StatusRevisao.RENDERIZANDO,
+        StatusRevisao.REVISANDO_VISUAL,
+        StatusRevisao.APLICANDO_AJUSTES,
+        StatusRevisao.GERANDO_PACOTE,
+    }
+)
+
+# Tempo maximo que uma revisao pode ficar sem concluir antes de ser considerada
+# abandonada. Generoso de proposito: um pacote grande com 40 lotes leva
+# minutos, e encerrar cedo demais mataria trabalho legitimo.
+MINUTOS_ABANDONO = int(os.getenv("REVISAO_MINUTOS_ABANDONO", "45"))
+
+
+def _encerrar_se_abandonada(db: Session, revisao: RevisaoSCORM) -> bool:
+    """
+    Marca como `Falha` uma revisao presa em estado nao-terminal.
+
+    Necessario porque o worker pode morrer no meio do processamento (queda do
+    servidor, `Ctrl+C`). Sem isso a revisao fica "Revisando IA" para sempre e a
+    interface faz polling indefinidamente — problema observado em uso real,
+    cuja unica saida era intervencao manual no banco.
+
+    Returns:
+        True se encerrou agora.
+    """
+    if revisao.status not in _ESTADOS_EM_ANDAMENTO:
+        return False
+
+    criada = revisao.data_criacao
+    if criada is None:
+        return False
+    # SQLite devolve datetime sem fuso; normalizamos para comparar.
+    if criada.tzinfo is None:
+        criada = criada.replace(tzinfo=timezone.utc)
+
+    if datetime.now(timezone.utc) - criada < timedelta(minutes=MINUTOS_ABANDONO):
+        return False
+
+    revisao.status = StatusRevisao.FALHA
+    db.commit()
+    logger.warning(
+        "Revisao %s encerrada por abandono: %d min em '%s' sem concluir.",
+        revisao.id, MINUTOS_ABANDONO, revisao.status.value,
+    )
+    return True
+
+
+# ---------------------------------------------------------------------------
+# GET /api/v1/meus-projetos
+# ---------------------------------------------------------------------------
+@router.get(
+    "/meus-projetos",
+    response_model=list[ProjetoOut],
+    summary="Projetos que o usuario tem permissao de operar (RF-003/RF-004)",
+)
+def meus_projetos(
+    usuario: Usuario = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+) -> list[ProjetoOut]:
+    """
+    Lista os pares cliente/projeto disponiveis para o usuario autenticado.
+
+    Apenas registros ATIVOS: um cliente ou projeto inativado desaparece do
+    seletor sem precisar de nenhuma logica extra na interface.
+    """
+    stmt = (
+        select(ProjetoCurso, Cliente)
+        .join(Cliente, Cliente.id == ProjetoCurso.cliente_id)
+        .where(ProjetoCurso.is_active.is_(True), Cliente.is_active.is_(True))
+    )
+
+    # Deny-by-default: qualquer papel diferente de AdminGlobal precisa de vinculo.
+    if usuario.role != RoleUsuario.ADMIN_GLOBAL:
+        stmt = stmt.join(
+            UsuarioProjeto, UsuarioProjeto.projeto_id == ProjetoCurso.id
+        ).where(UsuarioProjeto.usuario_id == usuario.id)
+
+    stmt = stmt.order_by(Cliente.nome, ProjetoCurso.nome)
+
+    return [
+        ProjetoOut(
+            projeto_id=projeto.id,
+            projeto_nome=projeto.nome,
+            cliente_id=cliente.id,
+            cliente_nome=cliente.nome,
+        )
+        for projeto, cliente in db.execute(stmt).all()
+    ]
+
+
+# ---------------------------------------------------------------------------
+# GET /api/v1/revisoes
+# ---------------------------------------------------------------------------
+@router.get(
+    "/revisoes",
+    response_model=list[RevisaoResumoOut],
+    summary="Historico de revisoes acessiveis ao usuario (RF-022)",
+)
+def listar_revisoes(
+    limite: int = Query(default=20, ge=1, le=100),
+    usuario: Usuario = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+) -> list[RevisaoResumoOut]:
+    """
+    Historico mais recente primeiro.
+
+    O escopo e o PROJETO, nao a autoria: quem atua num projeto ve as revisoes
+    dele, inclusive as enviadas por colegas da Equipe de Revisao (RF-040).
+    """
+    total_apontamentos = (
+        select(func.count(Apontamento.id))
+        .where(Apontamento.revisao_id == RevisaoSCORM.id)
+        .scalar_subquery()
+    )
+
+    stmt = (
+        select(RevisaoSCORM, ProjetoCurso.nome, total_apontamentos)
+        .join(ProjetoCurso, ProjetoCurso.id == RevisaoSCORM.projeto_id)
+    )
+
+    if usuario.role != RoleUsuario.ADMIN_GLOBAL:
+        stmt = stmt.join(
+            UsuarioProjeto, UsuarioProjeto.projeto_id == RevisaoSCORM.projeto_id
+        ).where(UsuarioProjeto.usuario_id == usuario.id)
+
+    stmt = stmt.order_by(RevisaoSCORM.id.desc()).limit(limite)
+
+    return [
+        RevisaoResumoOut(
+            id=rev.id,
+            nome_arquivo_original=rev.nome_arquivo_original,
+            status=rev.status.value,
+            projeto_id=rev.projeto_id,
+            projeto_nome=projeto_nome,
+            data_criacao=rev.data_criacao,
+            total_apontamentos=qtd or 0,
+        )
+        for rev, projeto_nome, qtd in db.execute(stmt).all()
+    ]
+
+
+# ---------------------------------------------------------------------------
+# GET /api/v1/revisoes/{revisao_id}/status
+# ---------------------------------------------------------------------------
+@router.get(
+    "/revisoes/{revisao_id}/status",
+    response_model=StatusOut,
+    summary="Estado atual do processamento (para a barra de progresso)",
+)
+def status_revisao(
+    revisao_id: int,
+    usuario: Usuario = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+) -> StatusOut:
+    """
+    Endpoint leve, feito para ser chamado a cada poucos segundos.
+
+    Consulta apenas a revisao e a contagem de apontamentos — nao carrega os
+    apontamentos em si, para nao pesar durante o polling.
+    """
+    revisao = validar_acesso_revisao(db, usuario, revisao_id)
+
+    etapa, rotulo, terminal = _ETAPAS.get(
+        revisao.status, (0, revisao.status.value, False)
+    )
+
+    total = db.execute(
+        select(func.count(Apontamento.id)).where(Apontamento.revisao_id == revisao_id)
+    ).scalar_one()
+
+    # Detecta revisao abandonada ANTES de responder: um worker morto deixa a
+    # revisao num estado nao-terminal para sempre, e a tela fica em polling
+    # eterno. Aqui ela e encerrada como Falha e o usuario recebe um estado
+    # terminal, com explicacao.
+    _encerrar_se_abandonada(db, revisao)
+
+    return StatusOut(
+        revisao_id=revisao.id,
+        status=revisao.status.value,
+        etapa=etapa,
+        etapa_rotulo=rotulo,
+        # Detalhe vem do Redis (publicado pelo worker). None se indisponivel —
+        # a tela apenas nao mostra a linha extra.
+        etapa_detalhe=None if terminal else obter_detalhe(revisao_id),
+        total_etapas=len(ETAPAS_VISIVEIS),
+        terminal=terminal,
+        total_apontamentos=total,
+        nome_arquivo_original=revisao.nome_arquivo_original,
+        pacote_pronto=_pacote_disponivel(revisao),
+        resumo_aplicacao=_resumo_aplicacao(revisao),
+    )
+
+
+# ---------------------------------------------------------------------------
+# POST /api/v1/revisoes/{revisao_id}/cancelar
+# ---------------------------------------------------------------------------
+@router.post(
+    "/revisoes/{revisao_id}/cancelar",
+    response_model=StatusOut,
+    summary="Cancela uma revisao em andamento",
+)
+def cancelar_revisao(
+    revisao_id: int,
+    usuario: Usuario = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+) -> StatusOut:
+    """
+    Encerra uma revisao presa ou indesejada, marcando-a como `Falha`.
+
+    Existe porque antes nao havia saida: se o worker morresse no meio do
+    processamento, a revisao ficava em estado intermediario indefinidamente e
+    a unica solucao era alterar o banco na mao.
+
+    O cancelamento e COOPERATIVO: a API deposita um pedido no Redis e o worker
+    o consulta na fronteira de cada lote, parando por vontade propria. Assim o
+    lote em curso e pago mas nenhum dos seguintes e — e o custo interrompido
+    de verdade, nao apenas o rotulo na tela.
+
+    Matar a tarefa (`revoke(terminate=True)`) seria pior: no Windows o pool
+    obrigatorio e `solo`, entao terminar mata o worker inteiro, e com
+    `task_acks_late=True` a tarefa morta volta para a fila e o pacote e
+    reprocessado — o cancelamento cobraria a API novamente.
+    """
+    revisao = validar_acesso_revisao(db, usuario, revisao_id)
+
+    if revisao.status not in _ESTADOS_EM_ANDAMENTO:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                f"A revisao ja esta em estado terminal ('{revisao.status.value}') "
+                "e nao pode ser cancelada."
+            ),
+        )
+
+    anterior = revisao.status.value
+
+    # Pedido ANTES do commit: se o worker terminar um lote nesse intervalo, ele
+    # ja encontra o pedido. Na ordem inversa haveria uma janela em que o status
+    # diz "cancelada" e o worker segue gastando.
+    pedido_entregue = pedir_cancelamento(revisao_id)
+
+    revisao.status = StatusRevisao.FALHA
+    db.commit()
+    limpar_detalhe(revisao_id)  # remove "Analisando lote X de Y" da tela
+
+    registrar_auditoria(
+        db,
+        usuario,
+        AcaoAuditoria.REVISAO_CANCELAR,
+        recurso=f"revisao:{revisao_id}",
+        detalhe=(
+            f"cancelada pelo usuario em '{anterior}'"
+            + ("" if pedido_entregue else " (pedido ao worker NAO entregue: Redis indisponivel)")
+        ),
+    )
+
+    if not pedido_entregue:
+        # Sem Redis nao ha como avisar o worker. A revisao fica marcada como
+        # encerrada, mas o processamento em curso segue ate o fim. Registrar
+        # em log e melhor que fingir que a interrupcao ocorreu.
+        logger.warning(
+            "Revisao %s marcada como cancelada, mas o pedido nao chegou ao "
+            "worker (Redis indisponivel). O processamento em curso seguira.",
+            revisao_id,
+        )
+
+    etapa, rotulo, terminal = _ETAPAS[StatusRevisao.FALHA]
+    return StatusOut(
+        revisao_id=revisao.id,
+        status=revisao.status.value,
+        etapa=etapa,
+        etapa_rotulo=rotulo,
+        etapa_detalhe=None,
+        total_etapas=len(ETAPAS_VISIVEIS),
+        terminal=terminal,
+        total_apontamentos=0,
+        nome_arquivo_original=revisao.nome_arquivo_original,
+    )
+
+
+# ---------------------------------------------------------------------------
+# POST /api/v1/revisoes/{revisao_id}/aplicar   (RF-035)
+# ---------------------------------------------------------------------------
+class AplicacaoAceitaOut(BaseModel):
+    """Resposta do pedido de geracao do pacote revisado."""
+
+    revisao_id: int
+    aprovados: int          # aceitos na triagem
+    aplicaveis: int         # dos aceitos, quantos o sistema pode escrever
+    mensagem: str
+
+
+@router.post(
+    "/revisoes/{revisao_id}/aplicar",
+    response_model=AplicacaoAceitaOut,
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="Aplica os ajustes aprovados e gera o pacote SCORM revisado",
+    responses={
+        409: {"description": "Revisao nao concluida, ou geracao ja em andamento."},
+        422: {"description": "Nenhum ajuste aprovado pode ser aplicado."},
+    },
+)
+def aplicar_ajustes(
+    revisao_id: int,
+    usuario: Usuario = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+) -> AplicacaoAceitaOut:
+    """
+    Enfileira a escrita dos ajustes APROVADOS numa copia do pacote.
+
+    Fluxo invertido da v1.3: o sistema nunca corrige sozinho. Primeiro o
+    revisor tria (`PUT /apontamentos/{id}`), depois pede a geracao aqui. So
+    apontamentos com status `Aceito` entram, e apenas os que passam por
+    `auto_aplicavel` — o que exclui ajustes subjetivos, visuais, texto em
+    codigo JavaScript e trechos sem ancora confiavel.
+
+    A verificacao de 422 acontece AQUI, antes de enfileirar, para o usuario
+    receber a explicacao na hora em que clicou, e nao descobrir depois que a
+    tarefa nao produziu nada.
+    """
+    from app.services.pacote import separar_aprovados
+
+    revisao = validar_acesso_revisao(db, usuario, revisao_id)
+
+    if revisao.status in _ESTADOS_EM_ANDAMENTO:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                f"A revisao esta em '{revisao.status.value}'. Aguarde a conclusao "
+                "antes de gerar o pacote."
+            ),
+        )
+    if revisao.status == StatusRevisao.FALHA:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="A revisao falhou; nao ha relatorio para aplicar.",
+        )
+
+    aplicaveis, bloqueados = separar_aprovados(list(revisao.apontamentos))
+    if not aplicaveis:
+        # 422 e nao 400: o pedido esta bem formado, mas o ESTADO dos dados nao
+        # permite atende-lo. A mensagem diz o que fazer.
+        if bloqueados:
+            detalhe = (
+                f"Os {len(bloqueados)} ajustes aprovados nao podem ser aplicados "
+                f"automaticamente. Motivo do primeiro: {bloqueados[0][1]}"
+            )
+        else:
+            detalhe = (
+                "Nenhum apontamento foi aprovado ainda. Aceite os ajustes "
+                "desejados no relatorio antes de gerar o pacote."
+            )
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=detalhe
+        )
+
+    registrar_auditoria(
+        db,
+        usuario,
+        AcaoAuditoria.PACOTE_GERAR,
+        recurso=f"revisao:{revisao_id}",
+        detalhe=f"{len(aplicaveis)} aplicaveis de {len(aplicaveis) + len(bloqueados)} aprovados",
+    )
+
+    # Import local: o router nao deve depender do worker no import, senao subir
+    # a API passaria a exigir o Celery carregado.
+    from app.worker.tasks import aplicar_ajustes_task
+
+    aplicar_ajustes_task.delay(revisao_id)
+
+    return AplicacaoAceitaOut(
+        revisao_id=revisao_id,
+        aprovados=len(aplicaveis) + len(bloqueados),
+        aplicaveis=len(aplicaveis),
+        mensagem=(
+            f"Gerando o pacote com {len(aplicaveis)} ajuste(s). "
+            "Acompanhe o andamento na tela."
+        ),
+    )
+
+
+# ---------------------------------------------------------------------------
+# GET /api/v1/revisoes/{revisao_id}/pacote   (RF-035)
+# ---------------------------------------------------------------------------
+@router.get(
+    "/revisoes/{revisao_id}/pacote",
+    summary="Baixa o pacote SCORM revisado",
+    response_class=FileResponse,
+    responses={
+        200: {
+            "content": {"application/zip": {"schema": {"type": "string",
+                                                       "format": "binary"}}},
+            "description": "Pacote SCORM com os ajustes aprovados aplicados.",
+        },
+        404: {"description": "Pacote ainda nao gerado, ou removido pela limpeza."},
+    },
+)
+def baixar_pacote(
+    revisao_id: int,
+    usuario: Usuario = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+) -> FileResponse:
+    """
+    Entrega o .zip revisado.
+
+    E o artefato que vai para o LMS do cliente, e por isso o download e
+    auditado separadamente da geracao (RNF-012): quem gera e quem publica
+    podem ser pessoas diferentes.
+    """
+    revisao = validar_acesso_revisao(db, usuario, revisao_id)
+
+    if not _pacote_disponivel(revisao):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=(
+                "Pacote revisado indisponivel. Gere-o em "
+                f"POST /api/v1/revisoes/{revisao_id}/aplicar."
+            ),
+        )
+
+    registrar_auditoria(
+        db,
+        usuario,
+        AcaoAuditoria.PACOTE_BAIXAR,
+        recurso=f"revisao:{revisao_id}",
+    )
+
+    nome_saida = _nome_pacote_revisado(revisao)
+    extensao_saida = os.path.splitext(nome_saida)[1]
+    return FileResponse(
+        revisao.caminho_pacote_revisado,
+        media_type=_MEDIA_TYPES_PACOTE_REVISADO.get(extensao_saida, "application/zip"),
+        filename=nome_saida,
+    )
+
+
+
+# P5.1/P5.2 (pedido do cliente 2026-07-27): media type do download precisa
+# corresponder a extensao do arquivo, ou o Word/PowerPoint recusam abrir por
+# duplo-clique um arquivo cujo Content-Type diz "application/zip".
+_MEDIA_TYPES_PACOTE_REVISADO = {
+    ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ".zip": "application/zip",
+}
+
+
+def _nome_pacote_revisado(revisao: RevisaoSCORM) -> str:
+    """
+    Nome do arquivo baixado: original com o sufixo `-revisado`.
+
+    Sanitizado porque o nome vem de upload do usuario e vai para o cabecalho
+    Content-Disposition — caractere de controle ou aspas ali permitiriam
+    manipular o cabecalho da resposta.
+
+    SCORM (zip/tar na entrada) sempre sai como `.zip` — decisao da v1.4 §4.1,
+    porque o LMS espera zip mesmo quando a entrada era TAR. PPTX/DOCX
+    (P5.1/P5.2) preservam a PROPRIA extensao: o pacote revisado e um
+    pptx/docx valido por dentro, e nomea-lo ".zip" impediria abrir com um
+    duplo-clique no Word/PowerPoint.
+    """
+    base = os.path.basename(revisao.nome_arquivo_original or "pacote.zip")
+    baixo = base.lower()
+
+    if baixo.endswith(".pptx"):
+        base, extensao_saida = base[:-5], ".pptx"
+    elif baixo.endswith(".docx"):
+        base, extensao_saida = base[:-5], ".docx"
+    else:
+        extensao_saida = ".zip"
+        if baixo.endswith(".zip"):
+            base = base[:-4]
+
+    limpo = re.sub(r"[^A-Za-z0-9._-]+", "_", base).strip("._") or "pacote"
+    return f"{limpo}-revisado{extensao_saida}"

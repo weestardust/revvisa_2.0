@@ -1,0 +1,129 @@
+"""
+scripts/inicializar.py
+======================
+
+Prepara o ambiente de DESENVOLVIMENTO:
+
+    1. cria as tabelas no banco (equivalente ao `init_db()`);
+    2. cria um usuario AdminGlobal e um usuario DI, se ainda nao existirem;
+    3. cria um Cliente e um Projeto de exemplo;
+    4. vincula o DI ao projeto (RF-003) — sem esse vinculo, o DI recebe 404
+       ao tentar enviar um SCORM, que e o comportamento correto do sistema;
+    5. imprime as credenciais para você usar no /docs.
+
+Como executar (a partir da pasta do projeto, com o ambiente virtual ativo):
+
+    python -m scripts.inicializar
+
+Rodar de novo e seguro: o script nao duplica registros existentes.
+
+ATENCAO: as senhas de exemplo servem apenas para desenvolvimento local.
+Nunca use este script em producao.
+"""
+
+from sqlalchemy import select
+
+from app.core.security import gerar_hash_senha
+from app.db.database import SessionLocal, init_db
+from app.db.models import (
+    Cliente,
+    ProjetoCurso,
+    RoleUsuario,
+    Usuario,
+    UsuarioProjeto,
+)
+
+# Credenciais de desenvolvimento.
+ADMIN_EMAIL = "admin@revvo.com.br"
+ADMIN_SENHA = "Admin@123"
+DI_EMAIL = "di@revvo.com.br"
+DI_SENHA = "Designer@123"
+
+
+def _obter_ou_criar_usuario(db, email: str, senha: str, role: RoleUsuario) -> Usuario:
+    """Cria o usuario apenas se o e-mail ainda nao existir (idempotente)."""
+    usuario = db.execute(
+        select(Usuario).where(Usuario.email == email)
+    ).scalar_one_or_none()
+
+    if usuario is not None:
+        print(f"  = usuario ja existia: {email} ({usuario.role.value})")
+        return usuario
+
+    usuario = Usuario(
+        email=email,
+        senha_hash=gerar_hash_senha(senha),  # nunca senha em texto plano
+        role=role,
+        is_active=True,
+    )
+    db.add(usuario)
+    db.commit()
+    db.refresh(usuario)
+    print(f"  + usuario criado:    {email} ({role.value})")
+    return usuario
+
+
+def main() -> None:
+    print("\n[1/4] Criando as tabelas do banco...")
+    init_db()
+    print("  ok")
+
+    db = SessionLocal()
+    try:
+        print("\n[2/4] Criando usuarios...")
+        _obter_ou_criar_usuario(db, ADMIN_EMAIL, ADMIN_SENHA, RoleUsuario.ADMIN_GLOBAL)
+        di = _obter_ou_criar_usuario(db, DI_EMAIL, DI_SENHA, RoleUsuario.DI)
+
+        print("\n[3/4] Criando cliente e projeto de exemplo...")
+        cliente = db.execute(
+            select(Cliente).where(Cliente.nome == "Cliente Demonstracao")
+        ).scalar_one_or_none()
+        if cliente is None:
+            cliente = Cliente(nome="Cliente Demonstracao", is_active=True)
+            db.add(cliente)
+            db.commit()
+            db.refresh(cliente)
+            print(f"  + cliente criado:    id={cliente.id} {cliente.nome}")
+        else:
+            print(f"  = cliente ja existia: id={cliente.id} {cliente.nome}")
+
+        projeto = db.execute(
+            select(ProjetoCurso).where(
+                ProjetoCurso.cliente_id == cliente.id,
+                ProjetoCurso.nome == "Curso de Integracao",
+            )
+        ).scalar_one_or_none()
+        if projeto is None:
+            projeto = ProjetoCurso(
+                cliente_id=cliente.id, nome="Curso de Integracao", is_active=True
+            )
+            db.add(projeto)
+            db.commit()
+            db.refresh(projeto)
+            print(f"  + projeto criado:    id={projeto.id} {projeto.nome}")
+        else:
+            print(f"  = projeto ja existia: id={projeto.id} {projeto.nome}")
+
+        print("\n[4/4] Vinculando o DI ao projeto (RF-003)...")
+        vinculo = db.get(UsuarioProjeto, (di.id, projeto.id))
+        if vinculo is None:
+            db.add(UsuarioProjeto(usuario_id=di.id, projeto_id=projeto.id))
+            db.commit()
+            print(f"  + vinculo criado:    usuario={di.id} projeto={projeto.id}")
+        else:
+            print("  = vinculo ja existia")
+
+        # ------------------------------------------------------------------
+        print("\n" + "=" * 66)
+        print("AMBIENTE PRONTO — use estes dados no http://127.0.0.1:8000/docs")
+        print("=" * 66)
+        print(f"  Admin global : {ADMIN_EMAIL} / {ADMIN_SENHA}")
+        print(f"  Designer (DI): {DI_EMAIL} / {DI_SENHA}")
+        print(f"  projeto_id a usar no upload: {projeto.id}")
+        print("=" * 66 + "\n")
+    finally:
+        db.close()
+
+
+if __name__ == "__main__":
+    main()

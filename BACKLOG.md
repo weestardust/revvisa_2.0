@@ -1,0 +1,300 @@
+# Backlog Técnico — Revisão de SCORM por IA
+
+> Atualizado: 2026-07-27
+> Base: Caderno v1.0 + adendos [v1.1](REQUISITOS-v1.1.md), [v1.2](REQUISITOS-v1.2.md), [v1.3](REQUISITOS-v1.3.md) e [v1.4](REQUISITOS-v1.4.md)
+> Legenda de esforço: **P** = pequeno (horas) · **M** = médio (dias) · **G** = grande (semanas)
+> Legenda de estado: ✅ concluído · 🟡 parcial (o que falta está dito no item) · sem marca = não iniciado
+
+## Como ler este documento
+
+Cada item traz a **origem**: se veio de requisito do caderno (rastreável por ID) ou se foi
+**descoberto na construção** — nesse caso com a evidência que o revelou. Itens descobertos
+não estão em nenhum caderno e por isso são os mais fáceis de esquecer.
+
+Estado atual do sistema: pipeline de texto completo e funcionando ponta a ponta
+(upload → fila → extração → revisão por IA → relatório → triagem → XLSX), validado com
+4 pacotes SCORM reais de origens diferentes.
+
+O sistema **encontra, relata E corrige**: o RF-035 está implementado — o revisor aprova
+os ajustes e o sistema gera o pacote SCORM revisado, com validação antes de entregar.
+Ver [v1.4](REQUISITOS-v1.4.md).
+
+### Verificações automatizadas disponíveis
+
+| Comando | O que cobre |
+|---|---|
+| `python -m scripts.verificar` | Ambiente: Redis, API, worker, chave da IA, banco, **migrações**, CSS |
+| `python -m scripts.testar_fluxo` | Fluxo ponta a ponta pela API, **49 asserções**. Gasta centavos de IA |
+| `python -m scripts.testar_aplicacao` | Geração do pacote revisado, **custo zero** (não chama a IA) |
+| `python -m scripts.verificar_acessibilidade` | WCAG 2.1 AA por análise estática, 15 verificações |
+| `python -m scripts.gerar_css` | Regera o CSS; **falha** se houver classe sem regra |
+| `python -m scripts.perfilar <pacote>` | Radiografa um SCORM sem chamar a IA — custo zero |
+
+---
+
+## P0 — Bloqueiam produção
+
+Nada aqui impede a demonstração, mas tudo aqui impede colocar clientes reais.
+
+| # | Item | Origem | Esforço | Por quê |
+|---|------|--------|---------|---------|
+| ✅ P0.1 | ~~**Paralelizar os lotes de IA**~~ **FEITO (2026-07-26)** | Descoberto: revisão real levou 11 min, sendo 10 min de chamadas sequenciais | P | **Ganho medido: 4,2×** (11 min 04 s → 2 min 37 s), sem custo extra. Lote 1 vai isolado (grava o cache do prompt), os demais em paralelo — 6 simultâneos por padrão (`IA_PARALELISMO`) |
+| ✅ P0.2 | ~~**Migrações de esquema (Alembic)**~~ **FEITO (2026-07-27)** | Descoberto: `init_db()` só cria tabelas, não altera. **Entrou por necessidade real:** o RF-035 acrescenta colunas a tabelas com dados dentro | P | Duas revisões: `651a7cf673b5` (esquema anterior) e `92f97cfd3a31` (delta do RF-035). O banco existente foi adotado por `stamp` + `upgrade`, **preservando 19 revisões, 297 apontamentos e 18 registros de auditoria**. URL vem do ambiente (não do `.ini`, que ficaria com credencial no repo) e `render_as_batch` no SQLite. `verificar.py` avisa se o banco está atrás |
+| P0.3 | **HTTPS + criptografia em repouso** | RNF-005, RNF-006 | **M** | Requisito de compliance. É configuração de infraestrutura, não código |
+| ✅ P0.4 | ~~**Tabela `LogAuditoria`**~~ **FEITO (2026-07-26)** | RNF-012 | P | Tabela `logs_auditoria` + `app/services/auditoria.py`. Registra login, upload, triagem, exportação e cancelamento. Falha de auditoria não derruba a operação do usuário |
+| ✅ P0.5 | ~~**Detector de revisão travada + botão cancelar**~~ **FEITO (2026-07-26)** | Descoberto: `Ctrl+C` no worker deixou a revisão #4 presa em `Revisando IA` para sempre | P | `POST /revisoes/{id}/cancelar` + botão na tela + encerramento automático após 45 min sem progresso (`REVISAO_MINUTOS_ABANDONO`). Interrompe o worker de verdade — ver P0.6b |
+| P0.6 | **Retomada por lote** | Descoberto: retomar hoje reprocessa tudo e recobra a IA integralmente | **M** | Transforma um `Ctrl+C` acidental de "US$ 1,25 perdidos" em "continua de onde parou". Exige persistir apontamentos por lote |
+| ✅ P0.6b | ~~**Interromper o worker ao cancelar**~~ **FEITO (2026-07-26)** | Descoberto ao implementar P0.5; **confirmado em teste**: as revisões #17–#19 foram canceladas e voltaram a `Concluido` sozinhas | P | Cancelamento **cooperativo**: a API grava o pedido no Redis, o worker o consulta na fronteira de cada lote e para por vontade própria. `revoke(terminate=True)` foi descartado — no Windows o pool é `solo` (mataria o worker inteiro) e com `task_acks_late` a tarefa voltaria à fila, **recobrando a API**. O lote em curso é pago; nenhum dos seguintes é. Teste de fluxo agora verifica se o cancelamento *gruda* |
+| ✅ P0.7 | ~~**Máx. 3 revisões simultâneas por usuário**~~ **FEITO (2026-07-26)** | v1.1 §8 | P | Recusa com **429** e mensagem clara, antes de gravar o arquivo. Configurável (`MAX_REVISOES_SIMULTANEAS`) |
+| 🟡 P0.8 | **Auditoria WCAG 2.1 AA** — *estática feita, manual pendente* (2026-07-26) | RNF do caderno (Must) | **M** | `scripts/verificar_acessibilidade.py`: 15 verificações, **razão de contraste calculada** de 27 pares. Corrigidos 8 defeitos reais: borda de campo a 1,48:1 (norma pede 3:1), erro a 4,41:1, botão verde a 3,77:1, `<input type=file>` inalcançável por teclado, `<svg>` sem `aria-hidden`, progresso sem `aria-live`, `<th>` sem `scope`, foco perdendo de `.outline-none` na cascata. **Falta com navegador:** teclado ponta a ponta, NVDA, reflow em 320px, zoom 200% |
+| ✅ P0.9 | ~~**Eliminar a CDN do Tailwind**~~ **FEITO (2026-07-26)** | Descoberto: usávamos a CDN Play | P | `scripts/gerar_css.py` emite `app/static/app.css` com **exatamente** as 180 classes usadas: **9,5 KB** contra ~3 MB de runtime da CDN, e a tela **funciona sem internet** — risco real numa sala de apresentação. Sem Node/npm: o projeto segue 100% Python. O gerador **falha** ao achar classe sem regra, em vez de emitir folha incompleta; `verificar.py` confere se está em dia |
+| P0.10 | **Teste Chrome/Edge/Firefox** | RNF do caderno | **P** | Testado só num navegador |
+| 🟡 P0.11 | **Renovação de sessão** — *feita; refresh token real pendente* (2026-07-26) | Descoberto: token de 60 min sem renovação derrubou o download do XLSX | P | `POST /auth/renovar` + renovação automática na tela quando o token passa da metade da validade (inclusive antes do upload, que não passa pelo `api()`). O que impede virar token eterno é o **teto absoluto** `SESSAO_MAXIMA_HORAS=12`, gravado na claim `sli` e carregado adiante em cada renovação. **Não é refresh token de verdade:** mesmo segredo, sem revogação por token — fica para produção |
+| P0.12 | **Teto e alerta de custo de IA** | v1.1 §9 (risco "Custo de API") | **P** | Existe o teto por revisão (`IA_MAX_LOTES`), falta teto por período e alerta |
+
+---
+
+## P1 — Escopo de MVP ainda não construído
+
+| # | Item | Origem | Esforço | Observações |
+|---|------|--------|---------|-------------|
+| ✅ P1.1 | ~~**Aplicar ajustes e gerar pacote revisado**~~ **FEITO (2026-07-27)** | RF-035 (Must na v1.1) | G | `POST /revisoes/{id}/aplicar` + `GET /revisoes/{id}/pacote`. Só escreve o que está **Aceito** e passa por `auto_aplicavel`. **7 barreiras de validação** antes de entregar; se o `.zip` reprova, o download não é oferecido. Saída sempre ZIP; o original nunca é tocado. Testado no pacote real de 43 MB: 72 arquivos preservados, manifesto válido. Ver [v1.4](REQUISITOS-v1.4.md) |
+| ✅ P1.2 | ~~**Ancoragem na extração**~~ **FEITO (2026-07-27)** | Descoberto ao analisar o RF-035 | M | **Medição corrigiu a prioridade:** este item bloqueava só 1,5% do pacote real (13 de 868 fragmentos), não o RF-035 inteiro. Resolvido junto: extração passou a trabalhar sobre o texto BRUTO e gravar o intervalo exato. Três formatos de âncora (`span`, `json`, `json_js`). **Medido: 100% dos 868 fragmentos com âncora, 100% resolvendo byte a byte** |
+| ✅ P1.3 | ~~**Tela de aprovação com abas + ação em massa**~~ **FEITO (2026-07-27)** | v1.3 §2 (fluxo invertido) | M | Abas por **tipo de decisão**, não por categoria — é isso que torna "aceitar todos" defensável na Objetiva e indefensável nas outras. `POST /revisoes/{id}/triagem` com **ids explícitos** (não filtros: o revisor assina embaixo do que viu). **Medido em 318 apontamentos reais: 45,3% caem na aba Objetiva** — ou seja, 45% da triagem virou um clique. Escopo tem precedência sobre categoria; 39 combinações verificadas |
+| ✅ P1.4 | ~~**Diff dos ajustes aplicados**~~ **FEITO (2026-07-27)** | RF-043 | P | Aba "Ajustes no pacote" no XLSX: arquivo, aplicado, antes, depois, motivo da recusa, data. **Recusados primeiro** — são a ação pendente do revisor. A aba só existe depois de gerar o pacote: vazia, sugeriria que nada foi aplicado |
+| P1.5 | **Tabelas reais de regras e critérios** | RF-028 a RF-030, RF-041 | **M** | Hoje `_obter_regras_ativas()` devolve 4 regras fixas. Precisa: `RegraEstilo`, `GuiaEstilo`, `CriterioQualidade`, com versionamento e a precedência projeto → cliente → guia → PT-BR → IA |
+| P1.6 | **CRUD administrativo** | RF-002 | **M** | Usuários, clientes, projetos, permissões. Hoje só via `scripts/inicializar.py` |
+| P1.7 | **Recuperação de senha** | RF-001 / UC-002 | **P** | Depende de P1.8 |
+| P1.8 | **Notificações in-app e e-mail (SMTP)** | Fluxo §4.6 + v1.1 §8 | **M** | E-mails sem conteúdo sensível (RNF-017) |
+| P1.9 | **Ciclo de vida completo dos arquivos** | v1.1 §8 e §10 | **P** | `scripts/limpeza.py` já cobre falhas (24 h), expirados (30 dias) e pastas órfãs. **Divergência deliberada:** o `.zip` original NÃO é apagado ao concluir, porque o RF-035(e) precisa dele para regenerar. Reavaliar quando P1.1 existir: apagar quando o pacote revisado for gerado **e** baixado, ou na expiração |
+| P1.10 | **Perfis adicionais (acesso e critério de revisão)** | Pedido do cliente, 2026-07-27 | **M** | Duas coisas diferentes puxam o mesmo nome — ver análise completa em §"Perfis" abaixo da tabela P5. Resumo: perfil de **acesso** (5º/6º papel além de DI/DG/Equipe de Revisão/Admin) depende de tirar o enum de papel do código e do schema nativo do Postgres (ver D.2 na auditoria) e mover para P1.6; perfil de **critério de revisão** (um "modelo" de regras reaproveitável entre projetos, ex. "rigoroso" vs "leve") é uma extensão natural de P1.5, que já está no pipeline |
+
+---
+
+## P2 — Cobertura de extração e calibração
+
+Descobertos ao perfilar 4 pacotes reais. **Esta seção é o que determina se o sistema
+funciona com os cursos dos clientes ou só com os nossos.**
+
+| # | Item | Evidência | Esforço | Impacto |
+|---|------|-----------|---------|---------|
+| ✅ P2.1 | ~~**Ler JSON dentro de strings JS**~~ **FEITO (2026-07-26)** | `storyline.zip`: o curso inteiro é um JSON gigante numa string. Extraíamos como **um** fragmento | M | **Storyline: 25 → 222 fragmentos, 92% elegíveis, US$ 0,12.** Ao percorrer a estrutura, sabemos com certeza o que é chave e o que é valor — o risco de reescrever chave desaparece por construção |
+| ✅ P2.2 | ~~**Ler arquivos `.json` soltos**~~ **FEITO (2026-07-26)** | `gomo.zip`: 21 arquivos · `builder.zip`: 18 arquivos | P | **builder: 235 → 420 fragmentos.** `claude.zip` inalterado (868) |
+| ✅ P2.3 | ~~**Filtrar texto de framework**~~ **PARCIAL (2026-07-26)** | `gomo.zip`: 231× `'This is the extras tooltip'` | P | Filtro em 3 camadas por chave JSON (técnica / conteúdo / genérico exigente) + rejeição de referência interna (`_player.x`), hex (`0xFFFFFF`), listas de números e tokens de hash. Calibrado com dados reais |
+| P2.3b | **Detectar idioma do conteúdo** | `gomo.zip` produz 2.737 fragmentos com **2 acentos** — o conteúdo é inglês do player | **P** | Um curso em pt-BR não deveria pagar IA para revisar strings em inglês do framework. Filtro por idioma reduziria custo e ruído |
+| P2.4 | **Ler `.xml` (Captivate) e `.vtt`/`.srt` (legendas)** — *estratégia de vídeo detalhada abaixo* | Legendas estão fora de escopo hoje (Won't have "revisão de áudio e vídeo"), mas **texto de legenda é texto** | **M** (Captivate + legenda) | Requer decisão de escopo antes de codificar — decisão proposta na análise de vídeo, abaixo |
+| P2.5 | **Classificação conteúdo × código por projeto** | Hoje `JS_ARQUIVOS_CONTEUDO` é lista global por variável de ambiente | **P** | Deveria ser configuração de projeto (RF-041). Cada ferramenta nomeia diferente |
+| P2.6 | **Calibrar `IA_EFFORT` / `IA_THINKING`** | Medido: 91% da saída do `claude.zip` foi raciocínio, não resposta | **P** | Os controles já existem no `.env`. Falta a medição comparativa (teste B) |
+| P2.7 | **Gabarito com 5 SCORMs reais** | v1.1, pendência #3 | **M** | **Ação da Revvo, não de código.** Sem ele, as metas de 80% de detecção e 95% de extração são incalculáveis. Ordem correta: entregar os `.zip` sem o gabarito → sistema produz sua análise → comparar às cegas |
+
+---
+
+## P3 — Revisão visual (v1.2)
+
+Escopo de MVP por decisão de 2026-07-26, a ser construído **após** o pipeline de texto.
+Campos de ancoragem visual (`escopo`, `captura_ref`, `coordenadas`) já existem nulos em
+`Apontamento`, para entrar sem migração.
+
+| # | Item | Origem | Esforço |
+|---|------|--------|---------|
+| P3.1 | Renderização das telas em navegador headless | RF-044 | **G** |
+| P3.2 | Stub de runtime SCORM (LMS falso) | RF-044(a) | **M** |
+| P3.3 | Navegação automática entre telas | RF-044(b,c) | **G** |
+| P3.4 | Análise visual por modelo de visão | RF-045 | **M** |
+| P3.5 | Guia visual de referência por projeto | RF-046 | **M** |
+| P3.6 | Entidades `CapturaTela` e `GuiaVisual` | v1.2 §6 | **P** |
+| P3.7 | Meta de cobertura de captura | RNF-021 (valor a definir) | **P** |
+
+---
+
+## P4 — Otimização de custo
+
+| # | Item | Origem | Esforço | Ganho |
+|---|------|--------|---------|-------|
+| P4.1 | **Batch API para lotes noturnos** | v1.1 §9 | **M** | **Custo cai 50%**, latência sobe para até 24 h. Inútil para uso interativo, ótimo para revisar acervo |
+| P4.2 | Triagem com modelo leve antes do profundo | v1.1 §8 e §9 | **M** | Haiku pré-filtra fragmentos sem problema aparente; só os suspeitos vão ao modelo capaz |
+| P4.3 | Excluir `js:codigo` do envio à IA | Descoberto: 192 fragmentos de `engine.js` geraram 2 apontamentos de baixo valor | **P** | Economia real, mas há risco: `'Tenho Insegurança'` (conteúdo legítimo) estava em `config-loader.js`. Medir antes |
+
+---
+
+## P5 — Novos tipos de entrada (pedido do cliente, 2026-07-27)
+
+Diferente do P2 (que é cobertura de ferramentas de autoria *dentro* do universo SCORM),
+isto é ampliação de escopo: aceitar como entrada documentos que nunca foram um pacote
+SCORM. As três demandas abaixo vieram na mesma conversa; a análise de cada uma está
+detalhada nas seções em prosa que seguem a tabela.
+
+| # | Item | Esforço | Estratégia (resumo) |
+|---|------|---------|----------------------|
+| ✅ P5.1 | ~~**Upload de PPTX como pacote de entrada**~~ **FEITO (2026-07-27)** | **M** | PPTX já é um ZIP com XML dentro — mesma arquitetura de extração/ancoragem/escrita que HTML e JSON hoje, um extrator novo, sem dependência nova. Verificado ponta a ponta com PPTX real mínimo (sem IA) |
+| ✅ P5.2 | ~~**Upload de DOCX como pacote de entrada**~~ **FEITO (2026-07-27)** | **M** | Mesma lógica do P5.1, aplicada a `word/document.xml` em vez de `ppt/slides/slideN.xml`. Verificado ponta a ponta com DOCX real mínimo (sem IA) |
+| P5.3 | **Revisão de vídeo** | Ver análise — fase 1 é **P**, fase 2 é **G**, fase 3 é maior que P3 inteiro | Fundida com P2.4: a estratégia é entrar por legenda (texto), não por áudio/vídeo em si |
+
+### Análise — P5.1/P5.2: PPTX e DOCX
+
+**Por que isso é mais barato do que parece.** PPTX e DOCX são Office Open XML: por baixo,
+cada um já é um `.zip` com arquivos XML dentro (`ppt/slides/slide1.xml`,
+`ppt/slides/slide2.xml`, ... para PPTX; `word/document.xml` para DOCX). O pipeline atual já
+sabe abrir zip com segurança (zip-slip bloqueado, ver achado S.1 da auditoria — que ao ser
+corrigido protege estes formatos novos de brinde), já sabe extrair texto de XML preservando
+posição exata (é o que `_extrair_de_html` faz com `<p>`/`<span>` e o que a ancoragem `span`
+grava), e já sabe **escrever de volta trocando só o trecho exato** sem reformatar o arquivo
+inteiro (é a base do RF-035). Ou seja: isto não é uma capacidade nova, é a mesma capacidade
+aplicada a uma tag diferente — `<a:t>` (texto de slide) no lugar de texto de `<p>`, `<w:t>`
+(texto de parágrafo) no lugar do mesmo.
+
+**O que de fato precisa ser construído:**
+
+1. `_detectar_formato` (hoje distingue SCORM ZIP vs TAR pela presença de `imsmanifest.xml`)
+   precisa reconhecer PPTX/DOCX como pacote de pleno direito, **sem** exigir manifesto SCORM
+   — a assinatura de arquivo (`ppt/presentation.xml` ou `word/document.xml` dentro do zip)
+   substitui o manifesto como critério de reconhecimento.
+2. Dois extratores novos, `_extrair_de_pptx` e `_extrair_de_docx`, no mesmo padrão de
+   `_extrair_de_html`: abrir o XML como texto bruto, localizar os intervalos de texto
+   revisável, gravar âncora `span`. **Sem** adicionar `python-pptx`/`python-docx` como
+   dependência — essas bibliotecas reescrevem o arquivo inteiro ao salvar, o que contradiz
+   exatamente a decisão já tomada no RF-035 de nunca reformatar (ver v1.4 §2, substituição de
+   trecho bruto).
+3. Validação pós-edição no mesmo espírito da §4 da v1.4 (7 barreiras): reabrir o `.zip`,
+   confirmar que o XML de cada slide/parágrafo ainda faz parse, e — o equivalente ao achado
+   V.2 do HTML — checar que a contagem de tags de formatação não mudou, para não repetir em
+   PPTX/DOCX o mesmo tipo de corrupção silenciosa que V.1 encontrou em atributo HTML.
+4. `app/api/routers/upload.py` aceitar as extensões/MIME types novos na validação de upload.
+
+**Status: feito e verificado em 2026-07-27.** Os 4 pontos acima estão implementados —
+incluindo a decisão de manter `ET.fromstring` (bem-formação XML, mais estrito que a
+contagem de tags do HTML) em vez de replicar a comparação de tags da §4 da v1.4. Também
+corrigido, para o pacote revisado ser de fato usável: o nome/tipo do arquivo baixado agora
+preserva `.pptx`/`.docx` (antes forçava `.zip`, o que impediria abrir por duplo clique no
+Word/PowerPoint) e o seletor de arquivo da tela aceita os dois formatos. Verificado com
+PPTX e DOCX reais mínimos, sem chamar IA — mesmo espírito do `scripts/testar_aplicacao.py`.
+**Não coberto:** a decisão de produto (nome/proposta de valor do sistema ao aceitar entrada
+que não é SCORM — "ainda se chama revisão de SCORM?") segue pendente, sem bloquear o código.
+
+**Risco a favor, não contra:** a estrutura interna de slide/parágrafo do Office é mais
+regular do que o HTML de authoring tools variadas (Storyline, Gomo, builder próprio) — o
+problema que consumiu P1.2/P2.1/P2.2 (texto achatado, JSON embutido em string JS) não deve
+se repetir aqui. Ancorar em PPTX/DOCX deve ser **mais fácil**, não mais difícil, do que o
+que já foi resolvido.
+
+**Decisão pendente, não técnica:** hoje `RevisaoSCORM`/`imsmanifest.xml` são nomes que
+assumem SCORM em toda a modelagem (banco, UI, textos de tela). Aceitar PPTX/DOCX levanta a
+pergunta de produto "isto ainda se chama 'revisão de SCORM'?" — vale decidir o nome/proposta
+de valor antes de fazer o cliente escolher entre "SCORM" e "PPTX/DOCX" numa tela que hoje só
+conhece SCORM.
+
+### Análise — P5.3: vídeo (fundida com P2.4)
+
+O caderno original marca "revisão de áudio e vídeo" como **Won't have**. A pergunta do
+cliente não pede para revogar essa decisão — pede para saber **como seria**, o que é
+diferente e vale responder em fases de custo/risco crescente:
+
+**Fase 1 — legenda, não vídeo (reaproveita 100% do pipeline de texto).** Se o pacote SCORM
+já inclui `.vtt`/`.srt`, isso **é texto puro com timestamp** — a mesma revisão linguística
+que já roda em HTML/JSON roda em legenda sem nenhuma capacidade de IA nova. É literalmente o
+P2.4 já registrado no backlog, só faltando a decisão de escopo, que a análise abaixo já
+resolve: **legenda não é "revisão de áudio e vídeo"** — o Won't have do caderno é sobre
+analisar o conteúdo sonoro/visual do vídeo em si, não sobre o texto que o próprio cliente já
+escreveu como legenda. Recomendo tratar P2.4 como dentro do escopo, com o mesmo padrão de
+extrator dos outros formatos de texto. Esforço **P**, sem novo fornecedor, sem novo custo de
+IA por minuto de vídeo.
+
+**Fase 2 — transcrever o que não tem legenda (capacidade nova, fornecedor novo).** Vídeo sem
+`.vtt`/`.srt` embutido não tem texto para revisar sem transcrição automática (speech-to-text).
+A API da Claude **não transcreve áudio** — isso exigiria um serviço externo (ex.: Whisper,
+AWS Transcribe, Google Speech-to-Text), com custo por minuto de áudio somado ao custo por
+token já medido na seção 3 do relatório executivo, e uma decisão de fornecedor que hoje não
+existe. Depois de transcrito, o texto resultante entra no MESMO pipeline da Fase 1. Esforço
+**G** — é essencialmente um novo pipeline de ingestão, não uma extensão do atual.
+
+**Fase 3 — revisão do vídeo em si (tela, sincronismo, pronúncia).** Detectar Lorem Ipsum
+numa tela de vídeo, um slide fora de sincronia com a narração, ou pronúncia errada exige
+análise de frame/áudio, não de texto — é a mesma classe de trabalho do P3 (revisão visual
+por modelo de visão), aplicada a vídeo em vez de captura de tela estática, e maior em escopo
+que o P3 inteiro (P3 já é **G** e trata só de imagem parada). Não recomendo priorizar antes
+do P3 existir e provar valor.
+
+**Recomendação:** aprovar a Fase 1 (mover P2.4 de "requer decisão" para o backlog priorizável,
+esforço P) agora. Fases 2 e 3 ficam registradas aqui como resposta à pergunta "como
+poderíamos fazer", mas não como compromisso de prazo — dependem de decisão de fornecedor
+(Fase 2) e de o P3 já estar construído e validado (Fase 3).
+
+### Análise — "Poderemos criar diversos perfis?"
+
+A pergunta é ambígua no bom sentido — cobre duas coisas reais e distintas do sistema, e vale
+responder as duas para não faltar contexto na decisão:
+
+**(a) Perfis de acesso (papéis de usuário).** Hoje existem exatamente 4: Admin, DI, DG e
+Equipe de Revisão — fixados desde a decisão de requisitos v1.1. Adicionar um 5º papel (ex.:
+"Cliente" leitor, "Gerente") é possível, mas **não é configuração — é migração de esquema**:
+o papel é um Enum do banco (`app/db/models.py`), e a auditoria técnica (achado D.2) já
+registrou que esse Enum é reforçado de verdade em Postgres (`native_enum`) mas não em SQLite
+— ou seja, cada novo papel precisa de migração Alembic + revisão de todo lugar que decide
+comportamento por papel (a lógica de escopo DI×DG usada na triagem, por exemplo, ver v1.4
+§8.1). Está coberto pelo mesmo trabalho do **P1.6** (CRUD administrativo) — a recomendação é
+desenhar P1.6 já pensando em "papel é dado, não é `if`", para que o 5º e 6º perfil sejam
+cadastro, não deploy.
+
+**(b) Perfis de critério de revisão (um "modelo" de regras reaproveitável).** Esta é a
+leitura mais provável dado o contexto do projeto: poder ter, por exemplo, um perfil
+"educacional financeiro" e um perfil "onboarding corporativo", cada um com seu conjunto de
+regras/critérios de qualidade, e **aplicar o mesmo perfil a vários projetos** sem reconfigurar
+regra por regra a cada cliente novo. Isto não existe hoje nem como mock — o mock atual
+(`_obter_regras_ativas`) devolve 4 regras fixas por projeto individual. É extensão direta do
+**P1.5** (que já está no backlog: `RegraEstilo`, `GuiaEstilo`, `CriterioQualidade` reais):
+adicionar uma tabela `PerfilDeRevisao` que agrupa regras/critérios e pode ser **atribuída**
+a N projetos, em vez de cada projeto ter sua própria cópia solta. Esforço marginal sobre o
+P1.5 já planejado — não é um item novo do zero.
+
+**Recomendação:** se a pergunta era (a), a resposta prática é "sim, mas trate como parte do
+P1.6, não como item isolado". Se era (b), a resposta é "sim, e é quase de graça em cima do
+P1.5 já planejado — vale já desenhar P1.5 com essa tabela de perfil desde o início, para não
+refatorar depois". Recomendo confirmar qual das duas leituras é a intenção antes de estimar
+prazo, porque o esforço e a urgência são bem diferentes.
+
+---
+
+## Medições de referência
+
+Guardadas para comparação futura. Modelo `claude-sonnet-5`, esforço padrão do modelo.
+
+| Pacote | Fragmentos | Distintos | Lotes | Apontamentos | Ocorrências | Tempo | Custo |
+|---|---|---|---|---|---|---|---|
+| `claude.zip` (CAIXA, 43 MB) | 868 | 821 | 9 | 29 | 30 | **11 min 04 s** | **US$ 1,25** |
+| `builder.zip` (21 MB) | 235 | 119 | 2 | 14 | 57 | **1 min 01 s** | **US$ 0,115** |
+
+Perfilamento (sem custo de IA), **antes e depois do suporte a JSON**:
+
+| Pacote | Formato | Fragmentos antes → depois | Elegíveis | Custo estimado | Veredito |
+|---|---|---|---|---|---|
+| `claude.zip` | TAR (nomeado .zip) | 868 → **868** | 77% | US$ 0,74 | ✅ Ótimo (inalterado) |
+| `builder.zip` | ZIP | 235 → **420** | 85% | US$ 0,15 | ✅ Ótimo |
+| `storyline.zip` | ZIP | 25 → **222** | **92%** | US$ 0,12 | ✅ Viável (era inútil) |
+| `gomo.zip` | ZIP | 2.004 → **2.737** | 39% | US$ 0,55 | ⚠️ Conteúdo em inglês — é export de **template**, não curso finalizado. Ver P2.3b |
+
+---
+
+## Sequência recomendada
+
+### Já executado (2026-07-26)
+
+Em ordem de conclusão: **P0.1** (paralelismo, 4,2×) → **P2.1 + P2.2 + P2.3** (JSON,
+que abriu o Storyline) → **P0.4** (auditoria) → **P0.5 + P0.7** (cancelar, limite de
+simultâneas) → tolerância a falha por lote → **P0.6b** (cancelamento efetivo) →
+**P0.9** (fim da CDN) → **P0.11** (renovação de sessão) → **P0.8** (WCAG estático) →
+**P0.2** (Alembic) → **P1.2 + P1.1** (ancoragem e geração do pacote revisado) →
+**P1.3 + P1.4** (abas com ação em massa e diff no XLSX).
+
+### Próximo
+
+1. **P2.7** (gabarito) — depende de agenda de pessoas, não de código, e é o único item
+   que desbloqueia toda decisão de qualidade: metas de aceite, comparação entre modelos
+   e quantificação da variabilidade. **É o maior item em aberto do projeto**
+2. **P1.5** (regras e critérios reais) — remove o mock de 4 regras e desbloqueia o
+   Admin. Hoje as regras do cliente estão fixas no código
+3. **P1.6** (CRUD administrativo) — sem ele, cadastrar cliente e projeto exige rodar
+   script no servidor
+4. **P0.3 · P0.6 · P0.10 · P0.12** e a parte manual de **P0.8** — endurecimento antes
+   de cliente real
+5. **P1.8** (notificações por SMTP) e **P1.7** (recuperação de senha, que depende dela)
+6. **P3** — revisão visual
