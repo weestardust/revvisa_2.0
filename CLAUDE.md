@@ -79,9 +79,12 @@ para verificar de graça", **não** "está tudo certo".
 - `AUDITORIA-TECNICA.md` — auditoria técnica completa, achados por severidade.
 - `BACKLOG.md` — backlog de funcionalidades e status de cada item.
 - `CADERNO-DEFINITIVO.md`, `RELATORIO-EXECUTIVO.md` — visão de produto/negócio.
-- `REQUISITOS-v1.1.md` a `v1.6.md` — histórico de requisitos (o mais recente é o vigente).
+- `REQUISITOS-v1.1.md` a `v1.7.md` — histórico de requisitos (o mais recente é o vigente).
   A v1.5 responde às perguntas de escopo sobre imagem, vídeo, UX e teste funcional;
-  a v1.6 registra as decisões do P1.5 (regras e critérios reais), fatia por fatia.
+  a v1.6 registra as decisões do P1.5 (regras e critérios reais), fatia por fatia;
+  a v1.7 registra três pedidos ainda **não implementados** — cadastro de requisitos pelo
+  Admin (RF-050, cor por verificação estática), padrão de revisão da própria Revvo
+  (RF-051, nível que hoje não existe) e provedor de IA por tipo de revisão (RF-052).
 - `SEGURANCA-DADOS-E-IA-MULTIPROVEDOR.md`/`.pdf` — política de dados e estratégia de IA.
 
 ## Regras de segurança sempre válidas

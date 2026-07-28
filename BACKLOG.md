@@ -26,7 +26,7 @@ Ver [v1.4](REQUISITOS-v1.4.md).
 | `python -m scripts.verificar` | Ambiente: Redis, API, worker, chave da IA, banco, **migrações**, CSS |
 | `python -m scripts.testar_fluxo` | Fluxo ponta a ponta pela API, **49 asserções**. Gasta centavos de IA |
 | `python -m scripts.testar_aplicacao` | Geração do pacote revisado, **custo zero** (não chama a IA) |
-| `python -m scripts.testar_regras` | Regras, critérios e precedência (RF-014, RF-041/042), **34 verificações, custo zero** |
+| `python -m scripts.testar_regras` | Regras, critérios, precedência e validação por perfil (RF-013/014/041/042), **45 verificações, custo zero** |
 | `python -m scripts.verificar_acessibilidade` | WCAG 2.1 AA por análise estática, 15 verificações |
 | `python -m scripts.gerar_css` | Regera o CSS; **falha** se houver classe sem regra |
 | `python -m scripts.perfilar <pacote>` | Radiografa um SCORM sem chamar a IA — custo zero |
@@ -63,8 +63,9 @@ Nada aqui impede a demonstração, mas tudo aqui impede colocar clientes reais.
 | ✅ P1.2 | ~~**Ancoragem na extração**~~ **FEITO (2026-07-27)** | Descoberto ao analisar o RF-035 | M | **Medição corrigiu a prioridade:** este item bloqueava só 1,5% do pacote real (13 de 868 fragmentos), não o RF-035 inteiro. Resolvido junto: extração passou a trabalhar sobre o texto BRUTO e gravar o intervalo exato. Três formatos de âncora (`span`, `json`, `json_js`). **Medido: 100% dos 868 fragmentos com âncora, 100% resolvendo byte a byte** |
 | ✅ P1.3 | ~~**Tela de aprovação com abas + ação em massa**~~ **FEITO (2026-07-27)** | v1.3 §2 (fluxo invertido) | M | Abas por **tipo de decisão**, não por categoria — é isso que torna "aceitar todos" defensável na Objetiva e indefensável nas outras. `POST /revisoes/{id}/triagem` com **ids explícitos** (não filtros: o revisor assina embaixo do que viu). **Medido em 318 apontamentos reais: 45,3% caem na aba Objetiva** — ou seja, 45% da triagem virou um clique. Escopo tem precedência sobre categoria; 39 combinações verificadas |
 | ✅ P1.4 | ~~**Diff dos ajustes aplicados**~~ **FEITO (2026-07-27)** | RF-043 | P | Aba "Ajustes no pacote" no XLSX: arquivo, aplicado, antes, depois, motivo da recusa, data. **Recusados primeiro** — são a ação pendente do revisor. A aba só existe depois de gerar o pacote: vazia, sugeriria que nada foi aplicado |
-| 🟡 P1.5 | **Tabelas reais de regras e critérios** — *fatia 1 feita (2026-07-28)* | RF-011 a RF-014, RF-041/042 (**não** RF-028–030 — ver nota) | **M** | **Fatia 1 ✅:** tabela `regras_estilo`, enum `TipoRegra` (RF-012), precedência projeto → cliente (RF-014) e `regras_snapshot` (RF-041). Mock virou seed de demo. **Fatia 2 ✅:** tabela `criterios_qualidade` — tom, público-alvo, instruções livres, exemplos bom/ruim com precedência **campo a campo**, e categorias ativáveis por projeto (RF-042) com filtragem defensiva do resultado. Prompt **byte a byte idêntico** para quem não configurou nada, travado por teste (34 verificações). **Faltam:** fatia 3 (regra efêmera do DI, RF-013), fatia 4 (upload de guia, RF-011). Detalhe em [v1.6](REQUISITOS-v1.6.md) |
-| P1.6 | **CRUD administrativo** | RF-002 | **M** | Usuários, clientes, projetos, permissões. Hoje só via `scripts/inicializar.py` |
+| 🟡 P1.5 | **Tabelas reais de regras e critérios** — *fatias 1–3 feitas (2026-07-28)* | RF-011 a RF-014, RF-041/042 (**não** RF-028–030 — ver nota) | **M** | **Fatia 1 ✅:** tabela `regras_estilo`, enum `TipoRegra` (RF-012), precedência projeto → cliente (RF-014) e `regras_snapshot` (RF-041). Mock virou seed de demo. **Fatia 2 ✅:** tabela `criterios_qualidade` — tom, público-alvo, instruções livres, exemplos bom/ruim com precedência **campo a campo**, e categorias ativáveis por projeto (RF-042) com filtragem defensiva do resultado. Prompt **byte a byte idêntico** para quem não configurou nada, travado por teste. **Fatia 3 ✅:** `revisao_id` + `criado_por_id` em `regras_estilo` e `app/services/regras.py` — Admin cria catálogo, DI/DG/Equipe criam regra válida **só naquela revisão** (RF-013), com precedência revisão → projeto → cliente. 45 verificações de custo zero na CI. **Faltam:** fatia 4 (upload de guia, RF-011) e **fatia 5** (padrão da casa, RF-051 — linha abaixo). Detalhe em [v1.6](REQUISITOS-v1.6.md) |
+| P1.5.5 | **Padrão de revisão da casa (nível global)** — *fatia 5 do P1.5* | RF-051 (**novo**), [v1.7](REQUISITOS-v1.7.md) §2 | **P** | Hoje `cliente_id` é **NOT NULL** nas duas tabelas: não existe como cadastrar uma regra da **Revvo** que valha para todos os clientes — o padrão da casa vive dentro do system prompt, em Python. Fatia 1 tirou as regras do código para o cliente e deixou a casa para trás. Fatia 5: `cliente_id` anulável (nulo = casa), terceiro índice único parcial (`NULL ≠ NULL`, v1.6 §2.1), um degrau a mais na precedência (`projeto → cliente → casa`) e a marca **não-negociável** para regra de casa que não pode ser desligada em silêncio por regra de projeto. **Vale fazer antes do P1.6:** feito depois, a tela de cadastro nasce cega para o terceiro nível e é refeita |
+| P1.6 | **CRUD administrativo** | RF-002 | **M** | Usuários, clientes, projetos, permissões, **regras e critérios**. Hoje só via `scripts/inicializar.py`. **Prioridade subiu (2026-07-28):** o P1.5 tirou as regras do código, mas para o Admin nada mudou — antes era preciso um técnico para editar Python, agora é preciso um técnico para rodar SQL. O valor do P1.5 só chega ao usuário aqui ([v1.7](REQUISITOS-v1.7.md) §1.1) |
 | P1.7 | **Recuperação de senha** | RF-001 / UC-002 | **P** | Depende de P1.8 |
 | P1.8 | **Notificações in-app e e-mail (SMTP)** | Fluxo §4.6 + v1.1 §8 | **M** | E-mails sem conteúdo sensível (RNF-017) |
 | P1.9 | **Ciclo de vida completo dos arquivos** | v1.1 §8 e §10 | **P** | `scripts/limpeza.py` já cobre falhas (24 h), expirados (30 dias) e pastas órfãs. **Divergência deliberada:** o `.zip` original NÃO é apagado ao concluir, porque o RF-035(e) precisa dele para regenerar. Reavaliar quando P1.1 existir: apagar quando o pacote revisado for gerado **e** baixado, ou na expiração |
@@ -281,11 +282,40 @@ capacidade só. As demais estão respondidas abaixo ou já cobertas por P3/P5.3.
 | P6.2 | **Verificação estática de integridade** — `href`/`src` apontando para arquivo ausente, mídia com 0 byte, âncora órfã, `onclick` sem função definida | v1.5 §6 | **P/M** | Determinística, sem IA, sem custo por execução. Pega boa parte do "não funciona" sem executar nada |
 | P6.3 | **Vídeo sem trilha de áudio / trilha silenciosa** | v1.5 §5.2 | **P** | `ffprobe`, custo zero, resultado binário. Não é revisão por IA — é checagem técnica, deve ficar ao lado da validação de pacote |
 | P6.4 | **Decisão de produto: o sistema entra em QA funcional?** | v1.5 §6 | — | Não é código. "O botão funciona?" é outra disciplina; aceitar isso muda a proposta de valor. Mesma pergunta de posicionamento que P5.1/P5.2 levantou, numa dimensão maior. Bloqueia dimensionar o P3 runtime |
+| P6.5 | **Regra de marca verificável estaticamente (cor proibida)** | RF-050 (**novo**), [v1.7](REQUISITOS-v1.7.md) §1.2 | **P** | Cor proibida é o caso mais fácil da família visual, e o RF-046/P3 é caro demais para ele: `#RRGGBB`/`rgb()` no CSS e `<a:srgbClr>` no XML de PPTX/DOCX são procuráveis **no fonte**, sem navegador, sem modelo de visão, custo zero — mesma classe do P6.2. **Não** pega cor dentro de imagem raster nem cor calculada em JS: esses continuam sendo P3. Apontamento de escopo **Visual**, portanto nunca auto-aplicável (v1.2 §5), e o relatório precisa declarar que a cobertura é parcial — senão "nenhuma cor proibida encontrada" será lido como "identidade visual correta" |
+
+**Cadastro dos requisitos de texto do cliente/projeto** (nome da empresa em maiúscula,
+"Cliente" com C maiúsculo) **não gera item novo**: o modelo existe desde o P1.5 fatias 1 e
+2 — o que falta é tela, e isso é o **P1.6**. Ver [v1.7](REQUISITOS-v1.7.md) §1.1.
 
 **Já coberto, não gera item novo:** texto × imagem e validação de UX → **P3.1–P3.4**
 (análise visual; UX é diagnóstico, *nunca* auto-aplicável — v1.2 §5). Revisão de vídeo →
 **P5.3** (as três fases seguem válidas). "A API dá conta de muita informação?" → **sim**,
 o limite é a trava de custo `IA_MAX_LOTES=40`, não a API — ver v1.5 §3.
+
+---
+
+## P7 — Provedores de IA por tipo de revisão (pedido de 2026-07-28)
+
+Hoje é **um** provedor, **um** modelo, configuração **global** no `.env`
+(`ANTHROPIC_API_KEY` lida pelo SDK, `IA_EFFORT`, `IA_THINKING`, `IA_TAMANHO_LOTE`,
+`IA_MAX_LOTES`, `IA_PARALELISMO`). Não há noção de "tipo de revisão" na configuração —
+porque só existe um tipo. O `SEGURANCA-DADOS-E-IA-MULTIPROVEDOR.md` já responde **qual**
+fornecedor por tarefa e a política de retenção de cada um; o que falta é o **mecanismo**.
+Análise completa em [v1.7](REQUISITOS-v1.7.md) §3. Requisito: **RF-052 [NOVO]**.
+
+| # | Item | Quando | Esforço | Nota |
+|---|------|--------|---------|------|
+| P7.1 | **Camada de provedor para texto** — extrair a chamada de IA do `tasks.py` para `app/services/ia.py`, com `IA_TEXTO_PROVEDOR`/`IA_TEXTO_MODELO` | **agora** | **P** | Um provedor implementado (Anthropic), **zero** mudança de comportamento, travado pelo mesmo teste de prompt byte a byte idêntico da fatia 1. É o que torna P7.2/P7.3 possíveis sem reescrever o worker |
+| P7.2 | **Provedor de visão** (`IA_VISUAL_*`) | depois do **P3** | **P** sobre o P3 | Antes do P3 existir, é campo de configuração que não faz nada — e que alguém vai preencher achando que fez |
+| P7.3 | **Provedor de transcrição** (`IA_TRANSCRICAO_*`) | se a fase 2 do **P5.3** for aprovada | **P** sobre o P5.3 | Aqui há decisão real de fornecedor (Whisper/AWS/Google): a API da Claude não transcreve áudio |
+
+**Duas restrições registradas com o requisito:** (a) a configuração é **por ambiente, não
+por cliente** — por cliente multiplicaria a matriz de teste e ampliaria a superfície de
+vazamento; (b) cada provedor novo é um **contrato** novo (retenção, treinamento,
+jurisdição), decisão de negócio e segurança, não de código. **Dependência:** o teto de
+custo do **P0.12** pressupõe um provedor só; com mais de um, precisa ser por provedor,
+senão o alerta mede metade da conta.
 
 ---
 
@@ -325,11 +355,15 @@ simultâneas) → tolerância a falha por lote → **P0.6b** (cancelamento efeti
 1. **P2.7** (gabarito) — depende de agenda de pessoas, não de código, e é o único item
    que desbloqueia toda decisão de qualidade: metas de aceite, comparação entre modelos
    e quantificação da variabilidade. **É o maior item em aberto do projeto**
-2. **P1.5** (regras e critérios reais) — remove o mock de 4 regras e desbloqueia o
-   Admin. Hoje as regras do cliente estão fixas no código
-3. **P1.6** (CRUD administrativo) — sem ele, cadastrar cliente e projeto exige rodar
-   script no servidor
-4. **P0.3 · P0.6 · P0.10 · P0.12** e a parte manual de **P0.8** — endurecimento antes
+2. **P1.5** (regras e critérios reais) — fatias 1 e 2 feitas; faltam 3, 4 e a **fatia 5**
+   (**P1.5.5**, padrão da casa), que é a mais barata e precisa vir **antes** do P1.6 para
+   a tela nascer com os três níveis de precedência
+3. **P1.6** (CRUD administrativo) — sem ele, cadastrar cliente, projeto **e regra** exige
+   rodar script no servidor, e o ganho do P1.5 não chega ao Admin
+4. **P7.1** (camada de provedor de IA para texto) — esforço P, sem mudança de
+   comportamento, e é o pré-requisito de qualquer configuração por tipo de revisão
+5. **P0.3 · P0.6 · P0.10 · P0.12** e a parte manual de **P0.8** — endurecimento antes
    de cliente real
-5. **P1.8** (notificações por SMTP) e **P1.7** (recuperação de senha, que depende dela)
-6. **P3** — revisão visual
+6. **P1.8** (notificações por SMTP) e **P1.7** (recuperação de senha, que depende dela)
+7. **P3** — revisão visual (e, antes dele, **P6.5**: cor proibida por verificação
+   estática, que não espera o P3)

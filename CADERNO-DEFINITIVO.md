@@ -99,6 +99,7 @@ em massa por aba → gera e baixa o pacote corrigido.
 | **v1.3** | 2026-07-26 | Decisões tomadas **durante** a construção, validadas em 4 SCORMs reais | Fluxo inverte para aprovar-antes-de-aplicar (RF-048); classificação de JS em 3 níveis; TAR aceito além de ZIP; leitura de JSON solto e embutido; filtro de bibliotecas de terceiros |
 | **v1.4** | 2026-07-27 | RF-035 implementado e medido | Âncora exata por trecho (3 formatos); 7 barreiras de validação antes de entregar o pacote; abas de triagem com ação em massa (45% da triagem virou 1 clique); diff no XLSX |
 | **Auditoria técnica** | 2026-07-27 | Leitura integral do código-fonte por auditoria externa | 1 achado crítico (W.1, duplicação/cobrança dupla de IA em redelivery), corrigido no mesmo dia; nota geral 6,4/10 |
+| **v1.7** | 2026-07-28 | Três pedidos de registro: cadastro de requisitos pelo Admin, parâmetros de revisão da própria Revvo e APIs por tipo de revisão | Regra de marca verificável **sem** o P3 (RF-050); **padrão da casa** como nível de precedência que não existia (RF-051); provedor/modelo por tipo de revisão (RF-052). Achado central: `cliente_id` NOT NULL torna impossível cadastrar regra da Revvo — o padrão da casa está no system prompt |
 | **Este caderno** | 2026-07-27 | Consolidação pedida por Igor Magalhães | Junta as 4 versões + relatório executivo + auditoria + backlog + 3 novas demandas (PPTX/DOCX, vídeo, perfis) em documento único |
 
 ---
@@ -123,8 +124,8 @@ para rastreabilidade.
 | RF-010 | Revisão linguística PT-BR (must have) | v1.0 | ✅ |
 | RF-011 | Upload de guia de estilo (PDF/DOCX/XLSX/CSV) + extração de regras candidatas | v1.0 | 🟡 — **regras saíram do código para o banco em 2026-07-28** (tabela `regras_estilo`, P1.5 fatia 1). O **upload de guia** ainda não existe: é a fatia 4 |
 | RF-012 | Tipos de regra estruturada (termo proibido/preferencial/obrigatório etc.) | v1.0 | ✅ — enum `TipoRegra` com 5 tipos (proibido, preferencial, obrigatório, padrão de escrita, padrão de interface), persistido com CHECK constraint |
-| RF-013 | Validação de regra por perfil (Admin = persistente, DI = só na revisão atual) | v1.0 | Fatia 3 do P1.5 — o modelo já existe, falta o escopo efêmero por revisão |
-| RF-014 | Precedência de regras (projeto → cliente → guia → PT-BR → IA) | v1.0 | 🟡 — **projeto → cliente resolvido no banco e coberto por teste** (`scripts/testar_regras.py`); guia depende do RF-011, e os dois últimos níveis vivem no system prompt. Sem UI de gestão (P1.6) |
+| RF-013 | Validação de regra por perfil (Admin = persistente, DI = só na revisão atual) | v1.0 | ✅ — `regras_estilo.revisao_id` + `app/services/regras.py::criar_regra()` (2026-07-28). Admin cria catálogo; DI/DG/Equipe criam regra válida só na revisão. Falta só o endpoint/UI (P1.6) |
+| RF-014 | Precedência de regras (projeto → cliente → guia → PT-BR → IA) | v1.0 | 🟡 — **revisão → projeto → cliente resolvido no banco e coberto por teste** (`scripts/testar_regras.py`); o nível *guia* depende do RF-011, e os dois últimos vivem no system prompt. Sem UI de gestão (P1.6) |
 | RF-015 | Original preservado; ajustes só em cópia **[ALTERADO v1.1]** | v1.0 → v1.1 | ✅ |
 | RF-016 | Relatório em tela | v1.0 | ✅ |
 | RF-017 | Estrutura obrigatória do apontamento | v1.0 | ✅ |
@@ -160,6 +161,9 @@ para rastreabilidade.
 | RF-047 | Ancoragem visual do apontamento (captura + coordenadas) **[NOVO v1.2]** | v1.2 | Campos já existem nulos no modelo (`Apontamento`), sem migração pendente quando a fase iniciar — backlog P3.6 |
 | RF-048 | Tela de aprovação por abas com ação em massa **[NOVO v1.3, fluxo invertido]** | v1.3 | ✅ — implementado v1.4; medido: 45,3% dos apontamentos reais caem em aba de ação em massa |
 | RF-049 | Lista de arquivos de conteúdo configurável por projeto **[NOVO v1.3]** | v1.3 | 🟡 — hoje é variável de ambiente global, não por projeto (backlog P2.5) |
+| RF-050 | Regra de marca verificável estaticamente — paleta proibida/permitida por cliente/projeto **[NOVO v1.7]** | v1.7 | Não iniciado — backlog P6.5. Cor no fonte (`#RRGGBB`, `<a:srgbClr>`) é achável sem navegador nem IA; cor em imagem raster ou calculada em JS continua dependendo do RF-046/P3. Apontamento **Visual**, nunca auto-aplicável |
+| RF-051 | Padrão de revisão da casa (nível global, acima do cliente na herança) **[NOVO v1.7]** | v1.7 | Não iniciado — backlog P1.5.5. Hoje `cliente_id` é NOT NULL: o padrão da Revvo está dentro do system prompt, em Python. Inclui a marca **não-negociável** para regra de casa que não pode ser sobreposta em silêncio |
+| RF-052 | Configuração de provedor e modelo **por tipo de revisão** (texto/visual/transcrição) **[NOVO v1.7]** | v1.7 | Não iniciado — backlog P7.1–P7.3. Hoje é um provedor global no `.env`. Por **ambiente**, não por cliente. O *qual fornecedor* já está decidido em `SEGURANCA-DADOS-E-IA-MULTIPROVEDOR.md`; falta o mecanismo |
 | **P5.1** | Upload de PPTX como pacote de entrada **[NOVO 2026-07-27]** | pedido do cliente | Não iniciado — estratégia definida na seção 15.1 |
 | **P5.2** | Upload de DOCX como pacote de entrada **[NOVO 2026-07-27]** | pedido do cliente | Não iniciado — estratégia definida na seção 15.1 |
 

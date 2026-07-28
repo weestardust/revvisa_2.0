@@ -2,7 +2,7 @@
 
 > Data: 2026-07-28
 > Base: Caderno v1.0 + adendos [v1.1](REQUISITOS-v1.1.md) a [v1.5](REQUISITOS-v1.5.md)
-> Status: **fatia 1 implementada e verificada**; fatias 2 a 4 em construção
+> Status: **fatias 1, 2 e 3 implementadas e verificadas**; fatia 4 (RF-011) em construção
 
 Este adendo registra as decisões de tirar as regras de estilo de dentro do código.
 É escrito por fatias, e cresce conforme cada uma entra.
@@ -84,6 +84,10 @@ Por isso, dois índices parciais em vez de um constraint:
 uq_regra_projeto_termo  UNIQUE (projeto_id, termo)  WHERE projeto_id IS NOT NULL
 uq_regra_cliente_termo  UNIQUE (cliente_id, termo)  WHERE projeto_id IS NULL
 ```
+
+> **Atualizado na fatia 3:** os dois predicados acima ganharam `AND revisao_id IS NULL`, e
+> um terceiro índice entrou para as regras efêmeras. Sem isso, o caso de uso principal do
+> RF-013 colidia com o catálogo — ver seção 18.
 
 Verificado em SQLite com os seis casos: duplicata de cliente **bloqueada**, duplicata de
 projeto **bloqueada**, regra de projeto sobrepondo a de cliente **aceita**, e termos
@@ -284,7 +288,7 @@ As novas:
 Migração `a63f38532d8d`, aditiva, aplicada com **30 revisões, 348 apontamentos e 96 logs
 preservados**.
 
-## 15. O que a fatia 2 não faz
+## 15. O que a fatia 2 não faz (continua no fim do documento)
 
 - **Sem UI** — cadastrar critério é via SQL até o P1.6.
 - **Não valida os nomes das categorias** no cadastro. Uma categoria escrita errada em
@@ -292,3 +296,104 @@ preservados**.
   (todas) com aviso no log. Validação de verdade entra com o CRUD.
 - **Não versiona o catálogo de critérios** — mesma decisão da seção 3, com o
   `criterios_snapshot` cumprindo o papel de auditoria.
+
+---
+
+# Fatia 3 — Regra efêmera do DI vs. permanente do Admin (RF-013)
+
+> Implementada e verificada em 2026-07-28. Migração `7b274d2b1316`.
+
+## 16. O problema de produto
+
+O RF-013 pede: **Admin cria regra permanente; DI cria regra que vale só na revisão
+atual.** A razão é concreta — um DI revisando um curso percebe que, *naquele* material,
+"Empregado" deve virar "Servidor" por exigência do órgão. Ele precisa disso agora, mas
+não tem autoridade para mudar o padrão do cliente para todos os cursos futuros.
+
+Sem essa distinção, só há dois caminhos ruins: ou o DI espera o Admin (trava o trabalho),
+ou o DI edita o catálogo (muda o padrão de todo mundo sem querer).
+
+## 17. Modelagem: um terceiro nível, não uma tabela nova
+
+`regras_estilo` ganhou `revisao_id` (anulável) e `criado_por_id`. A precedência do RF-014
+passa a ter três degraus:
+
+| `revisao_id` | `projeto_id` | Nível | Quem cria |
+|---|---|---|---|
+| nulo | nulo | 0 — catálogo do cliente | Admin |
+| nulo | preenchido | 1 — catálogo do projeto | Admin |
+| **preenchido** | nulo | **2 — efêmera da revisão** | DI, DG, Equipe de Revisão |
+
+Mais específico vence. Uma tabela separada duplicaria colunas e obrigaria a unir dois
+`SELECT`s para montar o mesmo prompt.
+
+`criado_por_id` usa `RESTRICT` (não `CASCADE`), pelo mesmo motivo de
+`revisoes_scorm.usuario_id`: a trilha de "quem mandou apontar isso" não some junto com o
+usuário — desative-o, não o apague. Já `revisao_id` usa `CASCADE`: regra efêmera não
+sobrevive à revisão que a criou, porque perde o único contexto em que existia.
+
+## 18. A armadilha dos índices parciais (encontrada em execução)
+
+O caso de uso principal do RF-013 é justamente criar uma regra efêmera **para um termo
+que já está no catálogo**. Mas os índices únicos da fatia 1 eram:
+
+```
+uq_regra_cliente_termo  UNIQUE (cliente_id, termo)  WHERE projeto_id IS NULL
+```
+
+Uma regra efêmera tem `projeto_id` nulo — então ela caía nesse índice e colidia com a
+regra de catálogo do mesmo termo. O DI receberia **409 exatamente no cenário que a fatia
+existe para resolver**.
+
+Correção: os dois índices do catálogo ganharam `AND revisao_id IS NULL`, e um terceiro
+índice (`uq_regra_revisao_termo`) impede o DI de duplicar o mesmo termo dentro da própria
+revisão.
+
+**Dois aprendizados operacionais registrados:**
+
+1. **O `--autogenerate` do Alembic não detecta mudança de predicado de índice.** Ele
+   compara nome e colunas, não a cláusula `WHERE`. O `drop_index` + `create_index` teve
+   de ser escrito à mão — e, sem isso, a migração passaria "verde" deixando o bug de pé.
+2. **`batch_alter_table` no SQLite exige constraint nomeada.** O autogenerate emite
+   `create_foreign_key(None, ...)`, o que falha com `ValueError: Constraint must have a
+   name`. A migração abortou de forma limpa (transação atômica, versão intacta, zero
+   perda) e as FKs receberam nome explícito.
+
+## 19. Decisão: a validação de perfil vive num serviço, antes de existir endpoint
+
+`app/services/regras.py::criar_regra()` concentra a decisão do RF-013, seguindo o mesmo
+padrão de `services/permissoes.py` — cuja justificativa vale igual aqui: **regra de
+autorização duplicada em dois lugares é como se abre brecha**, porque uma cópia é
+corrigida e a outra fica para trás.
+
+O endpoint só chega no P1.6. A camada entra antes de propósito, para que a UI, quando
+vier, apenas exponha a decisão em vez de reimplementá-la.
+
+O serviço também:
+
+- **força a coerência** da regra efêmera: `cliente_id` vem da própria revisão (não do
+  request, que poderia apontar para o cliente errado) e `projeto_id` fica nulo, para não
+  existirem dois caminhos dizendo a mesma coisa com risco de discordarem;
+- **recusa regra em revisão já processada** com 409, em vez de aceitar em silêncio uma
+  regra que nunca teria efeito;
+- **traduz colisão de índice em 409** com mensagem útil, em vez de deixar vazar um 500.
+
+## 20. Verificação da fatia 3
+
+`scripts/testar_regras.py` subiu de 34 para **45 verificações**. As novas:
+
+| # | O que cobre |
+|---|---|
+| 11 | Efêmera vence catálogo; **não vaza** para outra revisão; sem revisão no contexto, só o catálogo responde |
+| 12 | DI não cria permanente (403); Admin cria; termo repetido na revisão (409); termo vazio (422); revisão inexistente (404); revisão já processada (409) |
+
+O teste 11 cria a regra efêmera para o termo `"Empregado"`, **que já existe no catálogo** —
+é a verificação que teria pegado a armadilha da seção 18.
+
+## 21. O que a fatia 3 não faz
+
+- **Sem endpoint e sem UI** — só a camada de serviço. Ambos vêm no P1.6.
+- **Não limpa regras efêmeras** de revisões antigas por idade: elas somem junto com a
+  revisão (`CASCADE`), e o `scripts/limpeza.py` já remove revisões expiradas.
+- **Não permite ao DI editar ou desativar** regra de catálogo — só criar a própria
+  efêmera. Editar catálogo é do Admin, por definição do RF-013.

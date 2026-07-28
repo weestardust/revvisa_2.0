@@ -30,6 +30,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from fastapi import HTTPException  # noqa: E402
 from sqlalchemy import create_engine  # noqa: E402
 from sqlalchemy.orm import sessionmaker  # noqa: E402
 
@@ -40,9 +41,14 @@ from app.db.models import (  # noqa: E402
     EscopoApontamento,
     ProjetoCurso,
     RegraEstilo,
+    RevisaoSCORM,
+    RoleUsuario,
     SeveridadeApontamento,
+    StatusRevisao,
     TipoRegra,
+    Usuario,
 )
+from app.services.regras import criar_regra  # noqa: E402
 from app.worker.tasks import (  # noqa: E402
     _montar_system_prompt,
     _obter_criterios_ativos,
@@ -298,6 +304,86 @@ def main() -> int:
     for esperado in ("direto e tecnico", "engenheiros", "Prefira voz ativa.",
                      "EVITE: foi realizado", "PREFIRA: fizemos"):
         checar(esperado in p_com, f"o prompt carrega '{esperado}'")
+
+    # --- 11. Regra efemera da revisao (RF-013) ----------------------------
+    print("\n11. Regra efemera: precedencia e isolamento (RF-013)")
+    admin = Usuario(id=1, email="admin@x", senha_hash="x",
+                    role=RoleUsuario.ADMIN_GLOBAL, is_active=True)
+    di = Usuario(id=2, email="di@x", senha_hash="x",
+                 role=RoleUsuario.DI, is_active=True)
+    db.add_all([admin, di])
+    db.flush()
+    rev_a = RevisaoSCORM(id=100, usuario_id=2, projeto_id=10,
+                         nome_arquivo_original="a.zip", caminho_arquivo_temp="/tmp/a",
+                         status=StatusRevisao.REVISANDO_IA)
+    rev_b = RevisaoSCORM(id=101, usuario_id=2, projeto_id=10,
+                         nome_arquivo_original="b.zip", caminho_arquivo_temp="/tmp/b",
+                         status=StatusRevisao.REVISANDO_IA)
+    db.add_all([rev_a, rev_b])
+    db.commit()
+
+    # O termo "Empregado" ja existe no catalogo (cliente e projeto 10).
+    efemera = criar_regra(
+        db, di, cliente_id=1, tipo=TipoRegra.TERMO_PROIBIDO, termo="Empregado",
+        recomendacao="SO NESTA REVISAO", revisao_id=100,
+    )
+    checar(efemera.revisao_id == 100 and efemera.projeto_id is None,
+           "regra efemera nasce presa a revisao, sem projeto_id")
+    checar(efemera.criado_por_id == 2, "registra quem criou a regra")
+
+    r_com = _obter_regras_ativas(db, projeto_id=10, cliente_id=1, revisao_id=100)
+    alvo = [x for x in r_com if x["termo"] == "Empregado"]
+    checar(len(alvo) == 1 and alvo[0]["recomendacao"] == "SO NESTA REVISAO",
+           "a regra da REVISAO vence catalogo de projeto e de cliente", str(alvo))
+
+    r_outra = _obter_regras_ativas(db, projeto_id=10, cliente_id=1, revisao_id=101)
+    alvo_outra = [x for x in r_outra if x["termo"] == "Empregado"]
+    checar(alvo_outra and alvo_outra[0]["recomendacao"] != "SO NESTA REVISAO",
+           "a regra efemera NAO vaza para outra revisao", str(alvo_outra))
+
+    r_sem = _obter_regras_ativas(db, projeto_id=10, cliente_id=1)
+    checar(all(x["recomendacao"] != "SO NESTA REVISAO" for x in r_sem),
+           "sem revisao no contexto, so o catalogo responde", str(r_sem))
+
+    # --- 12. Validacao por perfil (RF-013) --------------------------------
+    print("\n12. Validacao por perfil no cadastro (RF-013)")
+
+    def esperar_http(codigo, descricao, fn):
+        try:
+            fn()
+        except HTTPException as e:
+            checar(e.status_code == codigo, descricao, f"veio {e.status_code}: {e.detail}")
+            return
+        checar(False, descricao, "nenhuma excecao foi levantada")
+
+    esperar_http(403, "DI NAO cria regra permanente (403)", lambda: criar_regra(
+        db, di, cliente_id=1, tipo=TipoRegra.TERMO_PROIBIDO,
+        termo="Permanente", recomendacao="x"))
+
+    permanente = criar_regra(
+        db, admin, cliente_id=1, tipo=TipoRegra.TERMO_PROIBIDO,
+        termo="AdminPermanente", recomendacao="ok")
+    checar(permanente.revisao_id is None,
+           "Admin cria regra de catalogo (persistente)")
+
+    esperar_http(409, "termo repetido na MESMA revisao (409)", lambda: criar_regra(
+        db, di, cliente_id=1, tipo=TipoRegra.TERMO_PROIBIDO,
+        termo="Empregado", recomendacao="outra", revisao_id=100))
+
+    esperar_http(422, "termo vazio (422)", lambda: criar_regra(
+        db, admin, cliente_id=1, tipo=TipoRegra.TERMO_PROIBIDO,
+        termo="   ", recomendacao="x"))
+
+    esperar_http(404, "revisao inexistente (404)", lambda: criar_regra(
+        db, di, cliente_id=1, tipo=TipoRegra.TERMO_PROIBIDO,
+        termo="Z", recomendacao="x", revisao_id=9999))
+
+    rev_a.status = StatusRevisao.CONCLUIDO
+    db.commit()
+    esperar_http(409, "revisao ja processada (409, em vez de aceitar sem efeito)",
+                 lambda: criar_regra(
+                     db, di, cliente_id=1, tipo=TipoRegra.TERMO_PROIBIDO,
+                     termo="TardeDemais", recomendacao="x", revisao_id=100))
 
     db.close()
 

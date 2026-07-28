@@ -488,22 +488,36 @@ class RegraEstilo(Base):
     # trataria como distintas). O resultado seria o termo repetido no prompt,
     # com duas recomendacoes possivelmente conflitantes. Os dois indices
     # abaixo cobrem os dois casos de verdade.
+    # A condicao `revisao_id IS NULL` nos dois primeiros indices e o que separa
+    # o CATALOGO das regras efemeras (RF-013). Sem ela, um DI nao conseguiria
+    # criar uma regra efemera para um termo que o cliente ja tem no catalogo —
+    # que e exatamente o caso de uso: "nesta revisao, 'Empregado' vira outra
+    # coisa". O terceiro indice impede o DI de duplicar o mesmo termo dentro
+    # da propria revisao.
     __table_args__ = (
         Index(
             "uq_regra_projeto_termo",
             "projeto_id",
             "termo",
             unique=True,
-            sqlite_where=text("projeto_id IS NOT NULL"),
-            postgresql_where=text("projeto_id IS NOT NULL"),
+            sqlite_where=text("projeto_id IS NOT NULL AND revisao_id IS NULL"),
+            postgresql_where=text("projeto_id IS NOT NULL AND revisao_id IS NULL"),
         ),
         Index(
             "uq_regra_cliente_termo",
             "cliente_id",
             "termo",
             unique=True,
-            sqlite_where=text("projeto_id IS NULL"),
-            postgresql_where=text("projeto_id IS NULL"),
+            sqlite_where=text("projeto_id IS NULL AND revisao_id IS NULL"),
+            postgresql_where=text("projeto_id IS NULL AND revisao_id IS NULL"),
+        ),
+        Index(
+            "uq_regra_revisao_termo",
+            "revisao_id",
+            "termo",
+            unique=True,
+            sqlite_where=text("revisao_id IS NOT NULL"),
+            postgresql_where=text("revisao_id IS NOT NULL"),
         ),
     )
 
@@ -520,6 +534,25 @@ class RegraEstilo(Base):
     # NULO = a regra vale para todos os projetos do cliente.
     projeto_id: Mapped[Optional[int]] = mapped_column(
         ForeignKey("projetos_cursos.id", ondelete="CASCADE"), index=True, nullable=True
+    )
+
+    # --- Regra efemera de uma revisao (RF-013) ---------------------------
+    # NULO  = regra de CATALOGO (persistente). So AdminGlobal cria.
+    # PREENCHIDO = regra que vale APENAS naquela revisao. E o que o DI cria:
+    #              ele ajusta a revisao que esta na mao dele sem alterar o
+    #              padrao do cliente para todo mundo.
+    #
+    # CASCADE porque uma regra efemera nao sobrevive a revisao que a criou —
+    # apagada a revisao, a regra perde o unico contexto em que existia.
+    revisao_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("revisoes_scorm.id", ondelete="CASCADE"), index=True, nullable=True
+    )
+
+    # Quem cadastrou. RESTRICT (e nao CASCADE) pelo mesmo motivo de
+    # `revisoes_scorm.usuario_id`: a trilha de "quem mandou apontar isso" nao
+    # deve sumir junto com o usuario — desative o usuario, nao o apague.
+    criado_por_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("usuarios.id", ondelete="RESTRICT"), index=True, nullable=True
     )
 
     tipo: Mapped[TipoRegra] = mapped_column(_tipo_regra_enum, nullable=False)

@@ -93,7 +93,7 @@ from app.services.ancoragem import (
     estreitar as estreitar_ancora,
     serializar as serializar_ancora,
 )
-from sqlalchemy import or_
+from sqlalchemy import and_, or_
 from sqlalchemy.orm import Session
 
 from app.db.database import SessionLocal
@@ -1289,55 +1289,83 @@ _SCHEMA_APONTAMENTOS: dict = {
 # ---------------------------------------------------------------------------
 # Regras de estilo do cliente/projeto (RF-011 a RF-014) — P1.5 fatia 1
 # ---------------------------------------------------------------------------
-def _obter_regras_ativas(db: Session, projeto_id: int, cliente_id: int) -> list[dict]:
+def _nivel_regra(regra: RegraEstilo) -> int:
     """
-    Retorna as regras de estilo ATIVAS para o par cliente/projeto.
+    Peso da regra na precedencia do RF-014/RF-013. Maior vence.
+
+        0 = catalogo do cliente   (vale para todos os projetos)
+        1 = catalogo do projeto   (vale para aquele curso)
+        2 = efemera da revisao    (vale so nesta revisao — regra do DI)
+    """
+    if regra.revisao_id is not None:
+        return 2
+    return 1 if regra.projeto_id is not None else 0
+
+
+def _obter_regras_ativas(
+    db: Session, projeto_id: int, cliente_id: int, revisao_id: int | None = None
+) -> list[dict]:
+    """
+    Retorna as regras de estilo ATIVAS para esta revisao.
 
     Ate a fatia 1 do P1.5, esta funcao devolvia 4 regras fixas em Python.
-    Agora consulta `regras_estilo` e resolve a precedencia do RF-014:
+    Agora consulta `regras_estilo` e resolve a precedencia do RF-014, com o
+    nivel efemero do RF-013 acrescentado na fatia 3:
 
-        projeto/curso -> cliente -> guia da revisao -> PT-BR geral -> IA
-          ^^^^^^^^^^^^^^^^^^^^^^
-          resolvidos aqui        os tres ultimos vivem no system prompt
-                                 (o guia entra com o RF-011)
+        revisao -> projeto/curso -> cliente -> guia -> PT-BR geral -> IA
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+        resolvidos aqui                      os tres ultimos vivem no system
+                                             prompt (o guia entra com o RF-011)
 
-    Como a precedencia e resolvida: um unico SELECT traz os dois niveis
-    (`projeto_id = :projeto OR projeto_id IS NULL`) e, quando o MESMO termo
-    existe nos dois, a regra do projeto vence e a do cliente e descartada.
-    Sem isso, o prompt receberia o termo duas vezes com recomendacoes
-    possivelmente conflitantes, e a IA escolheria sozinha qual seguir.
+    Um unico SELECT traz os tres niveis e, quando o MESMO termo aparece em
+    mais de um, o mais especifico vence e os outros sao descartados. Sem esse
+    desempate o prompt receberia o termo repetido com recomendacoes
+    conflitantes, e a IA escolheria sozinha qual seguir — sem erro e sem log.
 
     Devolve dicionarios, nao objetos ORM, de proposito: o valor sai desta
     funcao e vai direto para o prompt e para o snapshot em JSON, sem manter
     nada preso a sessao do banco.
     """
+    escopo_catalogo = and_(
+        RegraEstilo.revisao_id.is_(None),
+        or_(
+            RegraEstilo.projeto_id == projeto_id,
+            RegraEstilo.projeto_id.is_(None),
+        ),
+    )
+    # Regra efemera so entra na revisao que a criou. Quando `revisao_id` e
+    # None (contexto sem revisao, como uma previa de configuracao), nenhuma
+    # efemera entra — o catalogo sozinho e a resposta correta ali.
+    escopo = (
+        escopo_catalogo
+        if revisao_id is None
+        else or_(escopo_catalogo, RegraEstilo.revisao_id == revisao_id)
+    )
+
     regras = (
         db.query(RegraEstilo)
         .filter(
             RegraEstilo.cliente_id == cliente_id,
             RegraEstilo.is_active.is_(True),
-            or_(
-                RegraEstilo.projeto_id == projeto_id,
-                RegraEstilo.projeto_id.is_(None),
-            ),
+            escopo,
         )
         .all()
     )
 
-    # Precedencia por termo. Ordenamos com as de CLIENTE primeiro para que as
-    # de PROJETO, vindo depois, sobrescrevam a entrada no dicionario.
+    # Precedencia por termo: ordenamos do MENOS para o MAIS especifico, para
+    # que o mais especifico, vindo depois, sobrescreva a entrada no dicionario.
     por_termo: dict[str, RegraEstilo] = {}
-    for regra in sorted(regras, key=lambda r: r.projeto_id is not None):
+    for regra in sorted(regras, key=_nivel_regra):
         por_termo[regra.termo.strip().lower()] = regra
 
     sobrepostas = len(regras) - len(por_termo)
+    niveis = [_nivel_regra(r) for r in por_termo.values()]
     logger.info(
-        "Regras ativas para cliente=%s projeto=%s: %d (%d de projeto, "
-        "%d de cliente, %d sobrepostas pela regra mais especifica).",
-        cliente_id, projeto_id, len(por_termo),
-        sum(1 for r in por_termo.values() if r.projeto_id is not None),
-        sum(1 for r in por_termo.values() if r.projeto_id is None),
-        sobrepostas,
+        "Regras ativas para cliente=%s projeto=%s revisao=%s: %d "
+        "(%d efemera(s) da revisao, %d de projeto, %d de cliente, "
+        "%d sobreposta(s) pela regra mais especifica).",
+        cliente_id, projeto_id, revisao_id, len(por_termo),
+        niveis.count(2), niveis.count(1), niveis.count(0), sobrepostas,
     )
     if not por_termo:
         # Nao e erro: um cliente sem regras cadastradas continua tendo a
@@ -2171,6 +2199,7 @@ def processar_scorm_task(self, tarefa_id: int) -> dict:
             db,
             projeto_id=revisao.projeto_id,
             cliente_id=revisao.projeto.cliente_id,
+            revisao_id=revisao.id,
         )
 
         # Criterios de qualidade do projeto (RF-041/042): tom, publico-alvo,
