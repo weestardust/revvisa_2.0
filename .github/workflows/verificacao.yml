@@ -1,0 +1,86 @@
+# Verificação automática a cada push e pull request.
+#
+# Por que este arquivo existe (achado T.2 da auditoria técnica)
+# -------------------------------------------------------------
+# A auditoria registrou "sem CI possível hoje: os scripts de teste exigem
+# API/worker/Redis rodando e gastam créditos reais da Anthropic". Isso é
+# verdade para `scripts/testar_fluxo.py` — e SÓ para ele. Os demais rodam
+# sem infraestrutura nenhuma e a custo zero, então não havia motivo para
+# ficar sem rede de segurança:
+#
+#   testar_aplicacao.py        importa só o app; sem DB, sem Redis, sem HTTP
+#   verificar_acessibilidade   estático puro (os/re/sys)
+#   gerar_css.py --conferir    falha se o CSS em disco estiver desatualizado
+#   alembic heads              lê a pasta de versões; não conecta no banco
+#
+# O que este workflow DELIBERADAMENTE não faz
+# --------------------------------------------
+# Não roda `scripts/testar_fluxo.py`. Ele é o teste de fumaça ponta a ponta
+# e é o mais valioso que existe, mas exige API + worker + Redis no ar e
+# **cobra da conta real da Anthropic a cada execução**. Rodá-lo a cada push
+# transformaria o CI numa fatura. Ele continua sendo execução manual, antes
+# de entregas — ver CLAUDE.md.
+#
+# Logo: um verde aqui significa "não quebrei o que dá para verificar de
+# graça", não "está tudo certo". A diferença importa.
+
+name: Verificação
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:      # permite disparar manualmente pela aba Actions
+
+jobs:
+  verificar:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Preparar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'   # mesma versão do ambiente local
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Instalar dependências
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      # Pega erro de sintaxe e import quebrado antes de qualquer outra coisa:
+      # se isto falha, os passos seguintes falhariam por motivo enganoso.
+      - name: Imports do app carregam
+        run: python -c "import app.main, app.worker.tasks, app.services.pacote, app.services.ancoragem"
+
+      # Cabeça única de migração. Duas cabeças é quebra silenciosa: só aparece
+      # no `upgrade` do próximo deploy, quando já é tarde.
+      - name: Migrações com cabeça única
+        env:
+          DATABASE_URL: sqlite:///./ci_check.db   # nunca é aberto; alembic heads só lê a pasta de versões
+        run: |
+          heads=$(python -m alembic heads | grep -c '(head)')
+          echo "Cabeças encontradas: $heads"
+          if [ "$heads" -ne 1 ]; then
+            echo "::error::Esperava 1 cabeça de migração, encontrei $heads. Faça merge das revisões divergentes."
+            python -m alembic heads
+            exit 1
+          fi
+
+      # O CSS é gerado por script (P0.9 — não usamos a CDN do Tailwind).
+      # Se alguém acrescenta uma classe no HTML e esquece de regerar, a tela
+      # sai sem estilo em produção. Este passo transforma isso em build vermelho.
+      - name: CSS em dia
+        run: python -m scripts.gerar_css --conferir
+
+      - name: Acessibilidade (15 verificações estáticas)
+        run: python -m scripts.verificar_acessibilidade
+
+      # A verificação mais importante do lote: exercita o RF-035 de verdade
+      # (aplica ajuste real no pacote e confere byte a byte), incluindo os
+      # casos que DEVEM ser recusados. Custo zero — não chama IA.
+      - name: Aplicação de ajustes (RF-035) — 14 verificações
+        run: python -m scripts.testar_aplicacao

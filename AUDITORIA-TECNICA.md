@@ -91,10 +91,37 @@ Confirmado: **não existe suíte pytest/unittest no projeto** (nenhum `test_*.py
 | # | Achado | Severidade | Local |
 |---|---|---|---|
 | T.1 | **Limpeza de pastas órfãs sem checagem de idade** | Alto — ✅ **Corrigido em 2026-07-27** | `scripts/limpeza.py:135-163` (`limpar_pastas_orfas`) apaga qualquer subpasta `extract_*`/`aplicar_*` só por existir, sem checar `mtime`. Rodado (ex.: cron diário) enquanto um worker está extraindo/aplicando de verdade, derruba a tarefa em andamento. **Correção:** nova variável `LIMPEZA_IDADE_MINIMA_PASTA_MINUTOS` (default 60 — maior que o pior tempo de processamento já medido e que o teto do detector de abandono); pastas mais recentes que o limite são puladas, não apagadas. |
-| T.2 | **Sem CI real possível hoje** | Alto | `testar_fluxo.py`, `testar_aplicacao.py` e `verificar.py` — os três scripts que têm valor de verificação real — exigem API rodando manualmente, worker Celery ativo, Redis real e (para `testar_fluxo.py`) uma chave real da Anthropic que gasta dinheiro a cada execução. Na prática, é improvável que rodem antes de toda mudança; não há rede de segurança automatizada contra regressão. |
+| T.2 | ~~**Sem CI real possível hoje**~~ 🟡 **PARCIALMENTE CORRIGIDO (2026-07-28)** | Alto | Diagnóstico original: `testar_fluxo.py`, `testar_aplicacao.py` e `verificar.py` exigem API rodando manualmente, worker Celery ativo, Redis real e (para `testar_fluxo.py`) uma chave real da Anthropic que gasta dinheiro a cada execução. **O achado estava superestimado** — ver a nota logo abaixo da tabela. |
 | T.3 | **`limpar_expirados` não exclui status em andamento** | Médio | `scripts/limpeza.py:106-132` apaga por `data_expiracao < now` sem checar se o status ainda é ativo (ex.: "Aplicando Ajustes"), podendo apagar uma revisão em voo cujo prazo apenas coincidiu. |
 | T.4 | **`testar_fluxo.py` polui o banco real a cada execução** | Médio | Nenhuma limpeza da revisão/apontamentos/log de auditoria/pacote criados no teste; 5 uploads extras do passo 8 só são marcados "Falha", nunca removidos. Acúmulo permanente a cada rodada. |
 | T.5 | **Credenciais hardcoded em `scripts/inicializar.py`** | Baixo | Senhas fixas (`Admin@123`, `Designer@123`) protegidas só por comentário, sem guarda de execução (ex.: recusar se `DATABASE_URL` parecer produção). O script em si é idempotente (bom). |
+
+### Correção do achado T.2 (2026-07-28)
+
+A premissa "os scripts de verificação exigem infraestrutura" vale para **um**
+deles, não para os três. Ao conferir as dependências reais:
+
+| Script | Precisa de quê | Custo | Roda em CI? |
+|---|---|---|---|
+| `testar_aplicacao.py` | Só imports de `app/` — sem DB, sem Redis, sem HTTP | zero | ✅ sim |
+| `verificar_acessibilidade.py` | Só `os`/`re`/`sys` | zero | ✅ sim |
+| `gerar_css.py --conferir` | Nada; falha se o CSS estiver desatualizado | zero | ✅ sim |
+| `alembic heads` | Lê a pasta de versões; **não** conecta no banco | zero | ✅ sim |
+| `verificar.py` | Redis, API, worker, banco | zero | ❌ diagnóstico local |
+| `testar_fluxo.py` | API + worker + Redis + **crédito real** | centavos | ❌ manual |
+
+`.github/workflows/verificacao.yml` roda as quatro primeiras a cada push e pull
+request: imports do app, cabeça única de migração, CSS em dia, 15 verificações
+de acessibilidade e as 14 verificações do RF-035 (aplicação de ajustes byte a
+byte, incluindo os casos que devem ser recusados).
+
+**O que continua em aberto, e por quê:** `testar_fluxo.py` — o teste de fumaça
+ponta a ponta, e o mais valioso que existe — segue fora da CI de propósito:
+cobra da conta da Anthropic a cada execução, e rodá-lo a cada push viraria uma
+fatura. Enquanto ele for manual, um verde na CI significa "não quebrei o que dá
+para verificar de graça", **não** "está tudo certo". Fechar os 100% do T.2
+exigiria um dublê da API da Anthropic (gravar/reproduzir respostas), que é
+trabalho de porte médio ainda não feito.
 
 **Pontos sólidos**: `scripts/testar_aplicacao.py` usa fakes em memória — zero custo, zero poluição, e ainda assim testa conteúdo real do zip gerado (o mais confiável do conjunto); `scripts/verificar.py` faz checagem real de migração (compara `alembic heads` com o estado do banco, não só "processo rodando") e diff de conteúdo do CSS gerado; as asserções de `testar_fluxo.py`, apesar de não terem teardown, são genuinamente específicas (códigos HTTP, campos exatos, integridade do XLSX, presença de log de auditoria, corrida de cancelamento) — não são testes de fachada.
 
@@ -128,6 +155,13 @@ Sete itens marcados como concluídos foram verificados linha a linha:
 | **Baixo/Info** | 10 | I.5, I.6, S.4, S.5, V.4, D.3, D.5, T.5 *(I.5, os dois `.venv` duplicados, resolvido de fato pelo `.gitignore` — nenhum dos dois entra no repositório)* |
 
 **Estado em 2026-07-27, fim do dia: 12 dos 28 achados corrigidos e verificados** (o crítico inteiro, 7 dos 8 "Alto" contando infraestrutura, e 3 dos 9 "Médio"). Abertos e sem mudança: I.2 (Alto/infraestrutura — decisão de time, não código), T.2 (sem CI), I.3, I.4, W.4, V.2, V.3, D.4, T.3, T.4 (Médio), e todos os Baixo/Info exceto I.5.
+
+**Atualização 2026-07-28: T.2 passou a 🟡 parcial.** A CI existe
+(`.github/workflows/verificacao.yml`) e roda a cada push as verificações de
+custo zero — o achado tinha superestimado a dependência de infraestrutura, que
+valia só para `testar_fluxo.py`. Ver a nota de correção na seção 6. Placar
+revisado: **12 corrigidos, 1 parcial, 15 abertos.** Único "Alto" inteiramente em
+aberto agora é o **I.2** (cofre de segredos).
 
 ---
 

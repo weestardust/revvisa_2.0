@@ -22,14 +22,27 @@ já tem familiaridade com o código e prefere respostas diretas.
   partir de `requirements.txt`, que inclui `alembic` (faltava antes, foi corrigido).
 - **Banco de dados**: `scorm_review.db` (SQLite), migrações Alembic na cabeça
   (`c0a844379d17`). Dados históricos preservados na cópia (usuários, projetos, revisões).
-- **Auditoria técnica** (`AUDITORIA-TECNICA.md`): 12 de 28 achados corrigidos e
-  verificados (todo o Crítico, a maior parte do Alto, 3 do Médio) — ver seção 8 do
-  arquivo para a tabela completa. Ainda em aberto, por prioridade:
-  - **I.2** (Alto) — segredos reais em `.env` sem cofre de segredos (decisão de
-    infraestrutura, não só código).
-  - **T.2** (Alto) — sem CI real possível hoje (os scripts de teste exigem API/worker/
-    Redis rodando e gastam créditos reais da Anthropic).
+- **Auditoria técnica** (`AUDITORIA-TECNICA.md`): 12 corrigidos, 1 parcial, 15 abertos
+  (todo o Crítico, a maior parte do Alto, 3 do Médio) — ver seção 8 do arquivo para a
+  tabela completa. Situação atual:
+  - **I.2** (Alto) — único "Alto" inteiramente aberto: segredos reais em `.env` sem
+    cofre (decisão de infraestrutura, não só código). Recomendação registrada: atacar
+    junto com o P0.3 (HTTPS + criptografia em repouso), no marco de deploy real — antes
+    disso é chutar a plataforma.
+  - **T.2** (Alto) — 🟡 **parcial desde 2026-07-28.** A CI existe
+    (`.github/workflows/verificacao.yml`) e roda a cada push as verificações de custo
+    zero. O achado estava superestimado: só o `testar_fluxo.py` exige infra e crédito
+    real, e ele segue fora da CI de propósito. **Um verde na CI significa "não quebrei o
+    que dá para verificar de graça", não "está tudo certo".**
   - Médios/Baixos ainda abertos: I.3, I.4, W.4, V.2, V.3, D.3, D.4, T.3, T.4, T.5.
+
+## CI (GitHub Actions)
+
+`.github/workflows/verificacao.yml` roda a cada push/PR em `master`: imports do app,
+cabeça única de migração (`alembic heads`), `gerar_css.py --conferir`,
+`verificar_acessibilidade.py` (15 checagens) e `testar_aplicacao.py` (14 checagens do
+RF-035). Tudo a custo zero, sem API/worker/Redis. **Nunca acrescente `testar_fluxo.py`
+a esse workflow** — ele cobra da conta real da Anthropic a cada execução.
 - **PPTX/DOCX (P5.1/P5.2)**: suporte completo — extração, aplicação de ajustes,
   validação, download com extensão/MIME corretos. Testado ponta a ponta com upload real
   via API/worker.
