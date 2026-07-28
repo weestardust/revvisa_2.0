@@ -8,6 +8,7 @@ python-multipart>=0.0.9      # exigido pelo formulario OAuth2 e pelo upload
 
 # --- Banco de dados --------------------------------------------------------
 sqlalchemy>=2.0
+alembic>=1.13
 
 # --- Seguranca / autenticacao ---------------------------------------------
 PyJWT>=2.9
