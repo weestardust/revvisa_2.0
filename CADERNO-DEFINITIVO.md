@@ -151,7 +151,7 @@ para rastreabilidade.
 | RF-038 | OCR, áudio, vídeo, idiomas adicionais | v1.0 | **Won't have** (mantido) — mas ver seção 15.2 (estratégia de vídeo por legenda) |
 | RF-039 | Workflow avançado de aprovação | v1.0 | **Won't have** (mantido) |
 | RF-040 | Perfis DG e Equipe de Revisão **[NOVO v1.1; ALTERADO v1.2: DG passa a cobrir também revisão visual]** | v1.1 → v1.2 | ✅ (parte gráfico-textual); visual pendente — ver RF-044 a RF-047 |
-| RF-041 | Critérios de qualidade configuráveis por projeto **[NOVO v1.1]** | v1.1 | 🟡 — a parte **auditável** existe desde 2026-07-28: `revisoes_scorm.regras_snapshot` congela as regras vigentes de cada revisão. Critérios de qualidade em texto livre (tom, público-alvo, exemplos bom/ruim) são a fatia 2 do P1.5 |
+| RF-041 | Critérios de qualidade configuráveis por projeto **[NOVO v1.1]** | v1.1 | ✅ — tabela `criterios_qualidade` (2026-07-28): instruções livres, tom, público-alvo e exemplos bom/ruim, com precedência **campo a campo** projeto → cliente. Auditável por `regras_snapshot` + `criterios_snapshot`. Falta só a UI de cadastro (P1.6) |
 | RF-042 | Categorias de qualidade + conteúdo não finalizado **[NOVO v1.1; AMPLIADO v1.3: Lorem Ipsum, `TODO`, `[DEFINIR]` etc., sempre severidade Alta]** | v1.1 → v1.3 | ✅ — validado com 52 apontamentos Alta reais num único pacote |
 | RF-043 | Diff dos ajustes aplicados no relatório/XLSX **[NOVO v1.1]** | v1.1 | ✅ — aba "Ajustes no pacote", implementada v1.4 |
 | RF-044 | Renderização das telas em navegador headless **[NOVO v1.2]** | v1.2 | Não iniciado — backlog P3.1, fase dedicada pós-texto |

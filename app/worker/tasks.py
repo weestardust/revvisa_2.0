@@ -100,6 +100,7 @@ from app.db.database import SessionLocal
 from app.db.models import (
     Apontamento,
     CategoriaApontamento,
+    CriterioQualidade,
     EscopoApontamento,
     RegraEstilo,
     RevisaoSCORM,
@@ -1351,10 +1352,170 @@ def _obter_regras_ativas(db: Session, projeto_id: int, cliente_id: int) -> list[
     return [r.como_dict() for r in por_termo.values()]
 
 
+def _obter_criterios_ativos(db: Session, projeto_id: int, cliente_id: int) -> dict:
+    """
+    Criterios de qualidade vigentes para o par cliente/projeto (RF-041/042).
+
+    Precedencia CAMPO A CAMPO, nao registro a registro: parte do criterio do
+    cliente e sobrepoe apenas os campos que o criterio do projeto preencheu.
+
+    Por que campo a campo. Um cliente costuma definir publico-alvo e tom uma
+    vez; um curso especifico quer mudar so o tom. Se a sobreposicao fosse do
+    registro inteiro, esse curso perderia o publico-alvo do cliente por nao
+    te-lo repetido — e ninguem perceberia, porque nada quebra: o prompt so
+    fica um pouco pior e a IA calibra errado.
+
+    Devolve dicionario pronto para o prompt e para o snapshot. Chaves ausentes
+    ou vazias significam "nao configurado", e o prompt simplesmente omite o
+    bloco — e isso que mantem identico o prompt de quem nunca configurou nada.
+    """
+    registros = (
+        db.query(CriterioQualidade)
+        .filter(
+            CriterioQualidade.cliente_id == cliente_id,
+            CriterioQualidade.is_active.is_(True),
+            or_(
+                CriterioQualidade.projeto_id == projeto_id,
+                CriterioQualidade.projeto_id.is_(None),
+            ),
+        )
+        .all()
+    )
+    if not registros:
+        return {}
+
+    # Cliente primeiro, projeto depois: quem vem depois sobrepoe.
+    registros.sort(key=lambda c: c.projeto_id is not None)
+
+    resultado: dict = {}
+    for reg in registros:
+        for campo in ("instrucoes", "tom", "publico_alvo"):
+            valor = getattr(reg, campo)
+            if valor:  # so sobrepoe o que foi de fato preenchido
+                resultado[campo] = valor
+        for campo in ("exemplos", "categorias_ativas"):
+            bruto = getattr(reg, campo)
+            if not bruto:
+                continue
+            try:
+                valor = json.loads(bruto)
+            except json.JSONDecodeError:
+                # Campo corrompido nao pode derrubar a revisao inteira: o
+                # resto dos criterios continua util. Fica no log para quem
+                # cuidar do cadastro.
+                logger.warning(
+                    "Criterio %s tem '%s' com JSON invalido; campo ignorado.",
+                    reg.id, campo,
+                )
+                continue
+            if valor:
+                resultado[campo] = valor
+
+    logger.info(
+        "Criterios de qualidade para cliente=%s projeto=%s: %s "
+        "(%d registro(s) combinado(s)).",
+        cliente_id, projeto_id, sorted(resultado) or "nenhum", len(registros),
+    )
+    return resultado
+
+
 # ---------------------------------------------------------------------------
 # Revisao por IA — prompt e chamada
 # ---------------------------------------------------------------------------
-def _montar_system_prompt(regras: list[dict]) -> str:
+# Texto de cada categoria de qualidade no prompt, sem a pontuacao final.
+# Extraido para constante na fatia 2 do P1.5 para que o RF-042 possa DESLIGAR
+# categorias por projeto. A ordem e o texto sao os mesmos de antes: com todas
+# ativas, o prompt sai byte a byte identico (travado por teste).
+_CATEGORIAS_QUALIDADE: list[tuple[CategoriaApontamento, str]] = [
+    (CategoriaApontamento.CLAREZA,
+     "Clareza: frases ambiguas, prolixas ou confusas para o aluno"),
+    (CategoriaApontamento.COERENCIA,
+     "Coerencia: coesao e continuidade logica entre telas e paragrafos"),
+    (CategoriaApontamento.SINTAXE,
+     "Sintaxe: paralelismo e estrutura frasal (ex.: listas com formas mistas)"),
+    (CategoriaApontamento.REPETICAO,
+     "Repeticao: repeticoes vocabulares excessivas no mesmo trecho"),
+    (CategoriaApontamento.FLUIDEZ,
+     "Fluidez: ritmo de leitura travado, frases longas demais"),
+    (CategoriaApontamento.TOM,
+     "Tom: adequacao ao publico-alvo e ao registro do curso"),
+    (CategoriaApontamento.QUALIDADE_INSTRUCIONAL,
+     'Qualidade Instrucional: instrucoes acionaveis, feedbacks de quiz '
+     'construtivos, titulos informativos; E TAMBEM conteudo nao finalizado que\n'
+     '     chegou ao curso publicado — placeholders como "[DEFINIR]", "[A DEFINIR]",\n'
+     '     "TODO", "XXX", "Lorem ipsum", "Dummy text", "texto de exemplo", ou frases\n'
+     '     que citem pendencia ("aguardando textos oficiais", "confirmar com o\n'
+     '     cliente"). Isso e falha grave de qualidade: o aluno enxerga rascunho.\n'
+     '     Reporte SEMPRE que encontrar, com severidade Alta'),
+    (CategoriaApontamento.INCLUSIVIDADE,
+     "Inclusividade: linguagem discriminatoria, estereotipos, termos nao inclusivos"),
+]
+
+
+def _formatar_categorias(ativas: list[str] | None) -> str:
+    """
+    Renderiza o bloco 2 do prompt, filtrado pelas categorias ativas (RF-042).
+
+    `ativas` vazio ou None = todas ligadas, que e o padrao e o comportamento
+    anterior a esta fatia. O ultimo item recebe "." e os demais ";" — assim o
+    bloco fecha certo mesmo quando a ultima categoria da lista foi desligada.
+    """
+    selecionadas = [
+        texto for cat, texto in _CATEGORIAS_QUALIDADE
+        if not ativas or cat.value in ativas
+    ]
+    if not selecionadas:
+        # Desligar TUDO seria um erro de cadastro, nao um pedido legitimo: o
+        # RF-042 fala em ativar/desativar categorias, nao em abolir a revisao
+        # de qualidade. Melhor cair no padrao do que mandar um bloco vazio e
+        # deixar a IA inventar o que fazer.
+        logger.warning(
+            "Todas as categorias de qualidade estao desativadas para este "
+            "projeto; usando a lista completa. Verifique o cadastro."
+        )
+        selecionadas = [texto for _, texto in _CATEGORIAS_QUALIDADE]
+
+    linhas = [f"   - {t};" for t in selecionadas[:-1]]
+    linhas.append(f"   - {selecionadas[-1]}.")
+    return "\n".join(linhas)
+
+
+def _formatar_criterios(criterios: dict) -> str:
+    """
+    Renderiza o bloco 4 do prompt: criterios de qualidade do projeto (RF-041).
+
+    Devolve string VAZIA quando nao ha criterio cadastrado — e o que garante
+    que o prompt de quem nunca configurou nada continue identico ao de antes
+    desta fatia.
+    """
+    partes: list[str] = []
+
+    if criterios.get("publico_alvo"):
+        partes.append(f"- Publico-alvo do curso: {criterios['publico_alvo']}")
+    if criterios.get("tom"):
+        partes.append(f"- Tom desejado: {criterios['tom']}")
+    if criterios.get("instrucoes"):
+        partes.append(f"- Orientacoes do cliente:\n{criterios['instrucoes'].strip()}")
+
+    exemplos = criterios.get("exemplos") or []
+    if exemplos:
+        linhas = ["- Exemplos fornecidos pelo cliente:"]
+        for ex in exemplos:
+            ruim, bom = ex.get("ruim", ""), ex.get("bom", "")
+            nota = f" ({ex['nota']})" if ex.get("nota") else ""
+            linhas.append(f"    EVITE: {ruim}\n    PREFIRA: {bom}{nota}")
+        partes.append("\n".join(linhas))
+
+    if not partes:
+        return ""
+
+    return (
+        "\n\n4. CRITERIOS DE QUALIDADE DESTE PROJETO (RF-041) — use-os para "
+        "calibrar\no julgamento das categorias do item 2:\n" + "\n".join(partes)
+    )
+
+
+def _montar_system_prompt(regras: list[dict], criterios: dict | None = None) -> str:
     """
     Monta o system prompt do auditor linguistico.
 
@@ -1367,6 +1528,10 @@ def _montar_system_prompt(regras: list[dict]) -> str:
         f"(severidade: {r['severidade']})"
         for r in regras
     ) or "- (nenhuma regra especifica cadastrada para este projeto)"
+
+    criterios = criterios or {}
+    categorias_formatadas = _formatar_categorias(criterios.get("categorias_ativas"))
+    bloco_criterios = _formatar_criterios(criterios)
 
     return f"""Voce e um auditor senior de revisao linguistica e de interface, \
 especializado em conteudo de cursos e-learning (SCORM) em portugues do Brasil.
@@ -1383,23 +1548,10 @@ ANALISE cada fragmento considerando:
    - Terminologia: termos tecnicos incorretos ou inconsistentes.
 
 2. CATEGORIAS DE QUALIDADE (obrigatorias — RF-031 a RF-034, RF-042):
-   - Clareza: frases ambiguas, prolixas ou confusas para o aluno;
-   - Coerencia: coesao e continuidade logica entre telas e paragrafos;
-   - Sintaxe: paralelismo e estrutura frasal (ex.: listas com formas mistas);
-   - Repeticao: repeticoes vocabulares excessivas no mesmo trecho;
-   - Fluidez: ritmo de leitura travado, frases longas demais;
-   - Tom: adequacao ao publico-alvo e ao registro do curso;
-   - Qualidade Instrucional: instrucoes acionaveis, feedbacks de quiz \
-construtivos, titulos informativos; E TAMBEM conteudo nao finalizado que
-     chegou ao curso publicado — placeholders como "[DEFINIR]", "[A DEFINIR]",
-     "TODO", "XXX", "Lorem ipsum", "Dummy text", "texto de exemplo", ou frases
-     que citem pendencia ("aguardando textos oficiais", "confirmar com o
-     cliente"). Isso e falha grave de qualidade: o aluno enxerga rascunho.
-     Reporte SEMPRE que encontrar, com severidade Alta;
-   - Inclusividade: linguagem discriminatoria, estereotipos, termos nao inclusivos.
+{categorias_formatadas}
 
 3. REGRAS E CRITERIOS ESPECIFICOS DESTE CLIENTE/PROJETO:
-{regras_formatadas}
+{regras_formatadas}{bloco_criterios}
 
 DIRETRIZES:
 - Reporte TODOS os problemas encontrados, mesmo os de baixa severidade — a \
@@ -1592,7 +1744,8 @@ def _deduplicar(fragmentos: list[dict]) -> tuple[list[dict], dict[str, list[dict
 
 
 def _revisar_fragmentos(
-    fragmentos: list[dict], regras: list[dict], revisao_id: int
+    fragmentos: list[dict], regras: list[dict], revisao_id: int,
+    criterios: dict | None = None,
 ) -> tuple[list[dict], bool]:
     """
     Orquestra a revisao: deduplica, divide em lotes e consolida os apontamentos.
@@ -1619,7 +1772,7 @@ def _revisar_fragmentos(
         )
 
     client = anthropic.Anthropic()
-    system_prompt = _montar_system_prompt(regras)
+    system_prompt = _montar_system_prompt(regras, criterios)
 
     lotes = [
         representantes[i : i + _TAMANHO_LOTE_IA]
@@ -2020,14 +2173,47 @@ def processar_scorm_task(self, tarefa_id: int) -> dict:
             cliente_id=revisao.projeto.cliente_id,
         )
 
-        # Congela as regras usadas NESTA revisao (RF-041). Gravado antes de
-        # chamar a IA: se a revisao falhar no meio, ainda sabemos com que
-        # regras ela foi tentada. Regras podem ser editadas depois — sem este
-        # registro, o relatorio de amanha nao explica o apontamento de hoje.
+        # Criterios de qualidade do projeto (RF-041/042): tom, publico-alvo,
+        # instrucoes livres, exemplos e categorias ativas.
+        criterios = _obter_criterios_ativos(
+            db,
+            projeto_id=revisao.projeto_id,
+            cliente_id=revisao.projeto.cliente_id,
+        )
+
+        # Congela regras e criterios usados NESTA revisao (RF-041). Gravado
+        # antes de chamar a IA: se a revisao falhar no meio, ainda sabemos com
+        # que configuracao ela foi tentada. Ambos sao editaveis depois — sem
+        # este registro, o relatorio de amanha nao explica o apontamento de
+        # hoje.
         revisao.regras_snapshot = json.dumps(regras, ensure_ascii=False)
+        revisao.criterios_snapshot = json.dumps(criterios, ensure_ascii=False)
         db.commit()
 
-        apontamentos, parcial = _revisar_fragmentos(fragmentos, regras, tarefa_id)
+        apontamentos, parcial = _revisar_fragmentos(
+            fragmentos, regras, tarefa_id, criterios=criterios
+        )
+
+        # Descarta o que veio de categoria desativada (RF-042). O prompt ja
+        # pede para nao reportar essas categorias, mas instrucao em prompt e
+        # pedido, nao garantia — e um apontamento de categoria que o cliente
+        # desligou chegaria ao relatorio como ruido que ele explicitamente
+        # nao quis ver.
+        #
+        # Por que filtrar aqui em vez de tirar a categoria do enum do schema:
+        # com o enum restrito, a IA nao poderia devolver "Fluidez" e tenderia
+        # a REETIQUETAR o achado como "Clareza" para caber no schema, em vez
+        # de omiti-lo. Filtrar depois descarta de verdade.
+        ativas = criterios.get("categorias_ativas")
+        if ativas:
+            antes = len(apontamentos)
+            apontamentos = [a for a in apontamentos if a.get("categoria") in ativas]
+            if antes != len(apontamentos):
+                logger.info(
+                    "RF-042: %d apontamento(s) descartado(s) por virem de "
+                    "categoria desativada neste projeto.",
+                    antes - len(apontamentos),
+                )
 
         # ---------------------------------- 6. Persistencia do relatorio
         definir_detalhe(tarefa_id, "Gravando o relatorio")

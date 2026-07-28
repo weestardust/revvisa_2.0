@@ -36,13 +36,18 @@ from sqlalchemy.orm import sessionmaker  # noqa: E402
 from app.db.database import Base  # noqa: E402
 from app.db.models import (  # noqa: E402
     Cliente,
+    CriterioQualidade,
     EscopoApontamento,
     ProjetoCurso,
     RegraEstilo,
     SeveridadeApontamento,
     TipoRegra,
 )
-from app.worker.tasks import _montar_system_prompt, _obter_regras_ativas  # noqa: E402
+from app.worker.tasks import (  # noqa: E402
+    _montar_system_prompt,
+    _obter_criterios_ativos,
+    _obter_regras_ativas,
+)
 
 _ok = 0
 _falhas: list[str] = []
@@ -127,7 +132,7 @@ def montar_banco():
 
 def main() -> int:
     print("=" * 70)
-    print("TESTE DAS REGRAS DE ESTILO E DA PRECEDENCIA (RF-012, RF-014)")
+    print("TESTE DE REGRAS, CRITERIOS E PRECEDENCIA (RF-012, RF-014, RF-041/042)")
     print("=" * 70)
 
     db = montar_banco()
@@ -222,6 +227,77 @@ def main() -> int:
            "o snapshot faz round-trip em JSON sem perder nada")
     checar("Empregado" in texto,
            "o snapshot guarda o termo, legivel sem consultar o catalogo")
+
+    # --- 8. Criterios de qualidade: sobreposicao campo a campo ------------
+    print("\n8. Criterios de qualidade — precedencia campo a campo (RF-041)")
+    vazio_c = _obter_criterios_ativos(db, projeto_id=10, cliente_id=1)
+    checar(vazio_c == {},
+           "sem criterio cadastrado, devolve dicionario vazio", str(vazio_c))
+
+    db.add(CriterioQualidade(
+        cliente_id=1, projeto_id=None,
+        tom="institucional e cordial",
+        publico_alvo="colaboradores administrativos",
+        instrucoes="Evite jargao juridico.",
+    ))
+    # O projeto sobrepoe SO o tom; deve herdar publico-alvo e instrucoes.
+    db.add(CriterioQualidade(cliente_id=1, projeto_id=10, tom="direto e tecnico"))
+    db.commit()
+
+    c10 = _obter_criterios_ativos(db, projeto_id=10, cliente_id=1)
+    c11 = _obter_criterios_ativos(db, projeto_id=11, cliente_id=1)
+    checar(c10.get("tom") == "direto e tecnico",
+           "o tom do PROJETO sobrepoe o do cliente", str(c10))
+    checar(c10.get("publico_alvo") == "colaboradores administrativos",
+           "campo NAO preenchido no projeto e HERDADO do cliente", str(c10))
+    checar(c10.get("instrucoes") == "Evite jargao juridico.",
+           "instrucoes tambem sao herdadas", str(c10))
+    checar(c11.get("tom") == "institucional e cordial",
+           "o outro projeto segue com o tom do cliente", str(c11))
+
+    # --- 9. Categorias ativaveis por projeto (RF-042) ---------------------
+    print("\n9. Categorias de qualidade ativaveis (RF-042)")
+    prompt_todas = _montar_system_prompt([], {})
+    checar("Fluidez:" in prompt_todas and "Inclusividade:" in prompt_todas,
+           "sem configuracao, todas as categorias entram no prompt")
+
+    so_duas = {"categorias_ativas": ["Clareza", "Tom"]}
+    prompt_filtrado = _montar_system_prompt([], so_duas)
+    checar("Clareza:" in prompt_filtrado,
+           "categoria ativa permanece no prompt")
+    checar("Fluidez:" not in prompt_filtrado,
+           "categoria desativada SAI do prompt")
+    checar(prompt_filtrado.count("   - ") < prompt_todas.count("   - "),
+           "o bloco de categorias encolheu de fato")
+    bloco = prompt_filtrado[prompt_filtrado.index("2. CATEGORIAS DE QUALIDADE"):
+                            prompt_filtrado.index("3. REGRAS E CRITERIOS")]
+    checar(bloco.rstrip().endswith("."),
+           "o bloco filtrado ainda fecha com ponto final", repr(bloco[-40:]))
+
+    # Desligar tudo e erro de cadastro, nao pedido legitimo: cai no padrao.
+    prompt_nenhuma = _montar_system_prompt([], {"categorias_ativas": ["Inexistente"]})
+    checar("Clareza:" in prompt_nenhuma,
+           "lista sem nenhuma categoria valida cai no padrao (todas)")
+
+    # --- 10. Criterios entram no prompt sem quebrar quem nao usa ----------
+    print("\n10. Bloco de criterios no prompt")
+    p_sem = _montar_system_prompt([])
+    p_vazio = _montar_system_prompt([], {})
+    checar(p_sem == p_vazio,
+           "criterio vazio produz prompt identico a nao passar criterio")
+    checar("4. CRITERIOS DE QUALIDADE" not in p_sem,
+           "sem criterio, o bloco 4 nem aparece")
+
+    p_com = _montar_system_prompt([], {
+        "tom": "direto e tecnico",
+        "publico_alvo": "engenheiros",
+        "instrucoes": "Prefira voz ativa.",
+        "exemplos": [{"ruim": "foi realizado", "bom": "fizemos", "nota": "voz ativa"}],
+    })
+    checar("4. CRITERIOS DE QUALIDADE" in p_com, "com criterio, o bloco 4 aparece")
+    for esperado in ("direto e tecnico", "engenheiros", "Prefira voz ativa.",
+                     "EVITE: foi realizado", "PREFIRA: fizemos"):
+        checar(esperado in p_com, f"o prompt carrega '{esperado}'")
 
     db.close()
 

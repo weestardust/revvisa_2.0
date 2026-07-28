@@ -191,8 +191,104 @@ auditoria preservados** (contagem conferida antes e depois), e com backup feito 
 
 - **Não tem UI.** Cadastrar regra hoje é via `inicializar.py` ou SQL. O CRUD é o P1.6.
 - **Não lê guia de estilo** (PDF/DOCX/XLSX/CSV). É o RF-011, fatia 4.
-- **Não tem critérios de qualidade** em texto livre — tom, público-alvo, exemplos
-  bom/ruim, categorias ativáveis. É o RF-041/042, fatia 2.
+- ~~Não tem critérios de qualidade~~ → **feito na fatia 2**, abaixo.
 - **Não distingue regra do Admin (persistente) da regra do DI (só nesta revisão).**
   É o RF-013, fatia 3.
 - **Não versiona o catálogo** — ver a decisão da seção 3.
+
+---
+
+# Fatia 2 — Critérios de qualidade e categorias por projeto (RF-041, RF-042)
+
+> Implementada e verificada em 2026-07-28. Migração `a63f38532d8d`.
+
+## 9. Regra e critério são coisas diferentes
+
+A distinção que orienta toda a modelagem desta fatia:
+
+| | `RegraEstilo` (fatia 1) | `CriterioQualidade` (fatia 2) |
+|---|---|---|
+| Natureza | **lista** de itens objetivos | **registro único** por escopo |
+| Responde | "não escreva X, escreva Y" | "*como* revisar este curso" |
+| Conteúdo | termo, recomendação, severidade | tom, público-alvo, instruções livres, exemplos |
+| Precedência | combina **por termo** | sobrepõe **campo a campo** |
+
+## 10. Decisão: precedência campo a campo, não registro a registro
+
+Nas regras, a precedência combina itens: a regra de projeto para o termo *X* vence a
+regra de cliente para o mesmo *X*, e as demais convivem. Nos critérios, seria natural
+copiar isso como "se existe critério de projeto, ele substitui o do cliente".
+
+**Não foi feito assim, e o motivo é concreto.** Um cliente define o público-alvo uma vez
+("colaboradores administrativos") e um curso específico quer mudar só o tom
+("direto e técnico"). Com substituição do registro inteiro, esse curso **perderia o
+público-alvo** por não tê-lo repetido — e ninguém notaria, porque nada quebra: o prompt
+só fica um pouco pior e a IA calibra o julgamento errado.
+
+Então: parte-se do critério do cliente e sobrepõem-se **apenas os campos preenchidos** no
+critério do projeto.
+
+## 11. Decisão: guardar as categorias ATIVAS, não as desativadas
+
+`categorias_ativas` é um JSON com as categorias que valem (RF-042). Guardar a lista
+inversa — as desativadas — pareceria equivalente, mas tem uma consequência ruim: uma
+categoria nova criada no futuro apareceria **automaticamente ligada** no relatório de um
+cliente que nunca pediu por ela.
+
+Guardando as ativas, categoria nova nasce **desligada** para quem tem lista explícita, e
+ligada para quem nunca configurou nada (lista nula/vazia = todas). O comportamento
+conservador é o padrão.
+
+## 12. Decisão: filtrar o resultado, não restringir o schema
+
+Para não reportar categoria desativada havia duas opções:
+
+| Opção | Efeito |
+|---|---|
+| Tirar a categoria do `enum` do schema de saída | A IA **não consegue** emitir aquele valor |
+| **Filtrar os apontamentos depois** (escolhido) | O achado é descartado após vir |
+
+A primeira parece mais forte, e é justamente o problema: com o enum restrito, um achado
+de *Fluidez* não some — a IA tende a **reetiquetá-lo** como *Clareza* para caber no
+schema. O ruído continuaria no relatório, agora com rótulo errado.
+
+Filtrando depois, o achado é descartado de verdade. O prompt continua pedindo para não
+reportar a categoria (economiza tokens de saída) e o filtro é a garantia — porque
+instrução em prompt é pedido, não contrato.
+
+## 13. Compatibilidade: o prompt de quem não configurou nada não mudou
+
+Esta fatia reestruturou o bloco 2 do system prompt (as categorias saíram de texto fixo
+para constante filtrável) e acrescentou um bloco 4. Ambos os riscos de regressão estão
+travados por teste:
+
+- `categorias_ativas` nulo/vazio → todas as categorias, **na mesma ordem e com o mesmo
+  texto** de antes;
+- sem critério cadastrado → o bloco 4 **não aparece**, e `_montar_system_prompt(regras)`
+  produz saída idêntica a `_montar_system_prompt(regras, {})`.
+
+Detalhe de acabamento coberto por teste: o último item do bloco fecha com "." e os demais
+com ";", inclusive quando a última categoria da lista foi desligada.
+
+## 14. Verificação da fatia 2
+
+`scripts/testar_regras.py` passou de 15 para **34 verificações**, todas a custo zero.
+As novas:
+
+| # | O que cobre |
+|---|---|
+| 8 | Sobreposição campo a campo: projeto muda o tom e **herda** público-alvo e instruções |
+| 9 | Categoria desativada sai do prompt; bloco encolhe; fecha com ponto; lista inválida cai no padrão |
+| 10 | Bloco 4 ausente sem critério, presente com critério, e carregando tom/público/instruções/exemplos |
+
+Migração `a63f38532d8d`, aditiva, aplicada com **30 revisões, 348 apontamentos e 96 logs
+preservados**.
+
+## 15. O que a fatia 2 não faz
+
+- **Sem UI** — cadastrar critério é via SQL até o P1.6.
+- **Não valida os nomes das categorias** no cadastro. Uma categoria escrita errada em
+  `categorias_ativas` simplesmente não casa com nada; se nenhuma casar, cai no padrão
+  (todas) com aviso no log. Validação de verdade entra com o CRUD.
+- **Não versiona o catálogo de critérios** — mesma decisão da seção 3, com o
+  `criterios_snapshot` cumprindo o papel de auditoria.

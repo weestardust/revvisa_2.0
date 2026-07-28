@@ -577,6 +577,102 @@ class RegraEstilo(Base):
 
 
 # ---------------------------------------------------------------------------
+# CriterioQualidade (RF-041, RF-042) — P1.5 fatia 2
+# ---------------------------------------------------------------------------
+class CriterioQualidade(Base):
+    """
+    Criterios de revisao de qualidade de um cliente ou projeto (RF-041).
+
+    Diferenca em relacao a `RegraEstilo`: regra e uma LISTA de itens objetivos
+    ("nao escreva X, escreva Y"); criterio e um REGISTRO UNICO por escopo que
+    descreve como revisar ("o tom e institucional, o publico e tecnico, veja
+    estes exemplos de bom e ruim"). Por isso a precedencia funciona diferente:
+    regras se combinam por termo, criterios se sobrepoem CAMPO A CAMPO.
+
+    Campo a campo importa na pratica: um cliente define o publico-alvo uma vez,
+    e um curso especifico sobrepoe so o tom, herdando o resto. Se a
+    sobreposicao fosse do registro inteiro, esse curso perderia o publico-alvo
+    do cliente por nao te-lo repetido — e ninguem notaria, porque o efeito e
+    apenas um prompt um pouco pior.
+
+    `categorias_ativas` cobre o RF-042: quais das categorias de qualidade
+    valem para este projeto. NULO ou vazio = todas ativas (o padrao), o que
+    mantem o comportamento anterior a esta fatia para quem nunca configurou.
+    """
+
+    __tablename__ = "criterios_qualidade"
+
+    # Um registro por escopo. Mesma tecnica de indice parcial da RegraEstilo,
+    # e pelo mesmo motivo: NULL nao e igual a NULL, entao um UNIQUE comum em
+    # (cliente_id, projeto_id) deixaria passar dois criterios de cliente.
+    __table_args__ = (
+        Index(
+            "uq_criterio_projeto",
+            "projeto_id",
+            unique=True,
+            sqlite_where=text("projeto_id IS NOT NULL"),
+            postgresql_where=text("projeto_id IS NOT NULL"),
+        ),
+        Index(
+            "uq_criterio_cliente",
+            "cliente_id",
+            unique=True,
+            sqlite_where=text("projeto_id IS NULL"),
+            postgresql_where=text("projeto_id IS NULL"),
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+
+    cliente_id: Mapped[int] = mapped_column(
+        ForeignKey("clientes.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+
+    # NULO = criterio de todo o cliente.
+    projeto_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("projetos_cursos.id", ondelete="CASCADE"), index=True, nullable=True
+    )
+
+    # Instrucoes em texto livre — o campo que mais "ensina" a IA (RF-041).
+    instrucoes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+
+    # Registro desejado ("institucional e cordial", "direto e tecnico").
+    tom: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+
+    publico_alvo: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+
+    # JSON: [{"ruim": "...", "bom": "...", "nota": "..."}]. Guardado como texto
+    # porque e material de prompt, nao dado consultavel — mesma decisao ja
+    # tomada em `resumo_aplicacao`. Uma tabela de exemplos so faria sentido se
+    # alguem fosse filtrar ou ordenar por exemplo, o que o produto nao pede.
+    exemplos: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+
+    # JSON com os valores de CategoriaApontamento ativos (RF-042).
+    # NULO/vazio = todas. Guardar a lista de ATIVAS (em vez das desativadas)
+    # tem uma consequencia boa: categoria nova criada no futuro ja nasce
+    # DESATIVADA para quem tem lista explicita, em vez de aparecer sozinha no
+    # relatorio de um cliente que nunca pediu por ela.
+    categorias_ativas: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+
+    data_criacao: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    data_atualizacao: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), onupdate=func.now(), nullable=True
+    )
+
+    # --- Relacionamentos -------------------------------------------------
+    cliente: Mapped["Cliente"] = relationship()
+    projeto: Mapped[Optional["ProjetoCurso"]] = relationship()
+
+    def __repr__(self) -> str:  # pragma: no cover
+        alvo = f"projeto={self.projeto_id}" if self.projeto_id else f"cliente={self.cliente_id}"
+        return f"<CriterioQualidade id={self.id} {alvo}>"
+
+
+# ---------------------------------------------------------------------------
 # RevisaoSCORM (RF-026)
 # ---------------------------------------------------------------------------
 class RevisaoSCORM(Base):
@@ -665,6 +761,13 @@ class RevisaoSCORM(Base):
     # Efeito colateral util: torna o system prompt reproduzivel a partir do
     # banco, o que ajuda a depurar "a IA apontou isso por que?".
     regras_snapshot: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+
+    # Mesma logica do `regras_snapshot`, para os criterios de qualidade
+    # (RF-041): tom, publico-alvo, instrucoes livres, exemplos e categorias
+    # ativas vigentes nesta revisao. Sao editaveis como as regras, entao valem
+    # o mesmo congelamento — sem ele, "por que a IA usou este tom?" fica sem
+    # resposta assim que alguem editar o criterio.
+    criterios_snapshot: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 
     # --- Relacionamentos -------------------------------------------------
     usuario: Mapped["Usuario"] = relationship(back_populates="revisoes")
