@@ -4,8 +4,13 @@ scripts/testar_aplicacao.py
 
 Testa a geracao do pacote revisado (RF-035) SEM chamar a IA — custo zero.
 
-    python -m scripts.testar_aplicacao                     # pacote de teste
+    python -m scripts.testar_aplicacao                     # fabrica um SCORM minimo
     python -m scripts.testar_aplicacao --pacote curso.zip  # pacote real
+
+Sem `--pacote`, o script FABRICA um SCORM minimo em diretorio temporario (ver
+`fabricar_pacote`) em vez de exigir um `.zip` em disco. Isso e o que permite
+rodar na CI: o `.gitignore` bloqueia `*.zip` de proposito, entao um pacote de
+teste versionado nao existe — e nao deve existir.
 
 Como funciona
 -------------
@@ -137,20 +142,72 @@ def ler_do_zip(caminho_zip: str, interno: str) -> str:
     return dados.decode("utf-8", errors="replace")
 
 
+# Tela padrao do pacote fabricado. Dois detalhes NAO sao decorativos:
+#   - o rodape e IDENTICO nas quatro telas, o que exercita os dois caminhos de
+#     recusa que mais importam (conflito entre ajustes no mesmo trecho e
+#     "mesmo texto em varios lugares, sem como saber qual corrigir");
+#   - BOM (﻿) e quebra CRLF ficam de proposito: sao exatamente o tipo de
+#     byte invisivel que desloca offset e quebraria a ancoragem se o codigo
+#     tratasse posicao de caractere como posicao de byte.
+_TELA_HTML = (
+    '﻿<html><head><meta charset="utf-8"><title>Tela {n} do Curso</title>'
+    "</head><body><h1>Modulo {n}</h1><p>Conteudo especifico da tela {n}.</p>"
+    "<footer>Todo Empregado deve concluir este treinamento.</footer>"
+    "<button>Proximo</button></body></html>\r\n"
+)
+
+_MANIFESTO = (
+    '﻿<?xml version="1.0"?><manifest identifier="multi">'
+    "<organizations/><resources/></manifest>\r\n"
+)
+
+
+def fabricar_pacote(destino: str, telas: int = 4) -> str:
+    """
+    Cria um SCORM minimo em disco e devolve o caminho do `.zip`.
+
+    Por que fabricar em vez de versionar um `.zip` de teste: o `.gitignore`
+    bloqueia `*.zip` de proposito (regra de nunca versionar conteudo de
+    cliente — achados I.1/I.4 da auditoria), e abrir excecao nessa regra para
+    um arquivo de teste enfraquece a protecao para todos os outros. Fabricar
+    tambem torna o teste deterministico: roda igual na maquina de qualquer
+    pessoa e na CI, sem depender de um arquivo que so existe localmente.
+
+    Mesmo padrao ja usado na verificacao de PPTX/DOCX do P5.1/P5.2.
+    """
+    caminho = os.path.join(destino, "teste-fabricado.zip")
+    with zipfile.ZipFile(caminho, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("imsmanifest.xml", _MANIFESTO.encode("utf-8"))
+        for n in range(1, telas + 1):
+            zf.writestr(f"tela{n}.html", _TELA_HTML.format(n=n).encode("utf-8"))
+    return caminho
+
+
 def main() -> int:
     p = argparse.ArgumentParser(description="Testa a geracao do pacote revisado.")
-    p.add_argument("--pacote", default="teste-multi.zip")
+    p.add_argument(
+        "--pacote",
+        default=None,
+        help="pacote real a testar; sem isto, um SCORM minimo e fabricado",
+    )
     args = p.parse_args()
 
-    if not os.path.exists(args.pacote):
+    # O pacote fabricado precisa de um lugar para viver; o mesmo diretorio
+    # temporario do resto do teste serve, e some junto no final.
+    trabalho = tempfile.mkdtemp(prefix="aplic_teste_")
+
+    if args.pacote is None:
+        args.pacote = fabricar_pacote(trabalho)
+        print("Pacote de teste fabricado (nenhum --pacote informado).")
+    elif not os.path.exists(args.pacote):
         print(f"Pacote '{args.pacote}' nao encontrado.")
+        shutil.rmtree(trabalho, ignore_errors=True)
         return 1
 
     print("=" * 70)
     print(f"TESTE DE GERACAO DO PACOTE REVISADO — {args.pacote}")
     print("=" * 70)
 
-    trabalho = tempfile.mkdtemp(prefix="aplic_teste_")
     inspecao = os.path.join(trabalho, "inspecao")
     saida = os.path.join(trabalho, "revisado.zip")
 
