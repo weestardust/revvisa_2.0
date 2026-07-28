@@ -254,6 +254,31 @@ prazo, porque o esforço e a urgência são bem diferentes.
 
 ---
 
+## P6 — Limites de escopo: imagem, vídeo, UX e funcionamento (perguntas de 2026-07-28)
+
+Nove perguntas de capacidade trazidas pela área de negócio. A análise completa — com o
+custo estimado de cada caminho e as decisões registradas — está em
+[REQUISITOS-v1.5.md](REQUISITOS-v1.5.md). Aqui ficam só os itens novos que ela gerou.
+
+**O achado que organiza o resto:** cinco das nove perguntas (texto × imagem, UX, botão,
+vídeo rodando, modal abrindo) dependem do **mesmo** pré-requisito — renderizar o curso em
+navegador headless, que já é o **P3.1**. Não são cinco pedidos, são cinco usos de uma
+capacidade só. As demais estão respondidas abaixo ou já cobertas por P3/P5.3.
+
+| # | Item | Origem | Esforço | Nota |
+|---|------|--------|---------|------|
+| P6.1 | **Roteiro de referência como segundo insumo** — comparar o DOCX/PPTX do roteiro com o texto extraído do SCORM | v1.5 §4.3 | **P/M** | Melhor retorno por esforço do lote: reaproveita a leitura de DOCX/PPTX do P5.1/P5.2 e a extração já existente. Pega parágrafo não implementado, texto trocado de tela, versão desatualizada. **Não** precisa de P3 |
+| P6.2 | **Verificação estática de integridade** — `href`/`src` apontando para arquivo ausente, mídia com 0 byte, âncora órfã, `onclick` sem função definida | v1.5 §6 | **P/M** | Determinística, sem IA, sem custo por execução. Pega boa parte do "não funciona" sem executar nada |
+| P6.3 | **Vídeo sem trilha de áudio / trilha silenciosa** | v1.5 §5.2 | **P** | `ffprobe`, custo zero, resultado binário. Não é revisão por IA — é checagem técnica, deve ficar ao lado da validação de pacote |
+| P6.4 | **Decisão de produto: o sistema entra em QA funcional?** | v1.5 §6 | — | Não é código. "O botão funciona?" é outra disciplina; aceitar isso muda a proposta de valor. Mesma pergunta de posicionamento que P5.1/P5.2 levantou, numa dimensão maior. Bloqueia dimensionar o P3 runtime |
+
+**Já coberto, não gera item novo:** texto × imagem e validação de UX → **P3.1–P3.4**
+(análise visual; UX é diagnóstico, *nunca* auto-aplicável — v1.2 §5). Revisão de vídeo →
+**P5.3** (as três fases seguem válidas). "A API dá conta de muita informação?" → **sim**,
+o limite é a trava de custo `IA_MAX_LOTES=40`, não a API — ver v1.5 §3.
+
+---
+
 ## Medições de referência
 
 Guardadas para comparação futura. Modelo `claude-sonnet-5`, esforço padrão do modelo.

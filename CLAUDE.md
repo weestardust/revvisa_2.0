@@ -53,7 +53,8 @@ já tem familiaridade com o código e prefere respostas diretas.
 - `AUDITORIA-TECNICA.md` — auditoria técnica completa, achados por severidade.
 - `BACKLOG.md` — backlog de funcionalidades e status de cada item.
 - `CADERNO-DEFINITIVO.md`, `RELATORIO-EXECUTIVO.md` — visão de produto/negócio.
-- `REQUISITOS-v1.1.md` a `v1.4.md` — histórico de requisitos (o mais recente é o vigente).
+- `REQUISITOS-v1.1.md` a `v1.5.md` — histórico de requisitos (o mais recente é o vigente).
+  A v1.5 responde às perguntas de escopo sobre imagem, vídeo, UX e teste funcional.
 - `SEGURANCA-DADOS-E-IA-MULTIPROVEDOR.md`/`.pdf` — política de dados e estratégia de IA.
 
 ## Regras de segurança sempre válidas
