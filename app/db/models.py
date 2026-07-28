@@ -36,10 +36,12 @@ from sqlalchemy import (
     DateTime,
     Enum,
     ForeignKey,
+    Index,
     String,
     Text,
     UniqueConstraint,
     func,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -230,6 +232,28 @@ class EscopoApontamento(str, enum.Enum):
     VISUAL = "Visual"
 
 
+class TipoRegra(str, enum.Enum):
+    """
+    Tipos de regra estruturada do RF-012.
+
+    Os VALORES sao exatamente as strings que o mock de `_obter_regras_ativas()`
+    usava, e que o system prompt ja imprime entre colchetes. Mantidos iguais de
+    proposito: trocar o mock pelo banco nao deve mudar um byte do prompt.
+
+        TERMO_PROIBIDO     : nao usar; ha substituto definido (auto-aplicavel)
+        TERMO_PREFERENCIAL : ha forma melhor, mas a atual nao esta errada
+        TERMO_OBRIGATORIO  : precisa aparecer (ex.: nome oficial do programa)
+        PADRAO_ESCRITA     : convencao de redacao (ex.: tratamento por 'voce')
+        PADRAO_INTERFACE   : nomenclatura de elemento de tela (RF-040a, DG)
+    """
+
+    TERMO_PROIBIDO = "Termo Proibido"
+    TERMO_PREFERENCIAL = "Termo Preferencial"
+    TERMO_OBRIGATORIO = "Termo Obrigatorio"
+    PADRAO_ESCRITA = "Padrao de Escrita"
+    PADRAO_INTERFACE = "Padrao de Interface"
+
+
 # `values_callable` garante que o BANCO armazene o VALOR do enum
 # ("AdminGlobal", "Revisando IA"...) e nao o NOME do membro Python
 # ("ADMIN_GLOBAL", "REVISANDO_IA"...). Mantem o dado legivel em consultas SQL.
@@ -258,6 +282,7 @@ _status_apontamento_enum = _enum_col(StatusApontamento, "status_apontamento")
 _categoria_enum = _enum_col(CategoriaApontamento, "categoria_apontamento")
 _severidade_enum = _enum_col(SeveridadeApontamento, "severidade_apontamento")
 _escopo_enum = _enum_col(EscopoApontamento, "escopo_apontamento")
+_tipo_regra_enum = _enum_col(TipoRegra, "tipo_regra")
 
 
 # ---------------------------------------------------------------------------
@@ -428,6 +453,130 @@ class UsuarioProjeto(Base):
 
 
 # ---------------------------------------------------------------------------
+# RegraEstilo (RF-012, RF-014) — P1.5 fatia 1
+# ---------------------------------------------------------------------------
+class RegraEstilo(Base):
+    """
+    Uma regra de estilo do cliente ou de um projeto especifico.
+
+    Substitui as 4 regras que viviam fixas em `_obter_regras_ativas()` no
+    worker. Enquanto elas estavam no codigo, cadastrar um cliente novo exigia
+    editar Python e reiniciar o worker — o diferencial do produto ("revisa
+    segundo as regras DO SEU cliente") era, na pratica, um mock.
+
+    Precedencia (RF-014), resolvida pela combinacao dos dois FKs:
+
+        projeto_id PREENCHIDO -> regra deste projeto/curso
+        projeto_id NULO       -> regra de todo o cliente
+
+    Uma tabela so, em vez de duas: a consulta e um unico SELECT com
+    `projeto_id IN (:projeto, NULL)`, e a regra mais especifica vence quando
+    o mesmo termo aparece nos dois niveis. Duas tabelas dobrariam a consulta
+    sem ganhar expressividade.
+
+    Os niveis "guia da revisao", "PT-BR geral" e "sugestao da IA" do RF-014
+    NAO sao linhas desta tabela: o guia entra na fatia do RF-011 (upload), e
+    os dois ultimos ja vivem no texto do system prompt.
+    """
+
+    __tablename__ = "regras_estilo"
+
+    # Por que dois indices unicos PARCIAIS em vez de um UniqueConstraint
+    # simples em (cliente_id, projeto_id, termo): em SQL, NULL nunca e igual a
+    # NULL, entao um UNIQUE que inclui `projeto_id` NAO impede duas regras de
+    # CLIENTE com o mesmo termo (as duas teriam projeto_id NULL e o banco as
+    # trataria como distintas). O resultado seria o termo repetido no prompt,
+    # com duas recomendacoes possivelmente conflitantes. Os dois indices
+    # abaixo cobrem os dois casos de verdade.
+    __table_args__ = (
+        Index(
+            "uq_regra_projeto_termo",
+            "projeto_id",
+            "termo",
+            unique=True,
+            sqlite_where=text("projeto_id IS NOT NULL"),
+            postgresql_where=text("projeto_id IS NOT NULL"),
+        ),
+        Index(
+            "uq_regra_cliente_termo",
+            "cliente_id",
+            "termo",
+            unique=True,
+            sqlite_where=text("projeto_id IS NULL"),
+            postgresql_where=text("projeto_id IS NULL"),
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+
+    # Dono da regra. CASCADE acompanha `projetos_cursos.cliente_id`: se um dia
+    # um cliente for de fato removido do banco, as regras dele vao junto — nao
+    # ha sentido em regra orfa. (O produto nao expoe exclusao de cliente; ver
+    # achado D.1 da auditoria.)
+    cliente_id: Mapped[int] = mapped_column(
+        ForeignKey("clientes.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+
+    # NULO = a regra vale para todos os projetos do cliente.
+    projeto_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("projetos_cursos.id", ondelete="CASCADE"), index=True, nullable=True
+    )
+
+    tipo: Mapped[TipoRegra] = mapped_column(_tipo_regra_enum, nullable=False)
+
+    # O termo ou padrao que dispara a regra ("Empregado", "voce/tu misturados").
+    termo: Mapped[str] = mapped_column(String(255), nullable=False)
+
+    # O que fazer no lugar ("Colaborador", "Usar sempre 'voce'").
+    recomendacao: Mapped[str] = mapped_column(String(500), nullable=False)
+
+    severidade: Mapped[SeveridadeApontamento] = mapped_column(
+        _severidade_enum, nullable=False, default=SeveridadeApontamento.MEDIA
+    )
+
+    # Texto (dominio do DI) x Interface (dominio do DG, RF-040a). O relatorio
+    # filtra por isto, entao a regra ja nasce sabendo de quem e a decisao.
+    escopo: Mapped[EscopoApontamento] = mapped_column(
+        _escopo_enum, nullable=False, default=EscopoApontamento.TEXTO
+    )
+
+    # Desativar em vez de excluir: uma regra que ja gerou apontamento em
+    # revisoes passadas nao deve sumir do historico.
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+
+    data_criacao: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    data_atualizacao: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), onupdate=func.now(), nullable=True
+    )
+
+    # --- Relacionamentos -------------------------------------------------
+    cliente: Mapped["Cliente"] = relationship()
+    projeto: Mapped[Optional["ProjetoCurso"]] = relationship()
+
+    def como_dict(self) -> dict:
+        """
+        Formato consumido pelo prompt da IA.
+
+        Mantido IDENTICO ao dicionario que o mock devolvia, de proposito: a
+        troca do mock pelo banco nao deve alterar um byte do system prompt,
+        senao a comparacao "antes x depois" da revisao fica impossivel.
+        """
+        return {
+            "tipo": self.tipo.value,
+            "termo": self.termo,
+            "recomendacao": self.recomendacao,
+            "severidade": self.severidade.value,
+            "escopo": self.escopo.value,
+        }
+
+    def __repr__(self) -> str:  # pragma: no cover
+        alvo = f"projeto={self.projeto_id}" if self.projeto_id else f"cliente={self.cliente_id}"
+        return f"<RegraEstilo id={self.id} {alvo} termo={self.termo!r}>"
+
+
+# ---------------------------------------------------------------------------
 # RevisaoSCORM (RF-026)
 # ---------------------------------------------------------------------------
 class RevisaoSCORM(Base):
@@ -499,6 +648,23 @@ class RevisaoSCORM(Base):
     data_aplicacao: Mapped[Optional[datetime]] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+
+    # --- Regras vigentes no momento da revisao (RF-041) ------------------
+    # JSON com a lista de regras que de fato entraram no prompt desta revisao.
+    #
+    # Por que gravar o snapshot em vez de versionar o catalogo inteiro: a
+    # pergunta que o RF-041 quer responder e "por que ESTE apontamento saiu?".
+    # Uma vez que as regras vivem no banco e podem ser editadas, consultar
+    # `regras_estilo` meses depois responde "o que vale hoje", nao "o que valia
+    # naquele dia" — e a diferenca e exatamente o que uma auditoria procura.
+    #
+    # Esta e a parte IRRECUPERAVEL da decisao: versionamento do catalogo pode
+    # ser acrescentado quando houver UI de edicao (P1.6), mas revisao rodada
+    # sem registrar as regras vigentes perde essa historia para sempre.
+    #
+    # Efeito colateral util: torna o system prompt reproduzivel a partir do
+    # banco, o que ajuda a depurar "a IA apontou isso por que?".
+    regras_snapshot: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 
     # --- Relacionamentos -------------------------------------------------
     usuario: Mapped["Usuario"] = relationship(back_populates="revisoes")

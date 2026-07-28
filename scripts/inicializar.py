@@ -27,8 +27,12 @@ from app.core.security import gerar_hash_senha
 from app.db.database import SessionLocal, init_db
 from app.db.models import (
     Cliente,
+    EscopoApontamento,
     ProjetoCurso,
+    RegraEstilo,
     RoleUsuario,
+    SeveridadeApontamento,
+    TipoRegra,
     Usuario,
     UsuarioProjeto,
 )
@@ -104,7 +108,7 @@ def main() -> None:
         else:
             print(f"  = projeto ja existia: id={projeto.id} {projeto.nome}")
 
-        print("\n[4/4] Vinculando o DI ao projeto (RF-003)...")
+        print("\n[4/5] Vinculando o DI ao projeto (RF-003)...")
         vinculo = db.get(UsuarioProjeto, (di.id, projeto.id))
         if vinculo is None:
             db.add(UsuarioProjeto(usuario_id=di.id, projeto_id=projeto.id))
@@ -112,6 +116,57 @@ def main() -> None:
             print(f"  + vinculo criado:    usuario={di.id} projeto={projeto.id}")
         else:
             print("  = vinculo ja existia")
+
+        # ------------------------------------------------------------------
+        # Regras de estilo de DEMONSTRACAO (P1.5 fatia 1)
+        # ------------------------------------------------------------------
+        # Estas quatro regras viviam fixas em `_obter_regras_ativas()` no
+        # worker. Ao migrar para o banco, elas vieram para CA e nao para a
+        # migracao Alembic, de proposito: sao dados ficticios de demo
+        # ("Empregado" -> "Colaborador"), e uma migracao que insere dado
+        # ficticio contamina qualquer banco de producao que rode o upgrade.
+        # Aqui, um deploy real comeca limpo e a demo continua funcionando.
+        #
+        # Todas em nivel de CLIENTE (projeto_id=None) para exercitar o caminho
+        # mais comum; a precedencia por projeto e testada em `testar_regras.py`.
+        print("\n[5/5] Cadastrando regras de estilo de demonstracao (RF-012)...")
+        regras_demo = [
+            (TipoRegra.TERMO_PROIBIDO, "Empregado", "Colaborador",
+             SeveridadeApontamento.ALTA, EscopoApontamento.TEXTO),
+            (TipoRegra.TERMO_PROIBIDO, "Subordinado", "Liderado",
+             SeveridadeApontamento.ALTA, EscopoApontamento.TEXTO),
+            (TipoRegra.PADRAO_ESCRITA, "voce/tu misturados",
+             "Usar sempre 'voce' (padrao do cliente)",
+             SeveridadeApontamento.MEDIA, EscopoApontamento.TEXTO),
+            (TipoRegra.PADRAO_INTERFACE, "Proximo",
+             "O botao de avanco deve se chamar 'Avancar'",
+             SeveridadeApontamento.MEDIA, EscopoApontamento.INTERFACE),
+        ]
+        criadas = 0
+        for tipo, termo, recomendacao, severidade, escopo in regras_demo:
+            ja_existe = db.execute(
+                select(RegraEstilo).where(
+                    RegraEstilo.cliente_id == cliente.id,
+                    RegraEstilo.projeto_id.is_(None),
+                    RegraEstilo.termo == termo,
+                )
+            ).scalar_one_or_none()
+            if ja_existe is None:
+                db.add(
+                    RegraEstilo(
+                        cliente_id=cliente.id,
+                        projeto_id=None,
+                        tipo=tipo,
+                        termo=termo,
+                        recomendacao=recomendacao,
+                        severidade=severidade,
+                        escopo=escopo,
+                        is_active=True,
+                    )
+                )
+                criadas += 1
+        db.commit()
+        print(f"  + regras criadas: {criadas} (as demais ja existiam)")
 
         # ------------------------------------------------------------------
         print("\n" + "=" * 66)

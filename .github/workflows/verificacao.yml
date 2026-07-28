@@ -84,3 +84,9 @@ jobs:
       # casos que DEVEM ser recusados. Custo zero — não chama IA.
       - name: Aplicação de ajustes (RF-035) — 14 verificações
         run: python -m scripts.testar_aplicacao
+
+      # Precedência de regras (RF-014) é regra de negócio SILENCIOSA: quando
+      # quebra, não há exception nem log vermelho — a IA só passa a receber a
+      # recomendação errada. Inclui a trava de regressão do system prompt.
+      - name: Regras de estilo e precedência (RF-014) — 15 verificações
+        run: python -m scripts.testar_regras

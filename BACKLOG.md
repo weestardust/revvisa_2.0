@@ -62,12 +62,21 @@ Nada aqui impede a demonstração, mas tudo aqui impede colocar clientes reais.
 | ✅ P1.2 | ~~**Ancoragem na extração**~~ **FEITO (2026-07-27)** | Descoberto ao analisar o RF-035 | M | **Medição corrigiu a prioridade:** este item bloqueava só 1,5% do pacote real (13 de 868 fragmentos), não o RF-035 inteiro. Resolvido junto: extração passou a trabalhar sobre o texto BRUTO e gravar o intervalo exato. Três formatos de âncora (`span`, `json`, `json_js`). **Medido: 100% dos 868 fragmentos com âncora, 100% resolvendo byte a byte** |
 | ✅ P1.3 | ~~**Tela de aprovação com abas + ação em massa**~~ **FEITO (2026-07-27)** | v1.3 §2 (fluxo invertido) | M | Abas por **tipo de decisão**, não por categoria — é isso que torna "aceitar todos" defensável na Objetiva e indefensável nas outras. `POST /revisoes/{id}/triagem` com **ids explícitos** (não filtros: o revisor assina embaixo do que viu). **Medido em 318 apontamentos reais: 45,3% caem na aba Objetiva** — ou seja, 45% da triagem virou um clique. Escopo tem precedência sobre categoria; 39 combinações verificadas |
 | ✅ P1.4 | ~~**Diff dos ajustes aplicados**~~ **FEITO (2026-07-27)** | RF-043 | P | Aba "Ajustes no pacote" no XLSX: arquivo, aplicado, antes, depois, motivo da recusa, data. **Recusados primeiro** — são a ação pendente do revisor. A aba só existe depois de gerar o pacote: vazia, sugeriria que nada foi aplicado |
-| P1.5 | **Tabelas reais de regras e critérios** | RF-028 a RF-030, RF-041 | **M** | Hoje `_obter_regras_ativas()` devolve 4 regras fixas. Precisa: `RegraEstilo`, `GuiaEstilo`, `CriterioQualidade`, com versionamento e a precedência projeto → cliente → guia → PT-BR → IA |
+| 🟡 P1.5 | **Tabelas reais de regras e critérios** — *fatia 1 feita (2026-07-28)* | RF-011 a RF-014, RF-041/042 (**não** RF-028–030 — ver nota) | **M** | **Fatia 1 ✅:** tabela `regras_estilo` (cliente + projeto), enum `TipoRegra` (RF-012), precedência projeto → cliente (RF-014) e `regras_snapshot` congelando as regras de cada revisão (RF-041). O mock de 4 regras virou seed de demo no `inicializar.py`. Prompt **byte a byte idêntico** ao anterior, travado por teste. **Faltam:** fatia 2 (critérios de qualidade RF-041/042), fatia 3 (regra efêmera do DI, RF-013), fatia 4 (upload de guia, RF-011). Detalhe em [v1.6](REQUISITOS-v1.6.md) |
 | P1.6 | **CRUD administrativo** | RF-002 | **M** | Usuários, clientes, projetos, permissões. Hoje só via `scripts/inicializar.py` |
 | P1.7 | **Recuperação de senha** | RF-001 / UC-002 | **P** | Depende de P1.8 |
 | P1.8 | **Notificações in-app e e-mail (SMTP)** | Fluxo §4.6 + v1.1 §8 | **M** | E-mails sem conteúdo sensível (RNF-017) |
 | P1.9 | **Ciclo de vida completo dos arquivos** | v1.1 §8 e §10 | **P** | `scripts/limpeza.py` já cobre falhas (24 h), expirados (30 dias) e pastas órfãs. **Divergência deliberada:** o `.zip` original NÃO é apagado ao concluir, porque o RF-035(e) precisa dele para regenerar. Reavaliar quando P1.1 existir: apagar quando o pacote revisado for gerado **e** baixado, ou na expiração |
 | P1.10 | **Perfis adicionais (acesso e critério de revisão)** | Pedido do cliente, 2026-07-27 | **M** | Duas coisas diferentes puxam o mesmo nome — ver análise completa em §"Perfis" abaixo da tabela P5. Resumo: perfil de **acesso** (5º/6º papel além de DI/DG/Equipe de Revisão/Admin) depende de tirar o enum de papel do código e do schema nativo do Postgres (ver D.2 na auditoria) e mover para P1.6; perfil de **critério de revisão** (um "modelo" de regras reaproveitável entre projetos, ex. "rigoroso" vs "leve") é uma extensão natural de P1.5, que já está no pipeline |
+
+---
+
+> **Correção de referência (2026-07-28).** Este backlog atribuía o P1.5 a "RF-028 a
+> RF-030", e o mesmo erro estava copiado no cabeçalho de `app/worker/tasks.py`. Pelo
+> caderno, esses números são outra coisa: RF-028 é log de auditoria, RF-029 e RF-030 são
+> as metas de detecção e de falso positivo. Os requisitos reais de regras são **RF-011 a
+> RF-014** (upload de guia, tipos de regra, validação por perfil, precedência) mais
+> **RF-041/042** (critérios de qualidade). Corrigido nos dois lugares.
 
 ---
 

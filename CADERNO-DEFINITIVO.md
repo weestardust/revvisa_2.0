@@ -121,10 +121,10 @@ para rastreabilidade.
 | RF-008 | Extração de textos HTML/interface/quiz **[AMPLIADO v1.3: exclui bibliotecas de terceiros e bundles minificados; lê JSON solto]** | v1.0 → v1.3 | ✅ |
 | RF-009 | Extração de atributos e JavaScript, exclusão de código técnico **[DETALHADO v1.3: 3 classes de string JS — `js:config`/`js:chave`/`js:codigo`]** | v1.0 → v1.3 | ✅ |
 | RF-010 | Revisão linguística PT-BR (must have) | v1.0 | ✅ |
-| RF-011 | Upload de guia de estilo (PDF/DOCX/XLSX/CSV) + extração de regras candidatas | v1.0 | 🟡 — regras hoje são 4 registros fixos no código (backlog P1.5); upload de guia não existe |
-| RF-012 | Tipos de regra estruturada (termo proibido/preferencial/obrigatório etc.) | v1.0 | Depende de RF-011/P1.5 |
-| RF-013 | Validação de regra por perfil (Admin = persistente, DI = só na revisão atual) | v1.0 | Depende de RF-011/P1.5 |
-| RF-014 | Precedência de regras (projeto → cliente → guia → PT-BR → IA) | v1.0 | 🟡 — hierarquia existe no prompt da IA, sem UI de gestão |
+| RF-011 | Upload de guia de estilo (PDF/DOCX/XLSX/CSV) + extração de regras candidatas | v1.0 | 🟡 — **regras saíram do código para o banco em 2026-07-28** (tabela `regras_estilo`, P1.5 fatia 1). O **upload de guia** ainda não existe: é a fatia 4 |
+| RF-012 | Tipos de regra estruturada (termo proibido/preferencial/obrigatório etc.) | v1.0 | ✅ — enum `TipoRegra` com 5 tipos (proibido, preferencial, obrigatório, padrão de escrita, padrão de interface), persistido com CHECK constraint |
+| RF-013 | Validação de regra por perfil (Admin = persistente, DI = só na revisão atual) | v1.0 | Fatia 3 do P1.5 — o modelo já existe, falta o escopo efêmero por revisão |
+| RF-014 | Precedência de regras (projeto → cliente → guia → PT-BR → IA) | v1.0 | 🟡 — **projeto → cliente resolvido no banco e coberto por teste** (`scripts/testar_regras.py`); guia depende do RF-011, e os dois últimos níveis vivem no system prompt. Sem UI de gestão (P1.6) |
 | RF-015 | Original preservado; ajustes só em cópia **[ALTERADO v1.1]** | v1.0 → v1.1 | ✅ |
 | RF-016 | Relatório em tela | v1.0 | ✅ |
 | RF-017 | Estrutura obrigatória do apontamento | v1.0 | ✅ |
@@ -151,7 +151,7 @@ para rastreabilidade.
 | RF-038 | OCR, áudio, vídeo, idiomas adicionais | v1.0 | **Won't have** (mantido) — mas ver seção 15.2 (estratégia de vídeo por legenda) |
 | RF-039 | Workflow avançado de aprovação | v1.0 | **Won't have** (mantido) |
 | RF-040 | Perfis DG e Equipe de Revisão **[NOVO v1.1; ALTERADO v1.2: DG passa a cobrir também revisão visual]** | v1.1 → v1.2 | ✅ (parte gráfico-textual); visual pendente — ver RF-044 a RF-047 |
-| RF-041 | Critérios de qualidade configuráveis por projeto **[NOVO v1.1]** | v1.1 | 🟡 — mesmo mock do RF-011/P1.5 |
+| RF-041 | Critérios de qualidade configuráveis por projeto **[NOVO v1.1]** | v1.1 | 🟡 — a parte **auditável** existe desde 2026-07-28: `revisoes_scorm.regras_snapshot` congela as regras vigentes de cada revisão. Critérios de qualidade em texto livre (tom, público-alvo, exemplos bom/ruim) são a fatia 2 do P1.5 |
 | RF-042 | Categorias de qualidade + conteúdo não finalizado **[NOVO v1.1; AMPLIADO v1.3: Lorem Ipsum, `TODO`, `[DEFINIR]` etc., sempre severidade Alta]** | v1.1 → v1.3 | ✅ — validado com 52 apontamentos Alta reais num único pacote |
 | RF-043 | Diff dos ajustes aplicados no relatório/XLSX **[NOVO v1.1]** | v1.1 | ✅ — aba "Ajustes no pacote", implementada v1.4 |
 | RF-044 | Renderização das telas em navegador headless **[NOVO v1.2]** | v1.2 | Não iniciado — backlog P3.1, fase dedicada pós-texto |

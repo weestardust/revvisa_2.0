@@ -12,7 +12,11 @@ Cobertura de requisitos (base: Caderno v1.0 + Adendo v1.1 de 2026-07-25):
                       (promovidos de Should para MUST na v1.1).
     RF-042          : categorias de qualidade (clareza, coerencia, fluidez,
                       tom, qualidade instrucional, inclusividade).
-    RF-028 a RF-030 : regras de estilo do cliente/projeto (MOCK neste passo).
+    RF-011 a RF-014 : regras de estilo do cliente/projeto, lidas da tabela
+                      `regras_estilo` com a precedencia projeto -> cliente.
+                      (As referencias "RF-028 a RF-030" que este arquivo e o
+                      BACKLOG traziam aqui estavam ERRADAS: no caderno, esses
+                      numeros sao log de auditoria e metas de deteccao.)
 
     RF-016/RF-022   : persistencia dos apontamentos para triagem e relatorio.
     RNF-009         : expiracao do relatorio em 30 dias.
@@ -33,7 +37,8 @@ Etapas da `processar_scorm_task`:
                        descompacta (anti zip-slip/zip-bomb) e extrai os
                        fragmentos de texto revisaveis (HTML/atributos/JS),
                        registrando a tela (via <title>) e o tipo de elemento.
-    2. [Revisando IA]  Carrega as regras ativas do projeto (mock), monta o
+    2. [Revisando IA]  Carrega as regras ativas do projeto do BANCO, congela
+                       o conjunto usado em `revisao.regras_snapshot`, monta o
                        system prompt de auditoria e envia os fragmentos em
                        LOTES para a API da Anthropic (Claude). A resposta
                        vem em JSON ESTRUTURADO (schema imposto pela API).
@@ -88,11 +93,15 @@ from app.services.ancoragem import (
     estreitar as estreitar_ancora,
     serializar as serializar_ancora,
 )
+from sqlalchemy import or_
+from sqlalchemy.orm import Session
+
 from app.db.database import SessionLocal
 from app.db.models import (
     Apontamento,
     CategoriaApontamento,
     EscopoApontamento,
+    RegraEstilo,
     RevisaoSCORM,
     SeveridadeApontamento,
     StatusApontamento,
@@ -1277,58 +1286,69 @@ _SCHEMA_APONTAMENTOS: dict = {
 
 
 # ---------------------------------------------------------------------------
-# Regras de estilo do cliente/projeto (RF-028 a RF-030) — MOCK
+# Regras de estilo do cliente/projeto (RF-011 a RF-014) — P1.5 fatia 1
 # ---------------------------------------------------------------------------
-def _obter_regras_ativas(projeto_id: int, cliente_id: int) -> list[dict]:
+def _obter_regras_ativas(db: Session, projeto_id: int, cliente_id: int) -> list[dict]:
     """
     Retorna as regras de estilo ATIVAS para o par cliente/projeto.
 
-    MOCK: neste passo devolve uma lista fixa. Quando as entidades forem
-    modeladas, esta funcao consultara `regras_estilo` (RF-028 a RF-030) e
-    `criterios_qualidade` (RF-041 — instrucoes em texto livre, exemplos
-    bom/ruim, tom, publico-alvo, categorias ativas), consolidando as duas
-    fontes na precedencia definida na v1.1:
+    Ate a fatia 1 do P1.5, esta funcao devolvia 4 regras fixas em Python.
+    Agora consulta `regras_estilo` e resolve a precedencia do RF-014:
 
         projeto/curso -> cliente -> guia da revisao -> PT-BR geral -> IA
+          ^^^^^^^^^^^^^^^^^^^^^^
+          resolvidos aqui        os tres ultimos vivem no system prompt
+                                 (o guia entra com o RF-011)
 
-    A assinatura (cliente_id + projeto_id) ja esta pronta para isso.
+    Como a precedencia e resolvida: um unico SELECT traz os dois niveis
+    (`projeto_id = :projeto OR projeto_id IS NULL`) e, quando o MESMO termo
+    existe nos dois, a regra do projeto vence e a do cliente e descartada.
+    Sem isso, o prompt receberia o termo duas vezes com recomendacoes
+    possivelmente conflitantes, e a IA escolheria sozinha qual seguir.
+
+    Devolve dicionarios, nao objetos ORM, de proposito: o valor sai desta
+    funcao e vai direto para o prompt e para o snapshot em JSON, sem manter
+    nada preso a sessao do banco.
     """
-    logger.info(
-        "Carregando regras ativas (mock) para cliente=%s projeto=%s",
-        cliente_id, projeto_id,
+    regras = (
+        db.query(RegraEstilo)
+        .filter(
+            RegraEstilo.cliente_id == cliente_id,
+            RegraEstilo.is_active.is_(True),
+            or_(
+                RegraEstilo.projeto_id == projeto_id,
+                RegraEstilo.projeto_id.is_(None),
+            ),
+        )
+        .all()
     )
-    # `escopo` distingue regra de conteudo (dominio do DI) de regra de
-    # interface (dominio do DG, RF-040a) — o relatorio filtra por isso.
-    return [
-        {
-            "tipo": "Termo Proibido",
-            "termo": "Empregado",
-            "recomendacao": "Colaborador",
-            "severidade": "Alta",
-            "escopo": "Texto",
-        },
-        {
-            "tipo": "Termo Proibido",
-            "termo": "Subordinado",
-            "recomendacao": "Liderado",
-            "severidade": "Alta",
-            "escopo": "Texto",
-        },
-        {
-            "tipo": "Padrao de Escrita",
-            "termo": "voce/tu misturados",
-            "recomendacao": "Usar sempre 'voce' (padrao do cliente)",
-            "severidade": "Media",
-            "escopo": "Texto",
-        },
-        {
-            "tipo": "Padrao de Interface",
-            "termo": "Proximo",
-            "recomendacao": "O botao de avanco deve se chamar 'Avancar'",
-            "severidade": "Media",
-            "escopo": "Interface",
-        },
-    ]
+
+    # Precedencia por termo. Ordenamos com as de CLIENTE primeiro para que as
+    # de PROJETO, vindo depois, sobrescrevam a entrada no dicionario.
+    por_termo: dict[str, RegraEstilo] = {}
+    for regra in sorted(regras, key=lambda r: r.projeto_id is not None):
+        por_termo[regra.termo.strip().lower()] = regra
+
+    sobrepostas = len(regras) - len(por_termo)
+    logger.info(
+        "Regras ativas para cliente=%s projeto=%s: %d (%d de projeto, "
+        "%d de cliente, %d sobrepostas pela regra mais especifica).",
+        cliente_id, projeto_id, len(por_termo),
+        sum(1 for r in por_termo.values() if r.projeto_id is not None),
+        sum(1 for r in por_termo.values() if r.projeto_id is None),
+        sobrepostas,
+    )
+    if not por_termo:
+        # Nao e erro: um cliente sem regras cadastradas continua tendo a
+        # revisao linguistica geral (ortografia, gramatica, clareza...), que
+        # nao depende de regra nenhuma. O prompt ja trata a lista vazia.
+        logger.warning(
+            "Nenhuma regra de estilo cadastrada para cliente=%s projeto=%s; "
+            "a revisao seguira apenas com as categorias gerais.",
+            cliente_id, projeto_id,
+        )
+
+    return [r.como_dict() for r in por_termo.values()]
 
 
 # ---------------------------------------------------------------------------
@@ -1992,12 +2012,20 @@ def processar_scorm_task(self, tarefa_id: int) -> dict:
         # ---------------------------------- 5. Revisao linguistica por IA
         _atualizar_status(db, revisao, StatusRevisao.REVISANDO_IA)
 
-        # Regras ativas do par cliente/projeto (mock por enquanto).
+        # Regras ativas do par cliente/projeto, vindas do banco (P1.5 fatia 1).
         # `revisao.projeto.cliente_id` navega pelo relacionamento ORM.
         regras = _obter_regras_ativas(
+            db,
             projeto_id=revisao.projeto_id,
             cliente_id=revisao.projeto.cliente_id,
         )
+
+        # Congela as regras usadas NESTA revisao (RF-041). Gravado antes de
+        # chamar a IA: se a revisao falhar no meio, ainda sabemos com que
+        # regras ela foi tentada. Regras podem ser editadas depois — sem este
+        # registro, o relatorio de amanha nao explica o apontamento de hoje.
+        revisao.regras_snapshot = json.dumps(regras, ensure_ascii=False)
+        db.commit()
 
         apontamentos, parcial = _revisar_fragmentos(fragmentos, regras, tarefa_id)
 

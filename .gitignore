@@ -18,6 +18,14 @@ validacao/
 *.db.antes-alembic
 *.sqlite
 *.sqlite3
+# Qualquer copia de seguranca do banco. A regra `*.db` acima NAO pega
+# `scorm_review.db.bak-20260728`, porque o nome nao TERMINA em `.db` — foi
+# exatamente o que quase aconteceu ao fazer backup antes da migracao do P1.5.
+# Um backup do banco carrega os mesmos dados de cliente que o banco (achados
+# I.1/I.4 da auditoria), entao vale a mesma proibicao.
+*.db.bak*
+*.db.backup*
+*.bak
 
 # --- Ambiente virtual e cache do Python -----------------------------------
 # `.venv*/` cobre `.venv/` e o `.venv-1/` que existe hoje como resquicio de
