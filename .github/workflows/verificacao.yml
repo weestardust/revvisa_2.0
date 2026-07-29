@@ -90,3 +90,9 @@ jobs:
       # recomendação errada. Inclui a trava de regressão do system prompt.
       - name: Regras, critérios, precedência, perfil e padrão da casa (RF-013/014/041/042/051) — 59 verificações
         run: python -m scripts.testar_regras
+
+      # Guia de estilo (RF-011). Roda a extração inteira com um DUBLÊ da API
+      # da Anthropic — o caminho todo é exercitado, só a cobrança não acontece.
+      # Cobre o ponto mais perigoso do RF-011: candidata não vira regra sozinha.
+      - name: Guia de estilo e regras candidatas (RF-011) — 32 verificações
+        run: python -m scripts.testar_guias

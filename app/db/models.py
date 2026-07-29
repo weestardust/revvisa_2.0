@@ -36,6 +36,7 @@ from sqlalchemy import (
     DateTime,
     Enum,
     ForeignKey,
+    Integer,
     Index,
     String,
     Text,
@@ -254,6 +255,39 @@ class TipoRegra(str, enum.Enum):
     PADRAO_INTERFACE = "Padrao de Interface"
 
 
+class FormatoGuia(str, enum.Enum):
+    """Formatos de guia de estilo aceitos no upload (RF-011)."""
+
+    PDF = "PDF"
+    DOCX = "DOCX"
+    XLSX = "XLSX"
+    CSV = "CSV"
+
+
+class StatusGuia(str, enum.Enum):
+    """Estado do processamento de um guia de estilo enviado (RF-011)."""
+
+    PENDENTE = "Pendente"
+    PROCESSANDO = "Processando"
+    PROCESSADO = "Processado"
+    FALHA = "Falha"
+
+
+class StatusCandidata(str, enum.Enum):
+    """
+    Ciclo de vida de uma regra CANDIDATA extraida de um guia (RF-011).
+
+    Candidata nao e regra: e proposta da IA aguardando decisao humana. So ao
+    ser aprovada vira uma `RegraEstilo` de verdade. Manter as duas coisas
+    separadas evita o pior resultado possivel aqui — saida nao revisada de IA
+    entrando direto no catalogo e passando a corrigir o curso do cliente.
+    """
+
+    PENDENTE = "Pendente"
+    APROVADA = "Aprovada"
+    REJEITADA = "Rejeitada"
+
+
 # `values_callable` garante que o BANCO armazene o VALOR do enum
 # ("AdminGlobal", "Revisando IA"...) e nao o NOME do membro Python
 # ("ADMIN_GLOBAL", "REVISANDO_IA"...). Mantem o dado legivel em consultas SQL.
@@ -283,6 +317,9 @@ _categoria_enum = _enum_col(CategoriaApontamento, "categoria_apontamento")
 _severidade_enum = _enum_col(SeveridadeApontamento, "severidade_apontamento")
 _escopo_enum = _enum_col(EscopoApontamento, "escopo_apontamento")
 _tipo_regra_enum = _enum_col(TipoRegra, "tipo_regra")
+_formato_guia_enum = _enum_col(FormatoGuia, "formato_guia")
+_status_guia_enum = _enum_col(StatusGuia, "status_guia")
+_status_candidata_enum = _enum_col(StatusCandidata, "status_candidata")
 
 
 # ---------------------------------------------------------------------------
@@ -645,6 +682,129 @@ class RegraEstilo(Base):
     def __repr__(self) -> str:  # pragma: no cover
         alvo = f"projeto={self.projeto_id}" if self.projeto_id else f"cliente={self.cliente_id}"
         return f"<RegraEstilo id={self.id} {alvo} termo={self.termo!r}>"
+
+
+# ---------------------------------------------------------------------------
+# GuiaEstilo e RegraCandidata (RF-011) — P1.5 fatia 4
+# ---------------------------------------------------------------------------
+class GuiaEstilo(Base):
+    """
+    Um guia de estilo enviado pelo cliente (PDF/DOCX/XLSX/CSV) — RF-011.
+
+    O guia e o DOCUMENTO, nao a regra. Dele a IA extrai `RegraCandidata`s, que
+    so viram `RegraEstilo` depois de aprovadas por uma pessoa.
+
+    Escopo segue a mesma convencao das outras tabelas do P1.5:
+        cliente_id nulo             -> guia da casa (padrao Revvo)
+        cliente_id + projeto_id nulo -> guia do cliente
+        cliente_id + projeto_id      -> guia daquele curso
+    """
+
+    __tablename__ = "guias_estilo"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+
+    cliente_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("clientes.id", ondelete="CASCADE"), index=True, nullable=True
+    )
+    projeto_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("projetos_cursos.id", ondelete="CASCADE"), index=True, nullable=True
+    )
+
+    nome_arquivo: Mapped[str] = mapped_column(String(255), nullable=False)
+
+    # Caminho em disco, como em `revisoes_scorm`: o arquivo nao entra no banco.
+    caminho_arquivo: Mapped[str] = mapped_column(String(1024), nullable=False)
+
+    formato: Mapped[FormatoGuia] = mapped_column(_formato_guia_enum, nullable=False)
+
+    status: Mapped[StatusGuia] = mapped_column(
+        _status_guia_enum, nullable=False, default=StatusGuia.PENDENTE, index=True
+    )
+
+    # Mensagem de erro quando `status = Falha`. Guardada para o Admin entender
+    # por que nao saiu candidata nenhuma, em vez de ver uma tela vazia.
+    erro: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+
+    total_candidatas: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+
+    enviado_por_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("usuarios.id", ondelete="RESTRICT"), index=True, nullable=True
+    )
+
+    data_envio: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    data_processamento: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+    candidatas: Mapped[List["RegraCandidata"]] = relationship(
+        back_populates="guia", cascade="all, delete-orphan"
+    )
+
+    def __repr__(self) -> str:  # pragma: no cover
+        return f"<GuiaEstilo id={self.id} {self.nome_arquivo!r} {self.status.value}>"
+
+
+class RegraCandidata(Base):
+    """
+    Regra proposta pela IA a partir de um guia, aguardando decisao (RF-011).
+
+    Por que uma tabela separada, e nao `RegraEstilo` com `is_active=False`:
+    "inativa" ja significa "regra desligada pelo Admin". Reaproveitar o campo
+    misturaria duas coisas diferentes — uma regra que alguem revisou e
+    desligou, e uma saida de IA que ninguem olhou ainda. Na duvida sobre qual
+    e qual, o risco e aprovar em massa o que nunca foi lido.
+    """
+
+    __tablename__ = "regras_candidatas"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+
+    guia_id: Mapped[int] = mapped_column(
+        ForeignKey("guias_estilo.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+
+    # Mesmos campos de uma RegraEstilo — a aprovacao copia daqui para la.
+    tipo: Mapped[TipoRegra] = mapped_column(_tipo_regra_enum, nullable=False)
+    termo: Mapped[str] = mapped_column(String(255), nullable=False)
+    recomendacao: Mapped[str] = mapped_column(String(500), nullable=False)
+    severidade: Mapped[SeveridadeApontamento] = mapped_column(
+        _severidade_enum, nullable=False, default=SeveridadeApontamento.MEDIA
+    )
+    escopo: Mapped[EscopoApontamento] = mapped_column(
+        _escopo_enum, nullable=False, default=EscopoApontamento.TEXTO
+    )
+
+    # O TRECHO DO GUIA que originou a proposta. E o campo que torna a revisao
+    # humana possivel de verdade: sem ele, o Admin aprovaria a palavra da IA
+    # sem poder conferir se o guia realmente diz aquilo.
+    trecho_origem: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+
+    status: Mapped[StatusCandidata] = mapped_column(
+        _status_candidata_enum, nullable=False,
+        default=StatusCandidata.PENDENTE, index=True,
+    )
+
+    # Preenchido na aprovacao: aponta para a regra que nasceu daqui.
+    regra_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("regras_estilo.id", ondelete="SET NULL"), nullable=True
+    )
+
+    decidido_por_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("usuarios.id", ondelete="RESTRICT"), nullable=True
+    )
+    data_decisao: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+    guia: Mapped["GuiaEstilo"] = relationship(back_populates="candidatas")
+
+    def __repr__(self) -> str:  # pragma: no cover
+        return f"<RegraCandidata id={self.id} termo={self.termo!r} {self.status.value}>"
 
 
 # ---------------------------------------------------------------------------

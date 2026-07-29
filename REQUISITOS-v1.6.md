@@ -2,7 +2,7 @@
 
 > Data: 2026-07-28
 > Base: Caderno v1.0 + adendos [v1.1](REQUISITOS-v1.1.md) a [v1.5](REQUISITOS-v1.5.md)
-> Status: **fatias 1, 2, 3 e 5 implementadas e verificadas**; fatia 4 (RF-011) em construção
+> Status: **P1.5 completo** — as cinco fatias implementadas e verificadas (2026-07-28)
 
 Este adendo registra as decisões de tirar as regras de estilo de dentro do código.
 É escrito por fatias, e cresce conforme cada uma entra.
@@ -502,3 +502,117 @@ histórico de medição. A ordem segura é a mesma da fatia 1 — mover **sem al
 travar por teste byte a byte, e só então editar, com medição antes e depois.
 
 Continuam de fora: UI de cadastro (P1.6) e versionamento do catálogo (§3).
+
+---
+
+# Fatia 4 — Guia de estilo e regras candidatas (RF-011)
+
+> Implementada e verificada em 2026-07-28. Migração `642b7b3b40fb`.
+> **Fecha o P1.5.**
+
+## 28. O fluxo tem três passos, e o terceiro não é burocracia
+
+```
+1. Admin envia o guia (PDF/DOCX/XLSX/CSV)  ->  GuiaEstilo
+2. a IA lê o guia e PROPÕE regras          ->  RegraCandidata (Pendente)
+3. uma pessoa aprova ou rejeita cada uma   ->  RegraEstilo
+```
+
+Guia de estilo de cliente é prosa escrita para humanos: cheia de exemplo,
+ressalva e "salvo quando". Extrair regra dali é **interpretação**, e interpretação de IA
+erra. O ponto decisivo é o custo do erro: uma regra errada no catálogo **não falha
+ruidosamente** — ela passa a mandar a revisão corrigir o curso do cliente para o lado
+errado, em toda revisão futura, até alguém notar.
+
+Por isso o passo 3 existe, e por isso ele é obrigatório: **nada vira regra sem decisão
+humana.**
+
+## 29. Decisão: tabela separada, não `is_active=False`
+
+Reaproveitar `RegraEstilo` com `is_active=False` para guardar candidatas foi descartado.
+"Inativa" já significa **"regra que alguém revisou e desligou"**. Misturar isso com
+**"saída de IA que ninguém leu ainda"** apaga a distinção que mais importa na tela de
+administração — e convida a aprovar em massa o que nunca foi lido.
+
+## 30. Decisão: cada candidata guarda o trecho literal do guia
+
+`RegraCandidata.trecho_origem` armazena a citação **literal** do guia que sustenta a
+proposta, e o prompt exige explicitamente que a IA copie sem parafrasear.
+
+Sem esse campo, aprovar seria confiar na palavra da IA sem poder conferir — revisão
+humana só no nome. Com ele, quem aprova compara a regra proposta com o que o documento
+realmente diz.
+
+## 31. Decisão: quatro formatos, zero dependência nova
+
+| Formato | Como é lido | Custo de dependência |
+|---|---|---|
+| **PDF** | Vai **inteiro** para a Claude como bloco `document` — a API lê PDF nativamente | nenhum |
+| **DOCX** | Reusa o extrator OOXML que o P5.2 já construiu | nenhum |
+| **XLSX** | `openpyxl`, já no `requirements.txt` por causa da exportação do XLSX | nenhum |
+| **CSV** | Biblioteca padrão, com detecção automática de separador | nenhum |
+
+O PDF é o caso interessante: em vez de instalar um leitor de PDF e mandar texto achatado
+(perdendo tabelas e estrutura, que é justamente onde guias põem as listas de termos),
+mandamos o arquivo como está e deixamos a leitura com o modelo.
+
+Dois tetos protegem o custo: **200 mil caracteres** de texto e **25 MB** de PDF. Um guia
+real tem dezenas de páginas; algo muito maior é quase sempre outro documento enviado por
+engano, e mandar tudo seria pagar caro para descobrir.
+
+Detalhe do XLSX que não é acidental: as células de uma linha são unidas por `" | "`. Guia
+em planilha costuma ser *coluna do termo proibido* + *coluna do substituto* — preservar a
+linha inteira mantém essa relação visível para a IA.
+
+## 32. Aprovação passa pela mesma porta do RF-013
+
+`aprovar_candidata()` não escreve na tabela de regras: chama a `criar_regra()` da fatia 3.
+Consequência útil — a aprovação herda **toda** a validação já existente, inclusive a de
+termo duplicado. Se o catálogo já tem aquele termo, a aprovação falha com **409** em vez
+de criar uma segunda regra concorrente para o mesmo termo.
+
+A regra nasce no escopo do **guia** (cliente/projeto de onde ele veio), não num escopo
+informado à parte que poderia divergir.
+
+Candidata rejeitada **não é apagada**: saber que a IA propôs algo e que uma pessoa disse
+não evita reprocessar o mesmo guia esperando resultado diferente, e mostra onde a extração
+erra.
+
+## 33. Falha de IA não deixa o guia preso
+
+Se a chamada falhar, o guia vai para `Falha` com o motivo gravado — não fica em
+`Processando` para sempre. É a mesma lição do achado P0.5, quando um `Ctrl+C` no worker
+deixou uma revisão presa em "Revisando IA" indefinidamente.
+
+## 34. Verificação: a extração inteira roda a custo zero
+
+`scripts/testar_guias.py` — **32 verificações**, na CI. `extrair_candidatas()` recebe o
+cliente da Anthropic **por parâmetro**, e o teste injeta um dublê que devolve uma resposta
+fabricada no formato real. O caminho todo é exercitado — montagem do conteúdo, leitura dos
+quatro formatos, parsing, gravação, aprovação, rejeição — e a única coisa que não acontece
+é a cobrança.
+
+| # | O que cobre |
+|---|---|
+| 1 | Detecção de formato; `.txt` recusado com 422 |
+| 2 | DOCX/XLSX/CSV lidos de verdade (relação entre colunas, aba, separador `;`, BOM do Excel) |
+| 3 | Candidatas nascem **Pendentes**; proposta com termo vazio é descartada; **nenhuma `RegraEstilo` é criada**; o texto do guia chega ao prompt |
+| 4 | Aprovar cria a regra no escopo do guia e liga candidata ↔ regra |
+| 5 | Rejeitar não cria regra e mantém o registro |
+| 6 | DI não aprova nem rejeita (403); termo já existente (409); decidir duas vezes (409); inexistente (404) |
+| 7 | Falha de IA → `Falha` com motivo, não `Processando` eterno; arquivo sem texto → 422 |
+
+Migração `642b7b3b40fb`, puramente aditiva (duas tabelas novas, nenhuma coluna existente
+tocada), aplicada com backup: **30 revisões, 348 apontamentos, 96 logs preservados**.
+
+## 35. O que a fatia 4 não faz
+
+- **Sem endpoint de upload e sem UI.** O serviço está pronto; o `POST` e a tela vêm no
+  P1.6, como nas outras fatias.
+- **Não roda a extração em background.** Hoje é chamada síncrona; para guia grande, o
+  natural é virar tarefa Celery como a revisão — mas isso só importa quando houver tela.
+- **Não extrai critérios de qualidade** (tom, público-alvo) do guia — só regras
+  estruturadas. O guia costuma trazer os dois, e isso fica registrado como extensão
+  natural.
+- **Não deduplica candidatas entre guias.** Reenviar o mesmo guia gera candidatas novas;
+  a colisão só aparece na aprovação, como 409.

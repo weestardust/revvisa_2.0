@@ -21,8 +21,8 @@ já tem familiaridade com o código e prefere respostas diretas.
   local antigo — venvs do Windows não sobrevivem bem a mudança de caminho). Instalado a
   partir de `requirements.txt`, que inclui `alembic` (faltava antes, foi corrigido).
 - **Banco de dados**: `scorm_review.db` (SQLite), migrações Alembic na cabeça
-  (`92194d4c9291`). Dados históricos preservados (30 revisões, 348 apontamentos, 96 logs
-  de auditoria, conferidos antes e depois de cada uma das 4 migrações do P1.5).
+  (`642b7b3b40fb`). Dados históricos preservados (30 revisões, 348 apontamentos, 96 logs
+  de auditoria, conferidos antes e depois de cada uma das 5 migrações do P1.5).
 - **Auditoria técnica** (`AUDITORIA-TECNICA.md`): 12 corrigidos, 1 parcial, 15 abertos
   (todo o Crítico, a maior parte do Alto, 3 do Médio) — ver seção 8 do arquivo para a
   tabela completa. Situação atual:
@@ -39,7 +39,7 @@ já tem familiaridade com o código e prefere respostas diretas.
 - **PPTX/DOCX (P5.1/P5.2)**: suporte completo — extração, aplicação de ajustes,
   validação, download com extensão/MIME corretos. Testado ponta a ponta com upload real
   via API/worker.
-- **Regras e critérios (P1.5 — fatias 1, 2, 3 e 5 feitas; falta a 4)**: saíram do código
+- **Regras e critérios (P1.5 — ✅ completo, 5 fatias)**: saíram do código
   para o banco. `regras_estilo` + `criterios_qualidade`, com **quatro níveis de
   precedência resolvidos no banco** — padrão da casa → cliente → projeto → regra efêmera
   da revisão (RF-014/013/051). Também: enum `TipoRegra` (RF-012), categorias ativáveis
@@ -49,8 +49,11 @@ já tem familiaridade com o código e prefere respostas diretas.
   O mock de 4 regras virou **seed de demonstração** no `inicializar.py` — migração nunca
   semeia dado fictício. **O system prompt continua byte a byte idêntico** ao anterior ao
   P1.5, travado por teste na CI: mudá-lo invalidaria a comparabilidade de todo o histórico
-  de medição. Decisões fatia a fatia em `REQUISITOS-v1.6.md`. **Falta a fatia 4**
-  (RF-011, upload de guia de estilo com extração de regras por IA).
+  de medição. Também: upload de guia de estilo nos 4 formatos **sem dependência nova** (PDF vai
+  inteiro para a Claude como documento), com extração de regras candidatas por IA e
+  **aprovação humana obrigatória** — candidata nunca vira regra sozinha (RF-011).
+  Decisões fatia a fatia em `REQUISITOS-v1.6.md`. **O que falta é a UI: é o P1.6** —
+  hoje cadastrar regra ainda exige SQL.
 - **Documento de segurança e multi-provedor de IA**
   (`SEGURANCA-DADOS-E-IA-MULTIPROVEDOR.md` / `.pdf`): cobre a política de retenção de
   dados da Anthropic vs. Google Gemini e uma recomendação sobre usar (ou não) mais de um
@@ -63,7 +66,8 @@ já tem familiaridade com o código e prefere respostas diretas.
 sem API/worker/Redis: imports do app, cabeça única de migração (`alembic heads`),
 `gerar_css.py --conferir`, `verificar_acessibilidade.py` (15 checagens),
 `testar_aplicacao.py` (14 checagens do RF-035) e `testar_regras.py` (59 checagens de
-regras, critérios e precedência).
+regras, critérios e precedência) e `testar_guias.py` (32 checagens do RF-011, com dublê
+da API da Anthropic).
 
 **Nunca acrescente `testar_fluxo.py` a esse workflow** — ele cobra da conta real da
 Anthropic a cada execução. Consequência: um verde na CI significa "não quebrei o que dá
