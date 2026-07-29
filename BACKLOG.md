@@ -1,7 +1,7 @@
 # Backlog Técnico — Revisão de SCORM por IA
 
-> Atualizado: 2026-07-27
-> Base: Caderno v1.0 + adendos [v1.1](REQUISITOS-v1.1.md), [v1.2](REQUISITOS-v1.2.md), [v1.3](REQUISITOS-v1.3.md) e [v1.4](REQUISITOS-v1.4.md)
+> Atualizado: 2026-07-28
+> Base: Caderno v1.0 + adendos [v1.1](REQUISITOS-v1.1.md), [v1.2](REQUISITOS-v1.2.md), [v1.3](REQUISITOS-v1.3.md), [v1.4](REQUISITOS-v1.4.md), [v1.5](REQUISITOS-v1.5.md), [v1.6](REQUISITOS-v1.6.md) e [v1.7](REQUISITOS-v1.7.md)
 > Legenda de esforço: **P** = pequeno (horas) · **M** = médio (dias) · **G** = grande (semanas)
 > Legenda de estado: ✅ concluído · 🟡 parcial (o que falta está dito no item) · sem marca = não iniciado
 
@@ -52,7 +52,7 @@ Nada aqui impede a demonstração, mas tudo aqui impede colocar clientes reais.
 | ✅ P0.9 | ~~**Eliminar a CDN do Tailwind**~~ **FEITO (2026-07-26)** | Descoberto: usávamos a CDN Play | P | `scripts/gerar_css.py` emite `app/static/app.css` com **exatamente** as 180 classes usadas: **9,5 KB** contra ~3 MB de runtime da CDN, e a tela **funciona sem internet** — risco real numa sala de apresentação. Sem Node/npm: o projeto segue 100% Python. O gerador **falha** ao achar classe sem regra, em vez de emitir folha incompleta; `verificar.py` confere se está em dia |
 | P0.10 | **Teste Chrome/Edge/Firefox** | RNF do caderno | **P** | Testado só num navegador |
 | 🟡 P0.11 | **Renovação de sessão** — *feita; refresh token real pendente* (2026-07-26) | Descoberto: token de 60 min sem renovação derrubou o download do XLSX | P | `POST /auth/renovar` + renovação automática na tela quando o token passa da metade da validade (inclusive antes do upload, que não passa pelo `api()`). O que impede virar token eterno é o **teto absoluto** `SESSAO_MAXIMA_HORAS=12`, gravado na claim `sli` e carregado adiante em cada renovação. **Não é refresh token de verdade:** mesmo segredo, sem revogação por token — fica para produção |
-| P0.12 | **Teto e alerta de custo de IA** | v1.1 §9 (risco "Custo de API") | **P** | Existe o teto por revisão (`IA_MAX_LOTES`), falta teto por período e alerta |
+| P0.12 | **Teto e alerta de custo de IA** | v1.1 §9 (risco "Custo de API") | **P** | Existe o teto por revisão (`IA_MAX_LOTES`), falta teto por período e alerta. **Depende do RF-052** ([v1.7](REQUISITOS-v1.7.md) §3.3): o teto de hoje pressupõe **um** provedor: com mais de um, ele precisa ser **por provedor**, senão o alerta mede metade da conta. Se o P7.1 vier antes, faça o teto já por provedor; se vier depois, este item terá de ser revisitado |
 
 ---
 

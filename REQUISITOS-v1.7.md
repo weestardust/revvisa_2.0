@@ -2,9 +2,15 @@
 
 > Data: 2026-07-28
 > Base: Caderno v1.0 + adendos [v1.1](REQUISITOS-v1.1.md) a [v1.6](REQUISITOS-v1.6.md)
-> Status: **registro de escopo** — nada aqui está implementado. Três pedidos trazidos
-> pelo responsável do projeto em 2026-07-28, registrados com o que já existe, o que falta
-> e onde cada um encaixa no backlog.
+> Status: **registro de escopo.** Três pedidos trazidos pelo responsável do projeto em
+> 2026-07-28, registrados com o que já existe, o que falta e onde cada um encaixa no
+> backlog.
+>
+> **Atualização 2026-07-28, mesmo dia:** o **RF-051 (§2) foi implementado** como fatia 5
+> do P1.5 — decisões de implementação em [v1.6](REQUISITOS-v1.6.md) §22–27. Os outros
+> dois (RF-050 e RF-052) seguem não iniciados. O texto original das seções foi mantido
+> como estava, com as notas de status marcadas em cada uma: ele registra o diagnóstico
+> no momento do pedido, que é o que dá sentido à decisão tomada depois.
 
 Os três pedidos foram feitos como "só para registro, caso ainda não tenha sido feito".
 A resposta honesta é: **um está quase todo feito e falta a tela, um não existe de forma
@@ -91,6 +97,10 @@ Backlog: **P6.5**, esforço **P**, **não** depende do P3.
 
 > *"quero ensinar quais os parâmetros de revisão da minha empresa o sistema deve seguir."*
 
+> ✅ **IMPLEMENTADO em 2026-07-28** (P1.5 fatia 5, migração `92194d4c9291`). O diagnóstico
+> abaixo descreve a situação **no momento do pedido**; ver [v1.6](REQUISITOS-v1.6.md)
+> §22–27 para o que foi construído e por quê.
+
 **Este nível não existe hoje, em nenhuma forma.** É o achado mais relevante deste adendo.
 
 Nas duas tabelas criadas pelo P1.5, `cliente_id` é **NOT NULL**: toda regra e todo
@@ -141,7 +151,10 @@ este apontamento" sem alteração alguma.
 Fazer **antes** do P1.6 tem uma vantagem concreta: a tela de cadastro nasce sabendo que
 existem três níveis. Fazer depois significa refazer a tela.
 
-Backlog: **P1.5 fatia 5**, esforço **P**.
+Backlog: **P1.5 fatia 5**, esforço **P**. ✅ Entregue em 2026-07-28 — a previsão de
+esforço se confirmou, mas o caminho teve três armadilhas de migração não previstas aqui
+(índice por expressão, coluna NOT NULL em tabela com linhas, resíduo de batch abortado);
+todas registradas em [v1.6](REQUISITOS-v1.6.md) §25.
 
 ### 2.3 O que fica registrado e não deve ser feito no mesmo movimento
 
@@ -232,7 +245,7 @@ Backlog: nova seção **P7**, itens P7.1 a P7.3.
 |---|---|---|
 | Cadastrar requisito **de texto** do cliente/projeto | Modelo pronto (P1.5 fatias 1 e 2); **falta a tela** | Nenhum item novo — é o **P1.6**, cuja prioridade sobe: sem ele o P1.5 não chega ao usuário |
 | Cadastrar requisito **de cor/marca** | Não coberto; o previsto (RF-046) depende do P3 inteiro | **RF-050** + backlog **P6.5** (verificação estática, esforço P, sem P3) |
-| Parâmetros de revisão **da Revvo** | **Não existe** — `cliente_id` é NOT NULL; o padrão da casa está dentro do system prompt | **RF-051** + backlog **P1.5 fatia 5** (esforço P) |
+| Parâmetros de revisão **da Revvo** | ✅ **Feito em 2026-07-28** — era o único que não existia de forma alguma (`cliente_id` era NOT NULL) | **RF-051** + backlog **P1.5.5** ✅ · implementação em [v1.6](REQUISITOS-v1.6.md) §22–27 |
 | APIs por tipo de revisão | Documento de decisão existe; **mecanismo não** — um provedor global no `.env` | **RF-052** + backlog **P7.1–P7.3** |
 
 ## 5. O que este adendo deliberadamente **não** decide

@@ -3,7 +3,7 @@
 > Versão deste documento: **2.0 (consolidada)** · Emitido em: **2026-07-27**
 > Autor: sessão de desenvolvimento assistido, a pedido de Igor Magalhães (Revvo)
 > Substitui, para fins de leitura corrente, a leitura fragmentada de:
-> `01-caderno-de-requisitos_IA.pdf` (v1.0, 2026-05-27, 443 páginas) + `02-caderno-de-requisitos_IA-v1.1.pdf` (v1.1, 2026-07-25) + [REQUISITOS-v1.1.md](REQUISITOS-v1.1.md) + [REQUISITOS-v1.2.md](REQUISITOS-v1.2.md) + [REQUISITOS-v1.3.md](REQUISITOS-v1.3.md) + [REQUISITOS-v1.4.md](REQUISITOS-v1.4.md) + [RELATORIO-EXECUTIVO.md](RELATORIO-EXECUTIVO.md) + [AUDITORIA-TECNICA.md](AUDITORIA-TECNICA.md) + [BACKLOG.md](BACKLOG.md)
+> `01-caderno-de-requisitos_IA.pdf` (v1.0, 2026-05-27, 443 páginas) + `02-caderno-de-requisitos_IA-v1.1.pdf` (v1.1, 2026-07-25) + [REQUISITOS-v1.1.md](REQUISITOS-v1.1.md) + [REQUISITOS-v1.2.md](REQUISITOS-v1.2.md) + [REQUISITOS-v1.3.md](REQUISITOS-v1.3.md) + [REQUISITOS-v1.4.md](REQUISITOS-v1.4.md) + [v1.5](REQUISITOS-v1.5.md) + [v1.6](REQUISITOS-v1.6.md) + [v1.7](REQUISITOS-v1.7.md) + [RELATORIO-EXECUTIVO.md](RELATORIO-EXECUTIVO.md) + [AUDITORIA-TECNICA.md](AUDITORIA-TECNICA.md) + [BACKLOG.md](BACKLOG.md)
 > Classificação: Confidencial
 
 ---
@@ -21,8 +21,8 @@ conteúdo reformulado seis vezes. O documento realmente canônico — a fonte de
 e US- citado neste caderno — é um único sub-documento de 37 páginas (`PRD — Produto`,
 audiência `po`, versão `v2`; páginas 9–45 do PDF).
 
-Este caderno consolida esse conteúdo canônico, as quatro atualizações que vieram depois
-(v1.1 a v1.4) e **tudo que já foi medido e construído**, numa única fonte de verdade, sem
+Este caderno consolida esse conteúdo canônico, as atualizações que vieram depois
+(v1.1 a v1.7) e **tudo que já foi medido e construído**, numa única fonte de verdade, sem
 repetir o mesmo requisito para seis leitores diferentes. Onde o texto literal de um dos
 outros 18 sub-documentos importa (ex.: a redação exata usada com o Sponsor), o PDF original
 continua sendo a referência — este documento não o substitui como registro, só como leitura
@@ -99,16 +99,19 @@ em massa por aba → gera e baixa o pacote corrigido.
 | **v1.3** | 2026-07-26 | Decisões tomadas **durante** a construção, validadas em 4 SCORMs reais | Fluxo inverte para aprovar-antes-de-aplicar (RF-048); classificação de JS em 3 níveis; TAR aceito além de ZIP; leitura de JSON solto e embutido; filtro de bibliotecas de terceiros |
 | **v1.4** | 2026-07-27 | RF-035 implementado e medido | Âncora exata por trecho (3 formatos); 7 barreiras de validação antes de entregar o pacote; abas de triagem com ação em massa (45% da triagem virou 1 clique); diff no XLSX |
 | **Auditoria técnica** | 2026-07-27 | Leitura integral do código-fonte por auditoria externa | 1 achado crítico (W.1, duplicação/cobrança dupla de IA em redelivery), corrigido no mesmo dia; nota geral 6,4/10 |
+| **v1.5** | 2026-07-28 | Nove perguntas de capacidade da área de negócio (imagem, vídeo, UX, funcionamento) | Registra a **fronteira do que o sistema enxerga**: só texto extraído de arquivo. Achado central: cinco das nove perguntas dependem do **mesmo** pré-requisito (renderizar em navegador headless, o P3.1) — não são cinco pedidos, são cinco usos de uma capacidade. Confirma que a API dá conta do volume (limite é a trava de custo, não a API) |
+| **v1.6** | 2026-07-28 | P1.5 construído — regras e critérios saem do código para o banco | Cinco fatias: `regras_estilo` + `criterios_qualidade`, **quatro níveis de precedência no banco** (casa → cliente → projeto → revisão), categorias ativáveis, snapshot por revisão e upload de guia com aprovação humana obrigatória. Corrige as referências de requisito do P1.5, que apontavam para RF-028–030 (que são outra coisa). **System prompt mantido byte a byte idêntico**, travado por teste |
 | **v1.7** | 2026-07-28 | Três pedidos de registro: cadastro de requisitos pelo Admin, parâmetros de revisão da própria Revvo e APIs por tipo de revisão | Regra de marca verificável **sem** o P3 (RF-050); **padrão da casa** como nível de precedência que não existia (RF-051); provedor/modelo por tipo de revisão (RF-052). Achado central: `cliente_id` NOT NULL torna impossível cadastrar regra da Revvo — o padrão da casa está no system prompt |
-| **Este caderno** | 2026-07-27 | Consolidação pedida por Igor Magalhães | Junta as 4 versões + relatório executivo + auditoria + backlog + 3 novas demandas (PPTX/DOCX, vídeo, perfis) em documento único |
+| **Este caderno** | 2026-07-27, atualizado em 2026-07-28 | Consolidação pedida por Igor Magalhães | Junta as **sete** versões de requisitos + relatório executivo + auditoria + backlog num documento único. A tabela de RFs da seção 4 é mantida em dia a cada entrega; a seção 14 é retrato datado, não fonte viva |
 
 ---
 
 ## 4. Requisitos funcionais — catálogo único e status atual
 
 Cada linha traz o texto resumido do requisito, a versão que o originou ou alterou, e o
-estado real de implementação em 2026-07-27. IDs preservados exatamente como no v1.0/adendos
-para rastreabilidade.
+estado real de implementação — **atualizado em 2026-07-28**, após o P1.5 completo (cinco
+fatias: RF-011, RF-012, RF-013, RF-041/042 e RF-051). IDs preservados exatamente como no
+v1.0/adendos para rastreabilidade.
 
 | ID | Requisito (resumo) | Origem/alteração | Status |
 |---|---|---|---|
@@ -369,6 +372,12 @@ sistema pode não cobrir clientes que usam autoria diferente das já testadas.
 ---
 
 ## 14. Backlog vivo — retrato em 2026-07-27
+
+> **Este retrato está defasado de propósito** — ele registra o estado em 2026-07-27, e a
+> [BACKLOG.md](BACKLOG.md) é a fonte viva. Mudou desde então: CI de custo zero criada
+> (T.2 parcial), **P1.5 completo nas cinco fatias** (RF-011, RF-012, RF-013, RF-041/042,
+> RF-051) e três seções novas de backlog (P6, P7 e P1.5.5). A tabela de RFs da **seção 4
+> acima** está atualizada; esta seção não.
 
 Fonte completa e atualizada: **[BACKLOG.md](BACKLOG.md)**. Este é um retrato de estado, para
 quem quer a visão de conjunto sem abrir o arquivo de trabalho.
