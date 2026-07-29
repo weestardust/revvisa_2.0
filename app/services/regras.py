@@ -54,7 +54,7 @@ def criar_regra(
     db: Session,
     usuario: Usuario,
     *,
-    cliente_id: int,
+    cliente_id: int | None,
     tipo: TipoRegra,
     termo: str,
     recomendacao: str,
@@ -62,20 +62,28 @@ def criar_regra(
     escopo: EscopoApontamento = EscopoApontamento.TEXTO,
     projeto_id: int | None = None,
     revisao_id: int | None = None,
+    nao_negociavel: bool = False,
 ) -> RegraEstilo:
     """
-    Cria uma regra de estilo aplicando a validacao de perfil do RF-013.
+    Cria uma regra de estilo aplicando a validacao de perfil do RF-013/RF-051.
 
     Args:
+        cliente_id: NULO = regra do PADRAO DA CASA (RF-051), valida para todos
+            os clientes. So AdminGlobal pode criar.
         revisao_id: quando preenchido, a regra e EFEMERA — vale so nesta
             revisao. Obrigatorio para quem nao e AdminGlobal.
+        nao_negociavel: so aceito em regra da casa. Marca o caso em que a
+            precedencia se inverte (inclusividade, acessibilidade,
+            conformidade) e o conflito passa a ser registrado.
 
     Raises:
-        HTTPException 403: usuario nao-admin tentando criar regra de catalogo.
+        HTTPException 403: usuario nao-admin tentando criar regra de catalogo
+            ou regra da casa.
         HTTPException 404: revisao inexistente.
         HTTPException 409: termo repetido no mesmo escopo, ou revisao ja
             processada (tarde demais para a regra ter efeito).
-        HTTPException 422: termo ou recomendacao vazios.
+        HTTPException 422: termo/recomendacao vazios, ou `nao_negociavel` fora
+            de uma regra da casa.
     """
     termo = (termo or "").strip()
     recomendacao = (recomendacao or "").strip()
@@ -95,6 +103,26 @@ def criar_regra(
             detail=(
                 "Apenas o administrador cadastra regras permanentes. "
                 "Sua regra pode valer para esta revisao — informe a revisao."
+            ),
+        )
+
+    # RF-051: o padrao da casa e da Revvo, nao configuracao de cliente.
+    if cliente_id is None and revisao_id is None and not e_admin:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Apenas o administrador cadastra o padrao da casa.",
+        )
+
+    # `nao_negociavel` so tem sentido no nivel da casa: e a marca que INVERTE
+    # a precedencia a favor dela. Numa regra de cliente ou de projeto o campo
+    # nao teria efeito nenhum — aceitar em silencio faria o usuario acreditar
+    # que protegeu algo que na verdade continua sobreponivel.
+    if nao_negociavel and cliente_id is not None:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=(
+                "'nao_negociavel' so se aplica ao padrao da casa "
+                "(regra sem cliente)."
             ),
         )
 
@@ -132,6 +160,7 @@ def criar_regra(
         severidade=severidade,
         escopo=escopo,
         is_active=True,
+        nao_negociavel=nao_negociavel,
         criado_por_id=usuario.id,
     )
     db.add(regra)

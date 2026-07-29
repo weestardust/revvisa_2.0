@@ -1289,17 +1289,33 @@ _SCHEMA_APONTAMENTOS: dict = {
 # ---------------------------------------------------------------------------
 # Regras de estilo do cliente/projeto (RF-011 a RF-014) — P1.5 fatia 1
 # ---------------------------------------------------------------------------
+_NOME_NIVEL = {
+    0: "do padrao da casa",
+    1: "do cliente",
+    2: "do projeto",
+    3: "efemera da revisao",
+}
+
+
 def _nivel_regra(regra: RegraEstilo) -> int:
     """
-    Peso da regra na precedencia do RF-014/RF-013. Maior vence.
+    Peso da regra na precedencia do RF-014/RF-013/RF-051. Maior vence.
 
-        0 = catalogo do cliente   (vale para todos os projetos)
-        1 = catalogo do projeto   (vale para aquele curso)
-        2 = efemera da revisao    (vale so nesta revisao — regra do DI)
+        0 = padrao da casa        (Revvo; vale para todos os clientes)
+        1 = catalogo do cliente   (vale para todos os projetos dele)
+        2 = catalogo do projeto   (vale para aquele curso)
+        3 = efemera da revisao    (vale so nesta revisao — regra do DI)
+
+    A casa e o nivel MENOS especifico de proposito: o cliente conhece o
+    proprio vocabulario melhor que a Revvo. A excecao e a regra marcada como
+    `nao_negociavel`, tratada em `_resolver_precedencia` — nao aqui, porque
+    ela nao muda de nivel, muda de comportamento no desempate.
     """
     if regra.revisao_id is not None:
+        return 3
+    if regra.projeto_id is not None:
         return 2
-    return 1 if regra.projeto_id is not None else 0
+    return 1 if regra.cliente_id is not None else 0
 
 
 def _obter_regras_ativas(
@@ -1326,6 +1342,8 @@ def _obter_regras_ativas(
     funcao e vai direto para o prompt e para o snapshot em JSON, sem manter
     nada preso a sessao do banco.
     """
+    # Catalogo = casa + cliente + projeto. A regra da casa (cliente_id nulo)
+    # entra para TODO cliente, por isso fica fora do filtro de cliente abaixo.
     escopo_catalogo = and_(
         RegraEstilo.revisao_id.is_(None),
         or_(
@@ -1345,7 +1363,11 @@ def _obter_regras_ativas(
     regras = (
         db.query(RegraEstilo)
         .filter(
-            RegraEstilo.cliente_id == cliente_id,
+            # `cliente_id IS NULL` e a regra da CASA (RF-051): vale para todos.
+            or_(
+                RegraEstilo.cliente_id == cliente_id,
+                RegraEstilo.cliente_id.is_(None),
+            ),
             RegraEstilo.is_active.is_(True),
             escopo,
         )
@@ -1355,17 +1377,42 @@ def _obter_regras_ativas(
     # Precedencia por termo: ordenamos do MENOS para o MAIS especifico, para
     # que o mais especifico, vindo depois, sobrescreva a entrada no dicionario.
     por_termo: dict[str, RegraEstilo] = {}
+    conflitos: list[dict] = []
     for regra in sorted(regras, key=_nivel_regra):
-        por_termo[regra.termo.strip().lower()] = regra
+        chave = regra.termo.strip().lower()
+        anterior = por_termo.get(chave)
 
-    sobrepostas = len(regras) - len(por_termo)
+        # RF-051: regra da casa marcada como nao-negociavel NAO e sobreposta.
+        # Inverte a precedencia normal e — mais importante — registra o
+        # conflito em vez de decidir em silencio.
+        if anterior is not None and anterior.nao_negociavel:
+            conflitos.append({
+                "termo": regra.termo,
+                "vencedora": "padrao da casa (nao-negociavel)",
+                "recomendacao_aplicada": anterior.recomendacao,
+                "ignorada": regra.recomendacao,
+                "nivel_ignorado": _NOME_NIVEL[_nivel_regra(regra)],
+            })
+            logger.warning(
+                "RF-051: regra %s para '%s' foi IGNORADA — o padrao da casa "
+                "para este termo e nao-negociavel. Aplicado: %r; ignorado: %r.",
+                _NOME_NIVEL[_nivel_regra(regra)], regra.termo,
+                anterior.recomendacao, regra.recomendacao,
+            )
+            continue
+
+        por_termo[chave] = regra
+
+    sobrepostas = len(regras) - len(por_termo) - len(conflitos)
     niveis = [_nivel_regra(r) for r in por_termo.values()]
     logger.info(
         "Regras ativas para cliente=%s projeto=%s revisao=%s: %d "
-        "(%d efemera(s) da revisao, %d de projeto, %d de cliente, "
-        "%d sobreposta(s) pela regra mais especifica).",
+        "(%d efemera(s), %d de projeto, %d de cliente, %d da casa, "
+        "%d sobreposta(s) pela mais especifica, %d conflito(s) com "
+        "regra nao-negociavel).",
         cliente_id, projeto_id, revisao_id, len(por_termo),
-        niveis.count(2), niveis.count(1), niveis.count(0), sobrepostas,
+        niveis.count(3), niveis.count(2), niveis.count(1), niveis.count(0),
+        sobrepostas, len(conflitos),
     )
     if not por_termo:
         # Nao e erro: um cliente sem regras cadastradas continua tendo a
@@ -1377,7 +1424,20 @@ def _obter_regras_ativas(
             cliente_id, projeto_id,
         )
 
-    return [r.como_dict() for r in por_termo.values()]
+    # O conflito viaja JUNTO com a regra vencedora, em vez de sair por um
+    # segundo valor de retorno. Assim ele cai sozinho no `regras_snapshot`
+    # (RF-041) e fica auditavel depois — "por que a regra do projeto nao valeu
+    # nesta revisao?" passa a ter resposta gravada, nao so uma linha de log
+    # que alguem talvez tenha guardado. Chaves extras nao afetam o prompt, que
+    # le apenas tipo/termo/recomendacao/severidade.
+    por_chave = {c["termo"].strip().lower(): c for c in conflitos}
+    saida = []
+    for chave, regra in por_termo.items():
+        d = regra.como_dict()
+        if chave in por_chave:
+            d["conflito"] = por_chave[chave]
+        saida.append(d)
+    return saida
 
 
 def _obter_criterios_ativos(db: Session, projeto_id: int, cliente_id: int) -> dict:
@@ -1400,7 +1460,11 @@ def _obter_criterios_ativos(db: Session, projeto_id: int, cliente_id: int) -> di
     registros = (
         db.query(CriterioQualidade)
         .filter(
-            CriterioQualidade.cliente_id == cliente_id,
+            # `cliente_id IS NULL` = criterio da CASA (RF-051).
+            or_(
+                CriterioQualidade.cliente_id == cliente_id,
+                CriterioQualidade.cliente_id.is_(None),
+            ),
             CriterioQualidade.is_active.is_(True),
             or_(
                 CriterioQualidade.projeto_id == projeto_id,
@@ -1412,8 +1476,14 @@ def _obter_criterios_ativos(db: Session, projeto_id: int, cliente_id: int) -> di
     if not registros:
         return {}
 
-    # Cliente primeiro, projeto depois: quem vem depois sobrepoe.
-    registros.sort(key=lambda c: c.projeto_id is not None)
+    # Casa, cliente, projeto — nesta ordem: quem vem depois sobrepoe campo a
+    # campo, entao o mais especifico fica por ultimo.
+    def _nivel(c: CriterioQualidade) -> int:
+        if c.projeto_id is not None:
+            return 2
+        return 1 if c.cliente_id is not None else 0
+
+    registros.sort(key=_nivel)
 
     resultado: dict = {}
     for reg in registros:

@@ -88,5 +88,5 @@ jobs:
       # Precedência de regras (RF-014) é regra de negócio SILENCIOSA: quando
       # quebra, não há exception nem log vermelho — a IA só passa a receber a
       # recomendação errada. Inclui a trava de regressão do system prompt.
-      - name: Regras, critérios, precedência e perfil (RF-013/014/041/042) — 45 verificações
+      - name: Regras, critérios, precedência, perfil e padrão da casa (RF-013/014/041/042/051) — 59 verificações
         run: python -m scripts.testar_regras

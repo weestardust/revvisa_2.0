@@ -1,8 +1,8 @@
-# Adendo v1.6 — Regras e critérios reais (P1.5, RF-011 a RF-014 e RF-041/042)
+# Adendo v1.6 — Regras e critérios reais (P1.5, RF-011 a RF-014, RF-041/042 e RF-051)
 
 > Data: 2026-07-28
 > Base: Caderno v1.0 + adendos [v1.1](REQUISITOS-v1.1.md) a [v1.5](REQUISITOS-v1.5.md)
-> Status: **fatias 1, 2 e 3 implementadas e verificadas**; fatia 4 (RF-011) em construção
+> Status: **fatias 1, 2, 3 e 5 implementadas e verificadas**; fatia 4 (RF-011) em construção
 
 Este adendo registra as decisões de tirar as regras de estilo de dentro do código.
 É escrito por fatias, e cresce conforme cada uma entra.
@@ -397,3 +397,108 @@ O teste 11 cria a regra efêmera para o termo `"Empregado"`, **que já existe no
   revisão (`CASCADE`), e o `scripts/limpeza.py` já remove revisões expiradas.
 - **Não permite ao DI editar ou desativar** regra de catálogo — só criar a própria
   efêmera. Editar catálogo é do Admin, por definição do RF-013.
+
+---
+
+# Fatia 5 — Padrão de revisão da casa (RF-051)
+
+> Implementada e verificada em 2026-07-28. Migração `92194d4c9291`.
+> Requisito e decisões de produto originais: [v1.7](REQUISITOS-v1.7.md) §2.
+
+## 22. O nível que faltava
+
+A fatia 1 tirou as regras do código **para o cliente** e deixou a casa para trás. Como
+`cliente_id` era `NOT NULL`, não havia como cadastrar uma regra da **Revvo** válida para
+todos os clientes — o que a casa considera boa revisão continuava escrito dentro do
+system prompt, em Python. Mesmo problema que a §1 descreveu, um nível acima.
+
+A precedência passa a ter quatro degraus resolvidos no banco:
+
+| Nível | `cliente_id` | `projeto_id` | `revisao_id` | Quem cria |
+|---|---|---|---|---|
+| 0 — **padrão da casa** | **nulo** | nulo | nulo | Admin |
+| 1 — cliente | preenchido | nulo | nulo | Admin |
+| 2 — projeto | preenchido | preenchido | nulo | Admin |
+| 3 — efêmera da revisão | preenchido | nulo | **preenchido** | DI, DG, Equipe |
+
+A casa é o nível **menos** específico de propósito: o cliente conhece o próprio
+vocabulário melhor que a Revvo.
+
+## 23. A exceção: regra não-negociável
+
+Há uma classe em que o padrão inverso é o certo — inclusividade, acessibilidade e
+conformidade não deveriam ser desligadas por uma regra de projeto. A marca
+`nao_negociavel` cobre isso, com **duas** consequências, e a segunda importa tanto quanto
+a primeira:
+
+1. a regra da casa **vence** a mais específica;
+2. o conflito é **registrado**, não decidido em silêncio.
+
+O item 2 é o mesmo princípio da §2: quando a precedência resolve sozinha, nada quebra —
+não há exception nem log vermelho, só um apontamento errado no curso do cliente.
+
+**Onde o conflito aparece:** ele viaja **dentro do dicionário da regra vencedora**, na
+chave `conflito`, em vez de sair por um segundo valor de retorno. Assim cai sozinho no
+`regras_snapshot` (RF-041) e fica auditável depois — *"por que a regra do projeto não
+valeu nesta revisão?"* passa a ter resposta gravada, não apenas uma linha de log que
+alguém talvez tenha guardado. Chaves extras não afetam o prompt, que lê somente
+`tipo`/`termo`/`recomendacao`/`severidade`.
+
+`nao_negociavel` em regra de cliente ou projeto é recusado com **422**: ali o campo não
+teria efeito nenhum, e aceitar em silêncio faria o usuário acreditar que protegeu algo que
+segue sobreponível.
+
+## 24. O índice por expressão, e por que ele foi preciso
+
+Regras da casa se distinguem pelo `termo` — não há cliente nem projeto para compor a
+chave —, então bastou mais um índice parcial (`uq_regra_casa_termo`).
+
+Critérios são diferentes: existe **no máximo um** registro da casa, e "no máximo um" não
+se expressa com índice sobre coluna. A solução é um índice único sobre a **expressão**
+`(cliente_id IS NULL)` — constante para as linhas cobertas pelo filtro, portanto só
+admite uma delas. Funciona em SQLite (3.9+) e Postgres.
+
+Também foi preciso acrescentar `cliente_id IS NOT NULL` aos predicados de
+`uq_regra_cliente_termo` e `uq_criterio_cliente`: sem isso eles cobriam as linhas da casa
+sem deduplicá-las (`NULL ≠ NULL` outra vez).
+
+## 25. Três armadilhas de migração encontradas em execução
+
+Nenhuma apareceu em revisão de código — só ao rodar. Todas as três abortaram de forma
+limpa (transação atômica, versão do Alembic intacta, **zero perda de dado**):
+
+| # | Erro | Causa | Correção |
+|---|---|---|---|
+| 1 | `nao_negociavel` NOT NULL falharia | Coluna obrigatória em tabela **com linhas** | `server_default='0'` |
+| 2 | `KeyError: '(cliente_id IS NULL)'` | `batch_alter_table` recria a tabela no SQLite e mapeia índices **por nome de coluna**; expressão não é coluna | Criar o índice **fora** do bloco batch, com `op.create_index` — não precisa de batch |
+| 3 | `table _alembic_tmp_criterios_qualidade already exists` | Resíduo deixado pela tentativa anterior que falhou no meio do batch | Conferir que a temporária estava **vazia** e removê-la antes de repetir |
+
+Somadas às duas da fatia 3 (predicado de índice invisível ao autogenerate; FK sem nome em
+batch), são **cinco armadilhas de migração** neste P1.5. O padrão comum: *o `--autogenerate`
+acerta colunas e erra tudo o que é predicado, expressão ou nome de constraint.* Vale ler a
+migração gerada antes de aplicar, sempre.
+
+## 26. Verificação da fatia 5
+
+`scripts/testar_regras.py` subiu de 45 para **59 verificações**. As novas:
+
+| # | O que cobre |
+|---|---|
+| 13 | Regra da casa alcança cliente sem regra própria; regra de cliente vence a da casa (caso comum) |
+| 14 | Não-negociável vence a do cliente **e** registra o conflito, com o que foi ignorado e de que nível veio; conflito chega ao snapshot |
+| 15 | DI não cadastra padrão da casa (403); `nao_negociavel` fora da casa (422); termo repetido na casa (409) |
+| 16 | Critério da casa alcança cliente sem critério; cliente sobrepõe o tom e **herda** o público-alvo da casa |
+
+Migração `92194d4c9291`, aplicada com backup: **30 revisões, 348 apontamentos, 96 logs
+preservados**, e os 7 predicados de índice conferidos no banco depois.
+
+## 27. O que a fatia 5 deliberadamente não faz
+
+**Não moveu o conteúdo do system prompt para a tabela.** É tentador aproveitar o nível novo
+e migrar tom, instruções gerais e critérios da casa do código para o banco de uma vez —
+a [v1.7](REQUISITOS-v1.7.md) §2.3 registra por que não, e a §6 deste documento dá o motivo
+de fundo: qualquer alteração de byte no prompt invalida a comparabilidade de todo o
+histórico de medição. A ordem segura é a mesma da fatia 1 — mover **sem alterar conteúdo**,
+travar por teste byte a byte, e só então editar, com medição antes e depois.
+
+Continuam de fora: UI de cadastro (P1.6) e versionamento do catálogo (§3).

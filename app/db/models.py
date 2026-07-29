@@ -508,8 +508,12 @@ class RegraEstilo(Base):
             "cliente_id",
             "termo",
             unique=True,
-            sqlite_where=text("projeto_id IS NULL AND revisao_id IS NULL"),
-            postgresql_where=text("projeto_id IS NULL AND revisao_id IS NULL"),
+            sqlite_where=text(
+                "cliente_id IS NOT NULL AND projeto_id IS NULL AND revisao_id IS NULL"
+            ),
+            postgresql_where=text(
+                "cliente_id IS NOT NULL AND projeto_id IS NULL AND revisao_id IS NULL"
+            ),
         ),
         Index(
             "uq_regra_revisao_termo",
@@ -519,6 +523,21 @@ class RegraEstilo(Base):
             sqlite_where=text("revisao_id IS NOT NULL"),
             postgresql_where=text("revisao_id IS NOT NULL"),
         ),
+        # Nivel da CASA (RF-051): so o `termo` identifica a regra, porque nao
+        # ha cliente nem projeto para compor a chave. Precisa de indice
+        # proprio pela razao de sempre — com `cliente_id` nulo, o indice de
+        # cliente acima nao dedupe nada (NULL != NULL).
+        Index(
+            "uq_regra_casa_termo",
+            "termo",
+            unique=True,
+            sqlite_where=text(
+                "cliente_id IS NULL AND projeto_id IS NULL AND revisao_id IS NULL"
+            ),
+            postgresql_where=text(
+                "cliente_id IS NULL AND projeto_id IS NULL AND revisao_id IS NULL"
+            ),
+        ),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
@@ -527,8 +546,14 @@ class RegraEstilo(Base):
     # um cliente for de fato removido do banco, as regras dele vao junto — nao
     # ha sentido em regra orfa. (O produto nao expoe exclusao de cliente; ver
     # achado D.1 da auditoria.)
-    cliente_id: Mapped[int] = mapped_column(
-        ForeignKey("clientes.id", ondelete="CASCADE"), index=True, nullable=False
+    #
+    # NULO = PADRAO DA CASA (RF-051): regra da Revvo, valida para todas as
+    # revisoes de todos os clientes. Ate a fatia 5 este campo era obrigatorio,
+    # e por isso o que a Revvo considera boa revisao vivia dentro do system
+    # prompt, em Python — a fatia 1 tirou as regras do codigo para o cliente e
+    # deixou a casa para tras.
+    cliente_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("clientes.id", ondelete="CASCADE"), index=True, nullable=True
     )
 
     # NULO = a regra vale para todos os projetos do cliente.
@@ -576,6 +601,19 @@ class RegraEstilo(Base):
     # Desativar em vez de excluir: uma regra que ja gerou apontamento em
     # revisoes passadas nao deve sumir do historico.
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+
+    # --- Regra da casa que nao se negocia (RF-051) -----------------------
+    # So faz sentido em regra de CASA (cliente_id nulo). Marca o caso em que a
+    # precedencia normal se inverte: inclusividade, acessibilidade e
+    # conformidade nao devem ser desligadas por uma regra de projeto.
+    #
+    # Quando isto e True e uma regra mais especifica disputa o mesmo termo, a
+    # regra da casa VENCE e o conflito e registrado (log + snapshot). Escolher
+    # em silencio seria repetir o defeito que a v1.6 §2 descreve: nada quebra,
+    # so sai apontamento errado no curso do cliente.
+    nao_negociavel: Mapped[bool] = mapped_column(
+        Boolean, default=False, nullable=False
+    )
 
     data_criacao: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
@@ -650,15 +688,27 @@ class CriterioQualidade(Base):
             "uq_criterio_cliente",
             "cliente_id",
             unique=True,
-            sqlite_where=text("projeto_id IS NULL"),
-            postgresql_where=text("projeto_id IS NULL"),
+            sqlite_where=text("cliente_id IS NOT NULL AND projeto_id IS NULL"),
+            postgresql_where=text("cliente_id IS NOT NULL AND projeto_id IS NULL"),
+        ),
+        # Criterio da CASA (RF-051): no maximo UMA linha global. Sem cliente
+        # nem projeto, nao ha coluna para compor a chave — dai o indice sobre
+        # a EXPRESSAO `(cliente_id IS NULL)`, que e constante para as linhas
+        # cobertas pelo filtro e portanto so admite uma delas.
+        Index(
+            "uq_criterio_casa",
+            text("(cliente_id IS NULL)"),
+            unique=True,
+            sqlite_where=text("cliente_id IS NULL AND projeto_id IS NULL"),
+            postgresql_where=text("cliente_id IS NULL AND projeto_id IS NULL"),
         ),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
 
-    cliente_id: Mapped[int] = mapped_column(
-        ForeignKey("clientes.id", ondelete="CASCADE"), index=True, nullable=False
+    # NULO = criterio da CASA (RF-051), valido para todos os clientes.
+    cliente_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("clientes.id", ondelete="CASCADE"), index=True, nullable=True
     )
 
     # NULO = criterio de todo o cliente.

@@ -385,6 +385,88 @@ def main() -> int:
                      db, di, cliente_id=1, tipo=TipoRegra.TERMO_PROIBIDO,
                      termo="TardeDemais", recomendacao="x", revisao_id=100))
 
+    # --- 13. Padrao da casa (RF-051) --------------------------------------
+    # Feito por ultimo de proposito: regra da casa alcanca TODOS os clientes,
+    # entao criar uma antes mudaria as contagens das secoes anteriores.
+    print("\n13. Padrao da casa — alcance e precedencia (RF-051)")
+    db.add(Cliente(id=9, nome="Cliente novo, sem regra propria"))
+    db.flush()
+    db.add(ProjetoCurso(id=90, cliente_id=9, nome="Curso do cliente 9"))
+    db.commit()
+
+    casa = criar_regra(
+        db, admin, cliente_id=None, tipo=TipoRegra.PADRAO_ESCRITA,
+        termo="CasaGeral", recomendacao="padrao Revvo")
+    checar(casa.cliente_id is None, "regra da casa nasce sem cliente")
+
+    r9 = _obter_regras_ativas(db, projeto_id=90, cliente_id=9)
+    checar(any(x["termo"] == "CasaGeral" for x in r9),
+           "regra da casa alcanca um cliente que nao tem regra propria", str(r9))
+
+    # Precedencia normal: o cliente conhece o proprio vocabulario melhor.
+    criar_regra(db, admin, cliente_id=9, tipo=TipoRegra.PADRAO_ESCRITA,
+                termo="CasaGeral", recomendacao="o cliente 9 prefere assim")
+    r9 = _obter_regras_ativas(db, projeto_id=90, cliente_id=9)
+    alvo = [x for x in r9 if x["termo"] == "CasaGeral"]
+    checar(len(alvo) == 1 and alvo[0]["recomendacao"] == "o cliente 9 prefere assim",
+           "regra de CLIENTE vence a da casa (caso comum)", str(alvo))
+
+    # --- 14. Regra da casa nao-negociavel (RF-051) ------------------------
+    print("\n14. Regra nao-negociavel: inverte a precedencia e REGISTRA")
+    criar_regra(db, admin, cliente_id=None, tipo=TipoRegra.PADRAO_ESCRITA,
+                termo="Inclusividade", recomendacao="linguagem inclusiva",
+                nao_negociavel=True)
+    criar_regra(db, admin, cliente_id=9, tipo=TipoRegra.PADRAO_ESCRITA,
+                termo="Inclusividade", recomendacao="TENTATIVA DE DESLIGAR")
+    r9 = _obter_regras_ativas(db, projeto_id=90, cliente_id=9)
+    alvo = [x for x in r9 if x["termo"] == "Inclusividade"]
+    checar(len(alvo) == 1 and alvo[0]["recomendacao"] == "linguagem inclusiva",
+           "a regra NAO-NEGOCIAVEL da casa vence a do cliente", str(alvo))
+    checar(alvo and "conflito" in alvo[0],
+           "o conflito e REGISTRADO junto da regra, nao decidido em silencio",
+           str(alvo))
+    if alvo and "conflito" in alvo[0]:
+        conf = alvo[0]["conflito"]
+        checar(conf["ignorada"] == "TENTATIVA DE DESLIGAR",
+               "o conflito diz o que foi ignorado", str(conf))
+        checar("cliente" in conf["nivel_ignorado"],
+               "o conflito diz de que nivel veio o que foi ignorado", str(conf))
+    # O snapshot leva o conflito junto, sem campo novo em lugar nenhum.
+    checar("TENTATIVA DE DESLIGAR" in json.dumps(r9, ensure_ascii=False),
+           "o conflito viaja para o snapshot (RF-041), auditavel depois")
+
+    # --- 15. Cadastro do padrao da casa: so o Admin (RF-051) --------------
+    print("\n15. Quem pode cadastrar o padrao da casa")
+    esperar_http(403, "DI NAO cadastra regra da casa (403)", lambda: criar_regra(
+        db, di, cliente_id=None, tipo=TipoRegra.PADRAO_ESCRITA,
+        termo="TentativaDI", recomendacao="x"))
+    esperar_http(422, "'nao_negociavel' fora da casa e recusado (422)",
+                 lambda: criar_regra(
+                     db, admin, cliente_id=9, tipo=TipoRegra.PADRAO_ESCRITA,
+                     termo="NaoNegDeCliente", recomendacao="x",
+                     nao_negociavel=True))
+    esperar_http(409, "termo repetido no padrao da casa (409)", lambda: criar_regra(
+        db, admin, cliente_id=None, tipo=TipoRegra.PADRAO_ESCRITA,
+        termo="CasaGeral", recomendacao="duplicada"))
+
+    # --- 16. Criterio de qualidade da casa (RF-051) -----------------------
+    print("\n16. Criterio de qualidade no nivel da casa")
+    db.add(CriterioQualidade(cliente_id=None, projeto_id=None,
+                             tom="tom padrao da Revvo",
+                             publico_alvo="publico corporativo"))
+    db.commit()
+    c9 = _obter_criterios_ativos(db, projeto_id=90, cliente_id=9)
+    checar(c9.get("tom") == "tom padrao da Revvo",
+           "criterio da casa alcanca cliente sem criterio proprio", str(c9))
+
+    db.add(CriterioQualidade(cliente_id=9, projeto_id=None, tom="tom do cliente 9"))
+    db.commit()
+    c9 = _obter_criterios_ativos(db, projeto_id=90, cliente_id=9)
+    checar(c9.get("tom") == "tom do cliente 9",
+           "criterio de CLIENTE sobrepoe o da casa", str(c9))
+    checar(c9.get("publico_alvo") == "publico corporativo",
+           "campo nao preenchido pelo cliente e HERDADO da casa", str(c9))
+
     db.close()
 
     print("\n" + "=" * 70)
