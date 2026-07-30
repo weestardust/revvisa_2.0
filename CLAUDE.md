@@ -21,7 +21,7 @@ já tem familiaridade com o código e prefere respostas diretas.
   local antigo — venvs do Windows não sobrevivem bem a mudança de caminho). Instalado a
   partir de `requirements.txt`, que inclui `alembic` (faltava antes, foi corrigido).
 - **Banco de dados**: `scorm_review.db` (SQLite), migrações Alembic na cabeça
-  (`cfaaa1e796b7`). Dados históricos preservados (30 revisões, 348 apontamentos, 96 logs
+  (`d3cbc6e0a5ed`). Dados históricos preservados (30 revisões, 348 apontamentos, 96 logs
   de auditoria, conferidos antes e depois de cada uma das 5 migrações do P1.5, da do P0.12 e da do P1.6).
 - **Auditoria técnica** (`AUDITORIA-TECNICA.md`): 12 corrigidos, 1 parcial, 15 abertos
   (todo o Crítico, a maior parte do Alto, 3 do Médio) — ver seção 8 do arquivo para a
@@ -72,6 +72,13 @@ já tem familiaridade com o código e prefere respostas diretas.
   **O adaptador do Gemini nunca rodou contra a API real** — verificado só contra dublê;
   a primeira chamada paga é decisão do usuário. Decisões em `REQUISITOS-v1.8.md`;
   como trocar de provedor, na §6 de lá (atenção: **reiniciar o worker**).
+- **Edição manual do ajuste (RF-035b — ✅ 2026-07-30)**: o revisor reescreve a sugestão na
+  tela e **o texto dele entra no pacote**. `motivo_nao_aplicavel` passou a aceitar *objetivo*
+  **ou** *editado por humano* — o bloqueio de subjetivo existia por não confiar na redação da
+  IA, e isso cai quando quem escreveu foi uma pessoa. **Visual, JS e sem-âncora continuam
+  bloqueados** (não são sobre redação, são sobre lugar seguro para escrever). `sugestao_original`
+  guarda o texto da IA e vai para o XLSX. Auditoria própria (`apontamento.editar`). Migração
+  `d3cbc6e0a5ed`; `testar_edicao.py` (24 verificações). Decisões em `REQUISITOS-v1.9.md`.
 - **Cadastro administrativo (P1.6 — ✅ completo, 5 fatias, 2026-07-30)**: clientes e projetos
   ganharam API (`/api/v1/admin/clientes` e `/projetos`) e a seção **Cadastro** na tela, só
   para AdminGlobal. Migração `77b8955661a3` (vocabulário de auditoria do P1.6 inteiro, de

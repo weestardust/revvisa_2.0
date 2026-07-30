@@ -502,3 +502,61 @@ Categoria `Qualidade Instrucional` e escopo `Interface` por falta de opção mel
 uma categoria "Integridade" alteraria o enum que alimenta o schema da resposta da IA, e essa
 troca não vale o risco de mexer no contrato de medição. É um compromisso consciente, não
 uma escolha semântica.
+
+---
+
+## RF-035b — edição manual do ajuste pelo revisor (2026-07-30)
+
+> Pedido do responsável do projeto: *"o que você sugerir e o revisor não concordar, ele pode
+> editar manualmente no sistema e já alterar no SCORM?"* — a resposta era **não**; agora é
+> **sim**.
+
+Três colunas em `apontamentos` (`sugestao_original`, `editado_por_id`, `data_edicao`),
+o campo `sugestao` no `PUT /api/v1/apontamentos/{id}`, botão **Editar** na tela de triagem
+e `scripts/testar_edicao.py` (**24 verificações**). Migração `d3cbc6e0a5ed`.
+
+### A regra que mudou, e por quê
+
+Até aqui, `motivo_nao_aplicavel` bloqueava todo apontamento **subjetivo**. O motivo real
+desse bloqueio nunca foi "subjetivo é intocável" — era **não confiar no julgamento de
+redação da IA**. Quando o revisor reescreve o texto com as próprias mãos, esse motivo deixa
+de existir: quem assina a redação é uma pessoa.
+
+Então a condição virou: *objetivo* **ou** *editado por humano*.
+
+**As outras três barreiras sobreviveram intactas**, e a distinção é o coração da fatia:
+
+| Barreira | Sobrevive à edição? | Por quê |
+|---|---|---|
+| Ajuste subjetivo | **Não** — a edição destrava | É sobre confiar na redação, e agora a redação é humana |
+| Apontamento visual | **Sim** | Corrigir exige alterar CSS, que é código de layout |
+| Texto em código JavaScript | **Sim** | Reescrever quebraria a lógica do curso |
+| Sem âncora | **Sim** | O mesmo texto aparece várias vezes no arquivo e não há como saber qual trocar |
+
+As três que sobrevivem não são sobre **o que** escrever — são sobre **haver um lugar
+seguro onde escrever**. O revisor decide a redação; ele não pode decidir que existe âncora
+onde não existe. Cinco das 24 verificações cobrem exatamente isso, porque destravar demais
+aqui significa reescrever o pedaço errado do curso do cliente.
+
+### O texto da IA é preservado
+
+`sugestao` passa a ser o texto do revisor e `sugestao_original` guarda o que a IA propôs.
+Numa segunda edição, o "original" **continua sendo o da IA**, não a versão anterior do
+revisor — senão a comparação se perderia na terceira volta.
+
+Isso não é sentimentalismo com o dado: é a única forma de medir **onde a IA erra a
+redação**, que é diferente de errar o diagnóstico. A IA pode acertar que há um problema e
+propor um texto ruim; sem guardar os dois, esses dois casos ficam indistinguíveis. O Excel
+ganhou a coluna *Sugestão Original da IA* por isso.
+
+### Auditoria própria
+
+Editar gera `apontamento.editar`, separado de `apontamento.triagem`. Triar é concordar ou
+não; **editar é assumir a autoria do texto que vai para o curso do cliente**. O registro
+guarda os dois textos, para a trilha responder quem escreveu o quê.
+
+### Detalhe de tela
+
+Editar **também aceita** o apontamento. Quem reescreveu o texto está dizendo que quer aquele
+ajuste no pacote; exigir um segundo clique só criaria a chance de esquecê-lo. E a linha
+passa a mostrar o texto da IA em cinza abaixo do texto novo — o revisor vê o que trocou.

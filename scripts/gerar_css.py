@@ -308,9 +308,11 @@ COMPOSTAS: dict[str, str] = {
 #   apenas-leitor  -> emitida sempre, no bloco de acessibilidade lá embaixo
 #   cat-check      -> gancho de JS do P1.6 fatia 4 (le as categorias
 #                     marcadas no formulario de criterio); sem estilo proprio
+#   editar         -> gancho de JS do botao de edicao manual (RF-035b)
 #   acao, aba, sel -> ganchos de JS (`#corpo-tabela .acao`, `#abas .aba`,
 #                     `#corpo-tabela .sel`), sem estilo proprio
-IGNORAR = {"desliza", "apenas-leitor", "acao", "aba", "sel", "cat-check"}
+IGNORAR = {"desliza", "apenas-leitor", "acao", "aba", "sel", "cat-check",
+           "editar"}
 
 PREFIXOS_ESTADO = {
     "hover:": ":hover",

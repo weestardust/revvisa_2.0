@@ -122,6 +122,10 @@ class AcaoAuditoria(str, enum.Enum):
     LOGIN = "login"
     UPLOAD = "upload"
     APONTAMENTO_TRIAGEM = "apontamento.triagem"
+    # RF-035b: o revisor reescreveu a sugestao da IA. Separado da
+    # triagem porque e outra coisa — triar e concordar ou nao;
+    # editar e assumir a autoria do texto que vai para o curso.
+    APONTAMENTO_EDITAR = "apontamento.editar"
     RELATORIO_EXPORTAR = "relatorio.exportar"
     REVISAO_CANCELAR = "revisao.cancelar"
     REVISAO_REPROCESSAR = "revisao.reprocessar"
@@ -1235,6 +1239,22 @@ class Apontamento(Base):
     # Observacao livre do revisor (DI, DG ou Equipe de Revisao).
     observacao_revisor: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 
+    # --- Edicao manual do ajuste pelo revisor (RF-035b) -------------------
+    # Quando o revisor NAO concorda com a redacao proposta pela IA, ele
+    # reescreve a sugestao aqui mesmo, e o ajuste editado e aplicado no pacote.
+    #
+    # Guardamos o texto ORIGINAL da IA em vez de sobrescrever e esquecer: sem
+    # ele nao ha como medir onde a IA erra a redacao (que e diferente de errar
+    # o diagnostico), e essa e justamente a informacao que faz o sistema
+    # melhorar. O relatorio mostra os dois.
+    sugestao_original: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    editado_por_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("usuarios.id", ondelete="SET NULL"), nullable=True
+    )
+    data_edicao: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
     # --- Ancoragem visual (v1.2/RF-047) — nulo no pipeline de texto -------
     # Referencia da captura de tela que originou o apontamento visual.
     captura_ref: Mapped[Optional[str]] = mapped_column(String(1024), nullable=True)
@@ -1319,10 +1339,16 @@ class Apontamento(Base):
         se ficassem separadas, uma condicao nova entraria em so uma delas e o
         motivo exibido passaria a mentir.
         """
-        if not self.objetivo:
+        # Texto escrito por uma PESSOA e decisao humana: o motivo de bloquear
+        # ajuste subjetivo e nao confiar no julgamento de redacao da IA, e esse
+        # motivo desaparece quando o revisor reescreveu a sugestao com as
+        # proprias maos (RF-035b). As demais barreiras continuam valendo — o
+        # revisor decide O QUE escrever, nao ONDE da para escrever com seguranca.
+        if not self.objetivo and self.data_edicao is None:
             return (
                 "ajuste subjetivo (ou trecho nao localizado no pacote) — "
-                "precisa de decisao humana sobre a redacao"
+                "precisa de decisao humana sobre a redacao. Edite a sugestao "
+                "para aplica-la mesmo assim"
             )
         if self.escopo == EscopoApontamento.VISUAL:
             return "apontamento visual — corrigir exige alterar CSS, que e codigo"

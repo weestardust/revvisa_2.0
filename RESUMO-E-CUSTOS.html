@@ -327,7 +327,7 @@
       <span class="r">tempo do curso grande, depois da paralelização</span>
     </div>
     <div class="numero">
-      <span class="v">484</span>
+      <span class="v">508</span>
       <span class="r">verificações automáticas de custo zero a cada alteração</span>
     </div>
   </div>
@@ -336,14 +336,19 @@
     <h2><span class="n">1</span>O que o sistema é</h2>
     <p>
       Um sistema interno da Revvo que recebe um pacote de e-learning (SCORM, PPTX
-      ou DOCX), extrai o texto revisável, manda esse texto para uma IA revisar
-      segundo as regras do cliente, apresenta os apontamentos para uma pessoa
-      aprovar ou rejeitar, e <strong>devolve o pacote corrigido pronto para subir
-      no LMS</strong>.
+      ou DOCX), extrai o texto revisável, <strong>faz a revisão do texto com
+      IA</strong> — ortografia, gramática, pontuação, clareza, coerência,
+      terminologia —, apresenta os apontamentos para uma pessoa aprovar, rejeitar
+      ou <strong>reescrever</strong>, e <strong>devolve o pacote corrigido pronto
+      para subir no LMS</strong>.
     </p>
     <p>
-      Não é um corretor ortográfico: ele aplica o padrão editorial da Revvo e o do
-      cliente, e registra por que cada apontamento existiu.
+      É um revisor ortográfico e gramatical, sim — e mais que isso: a revisão sai
+      da IA, e o que vocês configuram como direcionamento (regras do cliente, tom,
+      público-alvo, termos proibidos) <strong>calibra</strong> essa revisão, não a
+      substitui. Sem nenhuma configuração ele já revisa segundo a norma do
+      português; com configuração, revisa segundo a norma <strong>e</strong> o
+      padrão editorial da Revvo e do cliente.
     </p>
   </section>
 
@@ -357,7 +362,7 @@
       <div class="etapa"><span class="p">4</span><span class="d">A IA revisa o texto, em lotes paralelos</span><span class="c paga">gasta IA</span></div>
       <div class="etapa"><span class="p">5</span><span class="d">Confere paleta de marca e integridade do pacote</span><span class="c zero">sem custo</span></div>
       <div class="etapa"><span class="p">6</span><span class="d">Monta o relatório com categoria, severidade e tela</span><span class="c zero">sem custo</span></div>
-      <div class="etapa"><span class="p">7</span><span class="d">Uma pessoa aceita, rejeita ou ignora cada apontamento</span><span class="c zero">sem custo</span></div>
+      <div class="etapa"><span class="p">7</span><span class="d">Uma pessoa aceita, rejeita, ignora — ou reescreve o texto</span><span class="c zero">sem custo</span></div>
       <div class="etapa"><span class="p">8</span><span class="d">O sistema gera o pacote corrigido</span><span class="c zero">sem custo</span></div>
     </div>
 
@@ -368,11 +373,29 @@
       validação. Se o resultado não abre, não é entregue.
     </p>
     <p>
-      <strong>Nem tudo é aplicado automaticamente.</strong> Só correções objetivas
-      — ortografia, gramática, termo proibido com substituto definido — e que o
-      sistema saiba exatamente onde escrever. Sugestão de estilo, clareza ou
-      qualquer coisa visual nunca é aplicada sozinha.
+      <strong>Nem tudo é aplicado automaticamente — mas o revisor destrava o que
+      quiser.</strong> Sozinho, o sistema só escreve correções objetivas
+      (ortografia, gramática, termo proibido com substituto definido) e onde ele
+      saiba exatamente onde escrever.
     </p>
+    <div class="aviso bom">
+      <span class="t">Se você não concordar com a sugestão</span>
+      <p>
+        <strong>O revisor reescreve o texto na própria tela, e o texto dele entra
+        no pacote.</strong> A lógica: o motivo de não aplicar sugestão subjetiva é
+        não confiar no julgamento de redação da IA — quando quem escreveu foi uma
+        pessoa, esse motivo deixa de existir. O sistema guarda as duas versões, e o
+        Excel traz a da IA e a do revisor lado a lado.
+      </p>
+      <p>
+        Três casos continuam bloqueados mesmo depois de editados, e não por
+        teimosia: apontamento <strong>visual</strong> (corrigir exigiria mexer no
+        CSS), texto dentro de <strong>código JavaScript</strong> (reescrever
+        quebraria o curso) e trecho <strong>sem âncora</strong> (o mesmo texto
+        aparece várias vezes no arquivo e não há como saber qual trocar). Nesses
+        casos a tela diz o motivo, em vez de falhar em silêncio.
+      </p>
+    </div>
     <p>
       <strong>As regras são do cliente, não do sistema.</strong> São quatro níveis,
       do geral ao específico: <span class="marca-nivel">padrão da casa</span> →
@@ -399,6 +422,7 @@
           <tr><td>Geração do pacote corrigido</td><td><span class="ok">pronto</span> — com validação antes de entregar</td></tr>
           <tr><td>Relatório e triagem em massa</td><td><span class="ok">pronto</span> — 45% dos apontamentos caem na aba objetiva</td></tr>
           <tr><td>Exportação em Excel, com o diff aplicado</td><td><span class="ok">pronto</span></td></tr>
+          <tr><td><strong>Reescrever o ajuste na tela e aplicá-lo no pacote</strong></td><td><span class="ok">pronto</span> — concluído em 30/07</td></tr>
           <tr><td>Cadastro pelo Admin: clientes, projetos, usuários, regras, critérios, guias</td><td><span class="ok">pronto</span> — concluído em 30/07</td></tr>
           <tr><td>Leitura de guia de estilo por IA, com aprovação humana</td><td><span class="ok">pronto</span></td></tr>
           <tr><td>Paleta de marca (cor proibida) por verificação estática</td><td><span class="ok">pronto</span> — concluído em 30/07</td></tr>
@@ -651,15 +675,50 @@
       </table>
     </div>
 
-    <h3>O que o sistema não faz</h3>
-    <p>Dito aqui para não virar expectativa errada em reunião. O sistema:</p>
-    <ul>
-      <li>não avalia imagem, layout ou identidade visual, além de procurar cores proibidas escritas no código-fonte;</li>
-      <li>não executa o curso: não clica em botão, não testa navegação, não conversa com o LMS;</li>
-      <li>não transcreve áudio ou vídeo — exigiria outro fornecedor, com custo por minuto;</li>
-      <li>não avalia qualidade instrucional no sentido pedagógico — avalia texto segundo regras;</li>
-      <li>não substitui o revisor: entrega apontamentos para uma pessoa decidir.</li>
-    </ul>
+    <h3>O que o sistema não faz hoje — e o que é possível</h3>
+    <p>
+      Nenhuma destas é impossível. A tabela separa o limite técnico real do que é
+      só &ldquo;ainda não construído&rdquo;, porque as duas coisas costumam ser
+      confundidas em reunião.
+    </p>
+    <div class="rolagem">
+      <table>
+        <thead>
+          <tr>
+            <th scope="col">Hoje o sistema&hellip;</th>
+            <th scope="col">É possível?</th>
+            <th scope="col">O que seria preciso</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>avalia imagem, layout e identidade visual só procurando cores proibidas escritas no código-fonte</td>
+            <td class="destaque">Sim, com parâmetros</td>
+            <td>Renderizar as telas num navegador e analisá-las com um modelo de visão. Vocês trazem os parâmetros — posição do logo, paleta, tipografia, margens, tolerâncias — e o sistema compara. É o item 5 do roadmap: semanas de trabalho, e passa a ter custo de IA por imagem, não só por texto</td>
+          </tr>
+          <tr>
+            <td>não executa o curso: não clica em botão, não testa navegação, não conversa com o LMS</td>
+            <td class="destaque">Sim, tecnicamente</td>
+            <td>A mesma renderização acima, mais um LMS simulado. O que falta primeiro não é código: é a <strong>decisão de produto</strong> — aceitar isso muda a proposta de &ldquo;revisão de conteúdo&rdquo; para &ldquo;revisão + QA funcional&rdquo;, que é outra disciplina e outro contrato</td>
+          </tr>
+          <tr>
+            <td>não transcreve áudio nem vídeo</td>
+            <td class="destaque">Viável — uma fase à frente</td>
+            <td>Exige um fornecedor de transcrição (Whisper, AWS, Google), com custo <strong>por minuto de áudio</strong> somado ao custo por texto. Depois de transcrito, o texto entra no pipeline que já existe</td>
+          </tr>
+          <tr>
+            <td>avalia qualidade instrucional dentro do que for parametrizado</td>
+            <td class="destaque">Sim, e já faz em parte</td>
+            <td>Já existe: tom, público-alvo, instruções livres e exemplos de &ldquo;bom&rdquo; e &ldquo;ruim&rdquo; por cliente e por projeto, e a categoria <em>Qualidade Instrucional</em> nos apontamentos. Quanto mais específico o parâmetro, melhor o resultado. O que ele não faz é julgar desenho instrucional <em>sem</em> parâmetro — sequência didática, carga cognitiva, adequação da avaliação —, porque isso exige um modelo pedagógico declarado, não uma opinião da IA</td>
+          </tr>
+          <tr>
+            <td>não substitui o revisor</td>
+            <td>—</td>
+            <td>Correto, e é por desenho. Mas <strong>depois que a pessoa decide, o sistema aplica os ajustes e gera o arquivo corrigido sozinho</strong>. O trabalho manual é decidir, não corrigir — e nem decidir tudo: 45% dos apontamentos caem na aba objetiva, onde &ldquo;aceitar todos&rdquo; é um clique defensável</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
   </section>
 
   <section>

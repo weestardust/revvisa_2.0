@@ -86,6 +86,12 @@ class ApontamentoOut(BaseModel):
     grupo_ocorrencia: str
     status: StatusApontamento
     observacao_revisor: Optional[str]
+    # RF-035b: quando o revisor reescreve a sugestao, `sugestao` passa a ser o
+    # texto DELE e `sugestao_original` guarda o que a IA havia proposto. A tela
+    # mostra os dois — e e esse par que permite medir onde a IA erra a REDACAO,
+    # que e diferente de errar o diagnostico.
+    sugestao_original: Optional[str] = None
+    data_edicao: Optional[datetime] = None
 
     # from_attributes: permite construir direto do objeto ORM.
     model_config = {"from_attributes": True}
@@ -125,13 +131,22 @@ class RelatorioResumo(BaseModel):
 
 
 class ApontamentoUpdate(BaseModel):
-    """Triagem do revisor (RF-016): decisao e observacao."""
+    """Triagem do revisor (RF-016): decisao, observacao e sugestao editada."""
 
     status: StatusApontamento
     observacao_revisor: Optional[str] = Field(
         default=None,
         max_length=5000,
         description="Observacao livre do revisor sobre a decisao.",
+    )
+    sugestao: Optional[str] = Field(
+        default=None,
+        max_length=5000,
+        description=(
+            "Texto de substituicao escrito pelo REVISOR, quando ele nao "
+            "concorda com a redacao proposta pela IA (RF-035b). Ausente = "
+            "mantem a sugestao atual."
+        ),
     )
 
 
@@ -351,6 +366,36 @@ def atualizar_apontamento(
     anterior = apontamento.status.value
     apontamento.status = dados.status
     apontamento.observacao_revisor = dados.observacao_revisor
+
+    # --- Edicao manual da sugestao (RF-035b) ------------------------------
+    # O revisor discordou da redacao da IA e escreveu a dele. A partir daqui o
+    # ajuste passa a ser aplicavel mesmo se o apontamento era subjetivo: o
+    # motivo de bloquear era nao confiar no julgamento de redacao da IA, e quem
+    # escreveu agora foi uma pessoa. As outras barreiras (visual, JavaScript,
+    # falta de ancora) continuam valendo — elas nao sao sobre a redacao, sao
+    # sobre haver ou nao um lugar seguro para escrever.
+    editou = False
+    if dados.sugestao is not None:
+        nova = dados.sugestao.strip()
+        if not nova:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=(
+                    "A sugestao editada nao pode ficar vazia. Para nao aplicar "
+                    "nada, rejeite o apontamento."
+                ),
+            )
+        if nova != apontamento.sugestao:
+            # O texto da IA e guardado UMA vez: numa segunda edicao, o
+            # 'original' continua sendo o da IA, nao a versao anterior do
+            # revisor — senao a comparacao com a IA se perde na terceira volta.
+            if apontamento.sugestao_original is None:
+                apontamento.sugestao_original = apontamento.sugestao
+            apontamento.sugestao = nova
+            apontamento.editado_por_id = usuario.id
+            apontamento.data_edicao = datetime.now(timezone.utc)
+            editou = True
+
     db.commit()
     db.refresh(apontamento)
 
@@ -361,6 +406,21 @@ def atualizar_apontamento(
         recurso=f"apontamento:{apontamento_id}",
         detalhe=f"status {anterior} -> {apontamento.status.value}",
     )
+    if editou:
+        # Registro proprio: triar e concordar ou nao; editar e assumir a
+        # AUTORIA do texto que vai para o curso do cliente. A trilha guarda os
+        # dois textos, para a auditoria conseguir responder quem escreveu o que.
+        registrar_auditoria(
+            db,
+            usuario,
+            AcaoAuditoria.APONTAMENTO_EDITAR,
+            recurso=f"apontamento:{apontamento_id}",
+            detalhe=(
+                f"sugestao reescrita pelo revisor; "
+                f"IA: '{(apontamento.sugestao_original or '')[:120]}' -> "
+                f"revisor: '{apontamento.sugestao[:120]}'"
+            ),
+        )
 
     return ApontamentoOut.model_validate(apontamento)
 
@@ -479,6 +539,11 @@ _COLUNAS_XLSX: list[tuple[str, int]] = [
     ("Escopo", 12),
     ("Trecho Original", 50),
     ("Sugestao", 50),
+    # RF-035b: quando o revisor reescreve, "Sugestao" e o texto DELE e esta
+    # coluna guarda o que a IA havia proposto. Vazia = a IA acertou a redacao
+    # (ou ninguem editou) — e a diferenca entre as duas e o unico jeito de
+    # medir onde a IA erra o TEXTO, que nao e o mesmo que errar o diagnostico.
+    ("Sugestao Original da IA", 50),
     ("Justificativa", 50),
     ("Regra de Origem", 24),
     ("Objetivo", 10),
@@ -560,6 +625,7 @@ def _gerar_xlsx(
             a.escopo.value,
             a.trecho_original,
             a.sugestao,
+            a.sugestao_original or "",
             a.justificativa,
             a.regra_origem or "",
             "Sim" if a.objetivo else "Nao",

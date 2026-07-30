@@ -113,6 +113,13 @@ jobs:
       - name: Teto e alerta de custo de IA (P0.12) — 54 verificações
         run: python -m scripts.testar_custos
 
+      # Edição manual do ajuste (RF-035b). Este caminho ESCREVE no curso do
+      # cliente e mexe na regra mais delicada do sistema — o que pode ser
+      # gravado automaticamente no pacote. Destravar demais reescreve o lugar
+      # errado; destravar de menos faz o texto do revisor sumir sem aviso.
+      - name: Edição manual do ajuste (RF-035b) — 24 verificações
+        run: python -m scripts.testar_edicao
+
       # Integridade estática (P6.2). O risco aqui é achar DEMAIS: uma
       # verificação barulhenta ensina o revisor a ignorar a seção inteira, e
       # seção ignorada é pior que ausente — dá a impressão de que alguém

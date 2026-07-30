@@ -2192,6 +2192,7 @@ function desenharTabela() {
         <td class="px-4 py-3 max-w-md">
           <p class="text-slate-500 line-through decoration-red-400">${esc(a.trecho_original)}</p>
           <p class="text-emerald-700 font-medium">${esc(a.sugestao)}</p>
+          ${a.data_edicao ? `<p class="text-xs text-marca-700 mt-1">texto reescrito por você · a IA sugeria: <span class="text-slate-500">${esc(a.sugestao_original)}</span></p>` : ''}
           <p class="text-xs text-slate-500 mt-1">${esc(a.justificativa)}</p>
           ${a.regra_origem ? `<p class="text-xs text-marca-700 mt-1">regra: ${esc(a.regra_origem)}</p>` : ''}
         </td>
@@ -2203,12 +2204,17 @@ function desenharTabela() {
                   class="acao text-xs rounded-md border border-emerald-300 text-emerald-700 px-2 py-1 hover:bg-emerald-50">Aceitar</button>
           <button data-id="${a.id}" data-acao="Rejeitado"
                   class="acao text-xs rounded-md border border-red-300 text-red-700 px-2 py-1 hover:bg-red-50 ml-1">Rejeitar</button>
+          <button data-id="${a.id}"
+                  class="editar text-xs rounded-md border border-traco text-slate-700 px-2 py-1 hover:bg-slate-50 ml-1">Editar</button>
         </td>
       </tr>`;
   }).join('');
 
   document.querySelectorAll('#corpo-tabela .acao').forEach((botao) => {
     botao.addEventListener('click', () => triar(Number(botao.dataset.id), botao.dataset.acao));
+  });
+  document.querySelectorAll('#corpo-tabela .editar').forEach((botao) => {
+    botao.addEventListener('click', () => editarSugestao(Number(botao.dataset.id)));
   });
   document.querySelectorAll('#corpo-tabela .sel').forEach((caixa) => {
     caixa.addEventListener('change', () => {
@@ -2373,6 +2379,52 @@ async function triar(apontamentoId, novoStatus) {
     atualizarBlocoPacote();
   } catch (erro) {
     alert('Não foi possível salvar a decisão: ' + erro.message);
+  }
+}
+
+/* Edição manual do ajuste (RF-035b).
+
+   Por que isto muda o resultado, e não só o texto: um apontamento SUBJETIVO
+   não é aplicado automaticamente porque não se confia no julgamento de redação
+   da IA. Quando o revisor escreve o texto com as próprias mãos, esse motivo
+   deixa de existir — e o ajuste passa a entrar no pacote. As outras barreiras
+   (visual, JavaScript, sem âncora) continuam de pé: elas não são sobre a
+   redação, são sobre haver um lugar seguro para escrever. */
+async function editarSugestao(apontamentoId) {
+  const atual = apontamentosCache.find((a) => a.id === apontamentoId);
+  if (!atual) return;
+
+  const novo = window.prompt(
+    `Texto que vai substituir "${atual.trecho_original}" no pacote:`,
+    atual.sugestao
+  );
+  if (novo === null) return;
+  if (!novo.trim()) {
+    alert('O texto não pode ficar vazio. Para não aplicar nada, rejeite o apontamento.');
+    return;
+  }
+  if (novo.trim() === atual.sugestao) return;
+
+  try {
+    /* Editar já aceita: quem reescreveu o texto está dizendo que quer ESTE
+       ajuste no pacote. Pedir dois cliques para a mesma decisão só criaria a
+       chance de esquecer o segundo. */
+    const atualizado = await apiJson('/api/v1/apontamentos/' + apontamentoId, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        status: 'Aceito',
+        observacao_revisor: atual.observacao_revisor || null,
+        sugestao: novo.trim()
+      })
+    });
+    const i = apontamentosCache.findIndex((a) => a.id === apontamentoId);
+    if (i >= 0) apontamentosCache[i] = atualizado;
+    desenharTabela();
+    recarregarResumoAbas();
+    atualizarBlocoPacote();
+  } catch (erro) {
+    alert('Não foi possível salvar o texto: ' + erro.message);
   }
 }
 

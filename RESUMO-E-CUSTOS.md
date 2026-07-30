@@ -9,10 +9,16 @@
 ## 1. O que o sistema é, em um parágrafo
 
 Um sistema interno da Revvo que recebe um pacote de e-learning (SCORM, PPTX ou DOCX),
-extrai o texto revisável, manda esse texto para uma IA revisar segundo as regras do
-cliente, apresenta os apontamentos para uma pessoa aprovar ou rejeitar, e **devolve o
-pacote corrigido pronto para subir no LMS**. Não é um corretor ortográfico: ele aplica o
-padrão editorial da Revvo e o do cliente, e registra por que cada apontamento existiu.
+extrai o texto revisável, **faz a revisão do texto com IA** — ortografia, gramática,
+pontuação, clareza, coerência, terminologia —, apresenta os apontamentos para uma pessoa
+aprovar, rejeitar ou **reescrever**, e **devolve o pacote corrigido pronto para subir no
+LMS**.
+
+É um revisor ortográfico e gramatical, sim — e mais que isso: a revisão sai da IA, e o que
+vocês configuram como direcionamento (regras do cliente, tom, público-alvo, termos
+proibidos) **calibra** essa revisão, não a substitui. Sem nenhuma configuração, ele já
+revisa segundo a norma do português; com configuração, revisa segundo a norma **e** o
+padrão editorial da Revvo e do cliente.
 
 ## 2. Como funciona, passo a passo
 
@@ -25,7 +31,8 @@ padrão editorial da Revvo e o do cliente, e registra por que cada apontamento e
 4. Revisão IA  manda o texto em lotes para a IA  ← ÚNICO passo que gasta dinheiro
 5. Estático    confere paleta de marca e integridade do pacote (custo zero)
 6. Relatório   apontamentos com categoria, severidade, tela e justificativa
-7. Triagem     uma pessoa aceita, rejeita ou ignora cada apontamento
+7. Triagem     uma pessoa aceita, rejeita, ignora — ou REESCREVE o texto
+               que vai entrar no lugar
 8. Pacote      o sistema gera o .zip corrigido  ← custo zero, não chama IA
 ```
 
@@ -35,10 +42,22 @@ Quatro coisas que valem destacar para quem não acompanha o dia a dia:
 oferecido para download depois de passar por 7 barreiras de validação. Se o resultado não
 abre, não é entregue.
 
-**Nem tudo é aplicado automaticamente.** Só correções *objetivas* (ortografia, gramática,
-termo proibido com substituto definido) e que o sistema saiba exatamente onde escrever.
-Sugestão de estilo, clareza ou qualquer coisa visual **nunca** é aplicada sozinha — vai
-para o relatório e espera decisão humana.
+**Nem tudo é aplicado automaticamente — mas o revisor destrava o que quiser.** Sozinho, o
+sistema só escreve correções *objetivas* (ortografia, gramática, termo proibido com
+substituto definido) e onde ele saiba exatamente onde escrever. Sugestão de estilo ou
+clareza fica esperando decisão humana.
+
+**Se o revisor não concordar com a redação proposta, ele reescreve o texto na própria tela
+— e o texto dele entra no pacote.** A lógica: o motivo de não aplicar sugestão subjetiva é
+não confiar no julgamento de redação da IA; quando quem escreveu foi uma pessoa, esse motivo
+deixa de existir. O sistema guarda as duas versões (a da IA e a do revisor), e o Excel traz
+as duas lado a lado.
+
+Três coisas continuam bloqueadas mesmo depois de editadas, e não por teimosia: apontamento
+**visual** (corrigir exigiria mexer no CSS), texto dentro de **código JavaScript**
+(reescrever quebraria o curso) e trecho **sem âncora** (o mesmo texto aparece várias vezes
+no arquivo e não há como saber qual ocorrência trocar). Nesses casos a tela diz o motivo,
+em vez de falhar em silêncio.
 
 **As regras são do cliente, não do sistema.** Existem quatro níveis, do geral ao
 específico: padrão da casa (Revvo) → cliente → projeto → regra válida só naquela revisão.
@@ -227,16 +246,18 @@ Estas travam decisão, não desenvolvimento:
 | 5 | **Revisão visual** (layout, imagem, identidade): renderizar o curso e analisar com modelo de visão | semanas |
 | 6 | **Legenda de vídeo** (.vtt/.srt) — é texto, entra no pipeline atual | dias |
 
-### 6.3 O que o sistema **não** faz, e não está previsto para o curto prazo
+### 6.3 O que o sistema não faz **hoje** — e o que é possível
 
-Dito aqui para não virar expectativa errada em reunião:
+Nenhuma destas é impossível. A tabela separa o que é limite técnico real do que é só
+"ainda não construído", porque as duas coisas costumam ser confundidas em reunião.
 
-- não avalia **imagem, layout ou identidade visual** além de procurar cores proibidas
-  escritas no código-fonte;
-- não **executa** o curso: não clica em botão, não testa navegação, não conversa com o LMS;
-- não **transcreve áudio ou vídeo** (exigiria outro fornecedor, com custo por minuto);
-- não avalia **qualidade instrucional** no sentido pedagógico — avalia texto segundo regras;
-- não substitui o revisor: **entrega apontamentos para uma pessoa decidir**.
+| Hoje o sistema… | É possível? | O que seria preciso |
+|---|---|---|
+| **avalia imagem, layout e identidade visual** só procurando cores proibidas escritas no código-fonte | **Sim, com parâmetros** | Renderizar as telas do curso num navegador e analisá-las com um modelo de visão. Vocês trazem os parâmetros (posição do logo, paleta, tipografia, margens, tolerâncias) e o sistema compara. É o item 5 do roadmap: semanas de trabalho, e passa a ter custo de IA por imagem, não só por texto |
+| **não executa o curso**: não clica em botão, não testa navegação, não conversa com o LMS | **Sim, tecnicamente** | A mesma renderização acima, mais um LMS simulado. O que falta primeiro não é código: é a **decisão de produto** — aceitar isso muda a proposta de valor de "revisão de conteúdo" para "revisão + QA funcional", que é outra disciplina e outro contrato |
+| **não transcreve áudio nem vídeo** | **Sim, é viável — mas é uma fase à frente** | Exige um fornecedor de transcrição (Whisper, AWS, Google), com custo **por minuto de áudio** somado ao custo por texto. Depois de transcrito, o texto entra no mesmo pipeline que já existe. Fase seguinte, não próxima |
+| **avalia qualidade instrucional dentro do que for parametrizado** | **Sim, e já faz em parte** | Já existe: tom, público-alvo, instruções livres e exemplos de "bom" e "ruim" por cliente e por projeto, e a categoria *Qualidade Instrucional* nos apontamentos. Quanto mais específico o parâmetro, melhor o resultado. O que ele **não** faz é julgar desenho instrucional sem parâmetro — sequência didática, carga cognitiva, adequação da avaliação —, porque isso exige um modelo pedagógico declarado, não uma opinião da IA |
+| **não substitui o revisor** | — | Correto, e é por desenho. Mas atenção: **depois que a pessoa decide, o sistema aplica os ajustes e gera o arquivo corrigido sozinho.** O trabalho manual é decidir, não corrigir — e nem decidir tudo: 45% dos apontamentos caem na aba objetiva, onde "aceitar todos" é um clique defensável |
 
 ## 7. Riscos que valem estar na mesa
 
