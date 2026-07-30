@@ -118,7 +118,7 @@ TEXTO = {
     "2xl": ("1.5rem", "2rem"),
 }
 
-PESO = {"medium": "500", "semibold": "600", "bold": "700"}
+PESO = {"normal": "400", "medium": "500", "semibold": "600", "bold": "700"}
 
 
 def _cor(nome: str) -> str | None:
@@ -201,6 +201,10 @@ def regra(classe: str) -> str | None:
         "truncate": "overflow:hidden;text-overflow:ellipsis;white-space:nowrap",
         "whitespace-nowrap": "white-space:nowrap",
         "line-through": "text-decoration-line:line-through",
+        # Sublinhado no hover das acoes do cadastro (P1.6): botao de texto sem
+        # nenhuma mudanca visivel ao passar o mouse nao se anuncia como
+        # clicavel — e cor sozinha nao serve de indicador (WCAG 1.4.1).
+        "underline": "text-decoration-line:underline",
         "antialiased": "-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale",
         "select-none": "user-select:none",
         # --- Interacao --------------------------------------------------

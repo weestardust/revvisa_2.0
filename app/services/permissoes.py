@@ -62,6 +62,14 @@ def validar_acesso_projeto(
     if projeto is None or not projeto.is_active:
         raise _NAO_ENCONTRADO_PROJETO
 
+    # O CLIENTE tambem precisa estar ativo (P1.6 fatia 1). Antes, so o projeto
+    # era conferido: desativar um cliente no cadastro nao impedia nada, e os
+    # projetos dele seguiam recebendo upload normalmente. Falha silenciosa
+    # classica — o Admin acredita ter encerrado o cliente, e o sistema continua
+    # aceitando conteudo e gastando IA em nome dele.
+    if projeto.cliente is None or not projeto.cliente.is_active:
+        raise _NAO_ENCONTRADO_PROJETO
+
     if usuario.role != RoleUsuario.ADMIN_GLOBAL and not _tem_vinculo(
         db, usuario.id, projeto_id
     ):

@@ -65,6 +65,7 @@ svg { display: block; }
 .flex-wrap { flex-wrap:wrap; }
 .font-bold { font-weight:700; }
 .font-medium { font-weight:500; }
+.font-normal { font-weight:400; }
 .font-semibold { font-weight:600; }
 .gap-1 { gap:0.25rem; }
 .gap-2 { gap:0.5rem; }
@@ -194,6 +195,7 @@ svg { display: block; }
 .hover\:bg-white\/10:hover { background-color:rgba(255, 255, 255, 0.1); }
 .hover\:border-marca-500:hover { border-color:#2E5AAC; }
 .hover\:text-red-700:hover { color:#b91c1c; }
+.hover\:underline:hover { text-decoration-line:underline; }
 
 /* --- focus: ------------------------------ */
 .focus\:border-marca-500:focus { border-color:#2E5AAC; }
@@ -216,6 +218,7 @@ svg { display: block; }
 .space-y-6 > * + * { margin-top: 1.5rem; }
 
 @media (min-width: 40rem) {
+  .sm\:grid-cols-2 { grid-template-columns:repeat(2,minmax(0,1fr)); }
   .sm\:grid-cols-4 { grid-template-columns:repeat(4,minmax(0,1fr)); }
 }
 

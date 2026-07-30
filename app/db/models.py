@@ -131,6 +131,28 @@ class AcaoAuditoria(str, enum.Enum):
     PACOTE_GERAR = "pacote.gerar"
     PACOTE_BAIXAR = "pacote.baixar"
 
+    # --- Cadastro administrativo (P1.6 / RF-002) -------------------------
+    # Todo o vocabulario do P1.6 entra de uma vez, embora as fatias 2 a 5
+    # ainda nao existam. Motivo pratico: este enum vira um CHECK constraint
+    # no banco, e alterar o CHECK RECRIA a tabela `logs_auditoria` (96 linhas
+    # de trilha que nao podem se perder). Fazer isso uma vez e mais seguro do
+    # que cinco. Valor de enum nao usado nao produz comportamento nenhum —
+    # diferente de campo de configuracao vazio, que alguem preenche achando
+    # que fez.
+    CLIENTE_CRIAR = "cliente.criar"
+    CLIENTE_EDITAR = "cliente.editar"
+    PROJETO_CRIAR = "projeto.criar"
+    PROJETO_EDITAR = "projeto.editar"
+    USUARIO_CRIAR = "usuario.criar"
+    USUARIO_EDITAR = "usuario.editar"
+    USUARIO_VINCULAR = "usuario.vincular"
+    REGRA_CRIAR = "regra.criar"
+    REGRA_EDITAR = "regra.editar"
+    REGRA_EXCLUIR = "regra.excluir"
+    CRITERIO_CRIAR = "criterio.criar"
+    CRITERIO_EDITAR = "criterio.editar"
+    CANDIDATA_DECIDIR = "candidata.decidir"
+
 
 class StatusApontamento(str, enum.Enum):
     """Decisao do usuario revisor sobre cada apontamento (RF-016/RF-022)."""

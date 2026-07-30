@@ -82,6 +82,56 @@
 
   <main class="flex-1 max-w-6xl w-full mx-auto px-4 py-8 space-y-6">
 
+    <!-- ---------- CADASTRO ADMINISTRATIVO (P1.6 fatia 1) ----------
+         Mesma regra do painel de custo: só AdminGlobal. Quem não é admin
+         recebe 403 e a seção não aparece. Não há DELETE — cliente e projeto
+         são referenciados por revisões e auditoria; a operação correta é
+         desativar, que os tira de circulação sem apagar o histórico. -->
+    <section id="painel-admin" hidden
+             class="bg-white rounded-2xl border border-slate-200 shadow-sm p-6">
+      <div class="flex flex-wrap items-baseline justify-between gap-2 mb-4">
+        <h2 class="font-semibold text-slate-900">Cadastro</h2>
+        <button id="admin-recolher" class="text-xs text-marca-700 hover:underline">ocultar</button>
+      </div>
+
+      <div id="admin-corpo" class="space-y-4">
+        <p id="admin-erro" hidden role="alert"
+           class="text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2"></p>
+
+        <div class="grid gap-4 sm:grid-cols-2">
+          <!-- Clientes -->
+          <div class="rounded-lg border border-slate-200 p-3">
+            <h3 class="text-sm font-medium text-slate-900 mb-2">Clientes</h3>
+            <form id="form-cliente" class="flex gap-2 mb-3">
+              <label for="novo-cliente" class="apenas-leitor">Nome do novo cliente</label>
+              <input id="novo-cliente" type="text" required minlength="2" maxlength="255"
+                     placeholder="Nome do cliente"
+                     class="flex-1 rounded-lg border border-traco px-3 py-1.5 text-sm bg-white focus:border-marca-500 focus:ring-2 focus:ring-marca-100 outline-none">
+              <button type="submit"
+                      class="rounded-lg bg-marca-900 text-white text-sm px-3 py-1.5 hover:bg-marca-700 transition">Adicionar</button>
+            </form>
+            <ul id="lista-clientes" class="space-y-1 text-sm"></ul>
+          </div>
+
+          <!-- Projetos do cliente selecionado -->
+          <div class="rounded-lg border border-slate-200 p-3">
+            <h3 class="text-sm font-medium text-slate-900 mb-2">
+              Projetos <span id="admin-cliente-atual" class="text-slate-500 font-normal"></span>
+            </h3>
+            <form id="form-projeto" class="flex gap-2 mb-3">
+              <label for="novo-projeto" class="apenas-leitor">Nome do novo projeto</label>
+              <input id="novo-projeto" type="text" required minlength="2" maxlength="255"
+                     placeholder="Nome do projeto"
+                     class="flex-1 rounded-lg border border-traco px-3 py-1.5 text-sm bg-white focus:border-marca-500 focus:ring-2 focus:ring-marca-100 outline-none">
+              <button type="submit"
+                      class="rounded-lg bg-marca-900 text-white text-sm px-3 py-1.5 hover:bg-marca-700 transition">Adicionar</button>
+            </form>
+            <ul id="lista-projetos" class="space-y-1 text-sm"></ul>
+          </div>
+        </div>
+      </div>
+    </section>
+
     <!-- ---------- PAINEL DE CUSTO DE IA (P0.12) ----------
          Visível SÓ para AdminGlobal. Quem não é admin recebe 403 no endpoint
          e o painel simplesmente não aparece — não há papel no token, e criar
@@ -556,7 +606,196 @@ async function iniciarApp() {
   irPara('tela-upload');
   await carregarProjetos();
   carregarPainelCustos();   // sem await: painel do admin nao atrasa o upload
+  carregarCadastro();
 }
+
+/* =========================================================================
+   Cadastro administrativo (P1.6 fatia 1) — clientes e projetos
+   ========================================================================= */
+let clienteSelecionado = null;
+
+/* Mesma disciplina do painel de custo: falha em silêncio. Para quem não é
+   Admin, o 403 É a resposta certa e a seção simplesmente não aparece. */
+async function carregarCadastro() {
+  try {
+    await desenharClientes();
+  } catch (erro) {
+    return;
+  }
+  mostrar('painel-admin', true);
+}
+
+function erroAdmin(mensagem) {
+  el('admin-erro').textContent = mensagem;
+  mostrar('admin-erro', !!mensagem);
+}
+
+/* O corpo da resposta de erro do FastAPI vem em `detail`; sem isto, uma recusa
+   de negócio ("já existe cliente com esse nome") viraria "HTTP 409" na tela. */
+async function apiAdmin(caminho, opcoes) {
+  const r = await api(caminho, opcoes);
+  if (!r.ok) {
+    let detalhe = `Erro ${r.status}`;
+    try {
+      const corpo = await r.json();
+      if (typeof corpo.detail === 'string') detalhe = corpo.detail;
+      else if (Array.isArray(corpo.detail)) detalhe = corpo.detail[0]?.msg || detalhe;
+    } catch (_) { /* resposta sem JSON: fica o texto genérico */ }
+    const erro = new Error(detalhe);
+    erro.status = r.status;
+    throw erro;
+  }
+  return r.status === 204 ? null : r.json();
+}
+
+function linhaCadastro(item, rotuloExtra, aoRenomear, aoAlternar, aoSelecionar) {
+  const li = document.createElement('li');
+  li.className = 'flex items-center justify-between gap-2 rounded-lg px-2 py-1 hover:bg-slate-50';
+
+  const nome = document.createElement(aoSelecionar ? 'button' : 'span');
+  nome.textContent = item.nome;
+  nome.className = item.is_active
+    ? 'text-left flex-1 text-slate-900'
+    : 'text-left flex-1 text-slate-500 line-through';
+  if (aoSelecionar) nome.addEventListener('click', () => aoSelecionar(item));
+
+  const extra = document.createElement('span');
+  extra.className = 'text-xs text-slate-500';
+  extra.textContent = rotuloExtra;
+
+  const acoes = document.createElement('span');
+  acoes.className = 'flex gap-2 shrink-0';
+  const btnNome = document.createElement('button');
+  btnNome.className = 'text-xs text-marca-700 hover:underline';
+  btnNome.textContent = 'renomear';
+  btnNome.addEventListener('click', () => aoRenomear(item));
+  const btnEstado = document.createElement('button');
+  btnEstado.className = 'text-xs text-marca-700 hover:underline';
+  btnEstado.textContent = item.is_active ? 'desativar' : 'reativar';
+  btnEstado.addEventListener('click', () => aoAlternar(item));
+  acoes.append(btnNome, btnEstado);
+
+  li.append(nome, extra, acoes);
+  return li;
+}
+
+async function desenharClientes() {
+  const clientes = await apiAdmin('/api/v1/admin/clientes');
+  const lista = el('lista-clientes');
+  lista.innerHTML = '';
+  if (!clientes.length) {
+    lista.innerHTML = '<li class="text-slate-500">Nenhum cliente cadastrado ainda.</li>';
+  }
+  clientes.forEach((c) => {
+    lista.appendChild(linhaCadastro(
+      c,
+      `${c.projetos_ativos}/${c.projetos} projeto(s)`,
+      renomearCliente,
+      alternarCliente,
+      selecionarCliente,
+    ));
+  });
+  if (clienteSelecionado) {
+    const atual = clientes.find((c) => c.id === clienteSelecionado.id);
+    if (atual) await selecionarCliente(atual);
+  }
+}
+
+async function selecionarCliente(cliente) {
+  clienteSelecionado = cliente;
+  el('admin-cliente-atual').textContent = `· ${cliente.nome}`;
+  const projetos = await apiAdmin('/api/v1/admin/projetos?cliente_id=' + cliente.id);
+  const lista = el('lista-projetos');
+  lista.innerHTML = '';
+  if (!projetos.length) {
+    lista.innerHTML = '<li class="text-slate-500">Nenhum projeto neste cliente.</li>';
+  }
+  projetos.forEach((p) => {
+    lista.appendChild(linhaCadastro(
+      p, `${p.revisoes} revisão(ões)`, renomearProjeto, alternarProjeto, null,
+    ));
+  });
+}
+
+async function acaoAdmin(fn) {
+  erroAdmin('');
+  try {
+    await fn();
+    await desenharClientes();
+  } catch (erro) {
+    erroAdmin(erro.message);
+  }
+}
+
+el('form-cliente').addEventListener('submit', (ev) => {
+  ev.preventDefault();
+  const nome = el('novo-cliente').value.trim();
+  acaoAdmin(async () => {
+    await apiAdmin('/api/v1/admin/clientes', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ nome })
+    });
+    el('novo-cliente').value = '';
+  });
+});
+
+el('form-projeto').addEventListener('submit', (ev) => {
+  ev.preventDefault();
+  if (!clienteSelecionado) {
+    erroAdmin('Selecione um cliente na lista ao lado antes de criar o projeto.');
+    return;
+  }
+  const nome = el('novo-projeto').value.trim();
+  acaoAdmin(async () => {
+    await apiAdmin('/api/v1/admin/projetos', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ cliente_id: clienteSelecionado.id, nome })
+    });
+    el('novo-projeto').value = '';
+  });
+});
+
+function renomear(caminho, item) {
+  const novo = window.prompt('Novo nome:', item.nome);
+  if (novo === null || novo.trim() === item.nome) return;
+  acaoAdmin(() => apiAdmin(caminho, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ nome: novo.trim() })
+  }));
+}
+
+/* Desativar cliente tira os projetos dele de circulação — o aviso diz isso
+   antes, porque a consequência não é óbvia por quem só vê a lista. */
+function alternar(caminho, item, avisoAoDesativar) {
+  if (item.is_active && !window.confirm(avisoAoDesativar)) return;
+  acaoAdmin(() => apiAdmin(caminho, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ is_active: !item.is_active })
+  }));
+}
+
+const renomearCliente = (c) => renomear('/api/v1/admin/clientes/' + c.id, c);
+const renomearProjeto = (p) => renomear('/api/v1/admin/projetos/' + p.id, p);
+const alternarCliente = (c) => alternar(
+  '/api/v1/admin/clientes/' + c.id, c,
+  `Desativar "${c.nome}"? Os projetos dele deixam de aceitar novos envios. ` +
+  'O histórico e os relatórios continuam disponíveis.'
+);
+const alternarProjeto = (p) => alternar(
+  '/api/v1/admin/projetos/' + p.id, p,
+  `Desativar "${p.nome}"? Ele deixa de aceitar novos envios. ` +
+  'O histórico e os relatórios continuam disponíveis.'
+);
+
+el('admin-recolher').addEventListener('click', () => {
+  const corpo = el('admin-corpo');
+  corpo.hidden = !corpo.hidden;
+  el('admin-recolher').textContent = corpo.hidden ? 'mostrar' : 'ocultar';
+});
 
 /* Painel de custo de IA (P0.12) — só para AdminGlobal.
    Falha em silêncio de propósito: para quem não é admin, o endpoint devolve

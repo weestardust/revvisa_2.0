@@ -7,7 +7,7 @@ direto no pacote original para download.
 Comunique-se sempre em português (pt-BR). O usuário é o responsável técnico do projeto,
 já tem familiaridade com o código e prefere respostas diretas.
 
-## Estado atual (última atualização: 2026-07-29)
+## Estado atual (última atualização: 2026-07-30)
 
 - **Pasta do projeto foi movida** de `OneDrive\Desktop\...` para
   `C:\Users\igor_\Documents\Dev\sistema-revisao-ia` — de propósito, para sair da
@@ -21,8 +21,8 @@ já tem familiaridade com o código e prefere respostas diretas.
   local antigo — venvs do Windows não sobrevivem bem a mudança de caminho). Instalado a
   partir de `requirements.txt`, que inclui `alembic` (faltava antes, foi corrigido).
 - **Banco de dados**: `scorm_review.db` (SQLite), migrações Alembic na cabeça
-  (`0af810e482bc`). Dados históricos preservados (30 revisões, 348 apontamentos, 96 logs
-  de auditoria, conferidos antes e depois de cada uma das 5 migrações do P1.5 e da do P0.12).
+  (`77b8955661a3`). Dados históricos preservados (30 revisões, 348 apontamentos, 96 logs
+  de auditoria, conferidos antes e depois de cada uma das 5 migrações do P1.5, da do P0.12 e da do P1.6).
 - **Auditoria técnica** (`AUDITORIA-TECNICA.md`): 12 corrigidos, 1 parcial, 15 abertos
   (todo o Crítico, a maior parte do Alto, 3 do Médio) — ver seção 8 do arquivo para a
   tabela completa. Situação atual:
@@ -72,6 +72,15 @@ já tem familiaridade com o código e prefere respostas diretas.
   **O adaptador do Gemini nunca rodou contra a API real** — verificado só contra dublê;
   a primeira chamada paga é decisão do usuário. Decisões em `REQUISITOS-v1.8.md`;
   como trocar de provedor, na §6 de lá (atenção: **reiniciar o worker**).
+- **Cadastro administrativo (P1.6 — 🟡 fatia 1 de 5, 2026-07-30)**: clientes e projetos
+  ganharam API (`/api/v1/admin/clientes` e `/projetos`) e a seção **Cadastro** na tela, só
+  para AdminGlobal. Migração `77b8955661a3` (vocabulário de auditoria do P1.6 inteiro, de
+  uma vez — alterar esse enum recria a tabela de auditoria). **Corrigiu um buraco
+  silencioso: desativar um cliente não desativava nada** — `validar_acesso_projeto` só
+  olhava o projeto, então os projetos do cliente seguiam aceitando upload e gastando IA.
+  **Não há DELETE** (desativar preserva histórico) e nome repetido devolve 409 com
+  explicação. `testar_admin.py` (38 verificações). Faltam as fatias 2 a 5 (usuários/papéis,
+  regras, critérios, guias) — ver `REQUISITOS-v1.9.md`.
 - **Teto e alerta de custo de IA (P0.12 — ✅ 2026-07-29)**: cada revisão grava provedor,
   modelo, tokens e **custo estimado congelado** (migração `0af810e482bc`, 7 colunas
   nuláveis). `app/services/custos.py` soma o mês por provedor; **avisa em 80% e bloqueia
@@ -91,7 +100,7 @@ já tem familiaridade com o código e prefere respostas diretas.
   responsável, não `@revvo.com.br` — decisão registrada no P7 do `BACKLOG.md`, a troca
   fica para quando/se o Gemini deixar de ser experimento. O sistema **ainda não usa
   Gemini**: a chamada de IA segue fincada no SDK da Anthropic (`app/worker/tasks.py`,
-  `app/services/guias.py`) até o P7.1 existir.
+  `app/services/guias.py`) até alguém trocar `IA_TEXTO_PROVEDOR` — ver o item do P7.1 acima.
 
 ## CI (GitHub Actions)
 
@@ -103,7 +112,8 @@ regras, critérios e precedência), `testar_guias.py` (32 checagens do RF-011, c
 da API da Anthropic) e `testar_ia.py` (78 checagens do RF-052 — requisição da Anthropic
 campo a campo, adaptador do Gemini e retentativa, com dublê dos dois provedores) e
 `testar_custos.py` (54 checagens do P0.12 — aritmética de custo, limiares, recusa no
-upload e painel do Admin).
+upload e painel do Admin) e `testar_admin.py` (38 checagens do RF-002 — cadastro de
+clientes e projetos, permissão e auditoria).
 
 **Nunca acrescente `testar_fluxo.py` a esse workflow** — ele cobra da conta real da
 Anthropic a cada execução. Consequência: um verde na CI significa "não quebrei o que dá
@@ -123,7 +133,7 @@ para verificar de graça", **não** "está tudo certo".
 - `AUDITORIA-TECNICA.md` — auditoria técnica completa, achados por severidade.
 - `BACKLOG.md` — backlog de funcionalidades e status de cada item.
 - `CADERNO-DEFINITIVO.md`, `RELATORIO-EXECUTIVO.md` — visão de produto/negócio.
-- `REQUISITOS-v1.1.md` a `v1.8.md` — histórico de requisitos (o mais recente é o vigente).
+- `REQUISITOS-v1.1.md` a `v1.9.md` — histórico de requisitos (o mais recente é o vigente).
   A v1.8 registra as decisões do P7.1 (camada de provedor de IA, RF-052), incluindo o que
   **não** está provado: o adaptador do Gemini nunca falou com a API real.
   A v1.5 responde às perguntas de escopo sobre imagem, vídeo, UX e teste funcional;
