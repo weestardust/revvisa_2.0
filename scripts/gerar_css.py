@@ -56,7 +56,19 @@ RED = {"50": "#fef2f2", "100": "#fee2e2", "200": "#fecaca", "300": "#fca5a5",
        "400": "#f87171", "600": "#dc2626", "700": "#b91c1c"}
 EMERALD = {"50": "#ecfdf5", "100": "#d1fae5", "300": "#6ee7b7",
            "600": "#059669", "700": "#047857", "800": "#065f46"}
-AMBER = {"700": "#b45309"}
+# Amber e a cor de AVISO (nao de erro): usada na faixa de alerta de custo de IA
+# (P0.12), que diz "chegou perto do teto", nao "deu errado".
+#
+# Contraste conferido para o unico par que carrega TEXTO:
+#   amber-800 #92400e sobre amber-50 #fffbeb -> 8,2:1  (WCAG AA pede 4,5:1)
+#
+# `200` (borda da faixa) e `500` (barra de progresso) sao decorativos: nao
+# carregam texto e nao sao o unico indicador de nada — o estado tambem esta
+# escrito por extenso ao lado, justamente para nao depender de cor (WCAG 1.4.1).
+AMBER = {
+    "50": "#fffbeb", "200": "#fde68a", "500": "#f59e0b",
+    "700": "#b45309", "800": "#92400e",
+}
 PURPLE = {"100": "#f3e8ff", "700": "#7e22ce"}
 
 # Borda de campo de formulario. NAO e um tom do Tailwind, e sim um valor
@@ -204,6 +216,10 @@ def regra(classe: str) -> str | None:
         "border": "border-width:1px;border-style:solid",
         "border-2": "border-width:2px;border-style:solid",
         "border-b": "border-bottom-width:1px;border-bottom-style:solid",
+        # Linha SUPERIOR — separador entre linhas de tabela no painel de custo
+        # (P0.12). Existe pelo mesmo motivo do `border-b`: e a unica borda que
+        # a tabela usa, e o `border` completo desenharia caixa em cada celula.
+        "border-t": "border-top-width:1px;border-top-style:solid",
         "border-dashed": "border-style:dashed",
         "shadow-sm": "box-shadow:0 1px 2px 0 rgba(15,23,42,.06)",
         "ring-2": "box-shadow:0 0 0 2px var(--cor-anel,rgba(46,90,172,.35))",
@@ -249,6 +265,9 @@ def regra(classe: str) -> str | None:
         "p": ("padding",), "px": ("padding-left", "padding-right"),
         "py": ("padding-top", "padding-bottom"),
         "pt": ("padding-top",), "pb": ("padding-bottom",),
+        # `pr` separa colunas de tabela sem deslocar a primeira, o que `px`
+        # faria (padding dos dois lados desalinha a coluna da esquerda).
+        "pr": ("padding-right",),
         "m": ("margin",), "mt": ("margin-top",), "mb": ("margin-bottom",),
         "ml": ("margin-left",),
         "gap": ("gap",), "w": ("width",), "h": ("height",),

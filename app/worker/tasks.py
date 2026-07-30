@@ -40,8 +40,9 @@ Etapas da `processar_scorm_task`:
     2. [Revisando IA]  Carrega as regras ativas do projeto do BANCO, congela
                        o conjunto usado em `revisao.regras_snapshot`, monta o
                        system prompt de auditoria e envia os fragmentos em
-                       LOTES para a API da Anthropic (Claude). A resposta
-                       vem em JSON ESTRUTURADO (schema imposto pela API).
+                       LOTES ao provedor de IA configurado (ver
+                       `app/services/ia.py`). A resposta vem em JSON
+                       ESTRUTURADO (schema imposto pela API).
     3. [Concluido]     Grava os apontamentos na tabela `apontamentos`,
                        enriquecidos com tela/elemento/escopo/agrupamento, e
                        define a expiracao de 30 dias do relatorio (RNF-009).
@@ -51,9 +52,11 @@ Maquina de estados:
                     \\_____________\\__________-> Falha (validacao, I/O ou API)
 
 Dependencias novas: anthropic (SDK oficial da Anthropic).
-Variaveis de ambiente:
-    ANTHROPIC_API_KEY -> credencial (obrigatoria; o SDK le automaticamente)
-    ANTHROPIC_MODEL   -> modelo Claude (default: claude-opus-5)
+Variaveis de ambiente (a configuracao de PROVEDOR mora em `services/ia.py`):
+    ANTHROPIC_API_KEY  -> credencial (obrigatoria; o SDK le automaticamente)
+    IA_TEXTO_PROVEDOR  -> anthropic (default) | gemini
+    IA_TEXTO_MODELO    -> modelo do provedor escolhido
+    IA_TAMANHO_LOTE, IA_MAX_LOTES, IA_PARALELISMO -> orquestracao, aqui
 """
 
 import hashlib
@@ -67,6 +70,7 @@ import tempfile
 import threading
 import time
 import zipfile
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
@@ -75,11 +79,19 @@ import httpx
 from bs4 import BeautifulSoup
 
 from app.core.celery_app import celery_app
+from app.core.erros import ErroProcessamento, RevisaoCancelada
 from app.core.progresso import (
     cancelamento_pedido,
     definir_detalhe,
     limpar_cancelamento,
     limpar_detalhe,
+)
+from app.services.custos import Uso, registrar_consumo
+from app.services.ia import (
+    ErroProvedorIA,
+    ProvedorIA,
+    criar_provedor,
+    revisar_lote_com_retentativa,
 )
 from app.services.ancoragem import (
     COD_ATRIBUTO,
@@ -268,18 +280,11 @@ _MINIFICADO_LINHA_MAX: int = int(os.getenv("MINIFICADO_LINHA_MAX", "3000"))
 _MINIFICADO_ESPACOS_MIN: float = float(os.getenv("MINIFICADO_ESPACOS_MIN", "0.09"))
 
 
-class ErroProcessamento(Exception):
-    """Erro de negocio na validacao/extracao — mensagem segura para logs."""
-
-
-class RevisaoCancelada(Exception):
-    """
-    O usuario pediu o cancelamento e a tarefa parou por conta propria.
-
-    Nao e erro: e desfecho pedido. Fica separado de ErroProcessamento para que
-    o log nao registre falha e o status no banco nao seja sobrescrito — quem
-    definiu o estado foi o endpoint de cancelamento.
-    """
+# `ErroProcessamento` e `RevisaoCancelada` moram em `app/core/erros.py` desde o
+# P7.1 (ver o import no topo deste arquivo): a camada de provedor de IA precisa
+# levanta-las e nao pode importar `tasks` (import circular). O import no topo
+# mantem os dois nomes acessiveis como `app.worker.tasks.ErroProcessamento`,
+# entao todo uso existente — por exemplo `scripts/perfilar.py` — segue valendo.
 
 
 def _abortar_se_cancelada(revisao_id: int, onde: str) -> None:
@@ -1161,10 +1166,11 @@ def _varrer_e_extrair(pasta_raiz: str, formato: str = "zip") -> list[dict]:
 # ---------------------------------------------------------------------------
 # Revisao por IA — configuracao
 # ---------------------------------------------------------------------------
-# Modelo Claude usado na revisao. `claude-opus-5` e o Opus atual — melhor
-# qualidade em analise linguistica; troque por env var sem mudar codigo.
-ANTHROPIC_MODEL: str = os.getenv("ANTHROPIC_MODEL", "claude-opus-5")
-
+# QUEM atende a revisao de texto (provedor + modelo) saiu daqui no P7.1 e vive
+# em `app/services/ia.py`, configurado por `IA_TEXTO_PROVEDOR`/`IA_TEXTO_MODELO`
+# (RF-052). O que fica neste arquivo e a ORQUESTRACAO — lote, teto e
+# paralelismo —, que nao depende de fornecedor.
+#
 # Fragmentos enviados por chamada. Lotes menores = respostas menores e
 # retentaveis; lotes maiores = menos chamadas. 100 e um bom equilibrio inicial.
 _TAMANHO_LOTE_IA: int = int(os.getenv("IA_TAMANHO_LOTE", "100"))
@@ -1179,19 +1185,12 @@ _MAX_LOTES_IA: int = int(os.getenv("IA_MAX_LOTES", "40"))
 #   saida total = 67.604 tokens para apenas 29 apontamentos.
 # Como cada apontamento ocupa ~200 tokens, mais de 90% da saida foi
 # RACIOCINIO do modelo, nao resposta. Isso custou ~US$ 1,25 e 11 minutos.
+# Medicao posterior: IA_EFFORT=medium cortou 52% do custo e 56% do tempo.
 #
-# Os modelos Claude 5 raciocinam por padrao, com esforco `high`. Para uma
-# revisao linguistica guiada por schema, esforco menor tende a bastar — mas
-# alguns apontamentos observados exigiram cruzar informacao do lote inteiro
-# (escala que nao casa com as opcoes, quebra de paralelismo entre dimensoes),
-# e esses podem depender do raciocinio.
-#
-# Por isso os dois controles ficam configuraveis, com o padrao mantendo o
-# comportamento atual. Calibre medindo, nao no escuro:
-#   IA_EFFORT=low|medium|high|xhigh|max   (vazio = padrao do modelo, high)
-#   IA_THINKING=adaptive|disabled         (vazio = padrao do modelo)
-_IA_EFFORT: str = os.getenv("IA_EFFORT", "").strip().lower()
-_IA_THINKING: str = os.getenv("IA_THINKING", "").strip().lower()
+# Os controles (`IA_EFFORT`, `IA_THINKING`) mudaram de casa no P7.1: sao
+# especificos do provedor e agora vivem em `app/services/ia.py`. Calibre
+# medindo, nao no escuro — e note que eles nao valem para o gemini, que nao
+# tem equivalente 1:1 (a propria camada avisa em log se estiverem definidos).
 
 # Quantos lotes seguem em paralelo. Medido: 9 lotes em fila levaram 625s
 # quando o lote mais lento sozinho levava 161s — o resto era espera de rede.
@@ -1200,90 +1199,11 @@ _IA_THINKING: str = os.getenv("IA_THINKING", "").strip().lower()
 # quebrar.
 _PARALELISMO_IA: int = max(1, int(os.getenv("IA_PARALELISMO", "6")))
 
-# Teto de saida por chamada. Usamos STREAMING (exigido pelo SDK para saidas
-# grandes — evita timeout HTTP) e consumimos via get_final_message().
-_MAX_TOKENS_IA: int = 64000
-
-# Schema JSON imposto a resposta via `output_config.format` (structured
-# outputs): a API GARANTE que a resposta valida contra este schema — sem
-# parsing fragil de texto livre. Formato combinado no PRD:
-# [{arquivo, trecho_original, sugestao, justificativa, categoria, severidade}]
-_SCHEMA_APONTAMENTOS: dict = {
-    "type": "object",
-    "properties": {
-        "apontamentos": {
-            "type": "array",
-            "items": {
-                "type": "object",
-                "properties": {
-                    "arquivo": {
-                        "type": "string",
-                        "description": "Caminho do arquivo de origem do trecho, copiado do fragmento.",
-                    },
-                    "trecho_original": {
-                        "type": "string",
-                        "description": "Trecho exato com problema, como aparece no conteudo.",
-                    },
-                    "sugestao": {
-                        "type": "string",
-                        "description": "Texto corrigido sugerido.",
-                    },
-                    "justificativa": {
-                        "type": "string",
-                        "description": "Explicacao curta e objetiva do apontamento.",
-                    },
-                    # Os valores aceitos vem DIRETO dos enums do modelo ORM:
-                    # fonte unica de verdade. Assim e impossivel a IA devolver
-                    # uma categoria que o banco recusaria (RF-042).
-                    "categoria": {
-                        "type": "string",
-                        "enum": [c.value for c in CategoriaApontamento],
-                    },
-                    "severidade": {
-                        "type": "string",
-                        "enum": [s.value for s in SeveridadeApontamento],
-                    },
-                    # (v1.1/RF-035) Marca se o apontamento e OBJETIVO — apenas
-                    # estes entram na auto-aplicacao conservadora; sugestoes
-                    # subjetivas aguardam aceite do revisor.
-                    "objetivo": {
-                        "type": "boolean",
-                        "description": (
-                            "true para correcoes objetivas e deterministicas "
-                            "(ortografia, gramatica, pontuacao, termo proibido "
-                            "com substituto definido); false para sugestoes "
-                            "subjetivas (clareza, tom, reescrita, fluidez)."
-                        ),
-                    },
-                    # (v1.1/RF-043) Rastreabilidade: qual regra do cliente
-                    # motivou o apontamento. String vazia quando a origem for
-                    # uma categoria geral (ortografia, clareza etc.).
-                    "regra_origem": {
-                        "type": "string",
-                        "description": (
-                            "Termo exato da regra do cliente violada, copiado "
-                            "da lista de regras fornecida. String vazia se o "
-                            "apontamento nao vier de uma regra especifica."
-                        ),
-                    },
-                },
-                "required": [
-                    "arquivo",
-                    "trecho_original",
-                    "sugestao",
-                    "justificativa",
-                    "categoria",
-                    "severidade",
-                    "objetivo",
-                    "regra_origem",
-                ],
-                "additionalProperties": False,
-            },
-        }
-    },
-    "required": ["apontamentos"],
-    "additionalProperties": False,
-}
+# O teto de saida por chamada (`MAX_TOKENS_IA`) e o SCHEMA da resposta
+# (`SCHEMA_APONTAMENTOS`) sairam daqui no P7.1: sao contrato de chamada de
+# IA e vivem em `app/services/ia.py`, onde cada provedor traduz o schema
+# para o seu dialeto (o `responseSchema` do gemini, por exemplo, nao aceita
+# `additionalProperties`). Os valores nao mudaram.
 
 
 # ---------------------------------------------------------------------------
@@ -1674,137 +1594,11 @@ apontamento para ele. Se nada houver a apontar no lote, devolva a lista vazia.
 (ex.: nomes de variaveis, caminhos de arquivo)."""
 
 
-def _revisar_lote_com_ia(
-    client: anthropic.Anthropic,
-    system_prompt: str,
-    lote: list[dict],
-    numero_lote: int,
-    tentativas: int = 3,
-) -> list[dict]:
-    """
-    Executa um lote com retentativa para falhas de STREAM.
-
-    Por que uma camada propria de retentativa, se o SDK ja retenta:
-        o SDK retenta a REQUISICAO (429, 5xx, falha de conexao antes da
-        resposta). Mas quando o servidor responde 200 e a conexao morre no
-        meio do corpo — `RemoteProtocolError: incomplete chunked read` — a
-        resposta ja comecou e o SDK nao retenta.
-
-    Isso foi observado em execucao real: um lote instavel derrubou a revisao
-    inteira, descartando o resultado dos outros oito lotes ja pagos. Com
-    varias chamadas em paralelo, a chance de um stream instavel e concreta.
-
-    A retentativa e segura: a chamada nao tem efeito colateral, e repetir o
-    mesmo lote apenas repete a analise.
-    """
-    ultimo_erro: Exception | None = None
-    for tentativa in range(1, tentativas + 1):
-        try:
-            return _chamar_ia_uma_vez(client, system_prompt, lote, numero_lote)
-        except (
-            httpx.RemoteProtocolError,
-            httpx.ReadError,
-            httpx.ReadTimeout,
-            httpx.WriteError,
-            anthropic.APIConnectionError,
-        ) as e:
-            ultimo_erro = e
-            if tentativa == tentativas:
-                break
-            espera = 2 ** tentativa  # 2s, 4s
-            logger.warning(
-                "Lote %d: falha de conexao (%s). Tentativa %d de %d; "
-                "repetindo em %ds.",
-                numero_lote, type(e).__name__, tentativa, tentativas, espera,
-            )
-            time.sleep(espera)
-
-    raise ErroProcessamento(
-        f"Lote {numero_lote}: falha de conexao com a API apos {tentativas} "
-        f"tentativas ({type(ultimo_erro).__name__})."
-    ) from ultimo_erro
-
-
-def _chamar_ia_uma_vez(
-    client: anthropic.Anthropic,
-    system_prompt: str,
-    lote: list[dict],
-    numero_lote: int,
-) -> list[dict]:
-    """
-    Envia UM lote de fragmentos ao Claude e retorna os apontamentos.
-
-    Decisoes tecnicas:
-        - `output_config.format` (structured outputs): a API valida a
-          resposta contra o schema — `json.loads` aqui nunca recebe lixo.
-        - Streaming + `get_final_message()`: obrigatorio para max_tokens
-          altos (evita timeout HTTP); nao precisamos tratar eventos.
-        - `cache_control` no system prompt: lotes seguintes reaproveitam
-          o prefixo em cache (regras + instrucoes).
-
-    Raises:
-        ErroProcessamento: resposta recusada ou truncada.
-        anthropic.*      : erros de rede/API sobem para o chamador tratar.
-    """
-    # `output_config` carrega o formato E o esforco de raciocinio; `effort` so
-    # entra quando configurado, para nao sobrescrever o padrao do modelo.
-    output_config: dict = {
-        "format": {"type": "json_schema", "schema": _SCHEMA_APONTAMENTOS}
-    }
-    if _IA_EFFORT:
-        output_config["effort"] = _IA_EFFORT
-
-    extras: dict = {}
-    if _IA_THINKING:
-        extras["thinking"] = {"type": _IA_THINKING}
-
-    with client.messages.stream(
-        model=ANTHROPIC_MODEL,
-        max_tokens=_MAX_TOKENS_IA,
-        system=[
-            {
-                "type": "text",
-                "text": system_prompt,
-                "cache_control": {"type": "ephemeral"},
-            }
-        ],
-        output_config=output_config,
-        **extras,
-        messages=[
-            {
-                "role": "user",
-                "content": (
-                    "Analise os fragmentos a seguir e devolva os apontamentos "
-                    "no formato especificado.\n\n"
-                    + json.dumps(lote, ensure_ascii=False)
-                ),
-            }
-        ],
-    ) as stream:
-        response = stream.get_final_message()
-
-    # Guardas de stop_reason ANTES de ler o conteudo:
-    if response.stop_reason == "refusal":
-        raise ErroProcessamento(f"Lote {numero_lote}: revisao recusada pela API (refusal).")
-    if response.stop_reason == "max_tokens":
-        # Saida truncada nao valida contra o schema — lote grande demais.
-        raise ErroProcessamento(
-            f"Lote {numero_lote}: resposta truncada (max_tokens). "
-            "Reduza IA_TAMANHO_LOTE."
-        )
-
-    # Com structured outputs, o primeiro bloco de texto contem JSON valido.
-    texto = next(b.text for b in response.content if b.type == "text")
-    apontamentos: list[dict] = json.loads(texto)["apontamentos"]
-
-    logger.info(
-        "Lote %d: %d fragmentos -> %d apontamentos "
-        "(tokens: in=%d out=%d, cache_read=%d)",
-        numero_lote, len(lote), len(apontamentos),
-        response.usage.input_tokens, response.usage.output_tokens,
-        response.usage.cache_read_input_tokens or 0,
-    )
-    return apontamentos
+# As duas funcoes que ficavam aqui — `_revisar_lote_com_ia` (retentativa) e
+# `_chamar_ia_uma_vez` (montagem da requisicao) — foram para
+# `app/services/ia.py` no P7.1, como `revisar_lote_com_retentativa` e
+# `ProvedorAnthropic.revisar_lote`. A requisicao montada e a MESMA, campo por
+# campo; `scripts/testar_ia.py` trava isso com dublê, a custo zero.
 
 
 def _normalizar(texto: str) -> str:
@@ -1844,12 +1638,16 @@ def _deduplicar(fragmentos: list[dict]) -> tuple[list[dict], dict[str, list[dict
 def _revisar_fragmentos(
     fragmentos: list[dict], regras: list[dict], revisao_id: int,
     criterios: dict | None = None,
+    ao_consumir: "Callable[[str, str, Uso], None] | None" = None,
 ) -> tuple[list[dict], bool]:
     """
     Orquestra a revisao: deduplica, divide em lotes e consolida os apontamentos.
 
-    O client e criado aqui (um por tarefa) e le ANTHROPIC_API_KEY do ambiente
-    automaticamente. O SDK ja retenta 429/5xx com backoff exponencial.
+    O provedor e criado aqui (um por tarefa) conforme `IA_TEXTO_PROVEDOR` e
+    fechado no `finally` — o achado W.4 da auditoria era exatamente um client
+    da Anthropic criado por invocacao e nunca fechado, acumulando conexoes num
+    worker de vida longa. A credencial nunca passa por este codigo: cada
+    provedor le a sua do ambiente.
 
     Returns:
         (apontamentos, parcial) — `parcial=True` quando o teto de lotes foi
@@ -1869,7 +1667,6 @@ def _revisar_fragmentos(
             100 * economia / len(fragmentos),
         )
 
-    client = anthropic.Anthropic()
     system_prompt = _montar_system_prompt(regras, criterios)
 
     lotes = [
@@ -1892,12 +1689,65 @@ def _revisar_fragmentos(
         lotes = lotes[:_MAX_LOTES_IA]
         parcial = True
 
+    # Provedor conforme IA_TEXTO_PROVEDOR (RF-052). Criado DEPOIS do teto de
+    # lotes: se a configuracao estiver errada, o erro aparece antes de qualquer
+    # chamada paga, e nao no meio da revisao.
+    provedor = criar_provedor()
     logger.info(
-        "Revisando %d textos distintos em %d lote(s) com o modelo %s "
+        "Revisando %d textos distintos em %d lote(s) com %s/%s "
         "(paralelismo: %d).",
-        len(representantes), len(lotes), ANTHROPIC_MODEL, _PARALELISMO_IA,
+        len(representantes), len(lotes), provedor.nome, provedor.modelo,
+        _PARALELISMO_IA,
     )
 
+    try:
+        apontamentos, lotes_perdidos, total = _executar_lotes(
+            provedor, system_prompt, lotes, revisao_id
+        )
+    finally:
+        # P0.12: o consumo e registrado no `finally` de proposito. Cancelamento
+        # e falha NAO devolvem o dinheiro — o lote em curso ja foi pago. Gravar
+        # so no caminho feliz produziria um teto que subestima exatamente os
+        # casos em que mais se gasta sem resultado.
+        if ao_consumir is not None:
+            try:
+                ao_consumir(provedor.nome, provedor.modelo, provedor.uso)
+            except Exception:  # pragma: no cover — contabilidade nao derruba revisao
+                logger.exception(
+                    "Revisao %s: falha ao registrar o consumo de IA.", revisao_id
+                )
+        # Achado W.4: as conexoes do provedor precisam ser liberadas mesmo
+        # quando a revisao termina por cancelamento ou falha.
+        provedor.fechar()
+
+    if lotes_perdidos:
+        logger.warning(
+            "Revisao %s: %d de %d lote(s) nao pudera(m) ser revisado(s). "
+            "Relatorio marcado como PARCIAL.",
+            revisao_id, lotes_perdidos, total,
+        )
+        parcial = True
+
+    return apontamentos, parcial
+
+
+def _executar_lotes(
+    provedor: ProvedorIA,
+    system_prompt: str,
+    lotes: list[list[dict]],
+    revisao_id: int,
+) -> tuple[list[dict], int, int]:
+    """
+    Roda os lotes — o primeiro isolado, os demais em paralelo — e consolida.
+
+    Separada de `_revisar_fragmentos` no P7.1 por um motivo mecanico: permitir
+    fechar o provedor num `finally` sem reindentar esta logica inteira. O
+    conteudo e o mesmo de antes, incluindo a ordem deliberada do lote 1 (cache
+    do prompt) e o tratamento de lote perdido dos achados W.2.
+
+    Returns:
+        (apontamentos, lotes_perdidos, total_de_lotes)
+    """
     inicio = time.monotonic()
     apontamentos: list[dict] = []
     total = len(lotes)
@@ -1911,7 +1761,9 @@ def _revisar_fragmentos(
     _abortar_se_cancelada(revisao_id, "antes do lote 1")
     definir_detalhe(revisao_id, f"Analisando lote 1 de {total}")
     try:
-        apontamentos.extend(_revisar_lote_com_ia(client, system_prompt, lotes[0], 1))
+        apontamentos.extend(
+            revisar_lote_com_retentativa(provedor, system_prompt, lotes[0], 1)
+        )
     except RevisaoCancelada:
         # Pedido explicito do usuario: propaga, igual aos lotes 2+ abaixo.
         raise
@@ -1936,7 +1788,8 @@ def _revisar_fragmentos(
     # medicao real (9 lotes), executar em fila levou 625s quando o lote mais
     # lento sozinho levava 161s — o resto era espera de rede.
     # Threads (nao processos) porque a espera e de I/O: o GIL e liberado
-    # durante a chamada HTTP. O client da Anthropic e seguro entre threads.
+    # durante a chamada HTTP. O provedor precisa ser seguro entre threads — o
+    # client da Anthropic e, e o `httpx.Client` do gemini tambem.
     restantes = lotes[1:]
     cancelada = False
     if restantes:
@@ -1950,7 +1803,9 @@ def _revisar_fragmentos(
             # juntas. Quem ainda esta na fila ve o pedido ao acordar e desiste
             # sem gastar nada — e por isso que o cancelamento economiza.
             _abortar_se_cancelada(revisao_id, f"antes do lote {numero}")
-            resultado = _revisar_lote_com_ia(client, system_prompt, lote, numero)
+            resultado = revisar_lote_com_retentativa(
+                provedor, system_prompt, lote, numero
+            )
             nonlocal concluidos
             with trava:
                 concluidos += 1
@@ -1988,19 +1843,11 @@ def _revisar_fragmentos(
         # pior do que nenhum.
         raise RevisaoCancelada("durante a revisao por IA")
 
-    if lotes_perdidos:
-        logger.warning(
-            "Revisao %s: %d de %d lote(s) nao pudera(m) ser revisado(s). "
-            "Relatorio marcado como PARCIAL.",
-            revisao_id, lotes_perdidos, total,
-        )
-        parcial = True
-
     logger.info(
         "Revisao por IA concluida em %.1fs (%d de %d lote(s), %d apontamentos).",
         time.monotonic() - inicio, total - lotes_perdidos, total, len(apontamentos),
     )
-    return apontamentos, parcial
+    return apontamentos, lotes_perdidos, total
 
 
 # ---------------------------------------------------------------------------
@@ -2289,8 +2136,27 @@ def processar_scorm_task(self, tarefa_id: int) -> dict:
         revisao.criterios_snapshot = json.dumps(criterios, ensure_ascii=False)
         db.commit()
 
+        def _gravar_consumo(provedor_nome: str, modelo: str, uso: Uso) -> None:
+            """
+            Congela tokens e custo estimado desta revisao (P0.12).
+
+            Chamado pelo `finally` de `_revisar_fragmentos`, portanto vale
+            tambem para revisao cancelada ou falhada — que gastou dinheiro do
+            mesmo jeito. O custo e estimativa nossa, congelada agora: preco de
+            tabela muda, e recalcular depois faria o historico mudar sozinho.
+            """
+            custo = registrar_consumo(revisao, provedor_nome, modelo, uso)
+            db.commit()
+            logger.info(
+                "Revisao %s: consumo de IA registrado — %s/%s, %d tokens, "
+                "custo estimado %s.",
+                tarefa_id, provedor_nome, modelo, uso.total,
+                f"US$ {custo:.4f}" if custo is not None else "sem preco configurado",
+            )
+
         apontamentos, parcial = _revisar_fragmentos(
-            fragmentos, regras, tarefa_id, criterios=criterios
+            fragmentos, regras, tarefa_id, criterios=criterios,
+            ao_consumir=_gravar_consumo,
         )
 
         # Descarta o que veio de categoria desativada (RF-042). O prompt ja
@@ -2372,6 +2238,26 @@ def processar_scorm_task(self, tarefa_id: int) -> dict:
         # Nao re-levanta: falha de validacao e resultado esperado do dominio,
         # nao um crash — o retorno registra o motivo no result backend.
         return {"revisao_id": tarefa_id, "status": StatusRevisao.FALHA.value, "erro": str(e)}
+
+    except ErroProvedorIA as e:
+        # Equivalente ao bloco de `anthropic.APIStatusError` abaixo, para
+        # provedor falado por HTTP cru (gemini). Fica ANTES porque o de baixo
+        # e especifico do SDK da Anthropic e nunca capturaria este.
+        # Caso real ja observado: HTTP 404 de modelo que aparece em /models mas
+        # nao esta liberado para o projeto.
+        logger.error(
+            "Revisao %s: erro do provedor %s (HTTP %s): %s",
+            tarefa_id, e.provedor, e.status, e,
+        )
+        if revisao is not None:
+            db.rollback()
+            revisao.status = StatusRevisao.FALHA
+            db.commit()
+        return {
+            "revisao_id": tarefa_id,
+            "status": StatusRevisao.FALHA.value,
+            "erro": f"API de IA ({e.provedor}) retornou HTTP {e.status}.",
+        }
 
     except anthropic.APIStatusError as e:
         # Erro HTTP da API da Anthropic (o SDK ja retentou 429/5xx com

@@ -28,6 +28,8 @@ Ver [v1.4](REQUISITOS-v1.4.md).
 | `python -m scripts.testar_aplicacao` | Geração do pacote revisado, **custo zero** (não chama a IA) |
 | `python -m scripts.testar_guias` | Guia de estilo e regras candidatas (RF-011), **32 verificações, custo zero** (dublê da IA) |
 | `python -m scripts.testar_regras` | Regras, critérios, precedência, perfil e padrão da casa (RF-013/014/041/042/051), **59 verificações, custo zero** |
+| `python -m scripts.testar_ia` | Camada de provedor de IA (RF-052): requisição da Anthropic campo a campo, adaptador do Gemini, retentativa, **78 verificações, custo zero** |
+| `python -m scripts.testar_custos` | Teto e alerta de custo (P0.12): aritmética, limiares, recusa no upload e painel do Admin, **54 verificações, custo zero** |
 | `python -m scripts.verificar_acessibilidade` | WCAG 2.1 AA por análise estática, 15 verificações |
 | `python -m scripts.gerar_css` | Regera o CSS; **falha** se houver classe sem regra |
 | `python -m scripts.perfilar <pacote>` | Radiografa um SCORM sem chamar a IA — custo zero |
@@ -52,7 +54,7 @@ Nada aqui impede a demonstração, mas tudo aqui impede colocar clientes reais.
 | ✅ P0.9 | ~~**Eliminar a CDN do Tailwind**~~ **FEITO (2026-07-26)** | Descoberto: usávamos a CDN Play | P | `scripts/gerar_css.py` emite `app/static/app.css` com **exatamente** as 180 classes usadas: **9,5 KB** contra ~3 MB de runtime da CDN, e a tela **funciona sem internet** — risco real numa sala de apresentação. Sem Node/npm: o projeto segue 100% Python. O gerador **falha** ao achar classe sem regra, em vez de emitir folha incompleta; `verificar.py` confere se está em dia |
 | P0.10 | **Teste Chrome/Edge/Firefox** | RNF do caderno | **P** | Testado só num navegador |
 | 🟡 P0.11 | **Renovação de sessão** — *feita; refresh token real pendente* (2026-07-26) | Descoberto: token de 60 min sem renovação derrubou o download do XLSX | P | `POST /auth/renovar` + renovação automática na tela quando o token passa da metade da validade (inclusive antes do upload, que não passa pelo `api()`). O que impede virar token eterno é o **teto absoluto** `SESSAO_MAXIMA_HORAS=12`, gravado na claim `sli` e carregado adiante em cada renovação. **Não é refresh token de verdade:** mesmo segredo, sem revogação por token — fica para produção |
-| P0.12 | **Teto e alerta de custo de IA** | v1.1 §9 (risco "Custo de API") | **P** | Existe o teto por revisão (`IA_MAX_LOTES`), falta teto por período e alerta. **Depende do RF-052** ([v1.7](REQUISITOS-v1.7.md) §3.3): o teto de hoje pressupõe **um** provedor: com mais de um, ele precisa ser **por provedor**, senão o alerta mede metade da conta. Se o P7.1 vier antes, faça o teto já por provedor; se vier depois, este item terá de ser revisitado |
+| ✅ P0.12 | ~~**Teto e alerta de custo de IA**~~ **FEITO (2026-07-29)** | v1.1 §9 (risco "Custo de API") | **P** | Migração `0af810e482bc` (consumo por revisão), `app/services/custos.py`, painel do Admin (`GET /api/v1/admin/custos`) e `scripts/testar_custos.py` (**54 verificações de custo zero**, na CI). **Avisa em 80%, bloqueia em 100%**, em **US$ estimado por provedor**; teto vazio = desligado. Decisões: nulo é "não medido" e não zero; modelo sem preço é contado à parte em vez de somar zero; **nenhuma tabela de preços embutida no código** (vem de `IA_PRECOS_USD`); custo **congelado** na revisão; consumo gravado no `finally`, então **cancelamento e falha também contam** — o lote em curso foi pago. Limite honesto: é a nossa estimativa, **não** o saldo do fornecedor. Falta o alerta por e-mail (depende do P1.8). Detalhe em [v1.8](REQUISITOS-v1.8.md) §5 |
 
 ---
 
@@ -307,7 +309,7 @@ Análise completa em [v1.7](REQUISITOS-v1.7.md) §3. Requisito: **RF-052 [NOVO]*
 
 | # | Item | Quando | Esforço | Nota |
 |---|------|--------|---------|------|
-| P7.1 | **Camada de provedor para texto** — extrair a chamada de IA do `tasks.py` para `app/services/ia.py`, com `IA_TEXTO_PROVEDOR`/`IA_TEXTO_MODELO` | **agora** | **P** | Um provedor implementado (Anthropic), **zero** mudança de comportamento, travado pelo mesmo teste de prompt byte a byte idêntico da fatia 1. É o que torna P7.2/P7.3 possíveis sem reescrever o worker |
+| ✅ P7.1 | ~~**Camada de provedor para texto**~~ **FEITO (2026-07-29)** | ~~agora~~ | **P** | `app/services/ia.py` + `app/core/erros.py` + `scripts/testar_ia.py` (**78 verificações de custo zero**, na CI). `IA_TEXTO_PROVEDOR`/`IA_TEXTO_MODELO`, **dois** provedores implementados (Anthropic e Gemini) e **zero** mudança de comportamento para quem não configura nada. Provedor desconhecido **falha alto** em vez de cair na Anthropic em silêncio; o Gemini **não herda** `ANTHROPIC_MODEL`; o schema é **traduzido** (o `responseSchema` do Google não aceita `additionalProperties`), não duplicado; erro de negócio **não** é retentado. Fechou o achado **W.4** de brinde (provedor agora é fechado em `finally`). **Não validado contra a API real do Gemini** — chamada paga só por pedido explícito. Decisões em [v1.8](REQUISITOS-v1.8.md) |
 | P7.2 | **Provedor de visão** (`IA_VISUAL_*`) | depois do **P3** | **P** sobre o P3 | Antes do P3 existir, é campo de configuração que não faz nada — e que alguém vai preencher achando que fez |
 | P7.3 | **Provedor de transcrição** (`IA_TRANSCRICAO_*`) | se a fase 2 do **P5.3** for aprovada | **P** sobre o P5.3 | Aqui há decisão real de fornecedor (Whisper/AWS/Google): a API da Claude não transcreve áudio |
 
@@ -317,6 +319,27 @@ vazamento; (b) cada provedor novo é um **contrato** novo (retenção, treinamen
 jurisdição), decisão de negócio e segurança, não de código. **Dependência:** o teto de
 custo do **P0.12** pressupõe um provedor só; com mais de um, precisa ser por provedor,
 senão o alerta mede metade da conta.
+
+### Dívida registrada (2026-07-29) — conta do Gemini em Gmail pessoal
+
+A chave do Gemini para o experimento de comparação de provedor foi criada no Google AI
+Studio (projeto `revvo-revisao-ia-teste`), com **faturamento habilitado** — obrigatório,
+porque no Nível gratuito o Google usa prompt e resposta para melhorar produtos, o que
+quebraria a mesma garantia que protegemos hoje na Anthropic (ver
+`SEGURANCA-DADOS-E-IA-MULTIPROVEDOR.md` §2.3).
+
+**A conta é o Gmail pessoal do responsável técnico, não `@revvo.com.br`.** Decisão
+deliberada e aceita para a fase de experimento (US$ 10 de pré-pago, frases de teste, sem
+conteúdo de cliente). O que ela cria de dívida: a credencial, a conta de faturamento e o
+poder de revogar a chave ficam presos a uma conta pessoal — é a mesma classe do achado
+**I.2** (segredo sem cofre, sem rotação testada) e o mesmo risco operacional que já se
+materializou com a Anthropic (crédito esgotado, compra travada por permissão).
+
+**Quando pagar a dívida:** no momento em que o Gemini deixar de ser experimento — ou seja,
+junto com o P7.1 sendo promovido a caminho definitivo, ou no marco de deploy real (P0.3 +
+I.2), o que vier primeiro. A troca é recriar projeto e chave sob conta corporativa e
+apagar a antiga; não há migração de chave entre contas. **Regra que vale desde já:** nada
+de conteúdo real de cliente nessa chave enquanto ela viver na conta pessoal.
 
 ---
 
@@ -351,20 +374,28 @@ simultâneas) → tolerância a falha por lote → **P0.6b** (cancelamento efeti
 **P0.2** (Alembic) → **P1.2 + P1.1** (ancoragem e geração do pacote revisado) →
 **P1.3 + P1.4** (abas com ação em massa e diff no XLSX).
 
-### Próximo
+### Próximo (revisado em 2026-07-29)
+
+O P1.5 fechou (5 fatias) e o **P7.1 fechou**, puxado para a frente porque ganhou motivo
+real — a chave do Gemini criada em 2026-07-29 para o experimento de comparação. Ordem
+vigente:
 
 1. **P2.7** (gabarito) — depende de agenda de pessoas, não de código, e é o único item
    que desbloqueia toda decisão de qualidade: metas de aceite, comparação entre modelos
-   e quantificação da variabilidade. **É o maior item em aberto do projeto**
-2. **P1.5** (regras e critérios reais) — fatias 1 e 2 feitas; faltam 3, 4 e a **fatia 5**
-   (**P1.5.5**, padrão da casa), que é a mais barata e precisa vir **antes** do P1.6 para
-   a tela nascer com os três níveis de precedência
-3. **P1.6** (CRUD administrativo) — sem ele, cadastrar cliente, projeto **e regra** exige
-   rodar script no servidor, e o ganho do P1.5 não chega ao Admin
-4. **P7.1** (camada de provedor de IA para texto) — esforço P, sem mudança de
-   comportamento, e é o pré-requisito de qualquer configuração por tipo de revisão
-5. **P0.3 · P0.6 · P0.10 · P0.12** e a parte manual de **P0.8** — endurecimento antes
-   de cliente real
-6. **P1.8** (notificações por SMTP) e **P1.7** (recuperação de senha, que depende dela)
-7. **P3** — revisão visual (e, antes dele, **P6.5**: cor proibida por verificação
-   estática, que não espera o P3)
+   e quantificação da variabilidade. **É o maior item em aberto do projeto** — e agora
+   também é o que falta para o experimento Claude × Gemini significar algo: sem gabarito,
+   "o Gemini achou menos apontamentos" não distingue "é pior" de "é mais conservador"
+2. ~~**P0.12**~~ ✅ **feito em 2026-07-29**, logo após o P7.1, como planejado
+3. **P1.6** (CRUD administrativo) — o maior valor da lista: sem ele, cadastrar cliente,
+   projeto **e regra** exige rodar SQL no servidor, e o ganho do P1.5 não chega ao Admin.
+   Nasce já com os quatro níveis de precedência, "papel é dado, não `if`" e `PerfilDeRevisao`
+   previsto (P1.10b)
+4. **P6.5 + P6.2** (cor proibida e integridade estática) — depois do P1.6, de propósito:
+   RF-050 é cadastro, e sem tela nasce inutilizável como as regras do P1.5 nasceram
+5. **P6.1** (roteiro de referência como segundo insumo) — melhor retorno por esforço do
+   lote P6, não depende do P3
+6. **P0.3 + I.2 juntos · P0.6 · P0.10** e a parte manual de **P0.8** — endurecimento antes
+   de cliente real. A chave do Gemini **aumenta** o peso do I.2: agora são duas credenciais
+   de fornecedor no mesmo `.env`
+7. **P1.8** (notificações por SMTP) e **P1.7** (recuperação de senha, que depende dela)
+8. **P3** — revisão visual, e só então **P7.2** (provedor de visão)

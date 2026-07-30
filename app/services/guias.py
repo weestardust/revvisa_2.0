@@ -296,7 +296,14 @@ def extrair_candidatas(db: Session, guia: GuiaEstilo, client=None) -> list[Regra
     """
     import anthropic
 
-    from app.worker.tasks import ANTHROPIC_MODEL
+    # Desde o P7.1 o modelo vem da camada de IA, nao de `worker.tasks` — um
+    # servico importar do worker era inversao de camada, e a variavel mudou de
+    # casa. `modelo_anthropic_direto()` le ANTHROPIC_MODEL de proposito: este
+    # caminho continua na Claude mesmo que a revisao de texto troque de
+    # provedor (ver a docstring da funcao).
+    from app.services.ia import modelo_anthropic_direto
+
+    ANTHROPIC_MODEL = modelo_anthropic_direto()
 
     if client is None:  # pragma: no cover — caminho de producao
         client = anthropic.Anthropic()

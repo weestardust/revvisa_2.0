@@ -38,6 +38,7 @@ from sqlalchemy import (
     ForeignKey,
     Integer,
     Index,
+    Numeric,
     String,
     Text,
     UniqueConstraint,
@@ -1011,6 +1012,40 @@ class RevisaoSCORM(Base):
     # o mesmo congelamento — sem ele, "por que a IA usou este tom?" fica sem
     # resposta assim que alguem editar o criterio.
     criterios_snapshot: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+
+    # --- Consumo de IA desta revisao (P0.12) -----------------------------
+    # Ate 2026-07-29 estes numeros existiam SO no log do worker, o que tornava
+    # impossivel somar o consumo do mes: a unica resposta para "quanto gastamos"
+    # era abrir o painel do fornecedor. Sem isso, o teto e o alerta de custo
+    # (v1.1 secao 9) nao tinham base para existir.
+    #
+    # TODOS nulaveis de proposito. Nulo aqui significa "nao medido" — que e a
+    # verdade para as revisoes anteriores a esta migracao. Gravar 0 nas linhas
+    # historicas seria mentira aritmetica: elas consumiram IA, so nao foi
+    # registrado. E `0` e `nao sei` precisam continuar distinguiveis para o
+    # painel poder declarar cobertura parcial em vez de subestimar a conta.
+    ia_provedor: Mapped[Optional[str]] = mapped_column(String(40), nullable=True)
+    ia_modelo: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
+    ia_tokens_entrada: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    ia_tokens_saida: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    ia_tokens_cache_leitura: Mapped[Optional[int]] = mapped_column(
+        Integer, nullable=True
+    )
+    # Escrita de cache e cobrada MAIS CARO que entrada normal na Anthropic (e o
+    # que o lote 1 faz ao gravar o prefixo). Ignora-la subestimaria justamente
+    # a chamada mais cara da revisao.
+    ia_tokens_cache_escrita: Mapped[Optional[int]] = mapped_column(
+        Integer, nullable=True
+    )
+
+    # Custo estimado em US$, CONGELADO no momento da revisao — mesma logica do
+    # `regras_snapshot`: preco de tabela muda, e recalcular depois faria o
+    # historico de custo mudar sozinho. Nulo quando o modelo nao tinha preco
+    # configurado: o painel declara "N revisoes sem preco" em vez de somar zero
+    # e informar uma conta menor do que a real.
+    ia_custo_usd: Mapped[Optional[float]] = mapped_column(
+        Numeric(12, 6, asdecimal=False), nullable=True
+    )
 
     # --- Relacionamentos -------------------------------------------------
     usuario: Mapped["Usuario"] = relationship(back_populates="revisoes")

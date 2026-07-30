@@ -82,6 +82,29 @@
 
   <main class="flex-1 max-w-6xl w-full mx-auto px-4 py-8 space-y-6">
 
+    <!-- ---------- PAINEL DE CUSTO DE IA (P0.12) ----------
+         Visível SÓ para AdminGlobal. Quem não é admin recebe 403 no endpoint
+         e o painel simplesmente não aparece — não há papel no token, e criar
+         um caminho paralelo de autorização no navegador seria duplicar regra
+         de acesso fora do servidor, que é onde ela vale. -->
+    <section id="painel-custos" hidden
+             class="bg-white rounded-2xl border border-slate-200 shadow-sm p-6">
+      <div class="flex flex-wrap items-baseline justify-between gap-2 mb-4">
+        <h2 class="font-semibold text-slate-900">Custo de IA no mês</h2>
+        <span id="custos-mes" class="text-xs text-slate-500"></span>
+      </div>
+
+      <!-- Faixa de alerta: só aparece a partir do limiar configurado. -->
+      <p id="custos-alerta" hidden role="alert"
+         class="mb-4 text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2"></p>
+
+      <div id="custos-provedores" class="space-y-3"></div>
+
+      <div id="custos-ultimas" class="mt-5"></div>
+
+      <p id="custos-aviso" class="mt-4 text-xs text-slate-500"></p>
+    </section>
+
     <!-- ---------- TELA 2 · CONFIGURAÇÃO E UPLOAD ---------- -->
     <section id="tela-upload" class="space-y-6">
 
@@ -532,6 +555,105 @@ async function iniciarApp() {
   el('rotulo-usuario').textContent = el('email').value.trim();
   irPara('tela-upload');
   await carregarProjetos();
+  carregarPainelCustos();   // sem await: painel do admin nao atrasa o upload
+}
+
+/* Painel de custo de IA (P0.12) — só para AdminGlobal.
+   Falha em silêncio de propósito: para quem não é admin, o endpoint devolve
+   403 e a ausência do painel É a resposta certa. Erro de rede também não vira
+   alarme aqui — este bloco é informativo, e um aviso vermelho sobre um painel
+   auxiliar assustaria sem motivo na tela de quem só quer enviar um pacote. */
+async function carregarPainelCustos() {
+  let d;
+  try {
+    d = await apiJson('/api/v1/admin/custos');
+  } catch (erro) {
+    return;
+  }
+
+  const usd = (v) => (v == null ? '—' : 'US$ ' + Number(v).toFixed(2));
+
+  /* Tabela de cor por estado, no mesmo padrão de CORES_SEVERIDADE: o gerador
+     de CSS colhe estes literais para emitir as regras. Expressão JS dentro de
+     class="..." não funciona aqui — o coletor leria `p.estado` como se fosse
+     nome de classe e o build quebraria. */
+  const CORES_BARRA = {
+    bloqueado: 'bg-red-500',
+    alerta: 'bg-amber-500',
+    ok: 'bg-marca-500',
+    desligado: 'bg-slate-300'
+  };
+
+  el('custos-mes').textContent =
+    `${d.mes} · provedor ativo: ${d.provedor_ativo}` +
+    (d.precos_configurados ? '' : ' · sem tabela de preços configurada');
+
+  el('custos-provedores').innerHTML = d.provedores.map((p) => {
+    const cor = CORES_BARRA[p.estado] || CORES_BARRA.ok;
+    const barra = p.percentual == null ? '' : `
+      <div class="mt-2 h-2 w-full rounded-full bg-slate-100 overflow-hidden">
+        <div class="h-2 rounded-full ${cor}"
+             style="width: ${Math.min(100, p.percentual)}%"></div>
+      </div>`;
+    const teto = p.teto_usd == null
+      ? '<span class="text-slate-500">sem teto configurado</span>'
+      : `${usd(p.consumido_usd)} de ${usd(p.teto_usd)} (${p.percentual}%)`;
+    return `
+      <div class="rounded-lg border border-slate-200 p-3">
+        <div class="flex flex-wrap items-baseline justify-between gap-2">
+          <p class="text-sm font-medium text-slate-900">
+            ${esc(p.provedor)}${p.ativo ? ' <span class="text-xs text-marca-700">(em uso)</span>' : ''}
+          </p>
+          <p class="text-sm text-slate-700">${teto}</p>
+        </div>
+        <p class="text-xs text-slate-500 mt-1">
+          ${p.revisoes} revisão(ões) com custo medido${
+            p.revisoes_sem_preco
+              ? ` · <strong>${p.revisoes_sem_preco} sem preço configurado</strong> (fora desta soma)`
+              : ''}
+        </p>
+        ${barra}
+      </div>`;
+  }).join('');
+
+  /* O alerta na tela repete o estado do provedor ATIVO: é o único que pode
+     bloquear o próximo upload. */
+  const ativo = d.provedores.find((p) => p.ativo);
+  if (ativo && (ativo.estado === 'alerta' || ativo.estado === 'bloqueado')) {
+    el('custos-alerta').textContent = ativo.estado === 'bloqueado'
+      ? `Teto do mês atingido em ${ativo.provedor} (${usd(ativo.consumido_usd)} de ${usd(ativo.teto_usd)}). Novos envios estão sendo recusados.`
+      : `Consumo em ${ativo.percentual}% do teto do mês em ${ativo.provedor} (${usd(ativo.consumido_usd)} de ${usd(ativo.teto_usd)}).`;
+    mostrar('custos-alerta', true);
+  } else {
+    mostrar('custos-alerta', false);
+  }
+
+  el('custos-ultimas').innerHTML = d.ultimas_revisoes.length ? `
+    <p class="text-xs font-medium text-slate-700 mb-2">Últimas revisões com consumo medido</p>
+    <div class="overflow-x-auto">
+      <table class="w-full text-xs">
+        <thead class="text-slate-500">
+          <tr>
+            <th scope="col" class="text-left font-medium py-1">Arquivo</th>
+            <th scope="col" class="text-left font-medium py-1">Modelo</th>
+            <th scope="col" class="text-right font-medium py-1">Tokens</th>
+            <th scope="col" class="text-right font-medium py-1">Custo</th>
+          </tr>
+        </thead>
+        <tbody class="text-slate-700">
+          ${d.ultimas_revisoes.slice(0, 5).map((r) => `
+            <tr class="border-t border-slate-100">
+              <td class="py-1 pr-2">${esc(r.arquivo)}</td>
+              <td class="py-1 pr-2">${esc(r.modelo)}</td>
+              <td class="py-1 text-right">${r.tokens == null ? '—' : r.tokens.toLocaleString('pt-BR')}</td>
+              <td class="py-1 text-right">${r.custo_usd == null ? 'sem preço' : usd(r.custo_usd)}</td>
+            </tr>`).join('')}
+        </tbody>
+      </table>
+    </div>` : '';
+
+  el('custos-aviso').textContent = d.aviso;
+  mostrar('painel-custos', true);
 }
 
 async function carregarProjetos() {

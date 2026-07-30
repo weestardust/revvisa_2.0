@@ -1,0 +1,719 @@
+"""
+Camada de provedor de IA para revisao de TEXTO (P7.1 / RF-052).
+
+O que este modulo faz:
+    isola a UNICA parte do sistema que fala com um fornecedor de IA. Antes do
+    P7.1, `app/worker/tasks.py` criava `anthropic.Anthropic()` e montava a
+    requisicao no meio da orquestracao de lotes; trocar de provedor exigia
+    editar o worker. Aqui a decisao "quem atende a revisao de texto" passa a
+    ser configuracao (`IA_TEXTO_PROVEDOR` / `IA_TEXTO_MODELO`).
+
+O que este modulo NAO faz (de proposito):
+    - Nao monta o system prompt. Ele continua em `tasks._montar_system_prompt`,
+      porque depende de regras/criterios do banco (P1.5) e esta travado por
+      teste de igualdade byte a byte na CI. Qualquer alteracao ali invalida a
+      comparabilidade de todo o historico de medicao (v1.6 §6).
+    - Nao decide tamanho de lote, teto de lotes nem paralelismo — isso e
+      orquestracao e fica no worker.
+    - Nao muda comportamento nenhum do provedor Anthropic. A requisicao
+      montada em `ProvedorAnthropic` e a mesma de antes do P7.1, campo por
+      campo, incluindo `cache_control`, `output_config` e os guardas de
+      `stop_reason`. `scripts/testar_ia.py` trava isso.
+
+Restricoes registradas com o RF-052 (v1.7 §3.3):
+    - a configuracao e POR AMBIENTE, nao por cliente;
+    - cada provedor novo e um CONTRATO novo (retencao, treinamento,
+      jurisdicao) — decisao de negocio, nao de codigo.
+
+Estado do provedor Gemini:
+    implementado e coberto por dublê, mas **nunca exercitado contra a API
+    real** — por decisao do responsavel do projeto, chamada paga so acontece
+    quando ele mesmo dispara (ver `CLAUDE.md`). Trate a primeira execucao
+    real como validacao pendente, nao como caminho comprovado.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import threading
+import time
+from typing import Any
+
+import anthropic
+import httpx
+
+from app.core.erros import ErroProcessamento
+from app.db.models import CategoriaApontamento, SeveridadeApontamento
+from app.services.custos import Uso
+
+logger = logging.getLogger(__name__)
+
+
+# ---------------------------------------------------------------------------
+# Configuracao
+# ---------------------------------------------------------------------------
+# Provedor e modelo da revisao de TEXTO. Nomes com o prefixo do tipo de
+# revisao desde o inicio (v1.7 §3.2): `IA_VISUAL_*` e `IA_TRANSCRICAO_*` sao
+# os passos 2 e 3, e nao existem enquanto P3 e P5.3 fase 2 nao existirem —
+# campo de configuracao que nao faz nada e campo que alguem preenche achando
+# que fez.
+PROVEDOR_PADRAO = "anthropic"
+
+MODELOS_PADRAO: dict[str, str] = {
+    # `claude-opus-5` era o default historico de ANTHROPIC_MODEL; mantido para
+    # que quem nao configurar nada continue exatamente onde estava.
+    "anthropic": "claude-opus-5",
+    # Escolhido em 2026-07-29 apos listar `/v1beta/models` com a chave real:
+    # `gemini-2.5-flash` responde 404 "no longer available to new users" para
+    # projetos criados agora, e os `-preview` mudam sem aviso (o que
+    # inviabilizaria medicao comparavel).
+    "gemini": "gemini-3.5-flash",
+}
+
+# Teto de saida por chamada. Mesmo valor de antes do P7.1.
+MAX_TOKENS_IA: int = 64000
+
+# Controles de raciocinio (custo x qualidade). Sao especificos da Anthropic:
+# `effort`/`thinking` nao tem equivalente 1:1 no Gemini, e mapear no chute
+# produziria comparacao invalida entre provedores. Ver `ProvedorGemini`.
+_IA_EFFORT: str = os.getenv("IA_EFFORT", "").strip().lower()
+_IA_THINKING: str = os.getenv("IA_THINKING", "").strip().lower()
+
+# Instrucao do turno de usuario. Igual para todo provedor: e o contrato da
+# tarefa, nao detalhe de fornecedor.
+INSTRUCAO_USUARIO: str = (
+    "Analise os fragmentos a seguir e devolva os apontamentos "
+    "no formato especificado.\n\n"
+)
+
+
+def provedor_configurado() -> str:
+    """Nome do provedor de texto ativo, normalizado."""
+    return (os.getenv("IA_TEXTO_PROVEDOR", "").strip().lower() or PROVEDOR_PADRAO)
+
+
+def modelo_configurado(provedor: str) -> str:
+    """
+    Modelo do provedor informado, com a cadeia de precedencia:
+
+        IA_TEXTO_MODELO -> ANTHROPIC_MODEL (compat) -> padrao do provedor
+
+    `ANTHROPIC_MODEL` continua sendo lido para nao quebrar o `.env` de quem ja
+    o configurou, mas SO vale quando o provedor e a Anthropic: aplicado ao
+    Gemini, mandaria `claude-opus-5` para a API do Google e o erro apareceria
+    apenas na primeira revisao real.
+    """
+    explicito = os.getenv("IA_TEXTO_MODELO", "").strip()
+    if explicito:
+        return explicito
+    if provedor == "anthropic":
+        herdado = os.getenv("ANTHROPIC_MODEL", "").strip()
+        if herdado:
+            return herdado
+    return MODELOS_PADRAO.get(provedor, "")
+
+
+def modelo_anthropic_direto() -> str:
+    """
+    Modelo Claude para os usos que NAO passam pela camada de provedor de texto.
+
+    Hoje ha um: a extracao de regras candidatas de guia de estilo (RF-011, em
+    `services/guias.py`), que manda o documento inteiro para a Claude. Ela
+    ficou fora do RF-052 de proposito — o requisito fala de tipos de REVISAO
+    (texto, visual, transcricao), e leitura de guia nao e nenhum dos tres.
+
+    Le `ANTHROPIC_MODEL` e NAO `IA_TEXTO_MODELO`: se o provedor de texto for
+    trocado para gemini, este caminho continua na Anthropic, e herdar o modelo
+    do outro provedor mandaria um nome de modelo Google para a API da
+    Anthropic.
+    """
+    return os.getenv("ANTHROPIC_MODEL", "").strip() or MODELOS_PADRAO["anthropic"]
+
+
+# ---------------------------------------------------------------------------
+# Contrato de saida (structured outputs)
+# ---------------------------------------------------------------------------
+# Schema JSON imposto a resposta: a API GARANTE que a resposta valida contra
+# ele — sem parsing fragil de texto livre. Formato combinado no PRD:
+# [{arquivo, trecho_original, sugestao, justificativa, categoria, severidade}]
+#
+# Vivia em `tasks._SCHEMA_APONTAMENTOS`; veio para ca porque e contrato de
+# chamada de IA, e porque cada provedor precisa traduzi-lo para o seu dialeto.
+SCHEMA_APONTAMENTOS: dict = {
+    "type": "object",
+    "properties": {
+        "apontamentos": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "arquivo": {
+                        "type": "string",
+                        "description": "Caminho do arquivo de origem do trecho, copiado do fragmento.",
+                    },
+                    "trecho_original": {
+                        "type": "string",
+                        "description": "Trecho exato com problema, como aparece no conteudo.",
+                    },
+                    "sugestao": {
+                        "type": "string",
+                        "description": "Texto corrigido sugerido.",
+                    },
+                    "justificativa": {
+                        "type": "string",
+                        "description": "Explicacao curta e objetiva do apontamento.",
+                    },
+                    # Os valores aceitos vem DIRETO dos enums do modelo ORM:
+                    # fonte unica de verdade. Assim e impossivel a IA devolver
+                    # uma categoria que o banco recusaria (RF-042).
+                    "categoria": {
+                        "type": "string",
+                        "enum": [c.value for c in CategoriaApontamento],
+                    },
+                    "severidade": {
+                        "type": "string",
+                        "enum": [s.value for s in SeveridadeApontamento],
+                    },
+                    # (v1.1/RF-035) Marca se o apontamento e OBJETIVO — apenas
+                    # estes entram na auto-aplicacao conservadora; sugestoes
+                    # subjetivas aguardam aceite do revisor.
+                    "objetivo": {
+                        "type": "boolean",
+                        "description": (
+                            "true para correcoes objetivas e deterministicas "
+                            "(ortografia, gramatica, pontuacao, termo proibido "
+                            "com substituto definido); false para sugestoes "
+                            "subjetivas (clareza, tom, reescrita, fluidez)."
+                        ),
+                    },
+                    # (v1.1/RF-043) Rastreabilidade: qual regra do cliente
+                    # motivou o apontamento. String vazia quando a origem for
+                    # uma categoria geral (ortografia, clareza etc.).
+                    "regra_origem": {
+                        "type": "string",
+                        "description": (
+                            "Termo exato da regra do cliente violada, copiado "
+                            "da lista de regras fornecida. String vazia se o "
+                            "apontamento nao vier de uma regra especifica."
+                        ),
+                    },
+                },
+                "required": [
+                    "arquivo",
+                    "trecho_original",
+                    "sugestao",
+                    "justificativa",
+                    "categoria",
+                    "severidade",
+                    "objetivo",
+                    "regra_origem",
+                ],
+                "additionalProperties": False,
+            },
+        }
+    },
+    "required": ["apontamentos"],
+    "additionalProperties": False,
+}
+
+
+def schema_para_gemini(schema: dict) -> dict:
+    """
+    Traduz o schema canonico para o dialeto aceito em `responseSchema`.
+
+    O `responseSchema` do Gemini e um subconjunto do OpenAPI Schema e nao
+    aceita `additionalProperties`. Enviar o schema canonico cru faria a API
+    recusar a requisicao — e, pior, so na primeira revisao real.
+
+    A traducao remove APENAS o que nao e suportado, recursivamente. `enum`,
+    `required`, `description` e `items` seguem intactos: sao justamente o que
+    garante que a resposta caiba nos enums do banco.
+    """
+    if not isinstance(schema, dict):
+        return schema
+
+    traduzido: dict[str, Any] = {}
+    for chave, valor in schema.items():
+        if chave == "additionalProperties":
+            continue
+        if isinstance(valor, dict):
+            traduzido[chave] = schema_para_gemini(valor)
+        elif isinstance(valor, list):
+            traduzido[chave] = [
+                schema_para_gemini(v) if isinstance(v, dict) else v for v in valor
+            ]
+        else:
+            traduzido[chave] = valor
+    return traduzido
+
+
+# ---------------------------------------------------------------------------
+# Erros
+# ---------------------------------------------------------------------------
+class ErroTransienteIA(Exception):
+    """
+    Falha temporaria do provedor: vale repetir o MESMO lote.
+
+    Existe porque provedor sem SDK proprio (Gemini, via HTTP) nao tem camada
+    de retentativa embutida. Observado ao vivo em 2026-07-29 na primeira
+    chamada de teste: HTTP 503 `UNAVAILABLE` — "This model is currently
+    experiencing high demand". Sem esta classe, um pico de demanda do Google
+    viraria "lote perdido" e revisao PARCIAL.
+    """
+
+
+class ErroProvedorIA(Exception):
+    """
+    Erro de API do provedor que NAO vale repetir (4xx de requisicao).
+
+    Espelha o papel de `anthropic.APIStatusError` para provedores falados por
+    HTTP cru, para que o worker trate os dois casos do mesmo jeito.
+    """
+
+    def __init__(self, mensagem: str, *, provedor: str, status: int | None = None):
+        super().__init__(mensagem)
+        self.provedor = provedor
+        self.status = status
+
+
+# ---------------------------------------------------------------------------
+# Provedores
+# ---------------------------------------------------------------------------
+class ProvedorIA:
+    """
+    Interface que o worker consome. Um metodo, o que ele ja usava de fato.
+
+    `ERROS_TRANSIENTES` e declarado pelo provedor porque cada um falha de um
+    jeito: o SDK da Anthropic levanta `anthropic.APIConnectionError`, o Gemini
+    via HTTP levanta `ErroTransienteIA`/`httpx.*`. A camada de retentativa
+    (`revisar_lote_com_retentativa`) le esta tupla em vez de conhecer os dois.
+    """
+
+    nome: str = ""
+    ERROS_TRANSIENTES: tuple[type[BaseException], ...] = ()
+
+    def __init__(self, modelo: str):
+        self.modelo = modelo
+        # Consumo acumulado da revisao inteira (P0.12). Fica no provedor, e nao
+        # no retorno de `revisar_lote`, para nao mudar a assinatura que o worker
+        # ja usa — e porque ha exatamente um provedor por revisao.
+        # Protegido por trava: os lotes 2+ rodam em threads.
+        self._uso = Uso()
+        self._trava_uso = threading.Lock()
+
+    @property
+    def uso(self) -> Uso:
+        """Tokens somados de todos os lotes desta revisao."""
+        with self._trava_uso:
+            return self._uso
+
+    def _somar_uso(self, uso: Uso) -> None:
+        with self._trava_uso:
+            self._uso = self._uso.somado(uso)
+
+    def revisar_lote(
+        self, system_prompt: str, lote: list[dict], numero_lote: int
+    ) -> list[dict]:
+        raise NotImplementedError
+
+    def fechar(self) -> None:
+        """Libera conexoes. Sem efeito por padrao."""
+
+    def __enter__(self) -> "ProvedorIA":
+        return self
+
+    def __exit__(self, *_excecao: object) -> None:
+        self.fechar()
+
+
+class ProvedorAnthropic(ProvedorIA):
+    """
+    Provedor em uso desde o inicio do projeto. Comportamento inalterado.
+
+    Decisoes tecnicas (as mesmas de antes do P7.1):
+        - `output_config.format` (structured outputs): a API valida a
+          resposta contra o schema — `json.loads` aqui nunca recebe lixo.
+        - Streaming + `get_final_message()`: obrigatorio para max_tokens
+          altos (evita timeout HTTP); nao precisamos tratar eventos.
+        - `cache_control` no system prompt: lotes seguintes reaproveitam
+          o prefixo em cache (regras + instrucoes).
+    """
+
+    nome = "anthropic"
+    ERROS_TRANSIENTES = (
+        httpx.RemoteProtocolError,
+        httpx.ReadError,
+        httpx.ReadTimeout,
+        httpx.WriteError,
+        anthropic.APIConnectionError,
+    )
+
+    def __init__(self, modelo: str, client: Any | None = None):
+        """
+        `client` injetavel de proposito — e o que permite verificar a montagem
+        da requisicao com dublê, sem gastar credito (mesmo padrao de
+        `services/guias.py`). Em producao fica None e o SDK le
+        ANTHROPIC_API_KEY do ambiente; o codigo nunca manuseia a chave.
+        """
+        super().__init__(modelo)
+        self._client = client or anthropic.Anthropic()
+
+    def revisar_lote(
+        self, system_prompt: str, lote: list[dict], numero_lote: int
+    ) -> list[dict]:
+        """
+        Envia UM lote de fragmentos ao Claude e retorna os apontamentos.
+
+        Raises:
+            ErroProcessamento: resposta recusada ou truncada.
+            anthropic.*      : erros de rede/API sobem para o chamador tratar.
+        """
+        # `output_config` carrega o formato E o esforco de raciocinio; `effort`
+        # so entra quando configurado, para nao sobrescrever o padrao do modelo.
+        output_config: dict = {
+            "format": {"type": "json_schema", "schema": SCHEMA_APONTAMENTOS}
+        }
+        if _IA_EFFORT:
+            output_config["effort"] = _IA_EFFORT
+
+        extras: dict = {}
+        if _IA_THINKING:
+            extras["thinking"] = {"type": _IA_THINKING}
+
+        with self._client.messages.stream(
+            model=self.modelo,
+            max_tokens=MAX_TOKENS_IA,
+            system=[
+                {
+                    "type": "text",
+                    "text": system_prompt,
+                    "cache_control": {"type": "ephemeral"},
+                }
+            ],
+            output_config=output_config,
+            **extras,
+            messages=[
+                {
+                    "role": "user",
+                    "content": INSTRUCAO_USUARIO + json.dumps(lote, ensure_ascii=False),
+                }
+            ],
+        ) as stream:
+            response = stream.get_final_message()
+
+        # Guardas de stop_reason ANTES de ler o conteudo:
+        if response.stop_reason == "refusal":
+            raise ErroProcessamento(
+                f"Lote {numero_lote}: revisao recusada pela API (refusal)."
+            )
+        if response.stop_reason == "max_tokens":
+            # Saida truncada nao valida contra o schema — lote grande demais.
+            raise ErroProcessamento(
+                f"Lote {numero_lote}: resposta truncada (max_tokens). "
+                "Reduza IA_TAMANHO_LOTE."
+            )
+
+        # Com structured outputs, o primeiro bloco de texto contem JSON valido.
+        texto = next(b.text for b in response.content if b.type == "text")
+        apontamentos: list[dict] = json.loads(texto)["apontamentos"]
+
+        # P0.12: escrita de cache entra na conta. E ela que o lote 1 gera ao
+        # gravar o prefixo, e custa MAIS caro que entrada normal — ignora-la
+        # subestimaria justamente a chamada mais cara da revisao.
+        self._somar_uso(
+            Uso(
+                entrada=response.usage.input_tokens,
+                saida=response.usage.output_tokens,
+                cache_leitura=response.usage.cache_read_input_tokens or 0,
+                cache_escrita=getattr(
+                    response.usage, "cache_creation_input_tokens", 0
+                ) or 0,
+            )
+        )
+
+        logger.info(
+            "Lote %d: %d fragmentos -> %d apontamentos "
+            "(tokens: in=%d out=%d, cache_read=%d)",
+            numero_lote, len(lote), len(apontamentos),
+            response.usage.input_tokens, response.usage.output_tokens,
+            response.usage.cache_read_input_tokens or 0,
+        )
+        return apontamentos
+
+    def fechar(self) -> None:
+        """
+        Fecha o client HTTP do SDK.
+
+        Corrige o achado W.4 da auditoria tecnica: antes, `anthropic.Anthropic()`
+        era criado por invocacao sem `with`/`.close()`, e um worker de vida
+        longa acumulava conexoes abertas.
+        """
+        fechar = getattr(self._client, "close", None)
+        if callable(fechar):
+            fechar()
+
+
+class ProvedorGemini(ProvedorIA):
+    """
+    Provedor Google Gemini, falado por HTTP cru — SEM dependencia nova.
+
+    Por que nao o SDK `google-genai`: o projeto e 100% Python sem bibliotecas
+    de fornecedor alem do SDK da Anthropic, e a chamada de que precisamos e
+    um POST com JSON. Mesma decisao do P5.1/P5.2 (PPTX/DOCX sem
+    `python-pptx`): dependencia nova entra quando paga a propria conta.
+
+    Diferencas de comportamento em relacao a Anthropic, registradas de
+    proposito porque afetam medicao:
+        - `IA_EFFORT`/`IA_THINKING` sao IGNORADOS aqui (avisado em log). Os
+          controles nao tem equivalente 1:1; mapear no chute produziria uma
+          comparacao Claude x Gemini invalida, que e justamente o que o P2.7
+          existe para tornar possivel.
+        - nao ha cache de prefixo explicito equivalente a `cache_control`, e
+          por isso o ganho medido de rodar o lote 1 isolado (v1.6) nao se
+          transfere automaticamente.
+        - a retentativa e NOSSA (ver `ErroTransienteIA`): sem SDK, ninguem
+          retenta 429/503 por baixo.
+
+    ATENCAO: nunca exercitado contra a API real — so contra dublê. A primeira
+    chamada real e do responsavel do projeto, por decisao de custo.
+    """
+
+    nome = "gemini"
+    ERROS_TRANSIENTES = (
+        ErroTransienteIA,
+        httpx.RemoteProtocolError,
+        httpx.ReadError,
+        httpx.ReadTimeout,
+        httpx.WriteError,
+        httpx.ConnectError,
+    )
+
+    # HTTP que vale repetir: limite de taxa e indisponibilidade momentanea.
+    _STATUS_TRANSIENTES = (429, 500, 502, 503, 504)
+
+    BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
+
+    def __init__(
+        self,
+        modelo: str,
+        cliente_http: Any | None = None,
+        chave: str | None = None,
+    ):
+        super().__init__(modelo)
+        self._chave = chave if chave is not None else os.getenv("GEMINI_API_KEY", "")
+        # `cliente_http` injetavel: dublê nos testes, httpx.Client em producao.
+        # Timeout alto pelo mesmo motivo do streaming na Anthropic — resposta
+        # longa com raciocinio demora, e derrubar por timeout perde o lote pago.
+        self._http = cliente_http or httpx.Client(timeout=600.0)
+        self._avisou_controles = False
+
+    def _url(self) -> str:
+        return f"{self.BASE_URL}/models/{self.modelo}:generateContent"
+
+    def montar_corpo(self, system_prompt: str, lote: list[dict]) -> dict:
+        """
+        Monta o corpo do POST. Separado para o dublê poder conferi-lo sem rede.
+        """
+        return {
+            "systemInstruction": {"parts": [{"text": system_prompt}]},
+            "contents": [
+                {
+                    "role": "user",
+                    "parts": [
+                        {
+                            "text": INSTRUCAO_USUARIO
+                            + json.dumps(lote, ensure_ascii=False)
+                        }
+                    ],
+                }
+            ],
+            "generationConfig": {
+                "responseMimeType": "application/json",
+                "responseSchema": schema_para_gemini(SCHEMA_APONTAMENTOS),
+                "maxOutputTokens": MAX_TOKENS_IA,
+            },
+        }
+
+    def revisar_lote(
+        self, system_prompt: str, lote: list[dict], numero_lote: int
+    ) -> list[dict]:
+        if (_IA_EFFORT or _IA_THINKING) and not self._avisou_controles:
+            logger.warning(
+                "IA_EFFORT/IA_THINKING estao definidos mas sao ignorados pelo "
+                "provedor gemini — os controles nao tem equivalente 1:1. "
+                "A medicao entre provedores nao e comparavel por esses campos."
+            )
+            self._avisou_controles = True
+
+        resposta = self._http.post(
+            self._url(),
+            headers={
+                "x-goog-api-key": self._chave,
+                "Content-Type": "application/json",
+            },
+            json=self.montar_corpo(system_prompt, lote),
+        )
+
+        status = resposta.status_code
+        if status in self._STATUS_TRANSIENTES:
+            # Repetivel: quem trata e `revisar_lote_com_retentativa`.
+            raise ErroTransienteIA(
+                f"Lote {numero_lote}: gemini respondeu HTTP {status} "
+                "(transiente)."
+            )
+        if status >= 400:
+            # 404 aqui e o caso REAL observado em 2026-07-29: modelo que
+            # aparece em /models mas nao esta liberado para o projeto
+            # ("no longer available to new users"). Mensagem sem corpo da
+            # resposta, para nao vazar conteudo de cliente no log.
+            raise ErroProvedorIA(
+                f"Lote {numero_lote}: gemini respondeu HTTP {status} "
+                f"para o modelo {self.modelo}.",
+                provedor=self.nome,
+                status=status,
+            )
+
+        dados = resposta.json()
+
+        candidatos = dados.get("candidates") or []
+        if not candidatos:
+            # Sem candidato = problema no prompt (promptFeedback), nao no lote.
+            raise ErroProcessamento(
+                f"Lote {numero_lote}: gemini nao devolveu candidato "
+                "(prompt recusado)."
+            )
+
+        candidato = candidatos[0]
+        motivo = candidato.get("finishReason")
+        if motivo == "MAX_TOKENS":
+            raise ErroProcessamento(
+                f"Lote {numero_lote}: resposta truncada (MAX_TOKENS). "
+                "Reduza IA_TAMANHO_LOTE."
+            )
+        if motivo in ("SAFETY", "RECITATION", "BLOCKLIST", "PROHIBITED_CONTENT"):
+            raise ErroProcessamento(
+                f"Lote {numero_lote}: revisao recusada pela API "
+                f"(finishReason={motivo})."
+            )
+
+        partes = (candidato.get("content") or {}).get("parts") or []
+        texto = next((p["text"] for p in partes if "text" in p), None)
+        if texto is None:
+            raise ErroProcessamento(
+                f"Lote {numero_lote}: resposta do gemini sem bloco de texto."
+            )
+
+        apontamentos: list[dict] = json.loads(texto)["apontamentos"]
+
+        uso = dados.get("usageMetadata") or {}
+        # `thoughtsTokenCount` (raciocinio) e cobrado como SAIDA nos modelos que
+        # pensam — somar so `candidatesTokenCount` subestimaria a conta, e foi
+        # exatamente isso que a medicao da Anthropic mostrou pesar mais de 90%
+        # da saida em revisao real.
+        self._somar_uso(
+            Uso(
+                entrada=uso.get("promptTokenCount", 0) or 0,
+                saida=(uso.get("candidatesTokenCount", 0) or 0)
+                + (uso.get("thoughtsTokenCount", 0) or 0),
+                cache_leitura=uso.get("cachedContentTokenCount", 0) or 0,
+            )
+        )
+
+        logger.info(
+            "Lote %d: %d fragmentos -> %d apontamentos "
+            "(tokens: in=%d out=%d, cache_read=%d)",
+            numero_lote, len(lote), len(apontamentos),
+            uso.get("promptTokenCount", 0), uso.get("candidatesTokenCount", 0),
+            uso.get("cachedContentTokenCount", 0),
+        )
+        return apontamentos
+
+    def fechar(self) -> None:
+        fechar = getattr(self._http, "close", None)
+        if callable(fechar):
+            fechar()
+
+
+_FABRICAS: dict[str, type[ProvedorIA]] = {
+    "anthropic": ProvedorAnthropic,
+    "gemini": ProvedorGemini,
+}
+
+
+def criar_provedor(
+    provedor: str | None = None, modelo: str | None = None, **extras: Any
+) -> ProvedorIA:
+    """
+    Constroi o provedor de texto ativo.
+
+    Falha ALTO e cedo em provedor desconhecido: um `IA_TEXTO_PROVEDOR=gemni`
+    com fallback silencioso para a Anthropic mandaria conteudo de cliente para
+    um fornecedor diferente do que o time acredita ter configurado — que e
+    exatamente o risco que o RF-052 §3.3 manda evitar.
+    """
+    nome = (provedor or provedor_configurado()).strip().lower()
+    fabrica = _FABRICAS.get(nome)
+    if fabrica is None:
+        conhecidos = ", ".join(sorted(_FABRICAS))
+        raise ErroProcessamento(
+            f"IA_TEXTO_PROVEDOR='{nome}' nao e um provedor conhecido "
+            f"(disponiveis: {conhecidos})."
+        )
+
+    escolhido = (modelo or modelo_configurado(nome)).strip()
+    if not escolhido:
+        raise ErroProcessamento(
+            f"Nenhum modelo definido para o provedor '{nome}'. "
+            "Defina IA_TEXTO_MODELO."
+        )
+    return fabrica(escolhido, **extras)
+
+
+def revisar_lote_com_retentativa(
+    provedor: ProvedorIA,
+    system_prompt: str,
+    lote: list[dict],
+    numero_lote: int,
+    tentativas: int = 3,
+) -> list[dict]:
+    """
+    Executa um lote com retentativa para falhas de STREAM/conexao.
+
+    Por que uma camada propria de retentativa, se o SDK ja retenta:
+        o SDK retenta a REQUISICAO (429, 5xx, falha de conexao antes da
+        resposta). Mas quando o servidor responde 200 e a conexao morre no
+        meio do corpo — `RemoteProtocolError: incomplete chunked read` — a
+        resposta ja comecou e o SDK nao retenta.
+
+    Isso foi observado em execucao real: um lote instavel derrubou a revisao
+    inteira, descartando o resultado dos outros oito lotes ja pagos. Com
+    varias chamadas em paralelo, a chance de um stream instavel e concreta.
+
+    Para provedor sem SDK (Gemini), esta camada e a UNICA retentativa que
+    existe — inclui os HTTP transientes via `ErroTransienteIA`.
+
+    A retentativa e segura: a chamada nao tem efeito colateral, e repetir o
+    mesmo lote apenas repete a analise.
+    """
+    ultimo_erro: Exception | None = None
+    for tentativa in range(1, tentativas + 1):
+        try:
+            return provedor.revisar_lote(system_prompt, lote, numero_lote)
+        except provedor.ERROS_TRANSIENTES as e:
+            ultimo_erro = e
+            if tentativa == tentativas:
+                break
+            espera = 2 ** tentativa  # 2s, 4s
+            logger.warning(
+                "Lote %d: falha de conexao (%s). Tentativa %d de %d; "
+                "repetindo em %ds.",
+                numero_lote, type(e).__name__, tentativa, tentativas, espera,
+            )
+            time.sleep(espera)
+
+    raise ErroProcessamento(
+        f"Lote {numero_lote}: falha de conexao com a API apos {tentativas} "
+        f"tentativas ({type(ultimo_erro).__name__})."
+    ) from ultimo_erro

@@ -54,7 +54,7 @@ jobs:
       # Pega erro de sintaxe e import quebrado antes de qualquer outra coisa:
       # se isto falha, os passos seguintes falhariam por motivo enganoso.
       - name: Imports do app carregam
-        run: python -c "import app.main, app.worker.tasks, app.services.pacote, app.services.ancoragem"
+        run: python -c "import app.main, app.worker.tasks, app.services.pacote, app.services.ancoragem, app.services.ia"
 
       # Cabeça única de migração. Duas cabeças é quebra silenciosa: só aparece
       # no `upgrade` do próximo deploy, quando já é tarde.
@@ -96,3 +96,19 @@ jobs:
       # Cobre o ponto mais perigoso do RF-011: candidata não vira regra sozinha.
       - name: Guia de estilo e regras candidatas (RF-011) — 32 verificações
         run: python -m scripts.testar_guias
+
+      # Camada de provedor de IA (RF-052). Trava a requisição enviada à
+      # Anthropic campo a campo: a refatoração do P7.1 mexeu no código que
+      # gasta dinheiro e produz a base de medição do projeto, e um campo
+      # alterado em silêncio invalidaria a comparabilidade do histórico.
+      # Também verifica o adaptador do Gemini contra o contrato documentado —
+      # com dublê, sem chave e sem chamada paga de nenhum provedor.
+      - name: Camada de provedor de IA (RF-052) — 78 verificações
+        run: python -m scripts.testar_ia
+
+      # Teto e alerta de custo (P0.12). É o único mecanismo que RECUSA trabalho
+      # do usuário, e decide isso por uma conta de dinheiro: somar errado para
+      # mais trava a equipe, somar errado para menos deixa o fornecedor cortar
+      # no meio de uma revisão paga. Nenhum dos dois falha ruidosamente.
+      - name: Teto e alerta de custo de IA (P0.12) — 54 verificações
+        run: python -m scripts.testar_custos

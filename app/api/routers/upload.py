@@ -35,6 +35,7 @@ from sqlalchemy.orm import Session
 from app.api.dependencies import get_current_active_user
 from app.db.database import get_db
 from app.db.models import AcaoAuditoria, RevisaoSCORM, StatusRevisao, Usuario
+from app.services import custos
 from app.services.auditoria import registrar as registrar_auditoria
 from app.services.permissoes import validar_acesso_projeto
 from app.worker.tasks import processar_scorm_task
@@ -216,10 +217,14 @@ def upload_scorm(
         )
 
     # ------------------------------------------------------------------ 2.
-    # Autorizacao de projeto (RF-003) e limite de simultaneas, ambos ANTES de
-    # gastar I/O gravando um arquivo que pode ser recusado.
+    # Autorizacao de projeto (RF-003), limite de simultaneas e teto de custo de
+    # IA (P0.12) — os tres ANTES de gastar I/O gravando um arquivo que pode ser
+    # recusado. O teto vem por ultimo dos tres porque e o unico que consulta
+    # agregado do mes: nao vale pagar essa consulta para quem ja seria recusado
+    # por permissao ou por fila cheia.
     validar_acesso_projeto(db, usuario, projeto_id)
     _validar_limite_simultaneas(db, usuario)
+    custos.garantir_dentro_do_teto(db, usuario)
 
     # ------------------------------------------------------------------ 3.
     # Persistencia do arquivo em streaming (limite aplicado byte a byte).

@@ -100,20 +100,53 @@ def verificar_worker(tentativas: int = 4) -> bool:
 
 
 def verificar_chave_ia() -> bool:
-    print("\n4. CHAVE DA API ANTHROPIC")
-    chave = os.getenv("ANTHROPIC_API_KEY", "")
+    """
+    Confere a credencial do provedor ATIVO (P7.1 / RF-052).
+
+    Antes checava a Anthropic e nada mais. Com `IA_TEXTO_PROVEDOR=gemini`, isso
+    daria verde com a chave errada e a revisao falharia depois — verificacao que
+    passa quando o sistema nao funciona e pior do que verificacao nenhuma.
+
+    O que este diagnostico NAO faz: chamar a API para provar que a chave vale.
+    Seria a unica prova de verdade, mas custa credito. Aprendizado de
+    2026-07-29: a chave estava valida e o MODELO nao estava liberado para o
+    projeto (HTTP 404) — presenca de chave nunca significou "vai funcionar".
+    """
+    from app.services import ia
+
+    provedor = ia.provedor_configurado()
+    modelo = ia.modelo_configurado(provedor)
+    print(f"\n4. CREDENCIAL DO PROVEDOR DE IA ({provedor})")
+
+    if provedor not in ("anthropic", "gemini"):
+        print(f"{VERMELHO} IA_TEXTO_PROVEDOR='{provedor}' nao e um provedor conhecido.")
+        print("           -> use 'anthropic' (padrao) ou 'gemini'")
+        return False
+
+    if provedor == "anthropic":
+        chave = os.getenv("ANTHROPIC_API_KEY", "")
+        variavel, prefixo = "ANTHROPIC_API_KEY", "sk-ant-"
+    else:
+        chave = os.getenv("GEMINI_API_KEY", "")
+        variavel, prefixo = "GEMINI_API_KEY", ""
+
     if not chave:
-        print(f"{VERMELHO} ANTHROPIC_API_KEY nao definida.")
+        print(f"{VERMELHO} {variavel} nao definida.")
         print("           -> confira o arquivo .env na pasta do projeto")
         return False
-    if chave.startswith("sk-ant-cole") or "cole-sua-chave" in chave:
+    if "cole-sua-chave" in chave or "cole-a-chave" in chave:
         print(f"{VERMELHO} A chave ainda e o texto de exemplo do .env.example.")
         return False
-    if not chave.startswith("sk-ant-"):
-        print(f"{AVISO} A chave nao comeca com 'sk-ant-'. Confira se esta correta.")
+    if prefixo and not chave.startswith(prefixo):
+        print(f"{AVISO} A chave nao comeca com '{prefixo}'. Confira se esta correta.")
         return False
-    print(f"{VERDE} Chave presente ({chave[:11]}...{chave[-4:]}).")
-    print(f"         Modelo configurado: {os.getenv('ANTHROPIC_MODEL', 'claude-opus-5')}")
+
+    visivel = f"{chave[:11]}...{chave[-4:]}" if len(chave) > 20 else "***"
+    print(f"{VERDE} Chave presente ({visivel}).")
+    print(f"         Modelo configurado: {modelo}")
+    if provedor == "gemini":
+        print(f"{AVISO} Provedor gemini nunca foi exercitado contra a API real.")
+        print("           -> presenca de chave nao garante modelo liberado")
     return True
 
 

@@ -1,0 +1,677 @@
+"""
+scripts/testar_ia.py
+====================
+
+Testa a camada de provedor de IA para texto (P7.1 / RF-052) — custo zero,
+SEM chamar a API de nenhum fornecedor.
+
+    python -m scripts.testar_ia
+
+Como roda sem gastar credito
+----------------------------
+`ProvedorAnthropic` recebe o client do SDK por parametro e `ProvedorGemini`
+recebe o cliente HTTP por parametro. Aqui passamos DUBLES que registram o que
+receberam e devolvem respostas fabricadas no mesmo formato das APIs reais.
+Assim a montagem da requisicao, os guardas de resposta, a traducao de schema e
+a retentativa sao exercitados de verdade — a unica coisa que nao acontece e a
+cobranca. Mesma disciplina de `scripts/testar_guias.py`.
+
+O que este teste protege
+------------------------
+1. **Que a Anthropic continua recebendo EXATAMENTE a mesma requisicao de antes
+   do P7.1.** A refatoracao move o codigo que gasta dinheiro e produz a base de
+   medicao do projeto (US$ 1,25 / 11 min / 821 textos). Se um campo mudar de
+   valor sem ninguem notar, todo o historico deixa de ser comparavel — o mesmo
+   motivo pelo qual o system prompt e travado byte a byte em `testar_regras.py`.
+2. **Que provedor desconhecido falha alto.** Um `IA_TEXTO_PROVEDOR` com erro de
+   digitacao caindo em silencio na Anthropic mandaria conteudo de cliente para
+   um fornecedor diferente do que o time acredita ter configurado (v1.7 §3.3).
+3. **Que o adaptador do Gemini nao repete os erros ja observados ao vivo em
+   2026-07-29**: HTTP 503 por demanda alta precisa ser retentado, e HTTP 404 de
+   modelo nao liberado precisa falhar com mensagem util.
+4. **Que erro de negocio nao e retentado.** Retentar uma recusa custaria tres
+   chamadas pagas para o mesmo resultado.
+
+O que ele NAO cobre (e por que)
+-------------------------------
+O adaptador do Gemini nunca foi exercitado contra a API real — chamada paga so
+acontece por pedido explicito do responsavel (ver `CLAUDE.md`). Estes testes
+provam que o corpo montado corresponde ao contrato documentado da API, nao que
+a API o aceita. A primeira execucao real segue sendo validacao pendente.
+"""
+
+import json
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from app.core.erros import ErroProcessamento  # noqa: E402
+from app.db.models import (  # noqa: E402
+    CategoriaApontamento,
+    SeveridadeApontamento,
+)
+from app.services import ia  # noqa: E402
+
+_ok = 0
+_falhas: list[str] = []
+
+
+def checar(condicao: bool, descricao: str, detalhe: str = "") -> bool:
+    global _ok
+    if condicao:
+        _ok += 1
+        print(f"  [OK]    {descricao}")
+    else:
+        _falhas.append(descricao)
+        print(f"  [FALHA] {descricao}")
+        if detalhe:
+            print(f"          {detalhe}")
+    return condicao
+
+
+def secao(titulo: str) -> None:
+    print(f"\n--- {titulo} " + "-" * max(0, 62 - len(titulo)))
+
+
+# ---------------------------------------------------------------------------
+# Dublês
+# ---------------------------------------------------------------------------
+RESPOSTA_APONTAMENTOS = {
+    "apontamentos": [
+        {
+            "arquivo": "index.html",
+            "trecho_original": "Bem vindo",
+            "sugestao": "Bem-vindo",
+            "justificativa": "Hifen obrigatorio.",
+            "categoria": CategoriaApontamento.ORTOGRAFIA.value,
+            "severidade": SeveridadeApontamento.MEDIA.value,
+            "objetivo": True,
+            "regra_origem": "",
+        }
+    ]
+}
+
+
+class _BlocoTexto:
+    type = "text"
+
+    def __init__(self, texto: str) -> None:
+        self.text = texto
+
+
+class _Uso:
+    input_tokens = 1234
+    output_tokens = 567
+    cache_read_input_tokens = 890
+
+
+class _RespostaAnthropic:
+    def __init__(self, texto: str, stop_reason: str = "end_turn") -> None:
+        self.content = [_BlocoTexto(texto)]
+        self.stop_reason = stop_reason
+        self.usage = _Uso()
+
+
+class _Stream:
+    def __init__(self, resposta: _RespostaAnthropic) -> None:
+        self._resposta = resposta
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_a):
+        return False
+
+    def get_final_message(self):
+        return self._resposta
+
+
+class ClienteAnthropicFalso:
+    """Registra os kwargs recebidos e devolve a resposta combinada."""
+
+    def __init__(self, texto: str | None = None, stop_reason: str = "end_turn"):
+        self._texto = texto if texto is not None else json.dumps(RESPOSTA_APONTAMENTOS)
+        self._stop = stop_reason
+        self.chamadas: list[dict] = []
+        self.fechado = False
+        self.messages = self
+
+    def stream(self, **kwargs):
+        self.chamadas.append(kwargs)
+        return _Stream(_RespostaAnthropic(self._texto, self._stop))
+
+    def close(self):
+        self.fechado = True
+
+
+class _RespostaHTTP:
+    def __init__(self, status: int, corpo: dict | None = None):
+        self.status_code = status
+        self._corpo = corpo or {}
+
+    def json(self):
+        return self._corpo
+
+
+class ClienteHTTPFalso:
+    """Dublê de `httpx.Client` — guarda url/headers/json de cada POST."""
+
+    def __init__(self, respostas: list[_RespostaHTTP]):
+        self._respostas = list(respostas)
+        self.chamadas: list[dict] = []
+        self.fechado = False
+
+    def post(self, url, headers=None, json=None):  # noqa: A002
+        self.chamadas.append({"url": url, "headers": headers or {}, "json": json})
+        return self._respostas.pop(0) if self._respostas else _RespostaHTTP(200, {})
+
+    def close(self):
+        self.fechado = True
+
+
+def resposta_gemini_ok(texto: str | None = None, motivo: str = "STOP") -> _RespostaHTTP:
+    return _RespostaHTTP(
+        200,
+        {
+            "candidates": [
+                {
+                    "content": {
+                        "parts": [
+                            {"text": texto if texto is not None
+                             else json.dumps(RESPOSTA_APONTAMENTOS)}
+                        ]
+                    },
+                    "finishReason": motivo,
+                }
+            ],
+            "usageMetadata": {
+                "promptTokenCount": 10,
+                "candidatesTokenCount": 20,
+                "cachedContentTokenCount": 0,
+            },
+        },
+    )
+
+
+LOTE = [{"id": 1, "arquivo": "index.html", "texto": "Bem vindo à área"}]
+PROMPT = "SYSTEM PROMPT DE TESTE"
+
+
+def sem_env(*nomes: str):
+    """Remove variaveis do ambiente e devolve o que havia, para restaurar."""
+    antes = {n: os.environ.pop(n, None) for n in nomes}
+    return antes
+
+
+def restaurar(antes: dict) -> None:
+    for nome, valor in antes.items():
+        if valor is None:
+            os.environ.pop(nome, None)
+        else:
+            os.environ[nome] = valor
+
+
+# ---------------------------------------------------------------------------
+# 1. Fabrica e configuracao
+# ---------------------------------------------------------------------------
+def teste_fabrica() -> None:
+    secao("1. Fabrica: provedor e modelo por configuracao")
+
+    antes = sem_env("IA_TEXTO_PROVEDOR", "IA_TEXTO_MODELO", "ANTHROPIC_MODEL")
+    try:
+        checar(ia.provedor_configurado() == "anthropic",
+               "sem configuracao, o provedor de texto e anthropic",
+               f"veio {ia.provedor_configurado()!r}")
+        checar(ia.modelo_configurado("anthropic") == "claude-opus-5",
+               "modelo padrao da anthropic e o default historico claude-opus-5")
+        checar(ia.modelo_configurado("gemini") == "gemini-3.5-flash",
+               "modelo padrao do gemini e um id estavel (nao -preview)")
+
+        # Compatibilidade: quem ja tinha ANTHROPIC_MODEL no .env nao muda de
+        # modelo por causa do P7.1.
+        os.environ["ANTHROPIC_MODEL"] = "claude-sonnet-5"
+        checar(ia.modelo_configurado("anthropic") == "claude-sonnet-5",
+               "ANTHROPIC_MODEL existente continua valendo (compatibilidade)")
+        checar(ia.modelo_configurado("gemini") == "gemini-3.5-flash",
+               "ANTHROPIC_MODEL NAO contamina o modelo do gemini")
+
+        os.environ["IA_TEXTO_MODELO"] = "gemini-3.6-flash"
+        checar(ia.modelo_configurado("gemini") == "gemini-3.6-flash",
+               "IA_TEXTO_MODELO tem precedencia sobre o default")
+        checar(ia.modelo_configurado("anthropic") == "gemini-3.6-flash",
+               "IA_TEXTO_MODELO tem precedencia tambem sobre ANTHROPIC_MODEL")
+        os.environ.pop("IA_TEXTO_MODELO")
+
+        # `modelo_anthropic_direto` serve ao caminho de guias (RF-011), que NAO
+        # acompanha a troca de provedor de texto.
+        os.environ["IA_TEXTO_MODELO"] = "gemini-3.5-flash"
+        checar(ia.modelo_anthropic_direto() == "claude-sonnet-5",
+               "leitura de guia (RF-011) segue na Claude mesmo com texto no gemini")
+        os.environ.pop("IA_TEXTO_MODELO")
+
+        cliente = ClienteAnthropicFalso()
+        p = ia.criar_provedor("anthropic", client=cliente)
+        checar(isinstance(p, ia.ProvedorAnthropic) and p.nome == "anthropic",
+               "criar_provedor('anthropic') devolve o provedor da Anthropic")
+
+        g = ia.criar_provedor("gemini", cliente_http=ClienteHTTPFalso([]), chave="x")
+        checar(isinstance(g, ia.ProvedorGemini) and g.nome == "gemini",
+               "criar_provedor('gemini') devolve o provedor do Gemini")
+
+        try:
+            ia.criar_provedor("gemni")  # erro de digitacao proposital
+            checar(False, "provedor desconhecido e recusado (nao cai na Anthropic)")
+        except ErroProcessamento as e:
+            checar("gemni" in str(e) and "anthropic" in str(e),
+                   "provedor desconhecido e recusado, com os validos na mensagem",
+                   str(e))
+
+        try:
+            ia.criar_provedor("anthropic", modelo="   ", client=cliente)
+            checar(False, "modelo vazio e recusado")
+        except ErroProcessamento as e:
+            checar("IA_TEXTO_MODELO" in str(e),
+                   "modelo vazio e recusado, apontando a variavel a definir")
+    finally:
+        restaurar(antes)
+
+
+# ---------------------------------------------------------------------------
+# 2. Anthropic: requisicao identica a de antes do P7.1
+# ---------------------------------------------------------------------------
+def teste_requisicao_anthropic() -> None:
+    secao("2. Anthropic: requisicao campo a campo (comparabilidade)")
+
+    antes = sem_env("IA_EFFORT", "IA_THINKING")
+    try:
+        # Os controles sao lidos na importacao do modulo; para testar os dois
+        # estados sem reimportar, escrevemos direto nos atributos do modulo.
+        ia._IA_EFFORT = ""
+        ia._IA_THINKING = ""
+
+        cliente = ClienteAnthropicFalso()
+        provedor = ia.ProvedorAnthropic("claude-sonnet-5", client=cliente)
+        saida = provedor.revisar_lote(PROMPT, LOTE, 1)
+
+        checar(len(cliente.chamadas) == 1, "uma unica chamada por lote")
+        req = cliente.chamadas[0]
+
+        checar(req["model"] == "claude-sonnet-5",
+               "campo model vem do provedor, nao de constante global")
+        checar(req["max_tokens"] == 64000,
+               "max_tokens segue 64000 (valor de antes do P7.1)")
+
+        sistema = req["system"]
+        checar(isinstance(sistema, list) and len(sistema) == 1,
+               "system e uma lista de um bloco")
+        checar(sistema[0]["type"] == "text" and sistema[0]["text"] == PROMPT,
+               "o system prompt chega intocado ao provedor")
+        checar(sistema[0].get("cache_control") == {"type": "ephemeral"},
+               "cache_control ephemeral preservado (desconto de 90% nos lotes 2+)")
+
+        formato = req["output_config"]["format"]
+        checar(formato["type"] == "json_schema",
+               "structured outputs por json_schema")
+        checar(formato["schema"] is ia.SCHEMA_APONTAMENTOS,
+               "o schema enviado e o canonico, sem copia divergente")
+        checar("effort" not in req["output_config"],
+               "sem IA_EFFORT, o campo effort NAO e enviado (padrao do modelo)")
+        checar("thinking" not in req,
+               "sem IA_THINKING, o campo thinking NAO e enviado")
+
+        conteudo = req["messages"][0]["content"]
+        esperado = (
+            "Analise os fragmentos a seguir e devolva os apontamentos "
+            "no formato especificado.\n\n"
+            + json.dumps(LOTE, ensure_ascii=False)
+        )
+        checar(req["messages"][0]["role"] == "user", "um turno de usuario")
+        checar(conteudo == esperado,
+               "o turno de usuario sai byte a byte igual ao de antes do P7.1",
+               f"{conteudo[:60]!r} != {esperado[:60]!r}")
+        checar("à" in conteudo,
+               "ensure_ascii=False preservado: acento nao virou escape")
+
+        checar(saida == RESPOSTA_APONTAMENTOS["apontamentos"],
+               "a lista de apontamentos e devolvida como veio da API")
+
+        # Agora COM os dois controles definidos.
+        ia._IA_EFFORT = "medium"
+        ia._IA_THINKING = "adaptive"
+        cliente2 = ClienteAnthropicFalso()
+        ia.ProvedorAnthropic("claude-sonnet-5", client=cliente2).revisar_lote(
+            PROMPT, LOTE, 1
+        )
+        req2 = cliente2.chamadas[0]
+        checar(req2["output_config"].get("effort") == "medium",
+               "IA_EFFORT=medium entra em output_config.effort")
+        checar(req2.get("thinking") == {"type": "adaptive"},
+               "IA_THINKING=adaptive entra em thinking.type")
+    finally:
+        ia._IA_EFFORT = ""
+        ia._IA_THINKING = ""
+        restaurar(antes)
+
+
+def teste_guardas_anthropic() -> None:
+    secao("3. Anthropic: guardas de resposta e fechamento (W.4)")
+
+    for motivo, esperado in (("refusal", "recusada"), ("max_tokens", "truncada")):
+        cliente = ClienteAnthropicFalso(stop_reason=motivo)
+        provedor = ia.ProvedorAnthropic("claude-sonnet-5", client=cliente)
+        try:
+            provedor.revisar_lote(PROMPT, LOTE, 7)
+            checar(False, f"stop_reason={motivo} deveria abortar o lote")
+        except ErroProcessamento as e:
+            checar(esperado in str(e) and "Lote 7" in str(e),
+                   f"stop_reason={motivo} vira ErroProcessamento com o numero do lote",
+                   str(e))
+
+    cliente = ClienteAnthropicFalso()
+    provedor = ia.ProvedorAnthropic("claude-sonnet-5", client=cliente)
+    provedor.fechar()
+    checar(cliente.fechado,
+           "fechar() fecha o client do SDK (achado W.4 da auditoria)")
+
+    cliente2 = ClienteAnthropicFalso()
+    with ia.ProvedorAnthropic("claude-sonnet-5", client=cliente2) as p:
+        p.revisar_lote(PROMPT, LOTE, 1)
+    checar(cliente2.fechado, "o provedor tambem serve como gerenciador de contexto")
+
+
+# ---------------------------------------------------------------------------
+# 4. Retentativa
+# ---------------------------------------------------------------------------
+class ProvedorInstavel(ia.ProvedorIA):
+    """Falha `quantas` vezes com `erro`, depois responde."""
+
+    nome = "instavel"
+    ERROS_TRANSIENTES = (ia.ErroTransienteIA,)
+
+    def __init__(self, quantas: int, erro: type[BaseException] = ia.ErroTransienteIA):
+        super().__init__("modelo-de-teste")
+        self.restantes = quantas
+        self._erro = erro
+        self.tentativas = 0
+
+    def revisar_lote(self, system_prompt, lote, numero_lote):
+        self.tentativas += 1
+        if self.restantes > 0:
+            self.restantes -= 1
+            raise self._erro("falha simulada")
+        return RESPOSTA_APONTAMENTOS["apontamentos"]
+
+
+def teste_retentativa() -> None:
+    secao("4. Retentativa: transiente repete, erro de negocio nao")
+
+    import time as _time
+
+    dormiu: list[float] = []
+    original = _time.sleep
+    ia.time.sleep = lambda s: dormiu.append(s)  # nao espera de verdade
+    try:
+        p = ProvedorInstavel(2)
+        saida = ia.revisar_lote_com_retentativa(p, PROMPT, LOTE, 3)
+        checar(saida == RESPOSTA_APONTAMENTOS["apontamentos"],
+               "duas falhas transientes e a terceira tentativa entrega o lote")
+        checar(p.tentativas == 3, "foram exatamente 3 tentativas")
+        checar(dormiu == [2, 4],
+               "espera progressiva de 2s e 4s entre as tentativas",
+               f"esperas: {dormiu}")
+
+        dormiu.clear()
+        p2 = ProvedorInstavel(99)
+        try:
+            ia.revisar_lote_com_retentativa(p2, PROMPT, LOTE, 3)
+            checar(False, "falha transiente permanente deveria virar ErroProcessamento")
+        except ErroProcessamento as e:
+            checar("apos 3 tentativas" in str(e) and "Lote 3" in str(e),
+                   "falha permanente vira ErroProcessamento apos o teto de tentativas",
+                   str(e))
+        checar(p2.tentativas == 3, "nao insiste alem do teto de tentativas")
+
+        # Erro de negocio: retentar custaria 3 chamadas pagas pelo mesmo nao.
+        p3 = ProvedorInstavel(99, erro=ErroProcessamento)
+        try:
+            ia.revisar_lote_com_retentativa(p3, PROMPT, LOTE, 4)
+            checar(False, "erro de negocio deveria subir de imediato")
+        except ErroProcessamento:
+            checar(p3.tentativas == 1,
+                   "erro de negocio NAO e retentado (nao paga 3x pela mesma recusa)")
+    finally:
+        ia.time.sleep = original
+
+
+# ---------------------------------------------------------------------------
+# 5. Gemini
+# ---------------------------------------------------------------------------
+def teste_schema_gemini() -> None:
+    secao("5. Gemini: traducao do schema para responseSchema")
+
+    traduzido = ia.schema_para_gemini(ia.SCHEMA_APONTAMENTOS)
+
+    def tem_chave(no, chave) -> bool:
+        if isinstance(no, dict):
+            return chave in no or any(tem_chave(v, chave) for v in no.values())
+        if isinstance(no, list):
+            return any(tem_chave(v, chave) for v in no)
+        return False
+
+    checar(tem_chave(ia.SCHEMA_APONTAMENTOS, "additionalProperties"),
+           "o schema canonico usa additionalProperties (exigencia da Anthropic)")
+    checar(not tem_chave(traduzido, "additionalProperties"),
+           "a traducao remove additionalProperties em TODOS os niveis "
+           "(responseSchema do gemini nao aceita)")
+
+    item = traduzido["properties"]["apontamentos"]["items"]
+    checar(item["properties"]["categoria"]["enum"]
+           == [c.value for c in CategoriaApontamento],
+           "os enums de categoria sobrevivem a traducao (vem do ORM, RF-042)")
+    checar(item["properties"]["severidade"]["enum"]
+           == [s.value for s in SeveridadeApontamento],
+           "os enums de severidade sobrevivem a traducao")
+    checar(item["required"] == ia.SCHEMA_APONTAMENTOS["properties"]["apontamentos"]
+           ["items"]["required"],
+           "a lista de campos obrigatorios sobrevive a traducao")
+    checar("description" in item["properties"]["objetivo"],
+           "as descricoes sobrevivem (e elas que ensinam o campo objetivo)")
+    checar(ia.SCHEMA_APONTAMENTOS is not traduzido
+           and tem_chave(ia.SCHEMA_APONTAMENTOS, "additionalProperties"),
+           "a traducao nao muta o schema canonico")
+
+
+def teste_requisicao_gemini() -> None:
+    secao("6. Gemini: corpo do POST, URL e cabecalho")
+
+    http = ClienteHTTPFalso([resposta_gemini_ok()])
+    provedor = ia.ProvedorGemini("gemini-3.5-flash", cliente_http=http, chave="CHAVE")
+    saida = provedor.revisar_lote(PROMPT, LOTE, 2)
+
+    chamada = http.chamadas[0]
+    checar(chamada["url"].endswith(
+        "/v1beta/models/gemini-3.5-flash:generateContent"),
+        "URL usa o endpoint generateContent do modelo configurado",
+        chamada["url"])
+    checar(chamada["headers"].get("x-goog-api-key") == "CHAVE",
+           "a chave vai no cabecalho x-goog-api-key, nunca na URL")
+    checar("CHAVE" not in chamada["url"],
+           "a chave NAO aparece na URL (que costuma ir para log de acesso)")
+
+    corpo = chamada["json"]
+    checar(corpo["systemInstruction"]["parts"][0]["text"] == PROMPT,
+           "o system prompt vai em systemInstruction")
+    texto = corpo["contents"][0]["parts"][0]["text"]
+    checar(texto.startswith("Analise os fragmentos a seguir"),
+           "a instrucao de usuario e a MESMA dos dois provedores")
+    checar(json.dumps(LOTE, ensure_ascii=False) in texto,
+           "o lote vai serializado com acento preservado")
+    cfg = corpo["generationConfig"]
+    checar(cfg["responseMimeType"] == "application/json",
+           "responseMimeType=application/json (saida estruturada)")
+    checar(cfg["maxOutputTokens"] == 64000,
+           "maxOutputTokens igual ao teto da Anthropic (comparabilidade)")
+    checar("additionalProperties" not in json.dumps(cfg["responseSchema"]),
+           "o responseSchema enviado e o traduzido")
+    checar(saida == RESPOSTA_APONTAMENTOS["apontamentos"],
+           "a resposta e parseada de candidates[0].content.parts[].text")
+
+    provedor.fechar()
+    checar(http.fechado, "fechar() fecha o cliente HTTP")
+
+
+def teste_erros_gemini() -> None:
+    secao("7. Gemini: erros observados ao vivo e recusas")
+
+    # 503 foi o erro REAL da primeira chamada de teste em 2026-07-29.
+    for status in (429, 500, 503):
+        http = ClienteHTTPFalso([_RespostaHTTP(status, {})])
+        p = ia.ProvedorGemini("gemini-3.5-flash", cliente_http=http, chave="k")
+        try:
+            p.revisar_lote(PROMPT, LOTE, 1)
+            checar(False, f"HTTP {status} deveria ser tratado como transiente")
+        except ia.ErroTransienteIA:
+            checar(True, f"HTTP {status} vira ErroTransienteIA (vale repetir)")
+
+    checar(ia.ErroTransienteIA in ia.ProvedorGemini.ERROS_TRANSIENTES,
+           "ErroTransienteIA esta na lista que a camada de retentativa observa")
+
+    # 404: modelo que aparece em /models mas nao esta liberado para o projeto.
+    http = ClienteHTTPFalso([_RespostaHTTP(404, {"error": {"message": "x"}})])
+    p = ia.ProvedorGemini("gemini-2.5-flash", cliente_http=http, chave="k")
+    try:
+        p.revisar_lote(PROMPT, LOTE, 1)
+        checar(False, "HTTP 404 deveria virar ErroProvedorIA")
+    except ia.ErroProvedorIA as e:
+        checar(e.status == 404 and e.provedor == "gemini",
+               "HTTP 404 vira ErroProvedorIA com status e provedor")
+        checar("gemini-2.5-flash" in str(e),
+               "a mensagem diz QUAL modelo foi recusado (erro real de 2026-07-29)")
+        checar(not isinstance(e, ia.ErroTransienteIA),
+               "404 NAO e retentado: repetir daria o mesmo 404 tres vezes")
+
+    for motivo, esperado in (("MAX_TOKENS", "truncada"), ("SAFETY", "recusada")):
+        http = ClienteHTTPFalso([resposta_gemini_ok(motivo=motivo)])
+        p = ia.ProvedorGemini("gemini-3.5-flash", cliente_http=http, chave="k")
+        try:
+            p.revisar_lote(PROMPT, LOTE, 5)
+            checar(False, f"finishReason={motivo} deveria abortar o lote")
+        except ErroProcessamento as e:
+            checar(esperado in str(e),
+                   f"finishReason={motivo} vira ErroProcessamento",
+                   str(e))
+
+    http = ClienteHTTPFalso([_RespostaHTTP(200, {"promptFeedback": {"blockReason": "X"}})])
+    p = ia.ProvedorGemini("gemini-3.5-flash", cliente_http=http, chave="k")
+    try:
+        p.revisar_lote(PROMPT, LOTE, 1)
+        checar(False, "resposta sem candidato deveria abortar")
+    except ErroProcessamento as e:
+        checar("candidato" in str(e), "resposta sem candidato vira ErroProcessamento")
+
+
+def teste_vazamento() -> None:
+    secao("8. Nenhuma mensagem de erro carrega conteudo de cliente")
+
+    segredo = "TEXTO CONFIDENCIAL DO CURSO DO CLIENTE"
+    lote = [{"id": 1, "arquivo": "a.html", "texto": segredo}]
+
+    casos: list[tuple[str, object]] = []
+
+    http = ClienteHTTPFalso([_RespostaHTTP(404, {"error": {"message": segredo}})])
+    p = ia.ProvedorGemini("gemini-3.5-flash", cliente_http=http, chave="k")
+    try:
+        p.revisar_lote(PROMPT, lote, 1)
+    except Exception as e:  # noqa: BLE001 — e justamente o que queremos inspecionar
+        casos.append(("404 do gemini", e))
+
+    cliente = ClienteAnthropicFalso(stop_reason="refusal")
+    try:
+        ia.ProvedorAnthropic("m", client=cliente).revisar_lote(PROMPT, lote, 1)
+    except Exception as e:  # noqa: BLE001
+        casos.append(("refusal da anthropic", e))
+
+    for nome, erro in casos:
+        checar(segredo not in str(erro),
+               f"a mensagem de {nome} nao repete o texto do curso")
+
+
+# ---------------------------------------------------------------------------
+# 9. Integracao com o worker (analise estatica do fonte)
+# ---------------------------------------------------------------------------
+def teste_worker() -> None:
+    secao("9. Worker: fala com a camada, nao com o SDK")
+
+    raiz = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    fonte = open(os.path.join(raiz, "app", "worker", "tasks.py"), encoding="utf-8").read()
+
+    checar("anthropic.Anthropic()" not in fonte,
+           "tasks.py nao cria mais cliente da Anthropic (a camada faz isso)")
+    checar("criar_provedor()" in fonte,
+           "tasks.py obtem o provedor por criar_provedor()")
+    checar("revisar_lote_com_retentativa(" in fonte,
+           "tasks.py chama a camada de retentativa, nao o provedor cru")
+    checar("provedor.fechar()" in fonte and "finally:" in fonte,
+           "o provedor e fechado em finally (W.4), inclusive em cancelamento")
+    checar("_SCHEMA_APONTAMENTOS" not in fonte,
+           "o schema nao ficou duplicado em tasks.py")
+
+    guias = open(os.path.join(raiz, "app", "services", "guias.py"), encoding="utf-8").read()
+    checar("from app.worker.tasks import ANTHROPIC_MODEL" not in guias,
+           "services/guias.py nao importa mais o modelo do worker")
+    checar("from app.services.ia import modelo_anthropic_direto" in guias,
+           "services/guias.py pega o modelo da camada de IA")
+    # Sobra UMA importacao de servico para worker: `_RE_DOCX_TEXTO`, a regex de
+    # texto de DOCX. E anterior ao P7.1, e de outra natureza (extracao, nao IA)
+    # e mexer nela tocaria o caminho verificado do P5.2 sem necessidade. Fica
+    # registrada aqui para nao ser confundida com regressao — se alguem
+    # resolver mover, este contador cai para zero.
+    restantes = guias.count("from app.worker.tasks import")
+    checar(restantes == 1,
+           "sobra exatamente 1 import legado do worker em guias.py (_RE_DOCX_TEXTO)",
+           f"encontrados {restantes}")
+
+    from app.worker import tasks
+
+    checar(hasattr(tasks, "_executar_lotes"),
+           "a orquestracao de lotes segue no worker, nao na camada de provedor")
+    checar(tasks.ErroProcessamento is ErroProcessamento,
+           "tasks.ErroProcessamento continua sendo o mesmo tipo (perfilar.py depende)")
+
+
+# ---------------------------------------------------------------------------
+def main() -> int:
+    print("=" * 70)
+    print("TESTE DA CAMADA DE PROVEDOR DE IA (P7.1 / RF-052) — CUSTO ZERO")
+    print("=" * 70)
+
+    teste_fabrica()
+    teste_requisicao_anthropic()
+    teste_guardas_anthropic()
+    teste_retentativa()
+    teste_schema_gemini()
+    teste_requisicao_gemini()
+    teste_erros_gemini()
+    teste_vazamento()
+    teste_worker()
+
+    print("\n" + "=" * 70)
+    if _falhas:
+        print(f"{len(_falhas)} VERIFICACAO(OES) FALHARAM de {_ok + len(_falhas)}:")
+        for f in _falhas:
+            print(f"  - {f}")
+        print("=" * 70)
+        return 1
+
+    print(f"TODAS AS {_ok} VERIFICACOES PASSARAM.")
+    print("=" * 70)
+    print()
+    print("Nenhuma chamada paga foi feita. O adaptador do Gemini foi verificado")
+    print("contra o contrato documentado da API, NAO contra a API real — a")
+    print("primeira execucao real segue pendente, por decisao de custo.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

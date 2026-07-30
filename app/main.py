@@ -20,7 +20,7 @@ from fastapi import FastAPI
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from app.api.routers import auth, relatorio, revisoes, upload
+from app.api.routers import admin, auth, relatorio, revisoes, upload
 
 # Log em nivel INFO: e assim que as mensagens do worker e da auditoria
 # aparecem no terminal.
@@ -43,6 +43,7 @@ app.include_router(auth.router)
 app.include_router(upload.router)
 app.include_router(relatorio.router)
 app.include_router(revisoes.router)
+app.include_router(admin.router)
 
 
 @app.get("/health", tags=["Infraestrutura"], summary="Verificacao de saude")

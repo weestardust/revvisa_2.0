@@ -50,7 +50,7 @@ Nenhum achado crítico de segurança clássica (SQLi, XSS, IDOR, zip-slip) foi c
 | W.1 | **Redelivery do Celery pode duplicar apontamentos e cobrar a IA em dobro** | **Crítico** — ✅ **Corrigido em 2026-07-27** | `app/core/celery_app.py:59,64` (`task_acks_late=True` + `task_reject_on_worker_lost=True`) + `app/worker/tasks.py:1597-1706` (`_persistir_apontamentos` só faz `add_all`/`commit`, nunca verifica/limpa apontamentos existentes da mesma revisão). Se o worker morrer (OOM, `kill -9`) depois do commit dos apontamentos mas antes do ACK da mensagem, o Celery reentrega a tarefa inteira: reextrai, **chama a IA de novo em todos os lotes** (custo pago duas vezes) e insere um segundo conjunto completo de apontamentos para a mesma revisão. Não é hipotético — é exatamente a classe de bug que já causou a revisão #4 travada (registrada no BACKLOG). |
 | W.2 | **Lote 1 sem isolamento de falha** | Alto — ✅ **Corrigido em 2026-07-27** | `app/worker/tasks.py:1479`. Só os lotes 2+ têm tratamento de "um lote ruim não derruba a revisão inteira" (linhas 1519-1529). Uma exceção no lote 1 (ex.: resposta da IA sem bloco de texto, JSON malformado) aborta a revisão inteira com zero apontamentos — contradiz a intenção de resiliência do resto do código. **Correção:** lote 1 agora tem o mesmo `try/except` dos lotes 2+ (conta como lote perdido, revisão segue PARCIAL). Efeito colateral aceito: se o lote 1 falhar antes de gravar o cache do prompt, os lotes seguintes rodam em paralelo sem o desconto de cache — mais caro nesse cenário raro, mas nunca mais perde a revisão inteira. |
 | W.3 | **Reaplicação de ajustes também duplica trilha em redelivery** | Alto — ✅ **Corrigido em 2026-07-27** | `app/services/pacote.py:351-375` (`gerar`) sempre insere novas linhas de `AjusteAplicado` sem apagar as anteriores da mesma revisão — mesmo cenário de redelivery do item W.1, aplicado ao histórico de ajustes. **Correção:** mesmo padrão `delete()`-antes-de-`add_all()` do W.1, aplicado a `AjusteAplicado`; o dublê de sessão de `scripts/testar_aplicacao.py` foi atualizado para suportar a nova chamada (`.query().filter().delete()`) sem custo de banco. |
-| W.4 | **Cliente Anthropic nunca fechado explicitamente** | Médio | `app/worker/tasks.py:1438`. `anthropic.Anthropic()` criado por invocação sem `with`/`.close()`; em um worker de vida longa processando muitas revisões, pode acumular conexões abertas. |
+| W.4 | **Cliente Anthropic nunca fechado explicitamente** | Médio — ✅ **Corrigido em 2026-07-29** | `app/worker/tasks.py:1438`. `anthropic.Anthropic()` criado por invocação sem `with`/`.close()`; em um worker de vida longa processando muitas revisões, pode acumular conexões abertas. **Correção (efeito colateral do P7.1):** o cliente deixou de ser criado no worker. A camada de provedor (`app/services/ia.py`) expõe `fechar()` — e também serve como gerenciador de contexto —, e `_revisar_fragmentos` o chama num `finally`, portanto as conexões são liberadas inclusive quando a revisão termina por cancelamento ou falha. Travado por teste em `scripts/testar_ia.py`. |
 | W.5 | **Log de auditoria de LOGIN nunca é chamado, apesar de listado como coberto** | Alto (discrepância de documentação) — ✅ **Corrigido em 2026-07-27** | `app/db/models.py` define `AcaoAuditoria.LOGIN` e `REVISAO_REPROCESSAR`, mas nenhum dos dois tem chamada real em lugar nenhum do código — `auth.py` nem importa `auditoria`. O BACKLOG.md (item P0.4) afirma explicitamente "Registra login, upload, triagem, exportação e cancelamento". Login é o único da lista que **não é** registrado de fato. **Correção:** `POST /auth/login` agora chama `registrar_auditoria(..., AcaoAuditoria.LOGIN, recurso=f"usuario:{usuario.id}")` após emitir o token. `REVISAO_REPROCESSAR` continua sem chamada — não existe funcionalidade de reprocessamento no código hoje (backlog P0.6). |
 
 **Pontos sólidos**: paralelismo de lotes via `ThreadPoolExecutor` sem estado mutável compartilhado além de um contador protegido por `Lock`; teto de custo (`IA_MAX_LOTES`) aplicado antes de qualquer lote rodar; cancelamento cooperativo checado em todas as fronteiras razoáveis (antes/depois da extração, antes do lote 1, dentro de cada lote paralelo antes da chamada paga); pasta de extração sempre limpa via `finally`; sessão de banco sempre fechada; zip-slip e limite de tamanho tratados antes da extração real (mitigado pelo achado S.1 acima, que é sobre o *tamanho declarado* mentir, não sobre o *caminho*).
@@ -162,6 +162,20 @@ custo zero — o achado tinha superestimado a dependência de infraestrutura, qu
 valia só para `testar_fluxo.py`. Ver a nota de correção na seção 6. Placar
 revisado: **12 corrigidos, 1 parcial, 15 abertos.** Único "Alto" inteiramente em
 aberto agora é o **I.2** (cofre de segredos).
+
+**Atualização 2026-07-29: W.4 corrigido** como efeito colateral do P7.1 (camada
+de provedor de IA — ver [REQUISITOS-v1.8.md](REQUISITOS-v1.8.md) §2.9). O
+cliente da Anthropic não é mais criado no worker; o provedor tem `fechar()`,
+chamado num `finally`. Placar revisado: **13 corrigidos, 1 parcial, 14
+abertos.** Médios/Baixos ainda abertos: I.3, I.4, V.2, V.3, D.3, D.4, T.3, T.4,
+T.5.
+
+**Nota sobre o I.2 (2026-07-29):** o achado ganhou superfície. Uma chave do
+Google Gemini foi criada para o experimento de comparação de provedor, então
+agora são **duas** credenciais de fornecedor de IA no mesmo `.env` sem cofre —
+e a do Gemini está numa conta Google pessoal, não corporativa (dívida
+registrada de propósito na seção P7 do [BACKLOG.md](BACKLOG.md)). A
+recomendação não muda: atacar junto com o P0.3, no marco de deploy real.
 
 ---
 

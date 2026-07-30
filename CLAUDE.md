@@ -7,7 +7,7 @@ direto no pacote original para download.
 Comunique-se sempre em português (pt-BR). O usuário é o responsável técnico do projeto,
 já tem familiaridade com o código e prefere respostas diretas.
 
-## Estado atual (última atualização: 2026-07-28)
+## Estado atual (última atualização: 2026-07-29)
 
 - **Pasta do projeto foi movida** de `OneDrive\Desktop\...` para
   `C:\Users\igor_\Documents\Dev\sistema-revisao-ia` — de propósito, para sair da
@@ -21,8 +21,8 @@ já tem familiaridade com o código e prefere respostas diretas.
   local antigo — venvs do Windows não sobrevivem bem a mudança de caminho). Instalado a
   partir de `requirements.txt`, que inclui `alembic` (faltava antes, foi corrigido).
 - **Banco de dados**: `scorm_review.db` (SQLite), migrações Alembic na cabeça
-  (`642b7b3b40fb`). Dados históricos preservados (30 revisões, 348 apontamentos, 96 logs
-  de auditoria, conferidos antes e depois de cada uma das 5 migrações do P1.5).
+  (`0af810e482bc`). Dados históricos preservados (30 revisões, 348 apontamentos, 96 logs
+  de auditoria, conferidos antes e depois de cada uma das 5 migrações do P1.5 e da do P0.12).
 - **Auditoria técnica** (`AUDITORIA-TECNICA.md`): 12 corrigidos, 1 parcial, 15 abertos
   (todo o Crítico, a maior parte do Alto, 3 do Médio) — ver seção 8 do arquivo para a
   tabela completa. Situação atual:
@@ -35,7 +35,8 @@ já tem familiaridade com o código e prefere respostas diretas.
     zero. O achado estava superestimado: só o `testar_fluxo.py` exige infra e crédito
     real, e ele segue fora da CI de propósito. **Um verde na CI significa "não quebrei o
     que dá para verificar de graça", não "está tudo certo".**
-  - Médios/Baixos ainda abertos: I.3, I.4, W.4, V.2, V.3, D.3, D.4, T.3, T.4, T.5.
+  - **W.4** (Médio) — ✅ corrigido em 2026-07-29, efeito colateral do P7.1.
+  - Médios/Baixos ainda abertos: I.3, I.4, V.2, V.3, D.3, D.4, T.3, T.4, T.5.
 - **PPTX/DOCX (P5.1/P5.2)**: suporte completo — extração, aplicação de ajustes,
   validação, download com extensão/MIME corretos. Testado ponta a ponta com upload real
   via API/worker.
@@ -59,15 +60,50 @@ já tem familiaridade com o código e prefere respostas diretas.
   dados da Anthropic vs. Google Gemini e uma recomendação sobre usar (ou não) mais de um
   fornecedor de IA para tarefas diferentes (texto vs. imagem). Ainda não implementado —
   é só o documento de decisão.
+- **Camada de provedor de IA (P7.1 / RF-052 — ✅ 2026-07-29)**: a chamada de IA saiu do
+  worker para `app/services/ia.py`. `IA_TEXTO_PROVEDOR` (`anthropic` padrão | `gemini`) e
+  `IA_TEXTO_MODELO`; `ANTHROPIC_MODEL` continua valendo por compatibilidade e é o que
+  decide o modelo da leitura de guia (RF-011), que **não** acompanha a troca de provedor.
+  **Comportamento idêntico ao anterior para quem não configura nada**, travado por
+  `scripts/testar_ia.py` (78 verificações de custo zero, na CI) — inclusive o turno de
+  usuário byte a byte. Também: `ErroProcessamento`/`RevisaoCancelada` desceram para
+  `app/core/erros.py` (re-exportadas por `tasks.py`, nada quebrou), o schema é **traduzido**
+  para o dialeto do Gemini em vez de duplicado, e o achado **W.4** fechou de brinde.
+  **O adaptador do Gemini nunca rodou contra a API real** — verificado só contra dublê;
+  a primeira chamada paga é decisão do usuário. Decisões em `REQUISITOS-v1.8.md`;
+  como trocar de provedor, na §6 de lá (atenção: **reiniciar o worker**).
+- **Teto e alerta de custo de IA (P0.12 — ✅ 2026-07-29)**: cada revisão grava provedor,
+  modelo, tokens e **custo estimado congelado** (migração `0af810e482bc`, 7 colunas
+  nuláveis). `app/services/custos.py` soma o mês por provedor; **avisa em 80% e bloqueia
+  em 100%** (429 no upload, antes de gravar o arquivo). Painel somente leitura do Admin em
+  `GET /api/v1/admin/custos` + faixa na tela. **Teto vazio = desligado** (`IA_TETO_USD_*`)
+  e **nenhuma tabela de preços no código** — vem de `IA_PRECOS_USD`, senão o sistema
+  registra tokens e declara "sem preço" em vez de somar zero. Consumo gravado no `finally`:
+  **cancelamento e falha também contam**, porque o lote em curso foi pago. `testar_custos.py`
+  (54 verificações). Limite honesto, escrito na tela: é estimativa nossa, **não** o saldo do
+  fornecedor.
+- **Chave do Gemini (2026-07-29)**: criada no Google AI Studio para o **experimento** de
+  comparação de provedor (pré-requisito do P7.1/RF-052). Projeto
+  `revvo-revisao-ia-teste`. Faturamento habilitado de propósito — no Nível gratuito o
+  Google usa prompt e resposta para melhorar produtos (§2.3 do
+  `SEGURANCA-DADOS-E-IA-MULTIPROVEDOR.md`); confirmar "Tier 1" antes de qualquer teste com
+  conteúdo real de cliente. **Dívida consciente:** a conta é o Gmail **pessoal** do
+  responsável, não `@revvo.com.br` — decisão registrada no P7 do `BACKLOG.md`, a troca
+  fica para quando/se o Gemini deixar de ser experimento. O sistema **ainda não usa
+  Gemini**: a chamada de IA segue fincada no SDK da Anthropic (`app/worker/tasks.py`,
+  `app/services/guias.py`) até o P7.1 existir.
 
 ## CI (GitHub Actions)
 
 `.github/workflows/verificacao.yml` roda a cada push/PR em `master`, tudo a custo zero e
 sem API/worker/Redis: imports do app, cabeça única de migração (`alembic heads`),
 `gerar_css.py --conferir`, `verificar_acessibilidade.py` (15 checagens),
-`testar_aplicacao.py` (14 checagens do RF-035) e `testar_regras.py` (59 checagens de
-regras, critérios e precedência) e `testar_guias.py` (32 checagens do RF-011, com dublê
-da API da Anthropic).
+`testar_aplicacao.py` (14 checagens do RF-035), `testar_regras.py` (59 checagens de
+regras, critérios e precedência), `testar_guias.py` (32 checagens do RF-011, com dublê
+da API da Anthropic) e `testar_ia.py` (78 checagens do RF-052 — requisição da Anthropic
+campo a campo, adaptador do Gemini e retentativa, com dublê dos dois provedores) e
+`testar_custos.py` (54 checagens do P0.12 — aritmética de custo, limiares, recusa no
+upload e painel do Admin).
 
 **Nunca acrescente `testar_fluxo.py` a esse workflow** — ele cobra da conta real da
 Anthropic a cada execução. Consequência: um verde na CI significa "não quebrei o que dá
@@ -87,7 +123,9 @@ para verificar de graça", **não** "está tudo certo".
 - `AUDITORIA-TECNICA.md` — auditoria técnica completa, achados por severidade.
 - `BACKLOG.md` — backlog de funcionalidades e status de cada item.
 - `CADERNO-DEFINITIVO.md`, `RELATORIO-EXECUTIVO.md` — visão de produto/negócio.
-- `REQUISITOS-v1.1.md` a `v1.7.md` — histórico de requisitos (o mais recente é o vigente).
+- `REQUISITOS-v1.1.md` a `v1.8.md` — histórico de requisitos (o mais recente é o vigente).
+  A v1.8 registra as decisões do P7.1 (camada de provedor de IA, RF-052), incluindo o que
+  **não** está provado: o adaptador do Gemini nunca falou com a API real.
   A v1.5 responde às perguntas de escopo sobre imagem, vídeo, UX e teste funcional;
   a v1.6 registra as decisões do P1.5 (regras e critérios reais), fatia por fatia;
   a v1.7 registra três pedidos ainda **não implementados** — cadastro de requisitos pelo
@@ -101,5 +139,9 @@ para verificar de graça", **não** "está tudo certo".
   `*.docx`, `*.xlsx`, `*.db`, `.env` — não remover essas linhas sem entender o motivo
   (ver achados I.1/I.4 da auditoria).
 - Nunca fazer commit ou push sem o usuário pedir explicitamente.
-- Testes que gastam crédito real da API Anthropic (`testar_fluxo.py`) devem ser
-  usados com moderação — cada execução cobra da conta de verdade.
+- **Nunca gastar crédito de API por conta própria — de nenhum provedor.** Vale para a
+  Anthropic (`testar_fluxo.py`, `scripts/experimento_variabilidade.py`) e para o Gemini.
+  Chamada real só quando o usuário pedir explicitamente naquela conversa; o gasto tem de
+  vir de ele testar a ferramenta, não de verificação nossa. Para verificar código, usar os
+  scripts de custo zero (`testar_aplicacao`, `testar_regras`, `testar_guias`,
+  `verificar_acessibilidade`, `perfilar`) ou dublê de API, como o `testar_guias.py` já faz.
