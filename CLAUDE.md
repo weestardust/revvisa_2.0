@@ -21,7 +21,7 @@ já tem familiaridade com o código e prefere respostas diretas.
   local antigo — venvs do Windows não sobrevivem bem a mudança de caminho). Instalado a
   partir de `requirements.txt`, que inclui `alembic` (faltava antes, foi corrigido).
 - **Banco de dados**: `scorm_review.db` (SQLite), migrações Alembic na cabeça
-  (`8f2c1a4b7d90`). Dados históricos preservados (30 revisões, 348 apontamentos, 96 logs
+  (`cfaaa1e796b7`). Dados históricos preservados (30 revisões, 348 apontamentos, 96 logs
   de auditoria, conferidos antes e depois de cada uma das 5 migrações do P1.5, da do P0.12 e da do P1.6).
 - **Auditoria técnica** (`AUDITORIA-TECNICA.md`): 12 corrigidos, 1 parcial, 15 abertos
   (todo o Crítico, a maior parte do Alto, 3 do Médio) — ver seção 8 do arquivo para a
@@ -95,6 +95,15 @@ já tem familiaridade com o código e prefere respostas diretas.
   **nunca** vira regra sozinha; migração `8f2c1a4b7d90` (o valor `guia.enviar` faltou
   no lote da fatia 1). `testar_admin.py` (172 verificações). **P1.6 COMPLETO:**
   cadastrar cliente, usuário, regra, critério e guia não exige mais SQL — ver `REQUISITOS-v1.9.md`.
+- **Paleta de marca por verificação estática (P6.5 / RF-050 — ✅ 2026-07-30)**: tabela
+  `paletas_marca` (migração `cfaaa1e796b7`) + `app/services/marca.py` + cadastro no Admin.
+  Acha `#RGB`/`#RRGGBB`/`rgb()`/`val="RRGGBB"` **no fonte** do pacote, normalizando (a mesma
+  cor escrita de outro jeito não escapa), e roda depois da IA sobre a pasta já extraída.
+  **Nenhum enum novo** — usa `Regra do Cliente` + escopo `Visual`, então o **system prompt
+  fica intocado** e o apontamento **nunca é auto-aplicável**. Precedência campo a campo
+  (unir as listas impediria liberar uma cor no projeto). **Cobertura parcial declarada em
+  três lugares** (apontamento, tela e API): não pega cor em imagem, cor calculada em JS nem
+  a aparência final — isso é o P3. `testar_marca.py` (37 verificações).
 - **Teto e alerta de custo de IA (P0.12 — ✅ 2026-07-29)**: cada revisão grava provedor,
   modelo, tokens e **custo estimado congelado** (migração `0af810e482bc`, 7 colunas
   nuláveis). `app/services/custos.py` soma o mês por provedor; **avisa em 80% e bloqueia

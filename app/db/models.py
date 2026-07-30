@@ -712,6 +712,54 @@ class RegraEstilo(Base):
 
 
 # ---------------------------------------------------------------------------
+# PaletaMarca (RF-050) — P6.5
+# ---------------------------------------------------------------------------
+class PaletaMarca(Base):
+    """
+    Cores proibidas e/ou permitidas por cliente/projeto (RF-050).
+
+    Por que NAO cabe em `regras_estilo`: aquela tabela alimenta exclusivamente
+    o prompt de revisao de TEXTO, e nenhum valor de `TipoRegra` e cromatico.
+    Uma regra de cor cadastrada la seria aceita pelo banco e simplesmente nao
+    produziria apontamento nenhum — o pior tipo de falha, silenciosa e
+    plausivel (v1.7 §1.2).
+
+    Tres niveis, como o resto do cadastro: sem cliente = padrao da casa;
+    com cliente = do cliente; com projeto = do projeto. A resolucao e CAMPO A
+    CAMPO em `services/marca.py`.
+
+    `cores_proibidas` e `cores_permitidas` sao listas JSON de `#rrggbb`. Ter as
+    duas e proposital: proibir e o caso comum ("nunca use o vermelho do
+    concorrente"), mas ha clientes com paleta fechada, onde o certo e listar o
+    que PODE e apontar todo o resto.
+    """
+
+    __tablename__ = "paletas_marca"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    cliente_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("clientes.id", ondelete="CASCADE"), index=True, nullable=True
+    )
+    projeto_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("projetos_cursos.id", ondelete="CASCADE"),
+        index=True, nullable=True,
+    )
+    cores_proibidas: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    cores_permitidas: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    data_criacao: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+    def __repr__(self) -> str:  # pragma: no cover
+        alvo = (
+            f"projeto={self.projeto_id}" if self.projeto_id
+            else (f"cliente={self.cliente_id}" if self.cliente_id else "casa")
+        )
+        return f"<PaletaMarca id={self.id} {alvo}>"
+
+
+# ---------------------------------------------------------------------------
 # GuiaEstilo e RegraCandidata (RF-011) — P1.5 fatia 4
 # ---------------------------------------------------------------------------
 class GuiaEstilo(Base):

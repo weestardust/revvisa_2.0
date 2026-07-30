@@ -86,6 +86,7 @@ from app.core.progresso import (
     limpar_cancelamento,
     limpar_detalhe,
 )
+from app.services import marca as svc_marca
 from app.services.criterios import _obter_criterios_ativos
 from app.services.custos import Uso, registrar_consumo
 from app.services.regras import (
@@ -1734,22 +1735,39 @@ def _persistir_apontamentos(
         trecho = ap["trecho_original"]
         origem = _localizar_origem(indice, arquivo, trecho)
 
+        # --- Escopo (DI x DG x verificacao estatica) ----------------------
+        # `escopo` explicito vence: apontamento que NAO veio da IA ja sabe o
+        # seu escopo. Hoje isso vale para a paleta de marca (RF-050/P6.5), que
+        # nasce Visual e por isso nunca e auto-aplicavel.
+        regra_origem = (ap.get("regra_origem") or "").strip() or None
+        escopo = EscopoApontamento.TEXTO
+        explicito = ap.get("escopo")
+        if explicito:
+            try:
+                escopo = EscopoApontamento(explicito)
+            except ValueError:
+                logger.warning(
+                    "Escopo '%s' desconhecido no apontamento de '%s'; usando Texto.",
+                    explicito, arquivo,
+                )
+        elif regra_origem and escopo_por_regra.get(regra_origem.lower()) == "Interface":
+            escopo = EscopoApontamento.INTERFACE
+
         # --- Validacao de ancoragem ---------------------------------------
         objetivo = bool(ap.get("objetivo"))
         if origem is None:
-            nao_localizados += 1
-            logger.warning(
-                "Revisao %s: trecho nao localizado em '%s' (%.80s) — "
-                "apontamento mantido no relatorio, mas marcado como nao objetivo.",
-                revisao.id, arquivo, trecho,
-            )
             objetivo = False
-
-        # --- Escopo (DI x DG) ---------------------------------------------
-        regra_origem = (ap.get("regra_origem") or "").strip() or None
-        escopo = EscopoApontamento.TEXTO
-        if regra_origem and escopo_por_regra.get(regra_origem.lower()) == "Interface":
-            escopo = EscopoApontamento.INTERFACE
+            # Apontamento VISUAL nao tem ancora por natureza: ele aponta um
+            # valor no fonte (uma cor no CSS), nao um fragmento de texto
+            # extraido. Avisar "trecho nao localizado" para cada cor encheria
+            # o log de alarme falso e esconderia os casos que importam.
+            if escopo is not EscopoApontamento.VISUAL:
+                nao_localizados += 1
+                logger.warning(
+                    "Revisao %s: trecho nao localizado em '%s' (%.80s) — "
+                    "apontamento mantido no relatorio, mas marcado como nao objetivo.",
+                    revisao.id, arquivo, trecho,
+                )
 
         chave_grupo = _chave_grupo(ap["categoria"], trecho, ap["sugestao"])
 
@@ -1967,6 +1985,33 @@ def processar_scorm_task(self, tarefa_id: int) -> dict:
                     "categoria desativada neste projeto.",
                     antes - len(apontamentos),
                 )
+
+        # ------------------- 5b. Verificacao estatica de paleta (RF-050)
+        # Roda DEPOIS da IA e sobre a mesma pasta ja extraida: custo zero, sem
+        # navegador e sem modelo de visao. So faz alguma coisa para quem
+        # cadastrou paleta — sem cadastro, nem abre arquivo.
+        #
+        # Fica aqui, e nao dentro de `_revisar_fragmentos`, porque nao e
+        # revisao por IA: e verificacao determinística, e misturar as duas
+        # faria uma falha da IA levar junto um resultado que independe dela.
+        try:
+            paleta = svc_marca.paleta_vigente(
+                db,
+                projeto_id=revisao.projeto_id,
+                cliente_id=revisao.projeto.cliente_id,
+            )
+            achados_marca = svc_marca.verificar_pacote(pasta_extracao, paleta)
+            if achados_marca:
+                logger.info(
+                    "Revisao %s: %d apontamento(s) de paleta de marca "
+                    "(verificacao estatica).", revisao.id, len(achados_marca),
+                )
+                apontamentos.extend(achados_marca)
+        except Exception:  # pragma: no cover — extra nao pode derrubar revisao
+            logger.exception(
+                "Revisao %s: falha na verificacao estatica de paleta; "
+                "o relatorio segue com o resultado da IA.", revisao.id,
+            )
 
         # ---------------------------------- 6. Persistencia do relatorio
         definir_detalhe(tarefa_id, "Gravando o relatorio")

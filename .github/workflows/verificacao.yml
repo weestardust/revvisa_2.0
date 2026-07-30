@@ -113,6 +113,14 @@ jobs:
       - name: Teto e alerta de custo de IA (P0.12) — 54 verificações
         run: python -m scripts.testar_custos
 
+      # Paleta de marca (RF-050): verificação ESTÁTICA de cor no fonte. O
+      # risco que ela cobre é de leitura, não de crash — "nenhuma cor proibida
+      # encontrada" não pode virar "identidade visual aprovada", e a
+      # normalização é o que impede a mesma cor escrita de outro jeito de
+      # escapar em silêncio.
+      - name: Paleta de marca (RF-050) — 37 verificações
+        run: python -m scripts.testar_marca
+
       # Cadastro administrativo (P1.6). Cobre o achado que a fatia 1 corrigiu:
       # desativar um CLIENTE não impedia nada — os projetos dele seguiam
       # aceitando upload e gastando IA, e o Admin acreditava tê-lo encerrado.

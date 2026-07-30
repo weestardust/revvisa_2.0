@@ -306,6 +306,35 @@
 
           <ul id="lista-guias" class="space-y-1 text-sm"></ul>
 
+          <!-- Paleta de marca (RF-050): verificação ESTÁTICA de cor no fonte.
+               Não substitui o P3 — e o aviso na tela diz isso, porque
+               "nenhuma cor proibida encontrada" não é "visual aprovado". -->
+          <div class="mt-3 rounded-lg border border-slate-200 p-3">
+            <h4 class="text-sm font-medium text-slate-900 mb-2">Paleta de marca</h4>
+            <form id="form-paleta" class="flex flex-wrap gap-2 items-center mb-2">
+              <label for="paleta-nivel" class="apenas-leitor">Nível da paleta</label>
+              <select id="paleta-nivel"
+                      class="rounded-lg border border-traco px-2 py-1.5 text-sm bg-white focus:border-marca-500 focus:ring-2 focus:ring-marca-100 outline-none">
+                <option value="casa">Padrão da casa</option>
+                <option value="cliente">Cliente selecionado</option>
+                <option value="projeto">Projeto selecionado</option>
+              </select>
+              <label for="paleta-lista" class="apenas-leitor">Tipo de lista</label>
+              <select id="paleta-lista"
+                      class="rounded-lg border border-traco px-2 py-1.5 text-sm bg-white focus:border-marca-500 focus:ring-2 focus:ring-marca-100 outline-none">
+                <option value="cores_proibidas">Proibidas</option>
+                <option value="cores_permitidas">Permitidas</option>
+              </select>
+              <label for="paleta-cores" class="apenas-leitor">Cores</label>
+              <input id="paleta-cores" type="text" placeholder="#FF0000, #F00, rgb(0,0,0)"
+                     class="flex-1 rounded-lg border border-traco px-3 py-1.5 text-sm bg-white focus:border-marca-500 focus:ring-2 focus:ring-marca-100 outline-none">
+              <button type="submit"
+                      class="rounded-lg bg-marca-900 text-white text-sm px-3 py-1.5 hover:bg-marca-700 transition">Salvar</button>
+            </form>
+            <ul id="lista-paletas" class="space-y-1 text-sm"></ul>
+            <p id="paleta-aviso" class="text-xs text-slate-500 mt-2"></p>
+          </div>
+
           <div id="bloco-candidatas" hidden class="mt-3 rounded-lg border border-slate-200 p-3">
             <div class="flex flex-wrap items-baseline justify-between gap-2 mb-2">
               <h4 class="text-sm font-medium text-slate-900">
@@ -813,6 +842,7 @@ async function carregarCadastro() {
     await desenharRegras();
     await desenharCriterios();
     await desenharGuias();
+    await desenharPaletas();
   } catch (erro) {
     return;
   }
@@ -1268,6 +1298,7 @@ async function desenharRegras() {
 el('regras-projeto').addEventListener('change', () => acaoAdmin(async () => {
   await desenharRegras();
   await desenharCriterios();
+  await desenharPaletas();
 }));
 
 el('form-regra').addEventListener('submit', (ev) => {
@@ -1565,6 +1596,79 @@ el('form-guia').addEventListener('submit', (ev) => {
     await apiAdmin('/api/v1/admin/guias', { method: 'POST', body: dados });
     el('guia-arquivo').value = '';
     await desenharGuias();
+  });
+});
+
+/* ---------- Paleta de marca (P6.5 / RF-050) ---------- */
+async function desenharPaletas() {
+  const projetoId = el('regras-projeto').value;
+  const dados = await apiAdmin(
+    projetoId ? '/api/v1/admin/paletas?projeto_id=' + projetoId : '/api/v1/admin/paletas');
+
+  const lista = el('lista-paletas');
+  lista.innerHTML = '';
+  if (!dados.registros.length) {
+    lista.innerHTML = '<li class="text-slate-500">Nenhuma paleta cadastrada — a verificação de cor não roda.</li>';
+  }
+
+  dados.registros.forEach((p) => {
+    const li = document.createElement('li');
+    li.className = 'flex flex-wrap items-center gap-2 rounded-lg px-2 py-1';
+    const nivel = document.createElement('span');
+    nivel.className = `text-xs px-2 py-0.5 rounded-full ${CORES_NIVEL[p.nivel] || CORES_NIVEL.revisao}`;
+    nivel.textContent = p.nivel;
+    li.appendChild(nivel);
+
+    [['proibidas', p.cores_proibidas], ['permitidas', p.cores_permitidas]]
+      .forEach(([rotulo, cores]) => {
+        if (!cores || !cores.length) return;
+        const bloco = document.createElement('span');
+        bloco.className = 'flex items-center gap-1 text-xs text-slate-600';
+        bloco.textContent = `${rotulo}:`;
+        cores.forEach((c) => {
+          /* A amostra é decorativa: o código da cor vem escrito ao lado, para
+             não depender de percepção de cor (WCAG 1.4.1). */
+          const amostra = document.createElement('span');
+          amostra.className = 'inline-block h-3 w-3 rounded border border-traco';
+          amostra.style.backgroundColor = c;
+          amostra.setAttribute('aria-hidden', 'true');
+          const codigo = document.createElement('span');
+          codigo.textContent = c;
+          bloco.append(amostra, codigo);
+        });
+        li.appendChild(bloco);
+      });
+    lista.appendChild(li);
+  });
+
+  el('paleta-aviso').textContent = dados.aviso;
+}
+
+el('form-paleta').addEventListener('submit', (ev) => {
+  ev.preventDefault();
+  const nivel = el('paleta-nivel').value;
+  const corpo = {};
+  if (nivel === 'cliente') {
+    if (!clienteSelecionado) { erroAdmin('Selecione um cliente na lista acima.'); return; }
+    corpo.cliente_id = clienteSelecionado.id;
+  } else if (nivel === 'projeto') {
+    const projetoId = el('regras-projeto').value;
+    if (!projetoId) { erroAdmin('Escolha um projeto em "ver como no projeto".'); return; }
+    corpo.projeto_id = Number(projetoId);
+  }
+  /* Lista vazia É um valor: apaga a paleta daquele nível. Por isso o campo vai
+     no corpo mesmo quando o texto está em branco. */
+  corpo[el('paleta-lista').value] = el('paleta-cores').value
+    .split(',').map((c) => c.trim()).filter(Boolean);
+
+  acaoAdmin(async () => {
+    await apiAdmin('/api/v1/admin/paletas', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(corpo)
+    });
+    el('paleta-cores').value = '';
+    await desenharPaletas();
   });
 });
 

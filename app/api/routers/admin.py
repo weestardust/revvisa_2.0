@@ -53,6 +53,7 @@ from app.db.models import (
     Cliente,
     CriterioQualidade,
     GuiaEstilo,
+    PaletaMarca,
     ProjetoCurso,
     EscopoApontamento,
     RegraCandidata,
@@ -69,6 +70,7 @@ from app.db.models import (
 from app.services import custos
 from app.services import criterios as svc_criterios
 from app.services import guias as svc_guias
+from app.services import marca as svc_marca
 from app.services import regras as svc_regras
 from app.services.auditoria import registrar as registrar_auditoria
 from app.services.regras import _nivel_regra, _obter_regras_ativas
@@ -1642,3 +1644,166 @@ def rejeitar(
         detalhe=f"REJEITADA; termo='{candidata.termo}'",
     )
     return _candidata_saida(candidata)
+
+
+# ---------------------------------------------------------------------------
+# Paleta de marca (P6.5 / RF-050)
+# ---------------------------------------------------------------------------
+# Cadastro do que a verificacao ESTATICA de cor vai procurar. Nao entra em
+# `regras_estilo` de proposito: aquela tabela alimenta o prompt de TEXTO, e uma
+# regra de cor la seria aceita e nunca produziria apontamento (v1.7 §1.2).
+class PaletaEntrada(BaseModel):
+    cliente_id: int | None = None
+    projeto_id: int | None = None
+    cores_proibidas: list[str] | None = None
+    cores_permitidas: list[str] | None = None
+
+    @field_validator("cores_proibidas", "cores_permitidas")
+    @classmethod
+    def _normalizar_cores(cls, v: list[str] | None) -> list[str] | None:
+        if v is None:
+            return None
+        normalizadas = []
+        for bruto in v:
+            cor = svc_marca.normalizar_cor(bruto)
+            if cor is None:
+                # Cor invalida nao pode entrar: ela nunca casaria com nada, e o
+                # Admin acreditaria ter proibido uma cor que o sistema ignora.
+                raise ValueError(f"cor invalida: '{bruto}'")
+            if cor not in normalizadas:
+                normalizadas.append(cor)
+        return normalizadas
+
+
+class PaletaSaida(BaseModel):
+    id: int
+    nivel: str
+    cliente_id: int | None
+    projeto_id: int | None
+    cores_proibidas: list[str] | None
+    cores_permitidas: list[str] | None
+    is_active: bool
+
+
+class PaletaResposta(BaseModel):
+    registros: list[PaletaSaida]
+    vigente: dict | None = None
+    aviso: str
+
+
+def _paleta_saida(p: PaletaMarca) -> PaletaSaida:
+    nivel = "projeto" if p.projeto_id else ("cliente" if p.cliente_id else "casa")
+    return PaletaSaida(
+        id=p.id, nivel=nivel, cliente_id=p.cliente_id, projeto_id=p.projeto_id,
+        cores_proibidas=_json_ou_none(p.cores_proibidas),
+        cores_permitidas=_json_ou_none(p.cores_permitidas),
+        is_active=p.is_active,
+    )
+
+
+_AVISO_PALETA = (
+    "A verificacao e ESTATICA: procura a cor no fonte do pacote (CSS, HTML, "
+    "XML de PPTX/DOCX). NAO cobre cor dentro de imagem, cor calculada em "
+    "JavaScript nem a aparencia final da tela — isso depende do P3. "
+    "'Nenhuma cor proibida encontrada' nao significa 'identidade visual correta'."
+)
+
+
+@router.get("/paletas", response_model=PaletaResposta)
+def listar_paletas(
+    cliente_id: int | None = None,
+    projeto_id: int | None = None,
+    db: Session = Depends(get_db),
+    _admin: Usuario = Depends(get_current_admin),
+) -> PaletaResposta:
+    consulta = select(PaletaMarca)
+    alvo = None
+    if projeto_id is not None:
+        alvo = db.get(ProjetoCurso, projeto_id)
+        if alvo is None:
+            raise HTTPException(status_code=404, detail="Projeto nao encontrado.")
+        consulta = consulta.where(
+            or_(PaletaMarca.cliente_id.is_(None),
+                and_(PaletaMarca.cliente_id == alvo.cliente_id,
+                     or_(PaletaMarca.projeto_id.is_(None),
+                         PaletaMarca.projeto_id == projeto_id)))
+        )
+    elif cliente_id is not None:
+        consulta = consulta.where(
+            or_(PaletaMarca.cliente_id.is_(None),
+                PaletaMarca.cliente_id == cliente_id)
+        )
+
+    registros = db.execute(consulta.order_by(PaletaMarca.id)).scalars().all()
+    vigente = None
+    if alvo is not None:
+        vigente = svc_marca.paleta_vigente(
+            db, projeto_id=projeto_id, cliente_id=alvo.cliente_id
+        )
+    return PaletaResposta(
+        registros=[_paleta_saida(p) for p in registros],
+        vigente=vigente,
+        aviso=_AVISO_PALETA,
+    )
+
+
+@router.put("/paletas", response_model=PaletaSaida)
+def definir_paleta(
+    dados: PaletaEntrada,
+    db: Session = Depends(get_db),
+    admin: Usuario = Depends(get_current_admin),
+) -> PaletaSaida:
+    """
+    Cria ou atualiza a paleta de um nivel (upsert, como os criterios).
+
+    Lista ausente nao apaga a existente; lista vazia apaga. Mesma semantica
+    campo a campo do RF-041, pelo mesmo motivo: editar as proibidas nao pode
+    zerar as permitidas que ninguem tocou.
+    """
+    if dados.projeto_id is not None:
+        projeto = db.get(ProjetoCurso, dados.projeto_id)
+        if projeto is None:
+            raise HTTPException(status_code=404, detail="Projeto nao encontrado.")
+        cliente_id = projeto.cliente_id
+        filtro = (PaletaMarca.projeto_id == dados.projeto_id,)
+    else:
+        cliente_id = dados.cliente_id
+        if cliente_id is not None and db.get(Cliente, cliente_id) is None:
+            raise HTTPException(status_code=404, detail="Cliente nao encontrado.")
+        filtro = (
+            PaletaMarca.projeto_id.is_(None),
+            PaletaMarca.cliente_id == cliente_id if cliente_id is not None
+            else PaletaMarca.cliente_id.is_(None),
+        )
+
+    paleta = db.execute(select(PaletaMarca).where(*filtro)).scalar_one_or_none()
+    novo = paleta is None
+    if novo:
+        paleta = PaletaMarca(
+            cliente_id=cliente_id, projeto_id=dados.projeto_id, is_active=True
+        )
+        db.add(paleta)
+
+    mudancas: list[str] = []
+    for campo in ("cores_proibidas", "cores_permitidas"):
+        valor = getattr(dados, campo)
+        if valor is None:
+            continue
+        serializado = json.dumps(valor, ensure_ascii=False)
+        if serializado != getattr(paleta, campo):
+            mudancas.append(f"{campo}={len(valor)} cor(es)")
+            setattr(paleta, campo, serializado)
+
+    if mudancas or novo:
+        db.commit()
+        db.refresh(paleta)
+        registrar_auditoria(
+            db, admin,
+            AcaoAuditoria.REGRA_CRIAR if novo else AcaoAuditoria.REGRA_EDITAR,
+            f"paleta:{paleta.id}",
+            detalhe=f"paleta de marca; " + ("; ".join(mudancas) or "sem mudanca"),
+        )
+    else:
+        db.rollback()
+
+    return _paleta_saida(paleta)

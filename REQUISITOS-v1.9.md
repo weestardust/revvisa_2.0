@@ -406,3 +406,59 @@ significaria divergir em silêncio (fatias 3 e 4).
 hoje), editar teto e preços de IA pela tela (é configuração de ambiente, RF-052 §3.3), e
 qualquer coisa em navegador real — todas as 172 verificações são de servidor mais a
 análise estática de acessibilidade.
+
+---
+
+## P6.5 — paleta de marca por verificação estática (RF-050, 2026-07-30)
+
+Fora do P1.6, mas entregue logo em seguida por dependência direta: o RF-050 é **cadastro**,
+e sem a tela do P1.6 ele nasceria inutilizável — o mesmo erro que o P1.5 cometeu.
+
+Tabela `paletas_marca` (migração `cfaaa1e796b7`), `app/services/marca.py`,
+`GET/PUT /api/v1/admin/paletas`, bloco na tela e `scripts/testar_marca.py`
+(**37 verificações de custo zero**).
+
+### O que ele faz, e o que deliberadamente não faz
+
+Procura cores proibidas (ou fora da paleta permitida) **no fonte** do pacote: `#RRGGBB`,
+`#RGB`, `rgb()/rgba()` e o `val="RRGGBB"` do XML de PPTX/DOCX. Sem navegador, sem modelo de
+visão, custo zero por execução.
+
+**Não pega** cor dentro de imagem raster, cor calculada em JavaScript, cor de biblioteca de
+terceiros, nem a aparência final da tela. Para isso continua valendo o RF-046/P3. Essa
+limitação está escrita em **três lugares** de propósito — na justificativa de cada
+apontamento, no aviso da tela e no retorno da API — porque a leitura errada mais cara aqui
+é "nenhuma cor proibida encontrada" virar "identidade visual aprovada".
+
+### Quatro decisões
+
+**Não cabe em `regras_estilo`.** Aquela tabela alimenta exclusivamente o prompt de texto, e
+nenhum `TipoRegra` é cromático: uma regra de cor cadastrada ali seria aceita pelo banco e
+nunca produziria apontamento — falha silenciosa e plausível (v1.7 §1.2). Daí a tabela nova.
+
+**Nenhum enum novo.** O apontamento usa `CategoriaApontamento.REGRA_CLIENTE` e
+`EscopoApontamento.VISUAL`, ambos já existentes. Criar uma categoria "Marca" mudaria a lista
+de categorias **dentro do system prompt** e quebraria a comparabilidade de todo o histórico
+de medição — o mesmo motivo que trava o prompt desde o P1.5.
+
+**Escopo Visual, portanto nunca auto-aplicável.** Já era regra do `Apontamento.auto_aplicavel`
+(v1.2 §5). Trocar uma cor no CSS é alterar layout, e nada garante que a substituta caiba no
+desenho. Uma verificação confirma que nem marcando `objetivo=True` com âncora o apontamento
+passa a ser aplicável.
+
+**Precedência campo a campo, e não união das listas.** Projeto sobrepõe cliente, que
+sobrepõe a casa — só nas listas que preencheu. Unir as listas seria tentador ("a casa proíbe
+X, o cliente proíbe Y, então ambos"), mas tornaria **impossível liberar** no projeto uma cor
+proibida acima. "Não consigo desligar isso" é exatamente o que a marca de não-negociável
+(RF-051) resolve de forma deliberada — não pode ser efeito colateral de acúmulo silencioso.
+
+### Onde roda no pipeline
+
+Depois da revisão por IA, sobre a **mesma pasta já extraída**, dentro de um `try` próprio:
+uma falha na verificação de cor não pode derrubar um relatório de IA que já foi pago. E sem
+paleta cadastrada, não abre um único arquivo.
+
+Também entrou um ajuste em `_persistir_apontamentos`: **escopo explícito vence**. Apontamento
+que não veio da IA já sabe o seu escopo, e o "trecho não localizado" deixou de ser avisado
+para achados visuais — eles não têm âncora por natureza (apontam um valor no CSS, não um
+fragmento de texto), e o alarme falso esconderia os casos que importam.
