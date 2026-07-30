@@ -113,6 +113,13 @@ jobs:
       - name: Teto e alerta de custo de IA (P0.12) — 54 verificações
         run: python -m scripts.testar_custos
 
+      # Integridade estática (P6.2). O risco aqui é achar DEMAIS: uma
+      # verificação barulhenta ensina o revisor a ignorar a seção inteira, e
+      # seção ignorada é pior que ausente — dá a impressão de que alguém
+      # conferiu. Metade das verificações confere o que NÃO deve ser apontado.
+      - name: Integridade estática do pacote (P6.2) — 23 verificações
+        run: python -m scripts.testar_integridade
+
       # Paleta de marca (RF-050): verificação ESTÁTICA de cor no fonte. O
       # risco que ela cobre é de leitura, não de crash — "nenhuma cor proibida
       # encontrada" não pode virar "identidade visual aprovada", e a

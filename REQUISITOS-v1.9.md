@@ -462,3 +462,43 @@ Também entrou um ajuste em `_persistir_apontamentos`: **escopo explícito vence
 que não veio da IA já sabe o seu escopo, e o "trecho não localizado" deixou de ser avisado
 para achados visuais — eles não têm âncora por natureza (apontam um valor no CSS, não um
 fragmento de texto), e o alarme falso esconderia os casos que importam.
+
+---
+
+## P6.2 — integridade estática do pacote (2026-07-30)
+
+`app/services/integridade.py` + `scripts/testar_integridade.py`
+(**23 verificações de custo zero**). Sem migração, sem cadastro, sem tela: roda para todo
+pacote, porque arquivo ausente é arquivo ausente para qualquer cliente.
+
+### Quatro checagens
+
+1. `src`/`href` local apontando para arquivo que **não existe** no pacote;
+2. arquivo de mídia com **0 byte** — existe, passa por qualquer checagem de link, e não
+   toca nem aparece;
+3. **âncora órfã**: `href="#id"` sem `id`/`name` correspondente na mesma página;
+4. **handler órfão**: `onclick="funcao()"` sem `function funcao` em nenhum arquivo.
+
+### O risco aqui é achar demais, não de menos
+
+Um SCORM real tem caminho montado em JavaScript, biblioteca de terceiros e link externo aos
+montes. Apontar tudo o que *parece* quebrado encheria o relatório de ruído e ensinaria o
+revisor a ignorar a seção — e **seção ignorada é pior que seção ausente**, porque dá a
+impressão de que alguém conferiu.
+
+Por isso ficam de fora, com o motivo escrito no código: link externo (`http`, `//cdn`,
+`mailto:`, `data:`), caminho com `{{x}}`/`${x}`, método de objeto (`player.play()`),
+globais do navegador e do runtime SCORM (`window`, `API`, `pipwerks`…), e o idioma
+`href="#"`. **Metade das 23 verificações confere justamente o que não deve ser apontado.**
+
+### O que ele não é
+
+**Não é QA funcional.** Não executa o curso, não clica em botão, não valida a navegação nem
+a conversa com o LMS. Isso exige o P3 e, antes dele, a decisão de produto **P6.4** — que
+segue pendente (v1.5 §6). O apontamento se identifica com o prefixo `[Integridade]`
+justamente para o revisor saber o que está lendo.
+
+Categoria `Qualidade Instrucional` e escopo `Interface` por falta de opção melhor: criar
+uma categoria "Integridade" alteraria o enum que alimenta o schema da resposta da IA, e essa
+troca não vale o risco de mexer no contrato de medição. É um compromisso consciente, não
+uma escolha semântica.

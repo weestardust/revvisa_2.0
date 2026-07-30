@@ -86,6 +86,7 @@ from app.core.progresso import (
     limpar_cancelamento,
     limpar_detalhe,
 )
+from app.services import integridade as svc_integridade
 from app.services import marca as svc_marca
 from app.services.criterios import _obter_criterios_ativos
 from app.services.custos import Uso, registrar_consumo
@@ -2010,6 +2011,26 @@ def processar_scorm_task(self, tarefa_id: int) -> dict:
         except Exception:  # pragma: no cover — extra nao pode derrubar revisao
             logger.exception(
                 "Revisao %s: falha na verificacao estatica de paleta; "
+                "o relatorio segue com o resultado da IA.", revisao.id,
+            )
+
+        # ------------------- 5c. Integridade estatica do pacote (P6.2)
+        # Determinística, custo zero, sobre a pasta ja extraida. NAO e QA
+        # funcional: nao executa o curso nem fala com o LMS (P6.4 segue
+        # pendente). Roda para TODO pacote, sem cadastro previo — diferente da
+        # paleta, aqui nao ha nada para configurar: arquivo ausente e arquivo
+        # ausente para qualquer cliente.
+        try:
+            achados_integridade = svc_integridade.verificar_pacote(pasta_extracao)
+            if achados_integridade:
+                logger.info(
+                    "Revisao %s: %d apontamento(s) de integridade "
+                    "(verificacao estatica).", revisao.id, len(achados_integridade),
+                )
+                apontamentos.extend(achados_integridade)
+        except Exception:  # pragma: no cover — extra nao pode derrubar revisao
+            logger.exception(
+                "Revisao %s: falha na verificacao de integridade; "
                 "o relatorio segue com o resultado da IA.", revisao.id,
             )
 

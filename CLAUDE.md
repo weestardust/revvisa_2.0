@@ -95,6 +95,13 @@ já tem familiaridade com o código e prefere respostas diretas.
   **nunca** vira regra sozinha; migração `8f2c1a4b7d90` (o valor `guia.enviar` faltou
   no lote da fatia 1). `testar_admin.py` (172 verificações). **P1.6 COMPLETO:**
   cadastrar cliente, usuário, regra, critério e guia não exige mais SQL — ver `REQUISITOS-v1.9.md`.
+- **Integridade estática do pacote (P6.2 — ✅ 2026-07-30)**: `app/services/integridade.py`
+  aponta `src`/`href` para arquivo ausente, mídia com 0 byte, âncora órfã e handler
+  chamando função inexistente. Roda para **todo** pacote (não há o que cadastrar), custo
+  zero, escopo `Interface` e nunca objetivo. **Conservadora de propósito**: link externo,
+  caminho montado por template, método de objeto e global do navegador ficam de fora —
+  metade das 23 verificações confere o que **não** deve ser apontado. **Não é QA
+  funcional**: não executa o curso nem fala com o LMS (P6.4 segue pendente).
 - **Paleta de marca por verificação estática (P6.5 / RF-050 — ✅ 2026-07-30)**: tabela
   `paletas_marca` (migração `cfaaa1e796b7`) + `app/services/marca.py` + cadastro no Admin.
   Acha `#RGB`/`#RRGGBB`/`rgb()`/`val="RRGGBB"` **no fonte** do pacote, normalizando (a mesma
