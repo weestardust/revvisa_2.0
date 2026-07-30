@@ -226,7 +226,7 @@ def meus_projetos(
     )
 
     # Deny-by-default: qualquer papel diferente de AdminGlobal precisa de vinculo.
-    if usuario.role != RoleUsuario.ADMIN_GLOBAL:
+    if not e_admin(usuario):
         stmt = stmt.join(
             UsuarioProjeto, UsuarioProjeto.projeto_id == ProjetoCurso.id
         ).where(UsuarioProjeto.usuario_id == usuario.id)
@@ -274,7 +274,7 @@ def listar_revisoes(
         .join(ProjetoCurso, ProjetoCurso.id == RevisaoSCORM.projeto_id)
     )
 
-    if usuario.role != RoleUsuario.ADMIN_GLOBAL:
+    if not e_admin(usuario):
         stmt = stmt.join(
             UsuarioProjeto, UsuarioProjeto.projeto_id == RevisaoSCORM.projeto_id
         ).where(UsuarioProjeto.usuario_id == usuario.id)

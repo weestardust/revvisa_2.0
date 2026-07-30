@@ -17,7 +17,7 @@ RF-050 (paleta proibida), que sem tela nasceria inutilizável.
 | # | Conteúdo | Estado |
 |---|---|---|
 | 1 | Clientes e projetos | ✅ 2026-07-30 |
-| 2 | Usuários, papéis e vínculos com projeto | — |
+| 2 | Usuários, papéis e vínculos com projeto | ✅ 2026-07-30 |
 | 3 | Regras de estilo (4 níveis + não-negociável) | — |
 | 4 | Critérios de qualidade e categorias por projeto | — |
 | 5 | Guias de estilo e aprovação de candidatas (RF-011) | — |
@@ -99,8 +99,8 @@ cadastro e não deploy. **Esta fatia não converte papel em dado** — seria mig
 maior que a fatia inteira e não é pré-requisito dela.
 
 O que ela faz é não piorar: nenhuma decisão de papel nova foi espalhada pelos endpoints —
-todos usam o `get_current_admin` que já existia. A conversão fica para a fatia 2, onde ela
-é o assunto (usuários e papéis), com a decisão tomada ali e não por acidente aqui.
+todos usam o `get_current_admin` que já existia. A análise e a decisão ficaram para a
+fatia 2, onde papel é o assunto — ver §2.1, que traz a medição e a recomendação final.
 
 ### 1.6 Verificação
 
@@ -108,3 +108,95 @@ todos usam o `get_current_admin` que já existia. A conversão fica para a fatia
 normalização de nome, 409 de duplicado, unicidade por cliente, edição, ativação e
 desativação, os seis endpoints recusando quem não é Admin, o ciclo completo do item 1.1 e
 a trilha de auditoria com valor antes/depois.
+
+---
+
+## Fatia 2 — usuários, papéis e vínculos (2026-07-30)
+
+`GET/POST/PATCH` em `/api/v1/admin/usuarios`, `GET /api/v1/admin/papeis` e
+`GET/POST/DELETE` em `/api/v1/admin/usuarios/{id}/projetos`, com a tela correspondente.
+**Sem migração:** o modelo já tinha tudo (`Usuario`, `UsuarioProjeto`); faltava a porta.
+
+### 2.1 A recomendação prometida sobre "papel é dado, não `if`"
+
+**Recomendação: não converter o enum agora — e o motivo é uma medição, não uma preferência.**
+
+Contei todos os pontos do código que decidem comportamento por papel. São sete, e **todos
+fazem a mesma pergunta**: `role == ADMIN_GLOBAL`. Nenhum distingue DI de DG de Equipe de
+Revisão — essa diferença vive no `escopo` do apontamento (`models.py`), não no papel.
+
+O que isso significa na prática:
+
+| Pergunta | Resposta |
+|---|---|
+| Um 5º perfil que se comporte como não-admin (ex.: "Gerente", "Cliente leitor") custa quanto? | Uma migração de enum, **zero** mudança de lógica: ele já cai no caminho "precisa de vínculo" |
+| E converter `RoleUsuario` numa tabela resolveria o quê? | Permitiria **cadastrar o nome** de um papel. Não permitiria definir o que ele pode fazer |
+| E definir o que ele pode fazer? | Exige matriz de permissões — item novo, muito maior, e que hoje não tem caso de uso concreto |
+
+Ou seja: converter o enum entregaria a metade barata e sem valor (o nome) e deixaria a
+metade cara (o comportamento) exatamente onde está. Fazer isso "para ficar preparado"
+custaria migração, refatoração de sete pontos e uma tabela a manter — em troca de nada que
+alguém tenha pedido.
+
+**O que a fatia fez em vez disso**, que era a parte que valia:
+
+- `permissoes.e_admin(usuario)` dá **um nome** à pergunta que estava repetida em sete
+  lugares. Se um dia a regra deixar de ser "é admin?", há um lugar para mudar.
+- `GET /api/v1/admin/papeis` devolve os papéis **lidos do enum**, e a tela monta o
+  formulário a partir dessa lista. Um papel novo aparece no cadastro assim que existir no
+  modelo, sem editar HTML. É o máximo de "papel é dado" que hoje tem valor real.
+
+Registrado como **P1.10(a)** no backlog: se um cliente exigir um perfil com comportamento
+próprio, aí a matriz de permissões vira item com caso de uso, e não especulação.
+
+### 2.2 Duas travas contra ficar trancado para fora
+
+Ambas verificadas antes de qualquer escrita:
+
+1. **Ninguém edita o próprio papel nem se desativa.** Um Admin que se rebaixa por engano
+   perde acesso à tela que desfaria o engano — e a recuperação seria um script no servidor,
+   exatamente o que o P1.6 existe para eliminar.
+2. **O último Admin ativo não pode ser rebaixado nem desativado.** Sem isso o sistema fica
+   sem nenhum administrador e o cadastro inteiro vira inalcançável pela interface.
+
+A segunda é mais sutil do que parece: ela não pode ser "não mexa em Admin", senão dois
+administradores nunca poderiam se corrigir mutuamente. A regra é sobre o **resultado** —
+recusa só quando a operação deixaria zero admins ativos. Quatro verificações cobrem isso,
+incluindo o caso legítimo (com outro Admin ativo, rebaixar um administrador é permitido).
+
+### 2.3 Senha: o que entra, o que sai e o que nunca aparece
+
+- Mínimo de 8 caracteres, gravada com o `gerar_hash_senha` (bcrypt) que o login já usa.
+- **Nunca** volta na resposta — nem a senha, nem o hash.
+- A auditoria registra `senha redefinida`, jamais o valor. Duas verificações procuram as
+  senhas de teste dentro de todos os detalhes de auditoria para garantir que não vazaram.
+- E-mail é normalizado (minúsculas, sem espaços): `Igor@Revvo.com.br` e
+  `igor@revvo.com.br` são a mesma pessoa, e permitir os dois criaria um cadastro que falha
+  no login de forma inexplicável.
+
+**Sem dependência nova para validar e-mail.** `email-validator` não está instalado e não
+foi acrescentado só para isto — mesma decisão do P5.1/P5.2. A validação recusa erro
+grosseiro (sem `@`, sem domínio, com espaço); a prova real de que o endereço existe seria
+mandar mensagem, que é o P1.8.
+
+### 2.4 Aqui o DELETE é correto — e na fatia 1 não era
+
+Vínculo **pode** ser apagado, diferente de cliente e projeto. O critério é o mesmo dos dois
+casos: vínculo não é histórico, é **permissão vigente**. Revogá-lo não apaga revisão,
+apontamento nem trilha — e a revogação em si fica registrada na auditoria. Já um cliente
+apagado levaria junto a explicação de relatórios antigos.
+
+Vincular duas vezes é **idempotente** de propósito: o estado final é o pedido, repetir não
+é erro do Admin, e não gera registro novo de auditoria.
+
+Detalhe da tela: vínculo cujo projeto **ou cliente** esteja inativo aparece riscado. O
+vínculo continua existindo, mas não dá acesso a nada (fatia 1) — exibi-lo como se estivesse
+valendo enganaria.
+
+### 2.5 Verificação
+
+`scripts/testar_admin.py` passou de 38 para **86 verificações**, todas na CI. As 48 novas
+cobrem criação e normalização, recusa de e-mail inválido e senha curta, papel fora do enum,
+as duas travas, redefinição de senha (a nova vale, a antiga não), ausência de senha na
+auditoria, o ciclo completo de vínculo — inclusive o efeito real, medido por
+`validar_acesso_projeto` antes e depois — e os sete endpoints recusando quem não é Admin.

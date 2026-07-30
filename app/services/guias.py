@@ -54,6 +54,7 @@ from app.db.models import (
     TipoRegra,
     Usuario,
 )
+from app.services.permissoes import e_admin
 from app.services.regras import criar_regra
 
 logger = logging.getLogger(__name__)
@@ -374,7 +375,7 @@ def extrair_candidatas(db: Session, guia: GuiaEstilo, client=None) -> list[Regra
 # Decisao humana
 # ---------------------------------------------------------------------------
 def _exigir_admin(usuario: Usuario) -> None:
-    if usuario.role != RoleUsuario.ADMIN_GLOBAL:
+    if not e_admin(usuario):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Apenas o administrador decide sobre regras de um guia.",

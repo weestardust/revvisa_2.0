@@ -25,6 +25,7 @@ from fastapi import HTTPException, status
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.services import permissoes
 from app.db.models import (
     EscopoApontamento,
     RegraEstilo,
@@ -95,9 +96,9 @@ def criar_regra(
             detail="Termo e recomendacao sao obrigatorios.",
         )
 
-    e_admin = usuario.role == RoleUsuario.ADMIN_GLOBAL
+    e_admin_global = permissoes.e_admin(usuario)
 
-    if revisao_id is None and not e_admin:
+    if revisao_id is None and not e_admin_global:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=(
@@ -107,7 +108,7 @@ def criar_regra(
         )
 
     # RF-051: o padrao da casa e da Revvo, nao configuracao de cliente.
-    if cliente_id is None and revisao_id is None and not e_admin:
+    if cliente_id is None and revisao_id is None and not e_admin_global:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Apenas o administrador cadastra o padrao da casa.",

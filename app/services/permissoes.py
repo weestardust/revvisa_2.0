@@ -36,6 +36,24 @@ _NAO_ENCONTRADO_REVISAO = HTTPException(
 )
 
 
+def e_admin(usuario: Usuario) -> bool:
+    """
+    Unica pergunta que o sistema faz sobre papel: "e AdminGlobal?".
+
+    Existe desde o P1.6 fatia 2 para dar UM nome a uma comparacao que estava
+    repetida em sete lugares. Nao e enfeite: a medicao feita antes da fatia
+    mostrou que **nenhum** ponto do codigo distingue DI de DG de Equipe de
+    Revisao — essa diferenca vive no `escopo` do apontamento, nao no papel.
+
+    Consequencia pratica, registrada na v1.9 §2.1: acrescentar um 5o perfil
+    (ex.: "Gerente", "Cliente leitor") que se comporte como nao-admin ja
+    funciona hoje, com uma migracao de enum e zero mudanca de logica. O que
+    exigiria codigo e um papel com comportamento NOVO — e ai nao seria
+    cadastro, seria regra de negocio.
+    """
+    return usuario.role == RoleUsuario.ADMIN_GLOBAL
+
+
 def _tem_vinculo(db: Session, usuario_id: int, projeto_id: int) -> bool:
     """Verifica o vinculo explicito usuario<->projeto (RF-003)."""
     return (

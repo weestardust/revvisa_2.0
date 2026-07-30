@@ -28,6 +28,7 @@ from sqlalchemy.orm import Session
 from app.core.security import decodificar_token
 from app.db.database import get_db
 from app.db.models import RoleUsuario, Usuario
+from app.services.permissoes import e_admin
 
 # ---------------------------------------------------------------------------
 # Extracao do token
@@ -114,7 +115,7 @@ def get_current_admin(
     O papel e lido do BANCO (nao do token): rebaixar um admin tem efeito
     imediato, sem esperar o token expirar.
     """
-    if usuario.role != RoleUsuario.ADMIN_GLOBAL:
+    if not e_admin(usuario):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Acesso restrito a administradores.",

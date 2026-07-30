@@ -291,6 +291,7 @@ def regra(classe: str) -> str | None:
 # Utilitarios que geram REGRAS COMPOSTAS (seletor proprio), nao declaracoes.
 COMPOSTAS: dict[str, str] = {
     "space-y-1": ".space-y-1 > * + * { margin-top: 0.25rem; }",
+    "space-y-2": ".space-y-2 > * + * { margin-top: 0.5rem; }",
     "space-y-3": ".space-y-3 > * + * { margin-top: 0.75rem; }",
     "space-y-4": ".space-y-4 > * + * { margin-top: 1rem; }",
     "space-y-6": ".space-y-6 > * + * { margin-top: 1.5rem; }",

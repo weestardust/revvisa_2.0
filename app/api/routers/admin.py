@@ -34,12 +34,15 @@ from sqlalchemy.orm import Session
 
 from app.api.dependencies import get_current_admin
 from app.db.database import get_db
+from app.core.security import gerar_hash_senha
 from app.db.models import (
     AcaoAuditoria,
     Cliente,
     ProjetoCurso,
     RevisaoSCORM,
+    RoleUsuario,
     Usuario,
+    UsuarioProjeto,
 )
 from app.services import custos
 from app.services.auditoria import registrar as registrar_auditoria
@@ -457,3 +460,333 @@ def editar_projeto(
         db.rollback()
 
     return _projeto_saida(db, projeto)
+
+
+# ---------------------------------------------------------------------------
+# Cadastro de usuarios e vinculos com projeto (P1.6 fatia 2 / RF-002)
+# ---------------------------------------------------------------------------
+# Duas travas de seguranca que este bloco implementa, e o motivo de cada uma:
+#
+#   1. Ninguem edita o proprio papel nem se desativa. Um Admin que se rebaixa
+#      por engano perde o acesso a tela que desfaria o engano — so um script no
+#      servidor recuperaria, que e exatamente o que o P1.6 existe para eliminar.
+#   2. O ultimo Admin ativo nao pode ser rebaixado nem desativado. Sem isso, o
+#      sistema fica sem nenhum administrador e o cadastro inteiro vira
+#      inalcancavel pela interface.
+#
+# Senha nunca aparece em resposta, em log ou na trilha de auditoria. O detalhe
+# auditado e "senha redefinida", nunca o valor.
+SENHA_MINIMA = 8
+
+
+def _limpar_email(valor: str) -> str:
+    """
+    Normaliza o e-mail: sem espacos e em minusculas.
+
+    `Igor@Revvo.com.br` e `igor@revvo.com.br` sao a mesma pessoa. Sem
+    normalizar, os dois seriam cadastraveis e o login com um deles falharia de
+    forma inexplicavel para quem tentasse com o outro.
+    """
+    limpo = valor.strip().lower()
+    # Validacao proposital simples: sem dependencia nova (`email-validator` nao
+    # esta instalado, e a decisao de nao acrescentar dependencia so para isso e
+    # a mesma do P5.1/P5.2). O que importa aqui e recusar erro grosseiro; a
+    # prova real de que o e-mail existe seria mandar mensagem, que e o P1.8.
+    if limpo.count("@") != 1 or " " in limpo:
+        raise ValueError("informe um e-mail valido")
+    usuario_parte, _, dominio = limpo.partition("@")
+    if not usuario_parte or "." not in dominio or dominio.startswith("."):
+        raise ValueError("informe um e-mail valido")
+    return limpo
+
+
+def _validar_senha(valor: str) -> str:
+    if len(valor) < SENHA_MINIMA:
+        raise ValueError(f"a senha precisa de pelo menos {SENHA_MINIMA} caracteres")
+    return valor
+
+
+class UsuarioEntrada(BaseModel):
+    email: str
+    senha: str
+    role: RoleUsuario
+
+    @field_validator("email")
+    @classmethod
+    def _email(cls, v: str) -> str:
+        return _limpar_email(v)
+
+    @field_validator("senha")
+    @classmethod
+    def _senha(cls, v: str) -> str:
+        return _validar_senha(v)
+
+
+class UsuarioEdicao(BaseModel):
+    role: RoleUsuario | None = None
+    is_active: bool | None = None
+    senha: str | None = None
+
+    @field_validator("senha")
+    @classmethod
+    def _senha(cls, v: str | None) -> str | None:
+        return None if v is None else _validar_senha(v)
+
+
+class UsuarioSaida(BaseModel):
+    id: int
+    email: str
+    role: str
+    is_active: bool
+    projetos: int
+
+
+class VinculoEntrada(BaseModel):
+    projeto_id: int
+
+
+class VinculoSaida(BaseModel):
+    projeto_id: int
+    projeto_nome: str
+    cliente_nome: str
+    projeto_ativo: bool
+    cliente_ativo: bool
+
+
+def _usuario_saida(db: Session, usuario: Usuario) -> UsuarioSaida:
+    vinculos = db.execute(
+        select(func.count(UsuarioProjeto.projeto_id)).where(
+            UsuarioProjeto.usuario_id == usuario.id
+        )
+    ).scalar_one()
+    return UsuarioSaida(
+        id=usuario.id, email=usuario.email, role=usuario.role.value,
+        is_active=usuario.is_active, projetos=int(vinculos),
+    )
+
+
+def _admins_ativos(db: Session, exceto: int | None = None) -> int:
+    consulta = select(func.count(Usuario.id)).where(
+        Usuario.role == RoleUsuario.ADMIN_GLOBAL, Usuario.is_active.is_(True)
+    )
+    if exceto is not None:
+        consulta = consulta.where(Usuario.id != exceto)
+    return int(db.execute(consulta).scalar_one())
+
+
+@router.get("/usuarios", response_model=list[UsuarioSaida])
+def listar_usuarios(
+    db: Session = Depends(get_db),
+    _admin: Usuario = Depends(get_current_admin),
+) -> list[UsuarioSaida]:
+    """Usuarios com a contagem de projetos vinculados, inclusive inativos."""
+    usuarios = db.execute(select(Usuario).order_by(Usuario.email)).scalars().all()
+    return [_usuario_saida(db, u) for u in usuarios]
+
+
+@router.get("/papeis", response_model=list[str])
+def listar_papeis(_admin: Usuario = Depends(get_current_admin)) -> list[str]:
+    """
+    Papeis disponiveis, lidos do enum.
+
+    A tela NAO tem a lista escrita nela: um papel novo aparece no formulario
+    assim que existir no modelo. E o maximo de "papel e dado" que faz sentido
+    hoje — ver a analise na v1.9 §2.1.
+    """
+    return [papel.value for papel in RoleUsuario]
+
+
+@router.post("/usuarios", response_model=UsuarioSaida, status_code=201)
+def criar_usuario(
+    dados: UsuarioEntrada,
+    db: Session = Depends(get_db),
+    admin: Usuario = Depends(get_current_admin),
+) -> UsuarioSaida:
+    usuario = Usuario(
+        email=dados.email,
+        senha_hash=gerar_hash_senha(dados.senha),
+        role=dados.role,
+        is_active=True,
+    )
+    db.add(usuario)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Ja existe um usuario com o e-mail '{dados.email}'.",
+        )
+    db.refresh(usuario)
+
+    # A senha NAO entra no detalhe. A trilha registra que o usuario foi criado
+    # e com que papel — o valor da credencial nunca.
+    registrar_auditoria(
+        db, admin, AcaoAuditoria.USUARIO_CRIAR, f"usuario:{usuario.id}",
+        detalhe=f"email='{usuario.email}'; papel='{usuario.role.value}'",
+    )
+    return _usuario_saida(db, usuario)
+
+
+@router.patch("/usuarios/{usuario_id}", response_model=UsuarioSaida)
+def editar_usuario(
+    usuario_id: int,
+    dados: UsuarioEdicao,
+    db: Session = Depends(get_db),
+    admin: Usuario = Depends(get_current_admin),
+) -> UsuarioSaida:
+    """
+    Troca papel, ativa/desativa e redefine senha.
+
+    As duas travas do cabecalho deste bloco sao aplicadas aqui, ANTES de
+    qualquer escrita.
+    """
+    usuario = db.get(Usuario, usuario_id)
+    if usuario is None:
+        raise HTTPException(status_code=404, detail="Usuario nao encontrado.")
+
+    mudaria_papel = dados.role is not None and dados.role != usuario.role
+    mudaria_estado = dados.is_active is not None and dados.is_active != usuario.is_active
+
+    # Trava 1: nao se auto-rebaixar nem se auto-desativar.
+    if usuario.id == admin.id and (mudaria_papel or mudaria_estado):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                "Voce nao pode alterar o proprio papel nem se desativar. "
+                "Peca a outro administrador."
+            ),
+        )
+
+    # Trava 2: o sistema nao pode ficar sem nenhum Admin ativo.
+    perderia_admin = usuario.role == RoleUsuario.ADMIN_GLOBAL and usuario.is_active and (
+        (mudaria_papel and dados.role != RoleUsuario.ADMIN_GLOBAL)
+        or (mudaria_estado and dados.is_active is False)
+    )
+    if perderia_admin and _admins_ativos(db, exceto=usuario.id) == 0:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                "Este e o unico administrador ativo. Promova outro usuario "
+                "antes de rebaixar ou desativar este."
+            ),
+        )
+
+    mudancas: list[str] = []
+    if mudaria_papel:
+        mudancas.append(f"papel '{usuario.role.value}' -> '{dados.role.value}'")
+        usuario.role = dados.role
+    if mudaria_estado:
+        mudancas.append("ativado" if dados.is_active else "desativado")
+        usuario.is_active = dados.is_active
+    if dados.senha is not None:
+        usuario.senha_hash = gerar_hash_senha(dados.senha)
+        mudancas.append("senha redefinida")
+
+    if mudancas:
+        db.commit()
+        registrar_auditoria(
+            db, admin, AcaoAuditoria.USUARIO_EDITAR, f"usuario:{usuario.id}",
+            detalhe="; ".join(mudancas),
+        )
+    else:
+        db.rollback()
+
+    return _usuario_saida(db, usuario)
+
+
+@router.get("/usuarios/{usuario_id}/projetos", response_model=list[VinculoSaida])
+def listar_vinculos(
+    usuario_id: int,
+    db: Session = Depends(get_db),
+    _admin: Usuario = Depends(get_current_admin),
+) -> list[VinculoSaida]:
+    if db.get(Usuario, usuario_id) is None:
+        raise HTTPException(status_code=404, detail="Usuario nao encontrado.")
+
+    linhas = db.execute(
+        select(ProjetoCurso, Cliente)
+        .join(Cliente, Cliente.id == ProjetoCurso.cliente_id)
+        .join(UsuarioProjeto, UsuarioProjeto.projeto_id == ProjetoCurso.id)
+        .where(UsuarioProjeto.usuario_id == usuario_id)
+        .order_by(Cliente.nome, ProjetoCurso.nome)
+    ).all()
+    return [
+        VinculoSaida(
+            projeto_id=p.id, projeto_nome=p.nome, cliente_nome=c.nome,
+            projeto_ativo=p.is_active, cliente_ativo=c.is_active,
+        )
+        for p, c in linhas
+    ]
+
+
+@router.post("/usuarios/{usuario_id}/projetos", response_model=list[VinculoSaida],
+             status_code=201)
+def vincular_projeto(
+    usuario_id: int,
+    dados: VinculoEntrada,
+    db: Session = Depends(get_db),
+    admin: Usuario = Depends(get_current_admin),
+) -> list[VinculoSaida]:
+    """
+    Da a um usuario acesso a um projeto (RF-003).
+
+    O vinculo e o que separa "existe no sistema" de "ve o conteudo deste
+    cliente": qualquer papel diferente de AdminGlobal precisa dele. Por isso
+    vincular e auditado como acao propria, e nao como edicao de usuario.
+    """
+    usuario = db.get(Usuario, usuario_id)
+    if usuario is None:
+        raise HTTPException(status_code=404, detail="Usuario nao encontrado.")
+    projeto = db.get(ProjetoCurso, dados.projeto_id)
+    if projeto is None:
+        raise HTTPException(status_code=404, detail="Projeto nao encontrado.")
+
+    ja_existe = db.get(UsuarioProjeto, (usuario_id, dados.projeto_id))
+    if ja_existe is not None:
+        # Idempotente de proposito: repetir o vinculo nao e erro do Admin, e o
+        # estado final e o pedido. Nao vira registro novo de auditoria.
+        return listar_vinculos(usuario_id, db, admin)
+
+    db.add(UsuarioProjeto(usuario_id=usuario_id, projeto_id=dados.projeto_id))
+    db.commit()
+
+    registrar_auditoria(
+        db, admin, AcaoAuditoria.USUARIO_VINCULAR, f"usuario:{usuario_id}",
+        detalhe=f"vinculado ao projeto '{projeto.nome}' (id={projeto.id})",
+    )
+    return listar_vinculos(usuario_id, db, admin)
+
+
+@router.delete("/usuarios/{usuario_id}/projetos/{projeto_id}",
+               response_model=list[VinculoSaida])
+def desvincular_projeto(
+    usuario_id: int,
+    projeto_id: int,
+    db: Session = Depends(get_db),
+    admin: Usuario = Depends(get_current_admin),
+) -> list[VinculoSaida]:
+    """
+    Tira o acesso de um usuario a um projeto.
+
+    Aqui o DELETE e correto — diferente de cliente e projeto (fatia 1). O
+    vinculo nao e historico: e uma permissao vigente, e revoga-la nao apaga
+    nenhuma revisao, apontamento ou trilha. O que fica registrado e a
+    revogacao, na auditoria.
+    """
+    vinculo = db.get(UsuarioProjeto, (usuario_id, projeto_id))
+    if vinculo is None:
+        raise HTTPException(status_code=404, detail="Vinculo nao encontrado.")
+
+    projeto = db.get(ProjetoCurso, projeto_id)
+    db.delete(vinculo)
+    db.commit()
+
+    registrar_auditoria(
+        db, admin, AcaoAuditoria.USUARIO_VINCULAR, f"usuario:{usuario_id}",
+        detalhe=(
+            f"DESvinculado do projeto "
+            f"'{projeto.nome if projeto else projeto_id}' (id={projeto_id})"
+        ),
+    )
+    return listar_vinculos(usuario_id, db, admin)

@@ -129,6 +129,48 @@
             <ul id="lista-projetos" class="space-y-1 text-sm"></ul>
           </div>
         </div>
+
+        <div class="grid gap-4 sm:grid-cols-2">
+          <!-- Usuários -->
+          <div class="rounded-lg border border-slate-200 p-3">
+            <h3 class="text-sm font-medium text-slate-900 mb-2">Usuários</h3>
+            <form id="form-usuario" class="space-y-2 mb-3">
+              <label for="novo-email" class="apenas-leitor">E-mail do novo usuário</label>
+              <input id="novo-email" type="email" required placeholder="e-mail"
+                     class="w-full rounded-lg border border-traco px-3 py-1.5 text-sm bg-white focus:border-marca-500 focus:ring-2 focus:ring-marca-100 outline-none">
+              <div class="flex gap-2">
+                <label for="nova-senha" class="apenas-leitor">Senha inicial</label>
+                <input id="nova-senha" type="password" required minlength="8"
+                       placeholder="senha inicial (mín. 8)"
+                       class="flex-1 rounded-lg border border-traco px-3 py-1.5 text-sm bg-white focus:border-marca-500 focus:ring-2 focus:ring-marca-100 outline-none">
+                <label for="novo-papel" class="apenas-leitor">Papel</label>
+                <select id="novo-papel"
+                        class="rounded-lg border border-traco px-2 py-1.5 text-sm bg-white focus:border-marca-500 focus:ring-2 focus:ring-marca-100 outline-none"></select>
+                <button type="submit"
+                        class="rounded-lg bg-marca-900 text-white text-sm px-3 py-1.5 hover:bg-marca-700 transition">Criar</button>
+              </div>
+            </form>
+            <ul id="lista-usuarios" class="space-y-1 text-sm"></ul>
+          </div>
+
+          <!-- Projetos que o usuário selecionado enxerga -->
+          <div class="rounded-lg border border-slate-200 p-3">
+            <h3 class="text-sm font-medium text-slate-900 mb-2">
+              Acesso a projetos <span id="admin-usuario-atual" class="text-slate-500 font-normal"></span>
+            </h3>
+            <p class="text-xs text-slate-500 mb-2">
+              Sem vínculo, o usuário não enxerga o projeto — só o Admin Global vê tudo.
+            </p>
+            <form id="form-vinculo" class="flex gap-2 mb-3">
+              <label for="vinculo-projeto" class="apenas-leitor">Projeto a vincular</label>
+              <select id="vinculo-projeto"
+                      class="flex-1 rounded-lg border border-traco px-2 py-1.5 text-sm bg-white focus:border-marca-500 focus:ring-2 focus:ring-marca-100 outline-none"></select>
+              <button type="submit"
+                      class="rounded-lg bg-marca-900 text-white text-sm px-3 py-1.5 hover:bg-marca-700 transition">Vincular</button>
+            </form>
+            <ul id="lista-vinculos" class="space-y-1 text-sm"></ul>
+          </div>
+        </div>
       </div>
     </section>
 
@@ -619,10 +661,21 @@ let clienteSelecionado = null;
 async function carregarCadastro() {
   try {
     await desenharClientes();
+    await carregarPapeis();
+    await desenharUsuarios();
   } catch (erro) {
     return;
   }
   mostrar('painel-admin', true);
+}
+
+/* A lista de papéis vem do servidor, não escrita aqui: um papel novo aparece
+   no formulário assim que existir no modelo, sem editar a tela. */
+async function carregarPapeis() {
+  const papeis = await apiAdmin('/api/v1/admin/papeis');
+  el('novo-papel').innerHTML = papeis.map(
+    (p) => `<option value="${esc(p)}">${esc(p)}</option>`
+  ).join('');
 }
 
 function erroAdmin(mensagem) {
@@ -790,6 +843,165 @@ const alternarProjeto = (p) => alternar(
   `Desativar "${p.nome}"? Ele deixa de aceitar novos envios. ` +
   'O histórico e os relatórios continuam disponíveis.'
 );
+
+/* ---------- Usuários, papéis e vínculos (fatia 2) ---------- */
+let usuarioSelecionado = null;
+
+async function desenharUsuarios() {
+  const usuarios = await apiAdmin('/api/v1/admin/usuarios');
+  const lista = el('lista-usuarios');
+  lista.innerHTML = '';
+  const papeis = [...el('novo-papel').options].map((o) => o.value);
+
+  usuarios.forEach((u) => {
+    const li = document.createElement('li');
+    li.className = 'flex items-center justify-between gap-2 rounded-lg px-2 py-1 hover:bg-slate-50';
+
+    const nome = document.createElement('button');
+    nome.textContent = u.email;
+    nome.className = u.is_active
+      ? 'text-left flex-1 text-slate-900'
+      : 'text-left flex-1 text-slate-500 line-through';
+    nome.addEventListener('click', () => selecionarUsuario(u));
+
+    /* O papel é um <select> e não um botão: trocar papel não é uma ação
+       binária, e um menu deixa as opções visíveis sem exigir memória. */
+    const papel = document.createElement('select');
+    papel.className = 'rounded-lg border border-traco px-1 py-0.5 text-xs bg-white';
+    papel.setAttribute('aria-label', `Papel de ${u.email}`);
+    papel.innerHTML = papeis.map(
+      (p) => `<option value="${esc(p)}"${p === u.role ? ' selected' : ''}>${esc(p)}</option>`
+    ).join('');
+    papel.addEventListener('change', () => acaoAdmin(async () => {
+      await apiAdmin('/api/v1/admin/usuarios/' + u.id, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ role: papel.value })
+      });
+      await desenharUsuarios();
+    }));
+
+    const acoes = document.createElement('span');
+    acoes.className = 'flex gap-2 shrink-0';
+    const btnSenha = document.createElement('button');
+    btnSenha.className = 'text-xs text-marca-700 hover:underline';
+    btnSenha.textContent = 'senha';
+    btnSenha.addEventListener('click', () => {
+      const nova = window.prompt(`Nova senha para ${u.email} (mín. 8 caracteres):`);
+      if (!nova) return;
+      acaoAdmin(async () => {
+        await apiAdmin('/api/v1/admin/usuarios/' + u.id, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ senha: nova })
+        });
+        await desenharUsuarios();
+      });
+    });
+    const btnEstado = document.createElement('button');
+    btnEstado.className = 'text-xs text-marca-700 hover:underline';
+    btnEstado.textContent = u.is_active ? 'desativar' : 'reativar';
+    btnEstado.addEventListener('click', () => acaoAdmin(async () => {
+      await apiAdmin('/api/v1/admin/usuarios/' + u.id, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ is_active: !u.is_active })
+      });
+      await desenharUsuarios();
+    }));
+    acoes.append(btnSenha, btnEstado);
+
+    const contagem = document.createElement('span');
+    contagem.className = 'text-xs text-slate-500';
+    contagem.textContent = `${u.projetos} projeto(s)`;
+
+    li.append(nome, papel, contagem, acoes);
+    lista.appendChild(li);
+  });
+
+  if (usuarioSelecionado) {
+    const atual = usuarios.find((u) => u.id === usuarioSelecionado.id);
+    if (atual) await selecionarUsuario(atual);
+  }
+}
+
+async function selecionarUsuario(usuario) {
+  usuarioSelecionado = usuario;
+  el('admin-usuario-atual').textContent = `· ${usuario.email}`;
+
+  const [vinculos, projetos] = await Promise.all([
+    apiAdmin('/api/v1/admin/usuarios/' + usuario.id + '/projetos'),
+    apiAdmin('/api/v1/admin/projetos'),
+  ]);
+
+  const jaTem = new Set(vinculos.map((v) => v.projeto_id));
+  el('vinculo-projeto').innerHTML = projetos
+    .filter((p) => !jaTem.has(p.id))
+    .map((p) => `<option value="${p.id}">${esc(p.cliente_nome)} · ${esc(p.nome)}</option>`)
+    .join('') || '<option value="">Nenhum projeto disponível</option>';
+
+  const lista = el('lista-vinculos');
+  lista.innerHTML = '';
+  if (!vinculos.length) {
+    lista.innerHTML = '<li class="text-slate-500">Nenhum projeto vinculado.</li>';
+  }
+  vinculos.forEach((v) => {
+    const li = document.createElement('li');
+    li.className = 'flex items-center justify-between gap-2 rounded-lg px-2 py-1 hover:bg-slate-50';
+    const nome = document.createElement('span');
+    /* Projeto ou cliente inativo aparece riscado: o vínculo continua existindo,
+       mas não dá acesso a nada — mostrar como se estivesse valendo enganaria. */
+    const vigente = v.projeto_ativo && v.cliente_ativo;
+    nome.className = vigente ? 'flex-1 text-slate-900' : 'flex-1 text-slate-500 line-through';
+    nome.textContent = `${v.cliente_nome} · ${v.projeto_nome}`;
+    const btn = document.createElement('button');
+    btn.className = 'text-xs text-marca-700 hover:underline shrink-0';
+    btn.textContent = 'remover';
+    btn.addEventListener('click', () => acaoAdmin(async () => {
+      await apiAdmin(`/api/v1/admin/usuarios/${usuario.id}/projetos/${v.projeto_id}`,
+                     { method: 'DELETE' });
+      await desenharUsuarios();
+    }));
+    li.append(nome, btn);
+    lista.appendChild(li);
+  });
+}
+
+el('form-usuario').addEventListener('submit', (ev) => {
+  ev.preventDefault();
+  acaoAdmin(async () => {
+    await apiAdmin('/api/v1/admin/usuarios', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email: el('novo-email').value.trim(),
+        senha: el('nova-senha').value,
+        role: el('novo-papel').value
+      })
+    });
+    el('novo-email').value = '';
+    el('nova-senha').value = '';
+    await desenharUsuarios();
+  });
+});
+
+el('form-vinculo').addEventListener('submit', (ev) => {
+  ev.preventDefault();
+  if (!usuarioSelecionado) {
+    erroAdmin('Selecione um usuário na lista ao lado antes de vincular.');
+    return;
+  }
+  const projetoId = el('vinculo-projeto').value;
+  if (!projetoId) return;
+  acaoAdmin(async () => {
+    await apiAdmin('/api/v1/admin/usuarios/' + usuarioSelecionado.id + '/projetos', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ projeto_id: Number(projetoId) })
+    });
+    await desenharUsuarios();
+  });
+});
 
 el('admin-recolher').addEventListener('click', () => {
   const corpo = el('admin-corpo');
