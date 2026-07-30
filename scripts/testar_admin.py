@@ -8,6 +8,7 @@ Testa o cadastro administrativo (P1.6 / RF-002) — custo zero, sem IA.
 
 Fatia 1: clientes e projetos. Fatia 2: usuarios, papeis e vinculos.
 Fatia 3: regras de estilo, com os quatro niveis de precedencia.
+Fatia 4: criterios de qualidade e categorias por projeto.
 
 O que este teste protege
 ------------------------
@@ -648,10 +649,157 @@ def teste_regras_permissao(cli, admin, comum) -> None:
     como(admin)
 
 
+
+
+# ---------------------------------------------------------------------------
+# FATIA 4 — criterios de qualidade e categorias por projeto
+# ---------------------------------------------------------------------------
+def teste_criterios_campo_a_campo(db, cli, cliente_id: int, projeto_id: int) -> None:
+    secao("18. Criterios: sobreposicao CAMPO A CAMPO, nao registro a registro")
+
+    r = cli.put("/api/v1/admin/criterios", json={
+        "cliente_id": cliente_id,
+        "tom": "formal", "publico_alvo": "bancarios",
+        "instrucoes": "evitar jargao tecnico",
+    })
+    checar(r.status_code == 200 and r.json()["nivel"] == "cliente",
+           "criterio de cliente criado", r.text[:160])
+
+    # O projeto muda SO o tom. O publico-alvo tem de ser herdado.
+    r = cli.put("/api/v1/admin/criterios", json={
+        "projeto_id": projeto_id, "tom": "conversacional",
+    })
+    checar(r.status_code == 200 and r.json()["nivel"] == "projeto",
+           "criterio de projeto criado")
+
+    dados = cli.get(f"/api/v1/admin/criterios?projeto_id={projeto_id}").json()
+    vig = dados["vigente"]
+    checar(vig["tom"] == "conversacional",
+           "o tom do PROJETO sobrepoe o do cliente", str(vig.get("tom")))
+    checar(vig["publico_alvo"] == "bancarios",
+           "o publico-alvo do cliente e HERDADO (nao foi apagado pelo projeto)",
+           str(vig.get("publico_alvo")))
+    checar(vig["instrucoes"] == "evitar jargao tecnico",
+           "as instrucoes do cliente tambem sao herdadas")
+    checar(len(dados["registros"]) == 2,
+           "os dois registros aparecem separados, por nivel",
+           str(len(dados["registros"])))
+
+
+def teste_criterios_igual_worker(db, cli, projeto_id: int) -> None:
+    secao("19. O combinado da tela e o mesmo que vai para o prompt")
+
+    from app.db.models import ProjetoCurso as P
+    from app.services.criterios import _obter_criterios_ativos
+
+    projeto = db.get(P, projeto_id)
+    do_worker = _obter_criterios_ativos(
+        db, projeto_id=projeto_id, cliente_id=projeto.cliente_id
+    )
+    da_tela = cli.get(f"/api/v1/admin/criterios?projeto_id={projeto_id}").json()["vigente"]
+    checar(do_worker == da_tela,
+           "o criterio combinado na tela e IDENTICO ao que o worker monta",
+           f"worker={do_worker} tela={da_tela}")
+
+
+def teste_criterios_upsert(db, cli, cliente_id: int) -> None:
+    secao("20. Upsert: editar de novo nao cria um segundo registro")
+
+    antes = cli.get(f"/api/v1/admin/criterios?cliente_id={cliente_id}").json()
+    n_antes = len(antes["registros"])
+
+    r = cli.put("/api/v1/admin/criterios",
+                json={"cliente_id": cliente_id, "tom": "neutro"})
+    checar(r.status_code == 200, "segunda edicao do mesmo nivel funciona (upsert)")
+
+    depois = cli.get(f"/api/v1/admin/criterios?cliente_id={cliente_id}").json()
+    checar(len(depois["registros"]) == n_antes,
+           "nao surgiu um segundo criterio para o mesmo nivel",
+           f"{n_antes} -> {len(depois['registros'])}")
+
+    do_cliente = next(x for x in depois["registros"] if x["nivel"] == "cliente")
+    checar(do_cliente["tom"] == "neutro", "o tom foi atualizado")
+    checar(do_cliente["publico_alvo"] == "bancarios",
+           "campo nao enviado NAO foi apagado (semantica campo a campo)",
+           str(do_cliente["publico_alvo"]))
+
+
+def teste_categorias(db, cli, cliente_id: int, projeto_id: int) -> None:
+    secao("21. Categorias ativas (RF-042): nulo e vazio sao coisas diferentes")
+
+    dados = cli.get("/api/v1/admin/criterios").json()
+    checar(len(dados["categorias_disponiveis"]) >= 3,
+           "a tela recebe a lista de categorias validas do servidor",
+           str(dados["categorias_disponiveis"]))
+
+    r = cli.put("/api/v1/admin/criterios", json={
+        "projeto_id": projeto_id,
+        "categorias_ativas": ["Ortografia", "Gramatica"],
+    })
+    checar(r.status_code == 200 and r.json()["categorias_ativas"] == ["Ortografia", "Gramatica"],
+           "categorias ativas gravadas no projeto", r.text[:160])
+
+    vig = cli.get(f"/api/v1/admin/criterios?projeto_id={projeto_id}").json()["vigente"]
+    checar(vig.get("categorias_ativas") == ["Ortografia", "Gramatica"],
+           "as categorias entram no criterio combinado")
+
+    r = cli.put("/api/v1/admin/criterios", json={
+        "projeto_id": projeto_id, "categorias_ativas": ["Categoria Inventada"],
+    })
+    checar(r.status_code == 422,
+           "categoria fora do enum e recusada (senao a real ficaria desligada em silencio)",
+           f"veio {r.status_code}")
+
+
+def teste_criterios_desativar(db, cli, cliente_id: int, projeto_id: int) -> None:
+    secao("22. Desativar criterio nao apaga o texto")
+
+    registros = cli.get(f"/api/v1/admin/criterios?projeto_id={projeto_id}").json()["registros"]
+    do_projeto = next(x for x in registros if x["nivel"] == "projeto")
+
+    r = cli.patch(f"/api/v1/admin/criterios/{do_projeto['id']}?ativo=false")
+    checar(r.status_code == 200 and r.json()["is_active"] is False,
+           "criterio pode ser desativado", r.text[:140])
+    checar(r.json()["tom"] == "conversacional",
+           "o texto continua gravado depois de desativar")
+
+    vig = cli.get(f"/api/v1/admin/criterios?projeto_id={projeto_id}").json()["vigente"]
+    checar(vig["tom"] == "neutro",
+           "com o criterio do projeto desativado, o do cliente volta a valer",
+           str(vig.get("tom")))
+
+    r = cli.patch(f"/api/v1/admin/criterios/{do_projeto['id']}?ativo=true")
+    checar(r.json()["is_active"] is True, "e pode ser reativado")
+
+    r = cli.patch("/api/v1/admin/criterios/99999?ativo=false")
+    checar(r.status_code == 404, "criterio inexistente devolve 404")
+
+    from app.db.models import AcaoAuditoria as A, LogAuditoria as L
+    acoes = [a.acao for a in db.query(L).all()]
+    checar(A.CRITERIO_CRIAR in acoes, "criacao de criterio fica auditada")
+    checar(A.CRITERIO_EDITAR in acoes, "edicao de criterio fica auditada")
+
+
+def teste_criterios_permissao(cli, admin, comum) -> None:
+    secao("23. So o Admin mexe em criterios")
+
+    como(comum)
+    for metodo, caminho, corpo in (
+        ("get", "/api/v1/admin/criterios", None),
+        ("put", "/api/v1/admin/criterios", {"tom": "x"}),
+        ("patch", "/api/v1/admin/criterios/1?ativo=false", None),
+    ):
+        r = getattr(cli, metodo)(caminho, json=corpo) if corpo else getattr(cli, metodo)(caminho)
+        checar(r.status_code == 403,
+               f"{metodo.upper()} {caminho} recusa quem nao e Admin",
+               f"veio {r.status_code}")
+    como(admin)
+
+
 # ---------------------------------------------------------------------------
 def main() -> int:
     print("=" * 70)
-    print("TESTE DO CADASTRO ADMINISTRATIVO (P1.6 fatias 1 a 3) — CUSTO ZERO")
+    print("TESTE DO CADASTRO ADMINISTRATIVO (P1.6 fatias 1 a 4) — CUSTO ZERO")
     print("=" * 70)
 
     db, cli, admin, comum = montar()
@@ -673,6 +821,12 @@ def main() -> int:
         teste_regras_edicao(db, cli, cliente_id)
         teste_regras_duplicidade(db, cli, cliente_id)
         teste_regras_permissao(cli, admin, comum)
+        teste_criterios_campo_a_campo(db, cli, cliente_id, projeto_id)
+        teste_criterios_igual_worker(db, cli, projeto_id)
+        teste_criterios_upsert(db, cli, cliente_id)
+        teste_categorias(db, cli, cliente_id, projeto_id)
+        teste_criterios_desativar(db, cli, cliente_id, projeto_id)
+        teste_criterios_permissao(cli, admin, comum)
     finally:
         app.dependency_overrides.clear()
         db.close()

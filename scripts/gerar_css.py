@@ -306,9 +306,11 @@ COMPOSTAS: dict[str, str] = {
 # Classes escritas no HTML que NAO vem da tabela de utilitarios.
 #   desliza        -> definida no <style> do proprio index.html (animacao)
 #   apenas-leitor  -> emitida sempre, no bloco de acessibilidade lá embaixo
+#   cat-check      -> gancho de JS do P1.6 fatia 4 (le as categorias
+#                     marcadas no formulario de criterio); sem estilo proprio
 #   acao, aba, sel -> ganchos de JS (`#corpo-tabela .acao`, `#abas .aba`,
 #                     `#corpo-tabela .sel`), sem estilo proprio
-IGNORAR = {"desliza", "apenas-leitor", "acao", "aba", "sel"}
+IGNORAR = {"desliza", "apenas-leitor", "acao", "aba", "sel", "cat-check"}
 
 PREFIXOS_ESTADO = {
     "hover:": ":hover",

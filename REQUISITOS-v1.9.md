@@ -19,7 +19,7 @@ RF-050 (paleta proibida), que sem tela nasceria inutilizável.
 | 1 | Clientes e projetos | ✅ 2026-07-30 |
 | 2 | Usuários, papéis e vínculos com projeto | ✅ 2026-07-30 |
 | 3 | Regras de estilo (4 níveis + não-negociável) | ✅ 2026-07-30 |
-| 4 | Critérios de qualidade e categorias por projeto | — |
+| 4 | Critérios de qualidade e categorias por projeto | ✅ 2026-07-30 |
 | 5 | Guias de estilo e aprovação de candidatas (RF-011) | — |
 
 ---
@@ -261,3 +261,62 @@ três níveis para o mesmo termo com desempate correto, a igualdade tela × work
 não-negociável (aceita na casa, recusada com explicação no cliente), edição e desativação
 com auditoria antes/depois, termo duplicado no mesmo nível devolvendo 409, tipo fora do
 enum, ausência de DELETE e os três endpoints recusando quem não é Admin.
+
+---
+
+## Fatia 4 — critérios de qualidade e categorias por projeto (2026-07-30)
+
+`GET/PUT` em `/api/v1/admin/criterios` e `PATCH /criterios/{id}?ativo=`, com o bloco
+**Critérios de qualidade** na tela. **Sem migração.**
+
+### 4.1 Mesma mudança estrutural da fatia 3, por um motivo mais forte
+
+`_obter_criterios_ativos` saiu de `app/worker/tasks.py` para `app/services/criterios.py`
+— pela mesma razão que a precedência de regras saiu na fatia 3, mas aqui o risco é maior:
+a combinação é **campo a campo**. Uma divergência entre tela e worker não apagaria o
+critério inteiro; trocaria só o tom, ou só o público-alvo. O prompt continuaria parecendo
+correto, e o erro apareceria como "a IA calibrou estranho" meses depois.
+
+A verificação 19 exige que o dicionário combinado mostrado na tela seja **idêntico** ao que
+o worker monta.
+
+### 4.2 Por que o endpoint é `PUT` (upsert) e não `POST`
+
+O banco garante **um critério por nível** (`uq_criterio_casa` / `_cliente` / `_projeto`).
+Um `POST` devolveria 409 na segunda edição e obrigaria a tela a descobrir sozinha se o
+registro já existe — enquanto a resposta certa para "definir o tom do projeto X" é sempre a
+mesma, seja a primeira vez ou a décima.
+
+**Campo ausente não apaga o valor existente.** Mandar só `tom` altera o tom e **preserva** o
+público-alvo. Isso não é conveniência: é o que mantém a semântica campo a campo coerente
+entre o cadastro e a resolução. Uma tela que zerasse o que não foi digitado desfaria, a cada
+edição, exatamente o que o RF-041 construiu. Para apagar de fato, manda-se string vazia.
+
+### 4.3 `categorias_ativas`: nulo e vazio são coisas diferentes
+
+- **Nulo** = não configurado → todas as categorias valem.
+- **Lista vazia** = nenhuma categoria → a revisão não reporta nada.
+
+Tratar os dois como a mesma coisa desligaria a revisão de um cliente inteiro sem ninguém
+ter pedido. Por isso o campo é opcional em vez de ter default `[]`, e a tela diz por
+extenso: *"nenhuma marcada significa todas"*.
+
+Categoria fora do enum é recusada com 422. Aceitar em silêncio seria pior do que parece: o
+filtro nunca casaria com a categoria inventada, e a categoria **real** correspondente
+ficaria desligada sem explicação. A lista de categorias válidas vem do servidor
+(`categorias_disponiveis`), então uma categoria nova no enum aparece na tela sozinha.
+
+### 4.4 Desativar ≠ esvaziar
+
+Desativar um critério mantém o texto gravado e apenas o tira da combinação — quem desativa
+por engano não perde o que escreveu, e o nível de cima volta a valer. Uma verificação cobre
+exatamente isso: com o critério do projeto desativado, o tom do cliente volta a ser o
+vigente.
+
+### 4.5 Verificação
+
+`scripts/testar_admin.py` passou de 115 para **140 verificações**. As 25 novas cobrem
+herança campo a campo (o projeto muda o tom e herda público-alvo e instruções), igualdade
+tela × worker, upsert sem criar registro duplicado, campo não enviado que não apaga nada,
+categorias válidas e inválidas, desativação com retorno ao nível superior, auditoria de
+criação e edição, e os três endpoints recusando quem não é Admin.

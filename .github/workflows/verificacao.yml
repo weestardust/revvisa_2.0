@@ -116,5 +116,5 @@ jobs:
       # Cadastro administrativo (P1.6). Cobre o achado que a fatia 1 corrigiu:
       # desativar um CLIENTE não impedia nada — os projetos dele seguiam
       # aceitando upload e gastando IA, e o Admin acreditava tê-lo encerrado.
-      - name: Cadastro administrativo (RF-002) — 115 verificações
+      - name: Cadastro administrativo (RF-002) — 140 verificações
         run: python -m scripts.testar_admin

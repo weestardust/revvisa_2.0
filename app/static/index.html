@@ -232,6 +232,54 @@
           </p>
           <ul id="lista-regras" class="space-y-1 text-sm"></ul>
         </div>
+
+        <!-- Critérios de qualidade: diferente das regras, a sobreposição é
+             CAMPO A CAMPO — o projeto muda só o tom e herda o resto. Por isso
+             existe um critério por nível, e o formulário edita esse registro. -->
+        <div class="rounded-lg border border-slate-200 p-3">
+          <div class="flex flex-wrap items-baseline justify-between gap-2 mb-2">
+            <h3 class="text-sm font-medium text-slate-900">Critérios de qualidade</h3>
+            <div class="flex items-center gap-2">
+              <label for="criterio-nivel" class="text-xs text-slate-500">editando o nível</label>
+              <select id="criterio-nivel"
+                      class="rounded-lg border border-traco px-2 py-1 text-xs bg-white focus:border-marca-500 focus:ring-2 focus:ring-marca-100 outline-none">
+                <option value="casa">Padrão da casa</option>
+                <option value="cliente">Cliente selecionado</option>
+                <option value="projeto">Projeto selecionado</option>
+              </select>
+            </div>
+          </div>
+
+          <form id="form-criterio" class="space-y-2 mb-3">
+            <div class="flex gap-2">
+              <label for="criterio-tom" class="apenas-leitor">Tom</label>
+              <input id="criterio-tom" type="text" maxlength="255" placeholder="tom (ex.: formal, conversacional)"
+                     class="flex-1 rounded-lg border border-traco px-3 py-1.5 text-sm bg-white focus:border-marca-500 focus:ring-2 focus:ring-marca-100 outline-none">
+              <label for="criterio-publico" class="apenas-leitor">Público-alvo</label>
+              <input id="criterio-publico" type="text" maxlength="255" placeholder="público-alvo"
+                     class="flex-1 rounded-lg border border-traco px-3 py-1.5 text-sm bg-white focus:border-marca-500 focus:ring-2 focus:ring-marca-100 outline-none">
+            </div>
+            <label for="criterio-instrucoes" class="apenas-leitor">Instruções livres</label>
+            <textarea id="criterio-instrucoes" rows="2" placeholder="instruções livres para a revisão"
+                      class="w-full rounded-lg border border-traco px-3 py-1.5 text-sm bg-white focus:border-marca-500 focus:ring-2 focus:ring-marca-100 outline-none"></textarea>
+            <fieldset>
+              <legend class="text-xs text-slate-600 mb-1">
+                Categorias reportadas — nenhuma marcada significa "todas"
+              </legend>
+              <div id="criterio-categorias" class="flex flex-wrap gap-3 text-xs"></div>
+            </fieldset>
+            <div class="flex justify-between items-center gap-2">
+              <p class="text-xs text-slate-500">
+                Campo deixado em branco não apaga o valor já gravado.
+              </p>
+              <button type="submit"
+                      class="rounded-lg bg-marca-900 text-white text-sm px-3 py-1.5 hover:bg-marca-700 transition">Salvar critério</button>
+            </div>
+          </form>
+
+          <div id="criterio-vigente" class="text-xs text-slate-600"></div>
+          <ul id="lista-criterios" class="space-y-1 text-sm mt-2"></ul>
+        </div>
       </div>
     </section>
 
@@ -727,6 +775,7 @@ async function carregarCadastro() {
     await carregarSeletorRegras();
     await carregarTiposRegra();
     await desenharRegras();
+    await desenharCriterios();
   } catch (erro) {
     return;
   }
@@ -1179,7 +1228,10 @@ async function desenharRegras() {
   });
 }
 
-el('regras-projeto').addEventListener('change', () => acaoAdmin(desenharRegras));
+el('regras-projeto').addEventListener('change', () => acaoAdmin(async () => {
+  await desenharRegras();
+  await desenharCriterios();
+}));
 
 el('form-regra').addEventListener('submit', (ev) => {
   ev.preventDefault();
@@ -1220,6 +1272,112 @@ el('form-regra').addEventListener('submit', (ev) => {
     el('regra-recomendacao').value = '';
     el('regra-inegociavel').checked = false;
     await desenharRegras();
+  });
+});
+
+/* ---------- Critérios de qualidade (fatia 4) ---------- */
+
+/* O alvo do critério segue o mesmo par já selecionado em cima (cliente na
+   lista, projeto no seletor das regras) — evita um terceiro seletor e mantém
+   uma só noção de "onde estou trabalhando". */
+function alvoCriterio() {
+  const nivel = el('criterio-nivel').value;
+  if (nivel === 'cliente') {
+    if (!clienteSelecionado) return { erro: 'Selecione um cliente na lista acima.' };
+    return { cliente_id: clienteSelecionado.id };
+  }
+  if (nivel === 'projeto') {
+    const projetoId = el('regras-projeto').value;
+    if (!projetoId) return { erro: 'Escolha um projeto em "ver como no projeto".' };
+    return { projeto_id: Number(projetoId) };
+  }
+  return {};   // casa
+}
+
+async function desenharCriterios() {
+  const projetoId = el('regras-projeto').value;
+  const caminho = projetoId
+    ? '/api/v1/admin/criterios?projeto_id=' + projetoId
+    : '/api/v1/admin/criterios';
+  const dados = await apiAdmin(caminho);
+
+  /* Caixas de categoria montadas a partir da lista do SERVIDOR: uma categoria
+     nova no enum aparece aqui sozinha, e nenhuma categoria inventada é
+     oferecida (o servidor recusaria com 422). */
+  const marcadas = new Set((dados.vigente && dados.vigente.categorias_ativas) || []);
+  el('criterio-categorias').innerHTML = dados.categorias_disponiveis.map((c) => `
+    <label class="flex items-center gap-1">
+      <input type="checkbox" class="cat-check rounded border-traco" value="${esc(c)}"
+             aria-label="Reportar categoria ${esc(c)}"
+             ${marcadas.has(c) ? 'checked' : ''}>
+      ${esc(c)}
+    </label>`).join('');
+
+  const vig = dados.vigente;
+  el('criterio-vigente').textContent = !projetoId
+    ? 'Escolha um projeto acima para ver o critério combinado que vale nele.'
+    : (vig && Object.keys(vig).length
+        ? `Vale neste projeto — tom: ${vig.tom || '—'} · público: ${vig.publico_alvo || '—'}`
+          + ` · categorias: ${(vig.categorias_ativas || ['todas']).join(', ')}`
+        : 'Nenhum critério configurado para este projeto.');
+
+  const lista = el('lista-criterios');
+  lista.innerHTML = '';
+  dados.registros.forEach((c) => {
+    const li = document.createElement('li');
+    li.className = 'flex flex-wrap items-center gap-2 rounded-lg px-2 py-1 hover:bg-slate-50';
+    const nivel = document.createElement('span');
+    nivel.className = `text-xs px-2 py-0.5 rounded-full ${CORES_NIVEL[c.nivel] || CORES_NIVEL.revisao}`;
+    nivel.textContent = c.nivel;
+    const texto = document.createElement('span');
+    texto.className = c.is_active ? 'flex-1 text-slate-700' : 'flex-1 text-slate-500 line-through';
+    texto.textContent = [
+      c.tom && `tom: ${c.tom}`,
+      c.publico_alvo && `público: ${c.publico_alvo}`,
+      c.instrucoes && 'instruções',
+      c.categorias_ativas && `${c.categorias_ativas.length} categoria(s)`,
+    ].filter(Boolean).join(' · ') || '(vazio)';
+    const btn = document.createElement('button');
+    btn.className = 'text-xs text-marca-700 hover:underline shrink-0';
+    btn.textContent = c.is_active ? 'desativar' : 'reativar';
+    btn.addEventListener('click', () => acaoAdmin(async () => {
+      await apiAdmin(`/api/v1/admin/criterios/${c.id}?ativo=${!c.is_active}`,
+                     { method: 'PATCH' });
+      await desenharCriterios();
+    }));
+    li.append(nivel, texto, btn);
+    lista.appendChild(li);
+  });
+}
+
+el('form-criterio').addEventListener('submit', (ev) => {
+  ev.preventDefault();
+  const alvo = alvoCriterio();
+  if (alvo.erro) { erroAdmin(alvo.erro); return; }
+
+  const marcadas = [...document.querySelectorAll('.cat-check')]
+    .filter((c) => c.checked).map((c) => c.value);
+  const corpo = { ...alvo };
+  /* Campo vazio NÃO vai no corpo: `null` significa "não mexi", e mandar string
+     vazia apagaria o valor herdado sem o Admin ter pedido. */
+  const tom = el('criterio-tom').value.trim();
+  const publico = el('criterio-publico').value.trim();
+  const instrucoes = el('criterio-instrucoes').value.trim();
+  if (tom) corpo.tom = tom;
+  if (publico) corpo.publico_alvo = publico;
+  if (instrucoes) corpo.instrucoes = instrucoes;
+  if (marcadas.length) corpo.categorias_ativas = marcadas;
+
+  acaoAdmin(async () => {
+    await apiAdmin('/api/v1/admin/criterios', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(corpo)
+    });
+    el('criterio-tom').value = '';
+    el('criterio-publico').value = '';
+    el('criterio-instrucoes').value = '';
+    await desenharCriterios();
   });
 });
 

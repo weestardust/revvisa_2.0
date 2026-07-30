@@ -72,7 +72,7 @@ já tem familiaridade com o código e prefere respostas diretas.
   **O adaptador do Gemini nunca rodou contra a API real** — verificado só contra dublê;
   a primeira chamada paga é decisão do usuário. Decisões em `REQUISITOS-v1.8.md`;
   como trocar de provedor, na §6 de lá (atenção: **reiniciar o worker**).
-- **Cadastro administrativo (P1.6 — 🟡 fatias 1 a 3 de 5, 2026-07-30)**: clientes e projetos
+- **Cadastro administrativo (P1.6 — 🟡 fatias 1 a 4 de 5, 2026-07-30)**: clientes e projetos
   ganharam API (`/api/v1/admin/clientes` e `/projetos`) e a seção **Cadastro** na tela, só
   para AdminGlobal. Migração `77b8955661a3` (vocabulário de auditoria do P1.6 inteiro, de
   uma vez — alterar esse enum recria a tabela de auditoria). **Corrigiu um buraco
@@ -86,7 +86,11 @@ já tem familiaridade com o código e prefere respostas diretas.
   não-admin custa só migração de enum (v1.9 §2.1). **Fatia 3:** regras de estilo na tela, com os três níveis e quem vence — a precedência
   (`_obter_regras_ativas`) **mudou do worker para `app/services/regras.py`** para que tela
   e prompt não possam divergir, com teste exigindo conjuntos idênticos.
-  `testar_admin.py` (115 verificações). Faltam as fatias 4 e 5 (critérios, guias) — ver `REQUISITOS-v1.9.md`.
+  **Fatia 4:** critérios de qualidade e categorias por projeto — combinação **campo a
+  campo** (o projeto muda o tom e herda o resto), também movida do worker para
+  `app/services/criterios.py`; endpoint upsert, campo ausente não apaga valor herdado;
+  `categorias_ativas` nulo (todas) ≠ vazio (nenhuma).
+  `testar_admin.py` (140 verificações). Falta a fatia 5 (guias de estilo) — ver `REQUISITOS-v1.9.md`.
 - **Teto e alerta de custo de IA (P0.12 — ✅ 2026-07-29)**: cada revisão grava provedor,
   modelo, tokens e **custo estimado congelado** (migração `0af810e482bc`, 7 colunas
   nuláveis). `app/services/custos.py` soma o mês por provedor; **avisa em 80% e bloqueia
@@ -118,8 +122,8 @@ regras, critérios e precedência), `testar_guias.py` (32 checagens do RF-011, c
 da API da Anthropic) e `testar_ia.py` (78 checagens do RF-052 — requisição da Anthropic
 campo a campo, adaptador do Gemini e retentativa, com dublê dos dois provedores) e
 `testar_custos.py` (54 checagens do P0.12 — aritmética de custo, limiares, recusa no
-upload e painel do Admin) e `testar_admin.py` (115 checagens do RF-002 — clientes,
-projetos, usuários, papéis, vínculos, regras de estilo, permissão e auditoria).
+upload e painel do Admin) e `testar_admin.py` (140 checagens do RF-002 — clientes,
+projetos, usuários, papéis, vínculos, regras, critérios, permissão e auditoria).
 
 **Nunca acrescente `testar_fluxo.py` a esse workflow** — ele cobra da conta real da
 Anthropic a cada execução. Consequência: um verde na CI significa "não quebrei o que dá

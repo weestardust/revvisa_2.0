@@ -23,6 +23,7 @@ que a tela exibe diz isso, porque um numero de dinheiro sem essa ressalva vira
 "saldo" na cabeca de quem le.
 """
 
+import json
 import logging
 from datetime import datetime, timezone
 
@@ -37,7 +38,9 @@ from app.db.database import get_db
 from app.core.security import gerar_hash_senha
 from app.db.models import (
     AcaoAuditoria,
+    CategoriaApontamento,
     Cliente,
+    CriterioQualidade,
     ProjetoCurso,
     EscopoApontamento,
     RegraEstilo,
@@ -49,6 +52,7 @@ from app.db.models import (
     UsuarioProjeto,
 )
 from app.services import custos
+from app.services import criterios as svc_criterios
 from app.services import regras as svc_regras
 from app.services.auditoria import registrar as registrar_auditoria
 from app.services.regras import _nivel_regra, _obter_regras_ativas
@@ -1090,3 +1094,275 @@ def editar_regra(
         db.rollback()
 
     return _regra_saida(regra)
+
+
+# ---------------------------------------------------------------------------
+# Criterios de qualidade e categorias por projeto (P1.6 fatia 4 / RF-041, RF-042)
+# ---------------------------------------------------------------------------
+# Diferenca essencial em relacao as regras (fatia 3): criterio sobrepoe CAMPO A
+# CAMPO, nao registro a registro. O cliente define publico-alvo e tom uma vez;
+# um curso especifico muda so o tom e HERDA o resto. Por isso existe UM
+# criterio por nivel (indices unicos no banco) e a tela edita esse registro em
+# vez de acumular varios — e por isso o endpoint e um upsert, nao um create.
+#
+# `categorias_ativas` merece cuidado proprio: e a lista de categorias que a
+# revisao vai reportar (RF-042). Lista VAZIA e "nenhuma categoria", que nao e o
+# mesmo que NULO ("nao configurado, use todas"). Confundir os dois desligaria a
+# revisao inteira de um cliente sem ninguem pedir.
+_CAMPOS_TEXTO = ("instrucoes", "tom", "publico_alvo")
+
+
+class CriterioEntrada(BaseModel):
+    # Alvo: nenhum dos dois = casa; so cliente = cliente; projeto = projeto.
+    cliente_id: int | None = None
+    projeto_id: int | None = None
+    instrucoes: str | None = None
+    tom: str | None = Field(default=None, max_length=255)
+    publico_alvo: str | None = Field(default=None, max_length=255)
+    exemplos: list[dict] | None = None
+    # None = nao configurado (todas as categorias valem).
+    # [] = nenhuma categoria — desliga a revisao para este alvo.
+    categorias_ativas: list[str] | None = None
+
+    @field_validator("categorias_ativas")
+    @classmethod
+    def _categorias_conhecidas(cls, v: list[str] | None) -> list[str] | None:
+        if v is None:
+            return None
+        validas = {c.value for c in CategoriaApontamento}
+        desconhecidas = [c for c in v if c not in validas]
+        if desconhecidas:
+            # Categoria inventada nao produziria erro em lugar nenhum: o
+            # filtro simplesmente nunca casaria, e a categoria real ficaria
+            # desligada sem explicacao.
+            raise ValueError(
+                "categoria(s) desconhecida(s): " + ", ".join(desconhecidas)
+            )
+        return v
+
+
+class CriterioSaida(BaseModel):
+    id: int
+    nivel: str
+    cliente_id: int | None
+    projeto_id: int | None
+    instrucoes: str | None
+    tom: str | None
+    publico_alvo: str | None
+    exemplos: list[dict] | None
+    categorias_ativas: list[str] | None
+    is_active: bool
+
+
+class CriteriosResposta(BaseModel):
+    """Os registros por nivel MAIS o resultado combinado que vale de fato."""
+
+    registros: list[CriterioSaida]
+    # So preenchido quando a consulta informa um projeto: sem alvo, nao ha
+    # combinacao possivel.
+    vigente: dict | None = None
+    categorias_disponiveis: list[str]
+
+
+def _nivel_criterio(c: CriterioQualidade) -> str:
+    if c.projeto_id is not None:
+        return "projeto"
+    return "cliente" if c.cliente_id is not None else "casa"
+
+
+def _json_ou_none(bruto: str | None) -> list | None:
+    if not bruto:
+        return None
+    try:
+        return json.loads(bruto)
+    except json.JSONDecodeError:
+        # Mesma filosofia do worker: campo corrompido nao derruba a tela.
+        return None
+
+
+def _criterio_saida(c: CriterioQualidade) -> CriterioSaida:
+    return CriterioSaida(
+        id=c.id,
+        nivel=_nivel_criterio(c),
+        cliente_id=c.cliente_id,
+        projeto_id=c.projeto_id,
+        instrucoes=c.instrucoes,
+        tom=c.tom,
+        publico_alvo=c.publico_alvo,
+        exemplos=_json_ou_none(c.exemplos),
+        categorias_ativas=_json_ou_none(c.categorias_ativas),
+        is_active=c.is_active,
+    )
+
+
+@router.get("/criterios", response_model=CriteriosResposta)
+def listar_criterios(
+    cliente_id: int | None = None,
+    projeto_id: int | None = None,
+    db: Session = Depends(get_db),
+    _admin: Usuario = Depends(get_current_admin),
+) -> CriteriosResposta:
+    """
+    Criterios por nivel e, com `projeto_id`, o resultado COMBINADO.
+
+    O combinado vem de `services.criterios._obter_criterios_ativos` — a mesma
+    funcao que o worker usa para montar o prompt. E a unica forma de a tela
+    responder "qual tom vai valer neste curso?" sem arriscar divergir do que a
+    IA de fato recebe.
+    """
+    consulta = select(CriterioQualidade)
+    alvo_projeto = None
+    if projeto_id is not None:
+        alvo_projeto = db.get(ProjetoCurso, projeto_id)
+        if alvo_projeto is None:
+            raise HTTPException(status_code=404, detail="Projeto nao encontrado.")
+        consulta = consulta.where(
+            or_(
+                CriterioQualidade.cliente_id.is_(None),
+                and_(
+                    CriterioQualidade.cliente_id == alvo_projeto.cliente_id,
+                    or_(
+                        CriterioQualidade.projeto_id.is_(None),
+                        CriterioQualidade.projeto_id == projeto_id,
+                    ),
+                ),
+            )
+        )
+    elif cliente_id is not None:
+        consulta = consulta.where(
+            or_(CriterioQualidade.cliente_id.is_(None),
+                CriterioQualidade.cliente_id == cliente_id)
+        )
+
+    registros = db.execute(consulta.order_by(CriterioQualidade.id)).scalars().all()
+
+    vigente = None
+    if alvo_projeto is not None:
+        vigente = svc_criterios._obter_criterios_ativos(
+            db, projeto_id=projeto_id, cliente_id=alvo_projeto.cliente_id
+        )
+
+    return CriteriosResposta(
+        registros=[_criterio_saida(c) for c in registros],
+        vigente=vigente,
+        categorias_disponiveis=[c.value for c in CategoriaApontamento],
+    )
+
+
+@router.put("/criterios", response_model=CriterioSaida)
+def definir_criterio(
+    dados: CriterioEntrada,
+    db: Session = Depends(get_db),
+    admin: Usuario = Depends(get_current_admin),
+) -> CriterioSaida:
+    """
+    Cria ou atualiza O criterio de um nivel (upsert).
+
+    E upsert, e nao create, porque o banco garante UM criterio por nivel
+    (indices unicos `uq_criterio_casa`/`cliente`/`projeto`). Um POST que
+    falhasse com 409 na segunda edicao obrigaria a tela a descobrir sozinha se
+    ja existe registro — e a resposta certa para "definir o tom do projeto X"
+    e sempre a mesma, independente de ser a primeira vez.
+
+    Campo ausente (`None`) NAO apaga o valor existente: apagar exige mandar
+    string vazia. Isso preserva a semantica campo a campo — editar o tom pela
+    tela nao pode zerar o publico-alvo que ninguem tocou.
+    """
+    if dados.projeto_id is not None:
+        projeto = db.get(ProjetoCurso, dados.projeto_id)
+        if projeto is None:
+            raise HTTPException(status_code=404, detail="Projeto nao encontrado.")
+        cliente_id = projeto.cliente_id
+        filtro = (CriterioQualidade.projeto_id == dados.projeto_id,)
+    else:
+        cliente_id = dados.cliente_id
+        if cliente_id is not None and db.get(Cliente, cliente_id) is None:
+            raise HTTPException(status_code=404, detail="Cliente nao encontrado.")
+        filtro = (
+            CriterioQualidade.projeto_id.is_(None),
+            CriterioQualidade.cliente_id == cliente_id
+            if cliente_id is not None
+            else CriterioQualidade.cliente_id.is_(None),
+        )
+
+    criterio = db.execute(select(CriterioQualidade).where(*filtro)).scalar_one_or_none()
+    novo = criterio is None
+    if novo:
+        criterio = CriterioQualidade(
+            cliente_id=cliente_id, projeto_id=dados.projeto_id, is_active=True
+        )
+        db.add(criterio)
+
+    mudancas: list[str] = []
+    for campo in _CAMPOS_TEXTO:
+        valor = getattr(dados, campo)
+        if valor is None:
+            continue
+        valor = valor.strip() or None
+        if valor != getattr(criterio, campo):
+            mudancas.append(campo)
+            setattr(criterio, campo, valor)
+
+    for campo in ("exemplos", "categorias_ativas"):
+        valor = getattr(dados, campo)
+        if valor is None:
+            continue
+        serializado = json.dumps(valor, ensure_ascii=False)
+        if serializado != getattr(criterio, campo):
+            mudancas.append(campo)
+            setattr(criterio, campo, serializado)
+
+    if not mudancas and not novo:
+        db.rollback()
+        return _criterio_saida(criterio)
+
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Ja existe um criterio para este nivel.",
+        )
+    db.refresh(criterio)
+
+    saida = _criterio_saida(criterio)
+    registrar_auditoria(
+        db, admin,
+        AcaoAuditoria.CRITERIO_CRIAR if novo else AcaoAuditoria.CRITERIO_EDITAR,
+        f"criterio:{criterio.id}",
+        detalhe=f"nivel={saida.nivel}; campos: {', '.join(mudancas) or 'nenhum'}",
+    )
+    return saida
+
+
+@router.patch("/criterios/{criterio_id}", response_model=CriterioSaida)
+def alternar_criterio(
+    criterio_id: int,
+    ativo: bool,
+    db: Session = Depends(get_db),
+    admin: Usuario = Depends(get_current_admin),
+) -> CriterioSaida:
+    """
+    Ativa ou desativa um criterio inteiro.
+
+    Desativar e diferente de esvaziar: o registro continua no cadastro (com o
+    tom e o publico-alvo escritos) e simplesmente deixa de entrar na
+    combinacao. Quem desativa por engano nao perde o texto.
+    """
+    criterio = db.get(CriterioQualidade, criterio_id)
+    if criterio is None:
+        raise HTTPException(status_code=404, detail="Criterio nao encontrado.")
+
+    if criterio.is_active != ativo:
+        criterio.is_active = ativo
+        db.commit()
+        db.refresh(criterio)
+        registrar_auditoria(
+            db, admin, AcaoAuditoria.CRITERIO_EDITAR, f"criterio:{criterio.id}",
+            detalhe="ativado" if ativo else "desativado",
+        )
+    else:
+        db.rollback()
+
+    return _criterio_saida(criterio)
