@@ -1,0 +1,263 @@
+# Sistema de Revisão de E-learning por IA — resumo, custos e cobrança
+
+> Emitido em: 2026-07-30 · Uso interno Revvo
+> Preços de IA conferidos na fonte em 2026-07-30 (links no fim). **Preço de API muda:
+> confirme antes de usar este documento para fechar proposta.**
+
+---
+
+## 1. O que o sistema é, em um parágrafo
+
+Um sistema interno da Revvo que recebe um pacote de e-learning (SCORM, PPTX ou DOCX),
+extrai o texto revisável, manda esse texto para uma IA revisar segundo as regras do
+cliente, apresenta os apontamentos para uma pessoa aprovar ou rejeitar, e **devolve o
+pacote corrigido pronto para subir no LMS**. Não é um corretor ortográfico: ele aplica o
+padrão editorial da Revvo e o do cliente, e registra por que cada apontamento existiu.
+
+## 2. Como funciona, passo a passo
+
+```
+1. Upload      revisor envia o .zip/.pptx/.docx e escolhe o projeto
+2. Extração    o sistema abre o pacote e separa o texto revisável do código
+               (custo zero, sem IA)
+3. Regras      carrega do banco as regras que valem para aquele projeto e
+               CONGELA o conjunto usado nesta revisão
+4. Revisão IA  manda o texto em lotes para a IA  ← ÚNICO passo que gasta dinheiro
+5. Estático    confere paleta de marca e integridade do pacote (custo zero)
+6. Relatório   apontamentos com categoria, severidade, tela e justificativa
+7. Triagem     uma pessoa aceita, rejeita ou ignora cada apontamento
+8. Pacote      o sistema gera o .zip corrigido  ← custo zero, não chama IA
+```
+
+Quatro coisas que valem destacar para quem não acompanha o dia a dia:
+
+**O original nunca é alterado.** A correção sai num arquivo novo, e o pacote só é
+oferecido para download depois de passar por 7 barreiras de validação. Se o resultado não
+abre, não é entregue.
+
+**Nem tudo é aplicado automaticamente.** Só correções *objetivas* (ortografia, gramática,
+termo proibido com substituto definido) e que o sistema saiba exatamente onde escrever.
+Sugestão de estilo, clareza ou qualquer coisa visual **nunca** é aplicada sozinha — vai
+para o relatório e espera decisão humana.
+
+**As regras são do cliente, não do sistema.** Existem quatro níveis, do geral ao
+específico: padrão da casa (Revvo) → cliente → projeto → regra válida só naquela revisão.
+O mais específico vence, exceto regras da casa marcadas como *não-negociáveis*
+(inclusividade, acessibilidade), que não podem ser desligadas em silêncio.
+
+**Toda revisão guarda o que valeu.** As regras usadas ficam congeladas no registro da
+revisão. Seis meses depois, é possível responder "por que este apontamento saiu?" mesmo que
+o catálogo tenha mudado.
+
+## 3. O que existe hoje, funcionando
+
+| Área | Estado |
+|---|---|
+| Revisão de texto (SCORM, PPTX, DOCX) | ✅ ponta a ponta, validado com 4 pacotes reais |
+| Geração do pacote corrigido | ✅ com validação antes de entregar |
+| Relatório e triagem (aceitar/rejeitar em massa) | ✅ 45% dos apontamentos caem na aba "objetiva" |
+| Exportação em Excel, com o diff do que foi aplicado | ✅ |
+| Cadastro completo pelo Admin (clientes, projetos, usuários, regras, critérios, guias) | ✅ concluído em 30/07 |
+| Leitura de guia de estilo por IA, com aprovação humana | ✅ |
+| Paleta de marca (cor proibida) por verificação estática | ✅ concluído em 30/07 |
+| Integridade do pacote (link quebrado, mídia vazia) | ✅ concluído em 30/07 |
+| Teto e alerta de custo de IA | ✅ desligado até alguém configurar o limite |
+| Troca de fornecedor de IA sem mexer no código | ✅ Anthropic (em uso) e Google Gemini (não testado com dado real) |
+
+**Rede de segurança:** 484 verificações automáticas rodam a cada alteração do código, todas
+de custo zero. Elas não provam que "está tudo certo" — provam que nada do que dá para
+conferir de graça quebrou.
+
+## 4. Custos de IA — o que foi medido de verdade
+
+Estas são medições reais do projeto, não estimativas de catálogo. Modelo
+`claude-sonnet-5`, esforço padrão:
+
+| Pacote | Tamanho | Textos revisados | Tempo | **Custo** |
+|---|---|---|---|---|
+| Curso corporativo grande (CAIXA) | 43 MB, 868 trechos | 821 distintos | 2 min 37 s | **US$ 1,25** |
+| Curso médio (builder) | 21 MB, 420 trechos | 119 distintos | 1 min 01 s | **US$ 0,115** |
+| Curso pequeno (Storyline) | 222 trechos | ~200 | — | **~US$ 0,12** |
+
+Convertendo para a régua que interessa na hora de orçar (dólar a R$ 5,50, ordem de
+grandeza):
+
+| Porte do curso | Custo de IA por revisão | Em reais |
+|---|---|---|
+| Pequeno (até ~250 trechos) | US$ 0,10 – 0,15 | **R$ 0,55 – 0,85** |
+| Médio (~400 trechos) | US$ 0,12 – 0,30 | **R$ 0,65 – 1,65** |
+| Grande (~850 trechos) | US$ 1,25 | **R$ 6,90** |
+| Muito grande (2.700 trechos) | ~US$ 0,55 – 2,00 | **R$ 3,00 – 11,00** |
+
+> **O custo é por trecho de texto distinto, não por megabyte.** O curso de 43 MB custou 10×
+> mais que o de 21 MB não pelo tamanho do arquivo, mas porque tinha 7× mais texto único. Um
+> pacote pesado cheio de vídeo pode custar menos que um PowerPoint denso.
+
+### 4.1 O que custa zero
+
+Vale insistir nisto, porque é contraintuitivo:
+
+- **gerar o SCORM/PPTX/DOCX corrigido não chama IA** — é reescrever o arquivo com as
+  correções já aprovadas. Custo zero, quantas vezes quiser;
+- **extração, relatório, exportação em Excel, triagem**: zero;
+- **verificação de paleta de marca e de integridade do pacote**: zero;
+- **reprocessar a triagem, mudar de ideia, regerar o pacote**: zero.
+
+**Só o passo 4 (revisão por IA) gasta.** E ele gasta uma vez por revisão: reenviar o mesmo
+pacote é uma revisão nova e cobra de novo.
+
+Uma exceção pequena: **ler um guia de estilo com IA** (para propor regras) é uma chamada
+paga por guia — alguns centavos, uma vez por documento. Por isso é um botão separado, com
+aviso, e não acontece sozinho ao enviar o arquivo.
+
+### 4.2 Preços de tabela vigentes (2026-07-30)
+
+**Anthropic (Claude) — o que usamos hoje**, por milhão de tokens:
+
+| Modelo | Entrada | Saída | Leitura de cache |
+|---|---|---|---|
+| Claude Opus 5 | US$ 5 | US$ 25 | US$ 0,50 |
+| **Claude Sonnet 5** (em uso) | **US$ 2** | **US$ 10** | US$ 0,20 |
+| Claude Haiku 4.5 | US$ 1 | US$ 5 | US$ 0,10 |
+
+**Google (Gemini) — implementado, nunca testado com dado real:**
+
+| Modelo | Entrada | Saída |
+|---|---|---|
+| Gemini 3.5 Flash | US$ 1,50 | US$ 9,00 |
+| Gemini 3.5 Flash-Lite | US$ 0,30 | US$ 2,50 |
+| Gemini 2.5 Pro | US$ 1,25 | US$ 10,00 |
+
+### 4.3 ⚠️ Aviso com data marcada: o custo sobe 50% em 1º de setembro de 2026
+
+O preço do Sonnet 5 que usamos hoje (US$ 2 / US$ 10) é **promocional de lançamento e vale
+até 31 de agosto de 2026**. A partir de 1º de setembro passa a US$ 3 / US$ 15.
+
+Efeito prático, sem mudar mais nada: **a revisão do curso grande vai de US$ 1,25 para
+~US$ 1,88** (R$ 6,90 → R$ 10,30). Se houver proposta comercial com preço fechado por
+curso, esta data precisa entrar na conta.
+
+### 4.4 Três alavancas para reduzir custo, com o ganho de cada uma
+
+| Alavanca | Efeito | Situação |
+|---|---|---|
+| **Esforço de raciocínio menor** (`IA_EFFORT=medium`) | **−52% de custo, −56% de tempo**, medido | Disponível, é mudar uma configuração |
+| **Batch API** (revisão em até 24 h) | **−50%** sobre qualquer modelo | Não implementado (item P4.1) |
+| **Trocar Sonnet por Haiku** | **−50%** sobre o preço de tabela | Disponível, mas exige medir a qualidade antes |
+
+As três se somam: esforço médio + Batch + Haiku levaria a revisão do curso grande de
+US$ 1,25 para a casa de **US$ 0,15**. O que impede fazer isso hoje não é técnica — é que
+**ninguém mediu se a qualidade se mantém**, e cortar custo às cegas num sistema que corrige
+o curso do cliente é trocar dinheiro por risco. Ver seção 6.
+
+## 5. Como funciona a cobrança
+
+### 5.1 O sistema **não** cobra do cliente
+
+É importante ser direto: **não existe faturamento, plano, assinatura ou cobrança por
+cliente no sistema.** Ele não emite fatura, não conta consumo por cliente para efeito
+comercial e não tem noção de contrato. Cobrar o cliente final é uma decisão de negócio que
+ainda não foi tomada — e, quando for, vira desenvolvimento novo.
+
+O que existe é o **controle do nosso custo**: cada revisão grava provedor, modelo, tokens
+e custo estimado; o Admin vê o consumo do mês por fornecedor numa tela; e há um teto
+mensal que **avisa em 80% e bloqueia novos envios em 100%**.
+
+Duas ressalvas honestas sobre esse painel:
+
+1. **É estimativa nossa, não o saldo do fornecedor.** Se divergir da fatura, a fatura está
+   certa.
+2. **Está desligado.** Só passa a valer quando alguém preencher o limite e a tabela de
+   preços na configuração — deliberado, porque um teto mal calibrado trava a equipe inteira.
+
+### 5.2 Como os fornecedores cobram a Revvo
+
+**Anthropic (Claude):**
+- pagamento por **crédito pré-pago** ou **fatura mensal** (contas padrão recebem fatura da
+  Stripe no fim do mês; contratos enterprise são faturados por consumo do período);
+- crédito comprado **expira em 1 ano** e não é reembolsável;
+- há também a via AWS Marketplace, que é **exclusivamente pós-paga**, sem crédito.
+
+**Google (Gemini):**
+- hoje, **pré-pago** (mínimo de US$ 10);
+- o pós-pago existe, mas exige **Tier 3** (US$ 1.000 já pagos + 30 dias) e a troca manual
+  está temporariamente desabilitada;
+- crédito expira em 12 meses; ao migrar para pós-pago, o saldo restante volta para o cartão.
+
+**Situação atual da Revvo:** a conta da Anthropic é a de produção. A do Gemini foi criada em
+29/07 **para experimento**, com US$ 10, e está numa conta Google **pessoal** do responsável
+técnico — dívida registrada e consciente, a ser trocada por conta corporativa se o Gemini
+deixar de ser experimento.
+
+### 5.3 Se a Revvo for cobrar do cliente, três modelos possíveis
+
+Nenhum está implementado. Ficam como opções para a decisão comercial:
+
+| Modelo | Como funciona | Quando faz sentido |
+|---|---|---|
+| **Por curso revisado** | preço fixo por pacote, por faixa de tamanho | O mais simples de vender e o mais fácil de o cliente entender |
+| **Por pacote de horas/cursos** | franquia mensal, excedente cobrado à parte | Cliente com volume recorrente |
+| **Repasse de custo + margem** | custo de IA medido + percentual | Só funciona se o cliente aceitar variação mês a mês |
+
+**O dado que falta para qualquer um dos três:** quanto uma revisão custa *de verdade* na
+média dos cursos da Revvo. Temos duas medições reais e elas variam 10× entre si. Com 5
+cursos representativos medidos, o preço por faixa deixa de ser chute.
+
+## 6. O que vem pela frente
+
+### 6.1 Pendências que não são código
+
+Estas travam decisão, não desenvolvimento:
+
+| Item | Por que importa |
+|---|---|
+| **Gabarito de 5 cursos reais** | É o maior item aberto do projeto. Sem ele não dá para afirmar taxa de acerto, comparar modelos, nem baratear com segurança (seção 4.4). Depende de agenda de pessoas |
+| **Definir o teto de custo mensal** | O mecanismo está pronto e desligado |
+| **Decidir se o sistema entra em QA funcional** | "O botão funciona?" é outra disciplina e muda a proposta de valor |
+| **Contrato de dados com fornecedor de IA** | Falta o documento formal citando a cláusula de não-treinamento |
+
+### 6.2 Roadmap técnico, em ordem
+
+| Prioridade | Item | Esforço |
+|---|---|---|
+| 1 | **Endurecimento para cliente real**: HTTPS, criptografia do banco, cofre de segredos | dias |
+| 2 | **Retomada por lote**: hoje um erro no meio reprocessa (e recobra) tudo | dias |
+| 3 | **Notificação por e-mail** e recuperação de senha | dias |
+| 4 | **Roteiro de referência**: comparar o roteiro aprovado com o curso entregue — pega parágrafo não implementado e texto trocado de tela | dias |
+| 5 | **Revisão visual** (layout, imagem, identidade): renderizar o curso e analisar com modelo de visão | semanas |
+| 6 | **Legenda de vídeo** (.vtt/.srt) — é texto, entra no pipeline atual | dias |
+
+### 6.3 O que o sistema **não** faz, e não está previsto para o curto prazo
+
+Dito aqui para não virar expectativa errada em reunião:
+
+- não avalia **imagem, layout ou identidade visual** além de procurar cores proibidas
+  escritas no código-fonte;
+- não **executa** o curso: não clica em botão, não testa navegação, não conversa com o LMS;
+- não **transcreve áudio ou vídeo** (exigiria outro fornecedor, com custo por minuto);
+- não avalia **qualidade instrucional** no sentido pedagógico — avalia texto segundo regras;
+- não substitui o revisor: **entrega apontamentos para uma pessoa decidir**.
+
+## 7. Riscos que valem estar na mesa
+
+| Risco | Situação |
+|---|---|
+| **Preço do fornecedor sobe em 01/09/2026** | +50% no custo por revisão. Data conhecida (seção 4.3) |
+| **Crédito acabar no meio de uma revisão** | O lote em andamento é pago e a revisão falha. O teto de custo existe para cortar antes, mas está desligado |
+| **Segredos sem cofre** | Chaves de API em arquivo de configuração, sem cofre. Único item "Alto" da auditoria ainda aberto; deve ser resolvido junto com o deploy |
+| **Qualidade não medida** | Não há gabarito: "80% de detecção" é meta, não fato medido |
+| **Dependência de um fornecedor** | Mitigada: trocar de fornecedor é configuração, não código. Mas o caminho alternativo (Gemini) nunca rodou com dado real |
+
+---
+
+## Fontes de preço (consultadas em 2026-07-30)
+
+- [Anthropic — Pricing](https://platform.claude.com/docs/en/about-claude/pricing)
+- [Anthropic — Como sou cobrado pelo uso da API](https://support.anthropic.com/en/articles/8977456-how-do-i-pay-for-my-api-usage)
+- [Google — Gemini API pricing](https://ai.google.dev/pricing)
+- [Google — Gemini API billing](https://ai.google.dev/gemini-api/docs/billing)
+
+Documentos técnicos relacionados, no repositório: `BACKLOG.md` (backlog completo),
+`AUDITORIA-TECNICA.md` (achados de segurança e robustez),
+`SEGURANCA-DADOS-E-IA-MULTIPROVEDOR.md` (política de dados dos fornecedores),
+`REQUISITOS-v1.1.md` a `v1.9.md` (histórico de decisões).

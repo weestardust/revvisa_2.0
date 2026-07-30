@@ -171,6 +171,10 @@ para verificar de graça", **não** "está tudo certo".
   a v1.7 registra três pedidos ainda **não implementados** — cadastro de requisitos pelo
   Admin (RF-050, cor por verificação estática), padrão de revisão da própria Revvo
   (RF-051, nível que hoje não existe) e provedor de IA por tipo de revisão (RF-052).
+- `RESUMO-E-CUSTOS.md` — resumo executivo para negócio: como o sistema funciona, o que
+  existe hoje, **custos de IA medidos e preços de tabela conferidos em 2026-07-30**,
+  como os fornecedores cobram e roadmap. Atenção: registra que o Sonnet 5 sobe de
+  US$ 2/10 para US$ 3/15 em **01/09/2026** (+50% por revisão).
 - `SEGURANCA-DADOS-E-IA-MULTIPROVEDOR.md`/`.pdf` — política de dados e estratégia de IA.
 
 ## Regras de segurança sempre válidas
