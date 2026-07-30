@@ -28,7 +28,7 @@ from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field, field_validator
-from sqlalchemy import desc, func, select
+from sqlalchemy import and_, desc, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -39,13 +39,19 @@ from app.db.models import (
     AcaoAuditoria,
     Cliente,
     ProjetoCurso,
+    EscopoApontamento,
+    RegraEstilo,
     RevisaoSCORM,
     RoleUsuario,
+    SeveridadeApontamento,
+    TipoRegra,
     Usuario,
     UsuarioProjeto,
 )
 from app.services import custos
+from app.services import regras as svc_regras
 from app.services.auditoria import registrar as registrar_auditoria
+from app.services.regras import _nivel_regra, _obter_regras_ativas
 
 logger = logging.getLogger(__name__)
 
@@ -790,3 +796,297 @@ def desvincular_projeto(
         ),
     )
     return listar_vinculos(usuario_id, db, admin)
+
+
+# ---------------------------------------------------------------------------
+# Cadastro de regras de estilo (P1.6 fatia 3 / RF-012, RF-013, RF-014, RF-051)
+# ---------------------------------------------------------------------------
+# Esta e a fatia que faz o P1.5 chegar ao Admin: as regras saem do banco para
+# a tela, com os QUATRO niveis de precedencia visiveis.
+#
+# A criacao NAO reimplementa validacao: chama `services.regras.criar_regra`,
+# que ja carrega as regras de perfil do RF-013 (quem pode criar o que), a do
+# RF-051 (padrao da casa so por Admin) e a do `nao_negociavel`. Duplicar essas
+# checagens no router criaria duas versoes da mesma regra de negocio — e a
+# copia esquecida seria a que autoriza demais.
+#
+# Quem vale hoje tambem nao e recalculado aqui: `_obter_regras_ativas` e a
+# MESMA funcao que o worker usa para montar o prompt (movida para o servico
+# nesta fatia). Sem isso, a tela poderia dizer que a regra do projeto vence
+# enquanto o prompt usa a do cliente — divergencia sem erro e sem log.
+_NIVEIS = {0: "casa", 1: "cliente", 2: "projeto", 3: "revisao"}
+
+
+class RegraEntrada(BaseModel):
+    tipo: TipoRegra
+    termo: str = Field(min_length=1, max_length=255)
+    recomendacao: str = Field(min_length=1, max_length=500)
+    severidade: SeveridadeApontamento = SeveridadeApontamento.MEDIA
+    escopo: EscopoApontamento = EscopoApontamento.TEXTO
+    # Nulo = padrao da casa (RF-051). Preenchido = regra do cliente.
+    cliente_id: int | None = None
+    # Preenchido = regra do projeto, o nivel mais especifico do catalogo.
+    projeto_id: int | None = None
+    nao_negociavel: bool = False
+
+
+class RegraEdicao(BaseModel):
+    tipo: TipoRegra | None = None
+    recomendacao: str | None = Field(default=None, max_length=500)
+    severidade: SeveridadeApontamento | None = None
+    escopo: EscopoApontamento | None = None
+    is_active: bool | None = None
+    nao_negociavel: bool | None = None
+
+
+class RegraSaida(BaseModel):
+    id: int
+    nivel: str
+    tipo: str
+    termo: str
+    recomendacao: str
+    severidade: str
+    escopo: str
+    is_active: bool
+    nao_negociavel: bool
+    cliente_id: int | None
+    projeto_id: int | None
+    revisao_id: int | None
+    # Preenchidos so quando a consulta informa um projeto: sem projeto, "quem
+    # vence" nao tem resposta — a precedencia depende do alvo.
+    vigente: bool | None = None
+    observacao: str | None = None
+
+
+def _regra_saida(regra: RegraEstilo) -> RegraSaida:
+    return RegraSaida(
+        id=regra.id,
+        nivel=_NIVEIS[_nivel_regra(regra)],
+        tipo=regra.tipo.value,
+        termo=regra.termo,
+        recomendacao=regra.recomendacao,
+        severidade=regra.severidade.value,
+        escopo=regra.escopo.value,
+        is_active=regra.is_active,
+        nao_negociavel=regra.nao_negociavel,
+        cliente_id=regra.cliente_id,
+        projeto_id=regra.projeto_id,
+        revisao_id=regra.revisao_id,
+    )
+
+
+@router.get("/regras", response_model=list[RegraSaida])
+def listar_regras(
+    cliente_id: int | None = None,
+    projeto_id: int | None = None,
+    db: Session = Depends(get_db),
+    _admin: Usuario = Depends(get_current_admin),
+) -> list[RegraSaida]:
+    """
+    Catalogo de regras (casa + cliente + projeto), com quem vence marcado.
+
+    Sem filtro, devolve o catalogo inteiro. Com `projeto_id`, cada regra ganha
+    `vigente` e `observacao` — que respondem a pergunta que a tela precisa
+    fazer: "esta regra esta valendo, ou tem outra passando na frente?".
+
+    Regras EFEMERAS (de uma revisao, RF-013) ficam de fora: elas pertencem a
+    uma revisao especifica, nao ao catalogo, e apareceriam aqui como ruido
+    permanente de algo que valeu uma vez so.
+    """
+    consulta = select(RegraEstilo).where(RegraEstilo.revisao_id.is_(None))
+    if projeto_id is not None:
+        projeto = db.get(ProjetoCurso, projeto_id)
+        if projeto is None:
+            raise HTTPException(status_code=404, detail="Projeto nao encontrado.")
+        # O catalogo que ALCANCA este projeto: a casa (sem cliente), o cliente
+        # dele e o proprio projeto.
+        consulta = consulta.where(
+            or_(
+                RegraEstilo.cliente_id.is_(None),
+                and_(
+                    RegraEstilo.cliente_id == projeto.cliente_id,
+                    or_(
+                        RegraEstilo.projeto_id.is_(None),
+                        RegraEstilo.projeto_id == projeto_id,
+                    ),
+                ),
+            )
+        )
+    elif cliente_id is not None:
+        consulta = consulta.where(
+            or_(RegraEstilo.cliente_id.is_(None),
+                RegraEstilo.cliente_id == cliente_id)
+        )
+
+    regras = db.execute(
+        consulta.order_by(RegraEstilo.termo, RegraEstilo.id)
+    ).scalars().all()
+    saidas = [_regra_saida(r) for r in regras]
+
+    if projeto_id is None:
+        return saidas
+
+    # Quem vence vem da MESMA funcao do worker. Casamos por (termo,
+    # recomendacao) porque `como_dict()` — o formato que vai para o prompt —
+    # nao carrega id; duas regras com termo e recomendacao iguais sao
+    # intercambiaveis por definicao.
+    projeto = db.get(ProjetoCurso, projeto_id)
+    vencedoras = {
+        (r["termo"], r["recomendacao"])
+        for r in _obter_regras_ativas(
+            db, projeto_id=projeto_id, cliente_id=projeto.cliente_id
+        )
+    }
+    por_termo: dict[str, list[RegraSaida]] = {}
+    for s in saidas:
+        por_termo.setdefault(s.termo, []).append(s)
+
+    for s in saidas:
+        if not s.is_active:
+            s.vigente = False
+            s.observacao = "desativada"
+            continue
+        s.vigente = (s.termo, s.recomendacao) in vencedoras
+        concorrentes = [o for o in por_termo[s.termo] if o is not s and o.is_active]
+        if not concorrentes:
+            s.observacao = None
+        elif s.vigente:
+            outros = ", ".join(sorted({o.nivel for o in concorrentes}))
+            s.observacao = f"vence a regra de nivel {outros}"
+        else:
+            vencedor = next((o for o in concorrentes if o.vigente), None)
+            if vencedor is not None and s.nao_negociavel:
+                # Nao deveria acontecer: regra de casa nao-negociavel inverte a
+                # precedencia. Se aparecer, e sinal de bug na resolucao.
+                s.observacao = "CONFLITO: nao-negociavel sobreposta"
+            else:
+                nivel = vencedor.nivel if vencedor else "mais especifico"
+                s.observacao = f"sobreposta pela regra de nivel {nivel}"
+    return saidas
+
+
+@router.post("/regras", response_model=RegraSaida, status_code=201)
+def criar_regra_admin(
+    dados: RegraEntrada,
+    db: Session = Depends(get_db),
+    admin: Usuario = Depends(get_current_admin),
+) -> RegraSaida:
+    """
+    Cria uma regra de catalogo (casa, cliente ou projeto).
+
+    Toda a validacao vem de `services.regras.criar_regra` — inclusive a que
+    recusa `nao_negociavel` fora do nivel da casa, que existe para ninguem
+    marcar como inegociavel algo que na pratica continua sobreponivel.
+    """
+    if dados.projeto_id is not None:
+        projeto = db.get(ProjetoCurso, dados.projeto_id)
+        if projeto is None:
+            raise HTTPException(status_code=404, detail="Projeto nao encontrado.")
+        # O cliente vem do projeto: aceitar um `cliente_id` divergente deixaria
+        # cadastrar regra de projeto sob o cliente errado.
+        cliente_id = projeto.cliente_id
+    else:
+        cliente_id = dados.cliente_id
+        if cliente_id is not None and db.get(Cliente, cliente_id) is None:
+            raise HTTPException(status_code=404, detail="Cliente nao encontrado.")
+
+    regra = svc_regras.criar_regra(
+        db, admin,
+        cliente_id=cliente_id,
+        projeto_id=dados.projeto_id,
+        tipo=dados.tipo,
+        termo=dados.termo,
+        recomendacao=dados.recomendacao,
+        severidade=dados.severidade,
+        escopo=dados.escopo,
+        nao_negociavel=dados.nao_negociavel,
+    )
+
+    saida = _regra_saida(regra)
+    registrar_auditoria(
+        db, admin, AcaoAuditoria.REGRA_CRIAR, f"regra:{regra.id}",
+        detalhe=(
+            f"nivel={saida.nivel}; tipo='{regra.tipo.value}'; "
+            f"termo='{regra.termo}' -> '{regra.recomendacao}'"
+            + ("; NAO-NEGOCIAVEL" if regra.nao_negociavel else "")
+        ),
+    )
+    return saida
+
+
+@router.patch("/regras/{regra_id}", response_model=RegraSaida)
+def editar_regra(
+    regra_id: int,
+    dados: RegraEdicao,
+    db: Session = Depends(get_db),
+    admin: Usuario = Depends(get_current_admin),
+) -> RegraSaida:
+    """
+    Ajusta uma regra existente ou a desativa.
+
+    O TERMO nao e editavel de proposito. Ele e a identidade da regra (e a
+    chave dos indices unicos): trocar o termo de uma regra existente
+    equivaleria a criar outra, mas mantendo o historico da primeira — e o
+    `regras_snapshot` de revisoes passadas passaria a apontar para uma regra
+    que hoje diz outra coisa. Para mudar o termo: desative esta e crie a nova.
+
+    Nao ha DELETE, pelo mesmo motivo da fatia 1: desativar preserva a
+    explicacao dos relatorios ja emitidos.
+    """
+    regra = db.get(RegraEstilo, regra_id)
+    if regra is None:
+        raise HTTPException(status_code=404, detail="Regra nao encontrada.")
+    if regra.revisao_id is not None:
+        # Regra efemera pertence a uma revisao ja processada ou em curso;
+        # edita-la pela tela de cadastro misturaria dois ciclos de vida.
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                "Esta regra pertence a uma revisao especifica (efemera) e nao "
+                "e editavel pelo cadastro."
+            ),
+        )
+
+    if dados.nao_negociavel and regra.cliente_id is not None:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=(
+                "'nao_negociavel' so se aplica ao padrao da casa "
+                "(regra sem cliente)."
+            ),
+        )
+
+    mudancas: list[str] = []
+    for campo, rotulo in (
+        ("tipo", "tipo"), ("recomendacao", "recomendacao"),
+        ("severidade", "severidade"), ("escopo", "escopo"),
+    ):
+        novo = getattr(dados, campo)
+        if novo is not None and novo != getattr(regra, campo):
+            antigo = getattr(regra, campo)
+            antigo_txt = getattr(antigo, "value", antigo)
+            novo_txt = getattr(novo, "value", novo)
+            mudancas.append(f"{rotulo} '{antigo_txt}' -> '{novo_txt}'")
+            setattr(regra, campo, novo)
+
+    if dados.is_active is not None and dados.is_active != regra.is_active:
+        mudancas.append("ativada" if dados.is_active else "desativada")
+        regra.is_active = dados.is_active
+    if dados.nao_negociavel is not None and dados.nao_negociavel != regra.nao_negociavel:
+        mudancas.append(
+            "marcada como nao-negociavel" if dados.nao_negociavel
+            else "deixou de ser nao-negociavel"
+        )
+        regra.nao_negociavel = dados.nao_negociavel
+
+    if mudancas:
+        db.commit()
+        db.refresh(regra)
+        registrar_auditoria(
+            db, admin, AcaoAuditoria.REGRA_EDITAR, f"regra:{regra.id}",
+            detalhe=f"termo='{regra.termo}'; " + "; ".join(mudancas),
+        )
+    else:
+        db.rollback()
+
+    return _regra_saida(regra)

@@ -7,6 +7,7 @@ Testa o cadastro administrativo (P1.6 / RF-002) — custo zero, sem IA.
     python -m scripts.testar_admin
 
 Fatia 1: clientes e projetos. Fatia 2: usuarios, papeis e vinculos.
+Fatia 3: regras de estilo, com os quatro niveis de precedencia.
 
 O que este teste protege
 ------------------------
@@ -466,10 +467,191 @@ def teste_permissao_usuarios(cli, admin, comum) -> None:
     como(admin)
 
 
+
+
+# ---------------------------------------------------------------------------
+# FATIA 3 — regras de estilo com os quatro niveis
+# ---------------------------------------------------------------------------
+def teste_regras_niveis(db, cli, cliente_id: int, projeto_id: int) -> None:
+    secao("12. Regras: os tres niveis do catalogo e quem vence")
+
+    # Padrao da casa (sem cliente) — RF-051.
+    r = cli.post("/api/v1/admin/regras", json={
+        "tipo": "Termo Proibido", "termo": "colaborador",
+        "recomendacao": "empregado (padrao da casa)", "severidade": "Media",
+        "escopo": "Texto",
+    })
+    checar(r.status_code == 201, "regra da casa criada", r.text[:160])
+    checar(r.json()["nivel"] == "casa",
+           "regra sem cliente e classificada como nivel 'casa'", r.json()["nivel"])
+
+    # Mesmo termo no nivel do CLIENTE: deve vencer a casa.
+    r = cli.post("/api/v1/admin/regras", json={
+        "tipo": "Termo Proibido", "termo": "colaborador",
+        "recomendacao": "funcionario (cliente)", "cliente_id": cliente_id,
+    })
+    checar(r.status_code == 201 and r.json()["nivel"] == "cliente",
+           "mesmo termo pode existir no nivel do cliente", r.text[:140])
+
+    # E no nivel do PROJETO: o mais especifico de todos.
+    r = cli.post("/api/v1/admin/regras", json={
+        "tipo": "Termo Proibido", "termo": "colaborador",
+        "recomendacao": "pessoa colaboradora (projeto)", "projeto_id": projeto_id,
+    })
+    checar(r.status_code == 201 and r.json()["nivel"] == "projeto",
+           "mesmo termo pode existir no nivel do projeto")
+
+    lista = cli.get(f"/api/v1/admin/regras?projeto_id={projeto_id}").json()
+    do_termo = [x for x in lista if x["termo"] == "colaborador"]
+    checar(len(do_termo) == 3, "os tres niveis aparecem no catalogo do projeto",
+           str(len(do_termo)))
+
+    vencedora = [x for x in do_termo if x["vigente"]]
+    checar(len(vencedora) == 1, "exatamente UMA regra vence por termo",
+           str([(x["nivel"], x["vigente"]) for x in do_termo]))
+    checar(vencedora and vencedora[0]["nivel"] == "projeto",
+           "a regra de PROJETO vence cliente e casa (RF-014)",
+           vencedora[0]["nivel"] if vencedora else "")
+    perdedoras = [x for x in do_termo if not x["vigente"]]
+    checar(all("sobreposta" in (x["observacao"] or "") for x in perdedoras),
+           "as perdedoras dizem que foram sobrepostas, e por qual nivel",
+           str([x["observacao"] for x in perdedoras]))
+    checar("vence" in (vencedora[0]["observacao"] or ""),
+           "a vencedora diz o que ela sobrepoe", vencedora[0]["observacao"])
+
+
+def teste_regras_precedencia_igual_worker(db, cli, projeto_id: int) -> None:
+    secao("13. A tela e o worker concordam sobre quem vence")
+
+    from app.db.models import ProjetoCurso as P
+    from app.services.regras import _obter_regras_ativas
+
+    projeto = db.get(P, projeto_id)
+    do_worker = {
+        (r["termo"], r["recomendacao"])
+        for r in _obter_regras_ativas(
+            db, projeto_id=projeto_id, cliente_id=projeto.cliente_id
+        )
+    }
+    da_tela = {
+        (x["termo"], x["recomendacao"])
+        for x in cli.get(f"/api/v1/admin/regras?projeto_id={projeto_id}").json()
+        if x["vigente"]
+    }
+    checar(do_worker == da_tela,
+           "o conjunto vigente na tela e IDENTICO ao que o worker manda a IA",
+           f"worker={sorted(do_worker)} tela={sorted(da_tela)}")
+
+
+def teste_regras_nao_negociavel(db, cli, cliente_id: int) -> None:
+    secao("14. Nao-negociavel: so na casa, e a tela nao mente sobre isso")
+
+    r = cli.post("/api/v1/admin/regras", json={
+        "tipo": "Padrao de Escrita", "termo": "pessoa com deficiencia",
+        "recomendacao": "nunca 'portador de deficiencia'",
+        "nao_negociavel": True,
+    })
+    checar(r.status_code == 201 and r.json()["nao_negociavel"] is True,
+           "regra da casa pode ser marcada como nao-negociavel (RF-051)",
+           r.text[:140])
+
+    r = cli.post("/api/v1/admin/regras", json={
+        "tipo": "Padrao de Escrita", "termo": "outro termo qualquer",
+        "recomendacao": "algo", "cliente_id": cliente_id,
+        "nao_negociavel": True,
+    })
+    checar(r.status_code == 422,
+           "regra de CLIENTE nao pode ser nao-negociavel (o campo nao teria efeito)",
+           f"veio {r.status_code}")
+    checar("padrao da casa" in r.json()["detail"],
+           "a recusa explica por que", r.text[:160])
+
+
+def teste_regras_edicao(db, cli, cliente_id: int) -> None:
+    secao("15. Edicao: sem trocar termo, sem DELETE, com auditoria")
+
+    from app.db.models import AcaoAuditoria as A, LogAuditoria as L
+
+    criada = cli.post("/api/v1/admin/regras", json={
+        "tipo": "Termo Preferencial", "termo": "usuario final",
+        "recomendacao": "pessoa usuaria", "cliente_id": cliente_id,
+    }).json()
+
+    r = cli.patch(f"/api/v1/admin/regras/{criada['id']}",
+                  json={"recomendacao": "pessoa usuaria do sistema",
+                        "severidade": "Alta"})
+    checar(r.status_code == 200 and r.json()["severidade"] == "Alta",
+           "editar recomendacao e severidade funciona", r.text[:140])
+
+    r = cli.patch(f"/api/v1/admin/regras/{criada['id']}", json={"is_active": False})
+    checar(r.json()["is_active"] is False, "regra pode ser desativada")
+
+    lista = cli.get(f"/api/v1/admin/regras?cliente_id={cliente_id}").json()
+    desativada = next(x for x in lista if x["id"] == criada["id"])
+    checar(desativada is not None,
+           "regra desativada continua na lista do Admin (senao some sem volta)")
+
+    r = cli.delete(f"/api/v1/admin/regras/{criada['id']}")
+    checar(r.status_code == 405,
+           "nao existe DELETE de regra — desativar preserva o historico",
+           f"veio {r.status_code}")
+
+    r = cli.patch("/api/v1/admin/regras/99999", json={"is_active": False})
+    checar(r.status_code == 404, "editar regra inexistente devolve 404")
+
+    detalhes = " | ".join(a.detalhe or "" for a in db.query(L).all())
+    acoes = [a.acao for a in db.query(L).all()]
+    checar(A.REGRA_CRIAR in acoes, "criacao de regra fica auditada")
+    checar(A.REGRA_EDITAR in acoes, "edicao de regra fica auditada")
+    checar("NAO-NEGOCIAVEL" in detalhes,
+           "a auditoria destaca quando a regra e nao-negociavel")
+    checar("severidade 'Media' -> 'Alta'" in detalhes,
+           "a auditoria guarda o valor antes e depois", detalhes[-200:])
+
+
+def teste_regras_duplicidade(db, cli, cliente_id: int) -> None:
+    secao("16. Duplicidade e permissao")
+
+    corpo = {"tipo": "Termo Proibido", "termo": "termo repetido",
+             "recomendacao": "algo", "cliente_id": cliente_id}
+    checar(cli.post("/api/v1/admin/regras", json=corpo).status_code == 201,
+           "primeira regra do termo entra")
+    r = cli.post("/api/v1/admin/regras", json=corpo)
+    checar(r.status_code == 409,
+           "termo repetido NO MESMO nivel devolve 409, nao 500",
+           f"veio {r.status_code}")
+
+    r = cli.post("/api/v1/admin/regras", json={
+        "tipo": "Termo Proibido", "termo": "x", "recomendacao": "y",
+        "cliente_id": 99999})
+    checar(r.status_code == 404, "cliente inexistente devolve 404")
+
+    r = cli.post("/api/v1/admin/regras", json={
+        "tipo": "Tipo Que Nao Existe", "termo": "x", "recomendacao": "y"})
+    checar(r.status_code == 422, "tipo fora do enum e recusado")
+
+
+def teste_regras_permissao(cli, admin, comum) -> None:
+    secao("17. So o Admin cadastra regra de catalogo")
+
+    como(comum)
+    for metodo, caminho, corpo in (
+        ("get", "/api/v1/admin/regras", None),
+        ("post", "/api/v1/admin/regras",
+         {"tipo": "Termo Proibido", "termo": "z", "recomendacao": "w"}),
+        ("patch", "/api/v1/admin/regras/1", {"is_active": False}),
+    ):
+        r = getattr(cli, metodo)(caminho, json=corpo) if corpo else getattr(cli, metodo)(caminho)
+        checar(r.status_code == 403,
+               f"{metodo.upper()} {caminho} recusa quem nao e Admin",
+               f"veio {r.status_code}")
+    como(admin)
+
+
 # ---------------------------------------------------------------------------
 def main() -> int:
     print("=" * 70)
-    print("TESTE DO CADASTRO ADMINISTRATIVO (P1.6 fatias 1 e 2) — CUSTO ZERO")
+    print("TESTE DO CADASTRO ADMINISTRATIVO (P1.6 fatias 1 a 3) — CUSTO ZERO")
     print("=" * 70)
 
     db, cli, admin, comum = montar()
@@ -485,6 +667,12 @@ def main() -> int:
         teste_senha_e_auditoria(db, cli, usuario_id)
         teste_vinculos(db, cli, admin, usuario_id, projeto_id)
         teste_permissao_usuarios(cli, admin, comum)
+        teste_regras_niveis(db, cli, cliente_id, projeto_id)
+        teste_regras_precedencia_igual_worker(db, cli, projeto_id)
+        teste_regras_nao_negociavel(db, cli, cliente_id)
+        teste_regras_edicao(db, cli, cliente_id)
+        teste_regras_duplicidade(db, cli, cliente_id)
+        teste_regras_permissao(cli, admin, comum)
     finally:
         app.dependency_overrides.clear()
         db.close()

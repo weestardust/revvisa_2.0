@@ -171,6 +171,67 @@
             <ul id="lista-vinculos" class="space-y-1 text-sm"></ul>
           </div>
         </div>
+
+        <!-- Regras de estilo: o cadastro que o P1.5 tirou do código e que até
+             aqui só existia por SQL. Os três níveis do catálogo aparecem
+             juntos, com quem vence marcado — a precedência resolvida é a MESMA
+             que o worker manda para a IA. -->
+        <div class="rounded-lg border border-slate-200 p-3">
+          <div class="flex flex-wrap items-baseline justify-between gap-2 mb-2">
+            <h3 class="text-sm font-medium text-slate-900">Regras de estilo</h3>
+            <div class="flex items-center gap-2">
+              <label for="regras-projeto" class="text-xs text-slate-500">ver como no projeto</label>
+              <select id="regras-projeto"
+                      class="rounded-lg border border-traco px-2 py-1 text-xs bg-white focus:border-marca-500 focus:ring-2 focus:ring-marca-100 outline-none"></select>
+            </div>
+          </div>
+
+          <form id="form-regra" class="grid gap-2 sm:grid-cols-2 mb-3">
+            <div class="flex gap-2">
+              <label for="regra-nivel" class="apenas-leitor">Nível da regra</label>
+              <select id="regra-nivel"
+                      class="rounded-lg border border-traco px-2 py-1.5 text-sm bg-white focus:border-marca-500 focus:ring-2 focus:ring-marca-100 outline-none">
+                <option value="casa">Padrão da casa</option>
+                <option value="cliente">Cliente</option>
+                <option value="projeto">Projeto</option>
+              </select>
+              <label for="regra-tipo" class="apenas-leitor">Tipo</label>
+              <select id="regra-tipo"
+                      class="flex-1 rounded-lg border border-traco px-2 py-1.5 text-sm bg-white focus:border-marca-500 focus:ring-2 focus:ring-marca-100 outline-none"></select>
+            </div>
+            <div class="flex gap-2">
+              <label for="regra-severidade" class="apenas-leitor">Severidade</label>
+              <select id="regra-severidade"
+                      class="rounded-lg border border-traco px-2 py-1.5 text-sm bg-white focus:border-marca-500 focus:ring-2 focus:ring-marca-100 outline-none">
+                <option value="Alta">Alta</option>
+                <option value="Media" selected>Média</option>
+                <option value="Baixa">Baixa</option>
+              </select>
+              <label class="flex items-center gap-1 text-xs text-slate-600">
+                <input id="regra-inegociavel" type="checkbox" class="rounded border-traco">
+                não-negociável
+              </label>
+            </div>
+            <div>
+              <label for="regra-termo" class="apenas-leitor">Termo</label>
+              <input id="regra-termo" type="text" required maxlength="255" placeholder="termo (o que evitar)"
+                     class="w-full rounded-lg border border-traco px-3 py-1.5 text-sm bg-white focus:border-marca-500 focus:ring-2 focus:ring-marca-100 outline-none">
+            </div>
+            <div class="flex gap-2">
+              <label for="regra-recomendacao" class="apenas-leitor">Recomendação</label>
+              <input id="regra-recomendacao" type="text" required maxlength="500" placeholder="recomendação (o que usar)"
+                     class="flex-1 rounded-lg border border-traco px-3 py-1.5 text-sm bg-white focus:border-marca-500 focus:ring-2 focus:ring-marca-100 outline-none">
+              <button type="submit"
+                      class="rounded-lg bg-marca-900 text-white text-sm px-3 py-1.5 hover:bg-marca-700 transition">Adicionar</button>
+            </div>
+          </form>
+
+          <p class="text-xs text-slate-500 mb-2">
+            Precedência: projeto vence cliente, que vence o padrão da casa —
+            exceto regra da casa marcada como não-negociável.
+          </p>
+          <ul id="lista-regras" class="space-y-1 text-sm"></ul>
+        </div>
       </div>
     </section>
 
@@ -663,6 +724,9 @@ async function carregarCadastro() {
     await desenharClientes();
     await carregarPapeis();
     await desenharUsuarios();
+    await carregarSeletorRegras();
+    await carregarTiposRegra();
+    await desenharRegras();
   } catch (erro) {
     return;
   }
@@ -1000,6 +1064,162 @@ el('form-vinculo').addEventListener('submit', (ev) => {
       body: JSON.stringify({ projeto_id: Number(projetoId) })
     });
     await desenharUsuarios();
+  });
+});
+
+/* ---------- Regras de estilo (fatia 3) ---------- */
+const CORES_NIVEL = {
+  casa: 'bg-purple-100 text-purple-700',
+  cliente: 'bg-marca-100 text-marca-700',
+  projeto: 'bg-emerald-100 text-emerald-700',
+  revisao: 'bg-slate-100 text-slate-700'
+};
+
+/* O seletor de projeto não é filtro de cadastro: é "veja o catálogo como ele
+   chega NESTE projeto". Sem projeto escolhido, não existe resposta para "quem
+   vence" — a precedência depende do alvo. */
+async function carregarSeletorRegras() {
+  const projetos = await apiAdmin('/api/v1/admin/projetos');
+  el('regras-projeto').innerHTML =
+    '<option value="">catálogo completo</option>' +
+    projetos.map((p) => `<option value="${p.id}">${esc(p.cliente_nome)} · ${esc(p.nome)}</option>`).join('');
+}
+
+async function carregarTiposRegra() {
+  /* Os tipos vêm do enum do servidor pela própria lista de regras? Não: se não
+     houver regra nenhuma, a lista viria vazia e o formulário ficaria sem opção.
+     Ficam escritos aqui, espelhando `TipoRegra` — e o servidor recusa qualquer
+     valor fora do enum, então uma divergência falha alto em vez de gravar lixo. */
+  const tipos = ['Termo Proibido', 'Termo Preferencial', 'Termo Obrigatorio',
+                 'Padrao de Escrita', 'Padrao de Interface'];
+  el('regra-tipo').innerHTML = tipos.map(
+    (t) => `<option value="${esc(t)}">${esc(t)}</option>`).join('');
+}
+
+async function desenharRegras() {
+  const projetoId = el('regras-projeto').value;
+  const caminho = projetoId
+    ? '/api/v1/admin/regras?projeto_id=' + projetoId
+    : '/api/v1/admin/regras';
+  const regras = await apiAdmin(caminho);
+
+  const lista = el('lista-regras');
+  lista.innerHTML = '';
+  if (!regras.length) {
+    lista.innerHTML = '<li class="text-slate-500">Nenhuma regra cadastrada ainda.</li>';
+    return;
+  }
+
+  regras.forEach((r) => {
+    const li = document.createElement('li');
+    li.className = 'flex flex-wrap items-center gap-2 rounded-lg px-2 py-1 hover:bg-slate-50';
+
+    const nivel = document.createElement('span');
+    nivel.className = `text-xs px-2 py-0.5 rounded-full ${CORES_NIVEL[r.nivel] || CORES_NIVEL.revisao}`;
+    nivel.textContent = r.nivel;
+
+    const texto = document.createElement('span');
+    texto.className = r.is_active ? 'flex-1 text-slate-900' : 'flex-1 text-slate-500 line-through';
+    texto.textContent = `${r.termo} → ${r.recomendacao}`;
+
+    const marcas = document.createElement('span');
+    marcas.className = 'flex gap-2 items-center text-xs';
+    if (r.nao_negociavel) {
+      const nn = document.createElement('span');
+      nn.className = 'text-purple-700 font-medium';
+      nn.textContent = 'não-negociável';
+      marcas.appendChild(nn);
+    }
+    /* `vigente` só existe quando um projeto foi escolhido. Sem projeto, não
+       mostramos nada — melhor silêncio que um selo que insinua vigência. */
+    if (r.vigente === true) {
+      const v = document.createElement('span');
+      v.className = 'text-emerald-700 font-medium';
+      v.textContent = 'vigente';
+      marcas.appendChild(v);
+    } else if (r.vigente === false && r.observacao) {
+      const v = document.createElement('span');
+      v.className = 'text-slate-500';
+      v.textContent = r.observacao;
+      marcas.appendChild(v);
+    }
+
+    const acoes = document.createElement('span');
+    acoes.className = 'flex gap-2 shrink-0';
+    const btnRec = document.createElement('button');
+    btnRec.className = 'text-xs text-marca-700 hover:underline';
+    btnRec.textContent = 'editar';
+    btnRec.addEventListener('click', () => {
+      const nova = window.prompt(`Recomendação para "${r.termo}":`, r.recomendacao);
+      if (nova === null || nova.trim() === r.recomendacao) return;
+      acaoAdmin(async () => {
+        await apiAdmin('/api/v1/admin/regras/' + r.id, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ recomendacao: nova.trim() })
+        });
+        await desenharRegras();
+      });
+    });
+    const btnEstado = document.createElement('button');
+    btnEstado.className = 'text-xs text-marca-700 hover:underline';
+    btnEstado.textContent = r.is_active ? 'desativar' : 'reativar';
+    btnEstado.addEventListener('click', () => acaoAdmin(async () => {
+      await apiAdmin('/api/v1/admin/regras/' + r.id, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ is_active: !r.is_active })
+      });
+      await desenharRegras();
+    }));
+    acoes.append(btnRec, btnEstado);
+
+    li.append(nivel, texto, marcas, acoes);
+    lista.appendChild(li);
+  });
+}
+
+el('regras-projeto').addEventListener('change', () => acaoAdmin(desenharRegras));
+
+el('form-regra').addEventListener('submit', (ev) => {
+  ev.preventDefault();
+  const nivel = el('regra-nivel').value;
+  const corpo = {
+    tipo: el('regra-tipo').value,
+    termo: el('regra-termo').value.trim(),
+    recomendacao: el('regra-recomendacao').value.trim(),
+    severidade: el('regra-severidade').value,
+    nao_negociavel: el('regra-inegociavel').checked
+  };
+
+  /* Nível vira alvo: casa = sem cliente; cliente = o selecionado na lista de
+     clientes; projeto = o escolhido no seletor "ver como no projeto". Amarrar
+     ao que já está selecionado evita um terceiro seletor na tela. */
+  if (nivel === 'cliente') {
+    if (!clienteSelecionado) {
+      erroAdmin('Selecione um cliente na lista acima para criar regra de cliente.');
+      return;
+    }
+    corpo.cliente_id = clienteSelecionado.id;
+  } else if (nivel === 'projeto') {
+    const projetoId = el('regras-projeto').value;
+    if (!projetoId) {
+      erroAdmin('Escolha um projeto em "ver como no projeto" para criar regra de projeto.');
+      return;
+    }
+    corpo.projeto_id = Number(projetoId);
+  }
+
+  acaoAdmin(async () => {
+    await apiAdmin('/api/v1/admin/regras', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(corpo)
+    });
+    el('regra-termo').value = '';
+    el('regra-recomendacao').value = '';
+    el('regra-inegociavel').checked = false;
+    await desenharRegras();
   });
 });
 

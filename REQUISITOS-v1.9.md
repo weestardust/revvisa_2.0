@@ -18,7 +18,7 @@ RF-050 (paleta proibida), que sem tela nasceria inutilizável.
 |---|---|---|
 | 1 | Clientes e projetos | ✅ 2026-07-30 |
 | 2 | Usuários, papéis e vínculos com projeto | ✅ 2026-07-30 |
-| 3 | Regras de estilo (4 níveis + não-negociável) | — |
+| 3 | Regras de estilo (4 níveis + não-negociável) | ✅ 2026-07-30 |
 | 4 | Critérios de qualidade e categorias por projeto | — |
 | 5 | Guias de estilo e aprovação de candidatas (RF-011) | — |
 
@@ -200,3 +200,64 @@ cobrem criação e normalização, recusa de e-mail inválido e senha curta, pap
 as duas travas, redefinição de senha (a nova vale, a antiga não), ausência de senha na
 auditoria, o ciclo completo de vínculo — inclusive o efeito real, medido por
 `validar_acesso_projeto` antes e depois — e os sete endpoints recusando quem não é Admin.
+
+---
+
+## Fatia 3 — regras de estilo (2026-07-30)
+
+`GET/POST/PATCH` em `/api/v1/admin/regras` e o bloco **Regras de estilo** na tela. **Sem
+migração.** É a fatia que faz o P1.5 chegar ao Admin: até aqui, cadastrar uma regra exigia
+SQL no servidor — o problema que a [v1.7 §1.1](REQUISITOS-v1.7.md) descreveu como "o valor
+do P1.5 só chega ao usuário no P1.6".
+
+### 3.1 A decisão estrutural: a precedência mudou de casa
+
+`_obter_regras_ativas` e `_nivel_regra` **saíram de `app/worker/tasks.py` para
+`app/services/regras.py`**. O motivo não é organização:
+
+> A tela precisa mostrar **qual regra vale**; o worker precisa **mandar essa regra** para a
+> IA. Se cada lado calculasse a precedência por conta própria, um dia divergiriam — e o
+> sintoma seria a tela dizendo "a regra do projeto vence" enquanto o prompt usa a do
+> cliente. Sem erro, sem log, sem ninguém perceber.
+
+`tasks.py` continua expondo os dois nomes (importa do serviço), então
+`scripts/testar_regras.py` e suas **59 verificações seguem valendo sem uma linha alterada**
+— e agora cobrem a lógica no lugar novo. Rodadas antes e depois da mudança: 59/59 nas duas.
+
+Uma verificação nova fecha o círculo: o teste 13 compara o conjunto marcado como
+**vigente na tela** com o que `_obter_regras_ativas` devolve **para o worker**, e exige que
+sejam idênticos.
+
+### 3.2 O que a tela mostra que o banco já sabia
+
+Os três níveis do catálogo aparecem **juntos**, com selo de nível (casa / cliente /
+projeto) e, quando um projeto é escolhido em "ver como no projeto":
+
+- a regra que **vence** aparece marcada como *vigente* e diz o que sobrepõe;
+- as sobrepostas dizem **por qual nível** perderam;
+- regra da casa **não-negociável** aparece destacada.
+
+Sem projeto escolhido, `vigente` vem nulo e a tela **não mostra selo nenhum** — "quem
+vence" depende do alvo, e um selo sem alvo insinuaria uma vigência que não existe.
+
+### 3.3 O que não foi feito, e por quê
+
+- **O termo não é editável.** Ele é a identidade da regra e a chave dos índices únicos.
+  Trocá-lo equivaleria a criar outra regra mantendo o histórico da primeira — e o
+  `regras_snapshot` de revisões passadas passaria a apontar para uma regra que hoje diz
+  outra coisa (RF-041). Para mudar o termo: desative e crie a nova.
+- **Não há DELETE**, pelo mesmo motivo da fatia 1.
+- **Regras efêmeras (RF-013) ficam fora do catálogo.** Pertencem a uma revisão específica;
+  apareceriam aqui como ruído permanente de algo que valeu uma vez só.
+- **Nenhuma validação foi reimplementada no router.** Criar regra chama
+  `services.regras.criar_regra`, que já carrega as regras de perfil do RF-013, a do RF-051
+  e a do `nao_negociavel`. Duplicá-las criaria duas versões da mesma regra de negócio, e a
+  cópia esquecida seria a que autoriza demais.
+
+### 3.4 Verificação
+
+`scripts/testar_admin.py` passou de 86 para **115 verificações**. As 29 novas cobrem os
+três níveis para o mesmo termo com desempate correto, a igualdade tela × worker, a marca
+não-negociável (aceita na casa, recusada com explicação no cliente), edição e desativação
+com auditoria antes/depois, termo duplicado no mesmo nível devolvendo 409, tipo fora do
+enum, ausência de DELETE e os três endpoints recusando quem não é Admin.

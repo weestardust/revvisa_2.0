@@ -87,6 +87,11 @@ from app.core.progresso import (
     limpar_detalhe,
 )
 from app.services.custos import Uso, registrar_consumo
+from app.services.regras import (
+    _NOME_NIVEL,
+    _nivel_regra,
+    _obter_regras_ativas,
+)
 from app.services.ia import (
     ErroProvedorIA,
     ProvedorIA,
@@ -1209,156 +1214,10 @@ _PARALELISMO_IA: int = max(1, int(os.getenv("IA_PARALELISMO", "6")))
 # ---------------------------------------------------------------------------
 # Regras de estilo do cliente/projeto (RF-011 a RF-014) — P1.5 fatia 1
 # ---------------------------------------------------------------------------
-_NOME_NIVEL = {
-    0: "do padrao da casa",
-    1: "do cliente",
-    2: "do projeto",
-    3: "efemera da revisao",
-}
-
-
-def _nivel_regra(regra: RegraEstilo) -> int:
-    """
-    Peso da regra na precedencia do RF-014/RF-013/RF-051. Maior vence.
-
-        0 = padrao da casa        (Revvo; vale para todos os clientes)
-        1 = catalogo do cliente   (vale para todos os projetos dele)
-        2 = catalogo do projeto   (vale para aquele curso)
-        3 = efemera da revisao    (vale so nesta revisao — regra do DI)
-
-    A casa e o nivel MENOS especifico de proposito: o cliente conhece o
-    proprio vocabulario melhor que a Revvo. A excecao e a regra marcada como
-    `nao_negociavel`, tratada em `_resolver_precedencia` — nao aqui, porque
-    ela nao muda de nivel, muda de comportamento no desempate.
-    """
-    if regra.revisao_id is not None:
-        return 3
-    if regra.projeto_id is not None:
-        return 2
-    return 1 if regra.cliente_id is not None else 0
-
-
-def _obter_regras_ativas(
-    db: Session, projeto_id: int, cliente_id: int, revisao_id: int | None = None
-) -> list[dict]:
-    """
-    Retorna as regras de estilo ATIVAS para esta revisao.
-
-    Ate a fatia 1 do P1.5, esta funcao devolvia 4 regras fixas em Python.
-    Agora consulta `regras_estilo` e resolve a precedencia do RF-014, com o
-    nivel efemero do RF-013 acrescentado na fatia 3:
-
-        revisao -> projeto/curso -> cliente -> guia -> PT-BR geral -> IA
-        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-        resolvidos aqui                      os tres ultimos vivem no system
-                                             prompt (o guia entra com o RF-011)
-
-    Um unico SELECT traz os tres niveis e, quando o MESMO termo aparece em
-    mais de um, o mais especifico vence e os outros sao descartados. Sem esse
-    desempate o prompt receberia o termo repetido com recomendacoes
-    conflitantes, e a IA escolheria sozinha qual seguir — sem erro e sem log.
-
-    Devolve dicionarios, nao objetos ORM, de proposito: o valor sai desta
-    funcao e vai direto para o prompt e para o snapshot em JSON, sem manter
-    nada preso a sessao do banco.
-    """
-    # Catalogo = casa + cliente + projeto. A regra da casa (cliente_id nulo)
-    # entra para TODO cliente, por isso fica fora do filtro de cliente abaixo.
-    escopo_catalogo = and_(
-        RegraEstilo.revisao_id.is_(None),
-        or_(
-            RegraEstilo.projeto_id == projeto_id,
-            RegraEstilo.projeto_id.is_(None),
-        ),
-    )
-    # Regra efemera so entra na revisao que a criou. Quando `revisao_id` e
-    # None (contexto sem revisao, como uma previa de configuracao), nenhuma
-    # efemera entra — o catalogo sozinho e a resposta correta ali.
-    escopo = (
-        escopo_catalogo
-        if revisao_id is None
-        else or_(escopo_catalogo, RegraEstilo.revisao_id == revisao_id)
-    )
-
-    regras = (
-        db.query(RegraEstilo)
-        .filter(
-            # `cliente_id IS NULL` e a regra da CASA (RF-051): vale para todos.
-            or_(
-                RegraEstilo.cliente_id == cliente_id,
-                RegraEstilo.cliente_id.is_(None),
-            ),
-            RegraEstilo.is_active.is_(True),
-            escopo,
-        )
-        .all()
-    )
-
-    # Precedencia por termo: ordenamos do MENOS para o MAIS especifico, para
-    # que o mais especifico, vindo depois, sobrescreva a entrada no dicionario.
-    por_termo: dict[str, RegraEstilo] = {}
-    conflitos: list[dict] = []
-    for regra in sorted(regras, key=_nivel_regra):
-        chave = regra.termo.strip().lower()
-        anterior = por_termo.get(chave)
-
-        # RF-051: regra da casa marcada como nao-negociavel NAO e sobreposta.
-        # Inverte a precedencia normal e — mais importante — registra o
-        # conflito em vez de decidir em silencio.
-        if anterior is not None and anterior.nao_negociavel:
-            conflitos.append({
-                "termo": regra.termo,
-                "vencedora": "padrao da casa (nao-negociavel)",
-                "recomendacao_aplicada": anterior.recomendacao,
-                "ignorada": regra.recomendacao,
-                "nivel_ignorado": _NOME_NIVEL[_nivel_regra(regra)],
-            })
-            logger.warning(
-                "RF-051: regra %s para '%s' foi IGNORADA — o padrao da casa "
-                "para este termo e nao-negociavel. Aplicado: %r; ignorado: %r.",
-                _NOME_NIVEL[_nivel_regra(regra)], regra.termo,
-                anterior.recomendacao, regra.recomendacao,
-            )
-            continue
-
-        por_termo[chave] = regra
-
-    sobrepostas = len(regras) - len(por_termo) - len(conflitos)
-    niveis = [_nivel_regra(r) for r in por_termo.values()]
-    logger.info(
-        "Regras ativas para cliente=%s projeto=%s revisao=%s: %d "
-        "(%d efemera(s), %d de projeto, %d de cliente, %d da casa, "
-        "%d sobreposta(s) pela mais especifica, %d conflito(s) com "
-        "regra nao-negociavel).",
-        cliente_id, projeto_id, revisao_id, len(por_termo),
-        niveis.count(3), niveis.count(2), niveis.count(1), niveis.count(0),
-        sobrepostas, len(conflitos),
-    )
-    if not por_termo:
-        # Nao e erro: um cliente sem regras cadastradas continua tendo a
-        # revisao linguistica geral (ortografia, gramatica, clareza...), que
-        # nao depende de regra nenhuma. O prompt ja trata a lista vazia.
-        logger.warning(
-            "Nenhuma regra de estilo cadastrada para cliente=%s projeto=%s; "
-            "a revisao seguira apenas com as categorias gerais.",
-            cliente_id, projeto_id,
-        )
-
-    # O conflito viaja JUNTO com a regra vencedora, em vez de sair por um
-    # segundo valor de retorno. Assim ele cai sozinho no `regras_snapshot`
-    # (RF-041) e fica auditavel depois — "por que a regra do projeto nao valeu
-    # nesta revisao?" passa a ter resposta gravada, nao so uma linha de log
-    # que alguem talvez tenha guardado. Chaves extras nao afetam o prompt, que
-    # le apenas tipo/termo/recomendacao/severidade.
-    por_chave = {c["termo"].strip().lower(): c for c in conflitos}
-    saida = []
-    for chave, regra in por_termo.items():
-        d = regra.como_dict()
-        if chave in por_chave:
-            d["conflito"] = por_chave[chave]
-        saida.append(d)
-    return saida
-
+# A precedencia de regras (`_NOME_NIVEL`, `_nivel_regra`,
+# `_obter_regras_ativas`) mora em `app/services/regras.py` desde o P1.6
+# fatia 3 — ver o import no topo. A tela de cadastro e o worker precisam
+# concordar sobre qual regra vence; duas copias divergiriam em silencio.
 
 def _obter_criterios_ativos(db: Session, projeto_id: int, cliente_id: int) -> dict:
     """
