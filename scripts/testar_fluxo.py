@@ -5,7 +5,7 @@ scripts/testar_fluxo.py
 Teste de fluxo completo contra a API em execucao (teste de fumaca).
 
     python -m scripts.testar_fluxo
-    python -m scripts.testar_fluxo --pacote teste-scorm.zip
+    python -m scripts.testar_fluxo --pacote fixtures/teste-scorm.zip
 
 Exercita o caminho inteiro que o usuario percorre e verifica cada resposta:
 
@@ -103,7 +103,7 @@ def multipart(campos: dict, arquivo_nome: str, arquivo_bytes: bytes) -> tuple[by
 
 def main() -> int:
     p = argparse.ArgumentParser(description="Teste de fluxo completo da API.")
-    p.add_argument("--pacote", default="teste-scorm.zip",
+    p.add_argument("--pacote", default="fixtures/teste-scorm.zip",
                    help="Pacote a enviar (use um PEQUENO: gasta IA)")
     p.add_argument("--espera", type=int, default=300,
                    help="Segundos maximos aguardando a revisao concluir")

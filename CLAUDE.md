@@ -165,6 +165,27 @@ para verificar de graça", **não** "está tudo certo".
    (Redis, API, worker, chave da Anthropic, banco, migrações, CSS). Rode isso primeiro
    sempre que algo parecer quebrado.
 
+## Organização da pasta (arrumada em 2026-07-30)
+
+```
+app/         codigo da aplicacao (api, services, worker, db, static)
+scripts/     verificacoes e ferramentas de linha de comando
+alembic/     migracoes
+fixtures/    pacotes SCORM de teste (ver fixtures/LEIA-ME.md)
+*.md / *.pdf documentos do projeto, na raiz
+*.bat        atalhos: iniciar-api, iniciar-worker, verificar, perfilar, gerar-pdf
+```
+
+**Backups do banco:** mantido só o mais recente (`scorm_review.db.bak-*`). Os 10 anteriores
+foram apagados em 2026-07-30 depois de conferir `PRAGMA integrity_check` e as contagens do
+banco atual. Continue fazendo cópia antes de cada migração — e apague as antigas quando a
+migração estiver verificada, senão voltam a acumular 5 MB.
+
+**Conteúdo de cliente na raiz:** `atendimento-pj-varejo-REAL-ZIP.zip` (45 MB) e
+`relatorio-revisao-2.xlsx` seguem lá. Ambos são ignorados pelo Git, mas o achado **I.4** da
+auditoria continua valendo: dado real de cliente não deveria morar na pasta de
+desenvolvimento. Não foram apagados por não haver como saber se existe outra cópia.
+
 ## Documentos do projeto (não duplicar conteúdo deles aqui, só consultar)
 
 - `AUDITORIA-TECNICA.md` — auditoria técnica completa, achados por severidade.
