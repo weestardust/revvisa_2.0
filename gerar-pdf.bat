@@ -43,7 +43,10 @@ if exist "%DESTINO%" (
 echo Gerando PDF...
 "%EDGE%" --headless --disable-gpu --no-pdf-header-footer --print-to-pdf="%DESTINO%" "file:///%ORIGEM:\=/%" >nul 2>&1
 
-timeout /t 3 /nobreak >nul
+REM `timeout` precisa de console interativo: chamado por script ele falha
+REM com "nao ha suporte para o redirecionamento de entrada". `ping` e o
+REM equivalente portatil que nao depende de entrada.
+ping -n 4 127.0.0.1 >nul
 if exist "%DESTINO%" (
   echo OK: RESUMO-E-CUSTOS.pdf gerado.
 ) else (
