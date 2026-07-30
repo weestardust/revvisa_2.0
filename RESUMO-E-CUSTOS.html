@@ -1,0 +1,698 @@
+<title>Revisão de e-learning por IA — resumo, custos e cobrança</title>
+
+<style>
+  :root {
+    --paper:   #f6f7f9;
+    --surface: #ffffff;
+    --text:    #16202e;
+    --muted:   #5a6a80;
+    --rule:    #d9dee7;
+    --ink:     #0f2557;
+    --gold:    #b45309;
+    --gold-bg: #fdf6ec;
+    --green:   #047857;
+    --green-bg:#eefaf4;
+    --violet:  #7e22ce;
+    --shadow:  0 1px 2px rgba(15,37,87,.06), 0 8px 24px rgba(15,37,87,.05);
+
+    --display: Georgia, "Iowan Old Style", "Palatino Linotype", "Book Antiqua", serif;
+    --body: "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+    --mono: ui-monospace, "Cascadia Mono", Consolas, "DejaVu Sans Mono", monospace;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --paper:   #0e141c;
+      --surface: #151d28;
+      --text:    #e6ebf2;
+      --muted:   #93a2b8;
+      --rule:    #263243;
+      --ink:     #9db8e8;
+      --gold:    #e0a85e;
+      --gold-bg: #241c10;
+      --green:   #5fcfa0;
+      --green-bg:#0f2019;
+      --violet:  #c084fc;
+      --shadow:  0 1px 2px rgba(0,0,0,.4), 0 8px 24px rgba(0,0,0,.3);
+    }
+  }
+  :root[data-theme="dark"] {
+    --paper:   #0e141c;
+    --surface: #151d28;
+    --text:    #e6ebf2;
+    --muted:   #93a2b8;
+    --rule:    #263243;
+    --ink:     #9db8e8;
+    --gold:    #e0a85e;
+    --gold-bg: #241c10;
+    --green:   #5fcfa0;
+    --green-bg:#0f2019;
+    --violet:  #c084fc;
+    --shadow:  0 1px 2px rgba(0,0,0,.4), 0 8px 24px rgba(0,0,0,.3);
+  }
+  :root[data-theme="light"] {
+    --paper:   #f6f7f9;
+    --surface: #ffffff;
+    --text:    #16202e;
+    --muted:   #5a6a80;
+    --rule:    #d9dee7;
+    --ink:     #0f2557;
+    --gold:    #b45309;
+    --gold-bg: #fdf6ec;
+    --green:   #047857;
+    --green-bg:#eefaf4;
+    --violet:  #7e22ce;
+    --shadow:  0 1px 2px rgba(15,37,87,.06), 0 8px 24px rgba(15,37,87,.05);
+  }
+
+  body {
+    margin: 0;
+    background: var(--paper);
+    color: var(--text);
+    font-family: var(--body);
+    font-size: 17px;
+    line-height: 1.65;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .folha {
+    max-width: 46rem;
+    margin: 0 auto;
+    padding: 4rem 1.5rem 6rem;
+  }
+
+  /* ---------- Cabeçalho ---------- */
+  .capa { border-bottom: 3px solid var(--ink); padding-bottom: 2rem; }
+  .selo {
+    font-family: var(--mono);
+    font-size: .72rem;
+    letter-spacing: .14em;
+    text-transform: uppercase;
+    color: var(--muted);
+    display: flex;
+    flex-wrap: wrap;
+    gap: .75rem;
+    align-items: baseline;
+  }
+  .selo b { color: var(--ink); font-weight: 600; }
+  h1 {
+    font-family: var(--display);
+    font-weight: 400;
+    font-size: clamp(2rem, 5.5vw, 2.9rem);
+    line-height: 1.12;
+    text-wrap: balance;
+    margin: 1rem 0 .75rem;
+    letter-spacing: -.015em;
+  }
+  .linha-fina {
+    font-size: 1.06rem;
+    color: var(--muted);
+    max-width: 34rem;
+    margin: 0;
+  }
+
+  /* ---------- Números-chave ---------- */
+  .numeros {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
+    gap: 1px;
+    background: var(--rule);
+    border: 1px solid var(--rule);
+    margin: 2.5rem 0 0;
+  }
+  .numero { background: var(--surface); padding: 1rem 1.1rem; }
+  .numero .v {
+    font-family: var(--display);
+    font-size: 1.65rem;
+    line-height: 1.1;
+    color: var(--ink);
+    font-variant-numeric: tabular-nums;
+    display: block;
+  }
+  .numero .r {
+    font-size: .78rem;
+    color: var(--muted);
+    display: block;
+    margin-top: .35rem;
+    line-height: 1.4;
+  }
+
+  /* ---------- Seções ---------- */
+  section { margin-top: 3.5rem; }
+  h2 {
+    font-family: var(--display);
+    font-weight: 400;
+    font-size: 1.6rem;
+    line-height: 1.2;
+    margin: 0 0 1rem;
+    padding-top: 1.25rem;
+    border-top: 1px solid var(--rule);
+    text-wrap: balance;
+  }
+  h2 .n {
+    font-family: var(--mono);
+    font-size: .8rem;
+    color: var(--muted);
+    margin-right: .6rem;
+    vertical-align: .28em;
+  }
+  h3 {
+    font-family: var(--body);
+    font-size: .95rem;
+    font-weight: 600;
+    letter-spacing: .02em;
+    margin: 2rem 0 .6rem;
+    color: var(--ink);
+  }
+  p { margin: 0 0 1rem; }
+  ul { margin: 0 0 1rem; padding-left: 1.15rem; }
+  li { margin-bottom: .45rem; }
+  strong { font-weight: 600; }
+  a { color: var(--ink); text-underline-offset: .18em; }
+
+  /* ---------- Fluxo ---------- */
+  .fluxo {
+    display: grid;
+    gap: 1px;
+    background: var(--rule);
+    border: 1px solid var(--rule);
+    margin-bottom: 1.5rem;
+  }
+  .etapa {
+    background: var(--surface);
+    display: grid;
+    grid-template-columns: 2.5rem 1fr auto;
+    gap: .9rem;
+    align-items: baseline;
+    padding: .7rem 1rem;
+  }
+  .etapa .p {
+    font-family: var(--mono);
+    font-size: .78rem;
+    color: var(--muted);
+  }
+  .etapa .d { font-size: .95rem; }
+  .etapa .c {
+    font-family: var(--mono);
+    font-size: .72rem;
+    white-space: nowrap;
+    padding: .1rem .5rem;
+    border-radius: 2px;
+  }
+  .c.zero { color: var(--green); background: var(--green-bg); }
+  .c.paga { color: var(--gold); background: var(--gold-bg); font-weight: 600; }
+
+  /* ---------- Avisos ---------- */
+  .aviso {
+    border-left: 4px solid var(--ink);
+    background: var(--surface);
+    padding: 1.1rem 1.25rem;
+    margin: 1.75rem 0;
+    box-shadow: var(--shadow);
+  }
+  .aviso .t {
+    font-family: var(--mono);
+    font-size: .72rem;
+    letter-spacing: .12em;
+    text-transform: uppercase;
+    color: var(--muted);
+    display: block;
+    margin-bottom: .5rem;
+  }
+  .aviso p:last-child { margin-bottom: 0; }
+  .aviso.dinheiro { border-left-color: var(--gold); }
+  .aviso.dinheiro .t { color: var(--gold); }
+  .aviso.bom { border-left-color: var(--green); }
+  .aviso.bom .t { color: var(--green); }
+
+  /* ---------- Tabelas ---------- */
+  .rolagem { overflow-x: auto; margin: 1.25rem 0 1.5rem; }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: .93rem;
+    background: var(--surface);
+  }
+  caption {
+    text-align: left;
+    font-size: .8rem;
+    color: var(--muted);
+    padding-bottom: .5rem;
+  }
+  th, td {
+    text-align: left;
+    padding: .6rem .8rem;
+    border-bottom: 1px solid var(--rule);
+    vertical-align: top;
+  }
+  thead th {
+    font-size: .75rem;
+    letter-spacing: .06em;
+    text-transform: uppercase;
+    color: var(--muted);
+    font-weight: 600;
+    border-bottom: 2px solid var(--rule);
+    white-space: nowrap;
+  }
+  td.num, th.num {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  td.destaque { font-weight: 600; color: var(--ink); }
+  tbody tr:last-child td { border-bottom: none; }
+
+  .ok { color: var(--green); font-weight: 600; }
+  .marca-nivel { color: var(--violet); font-weight: 600; }
+
+  footer {
+    margin-top: 4rem;
+    padding-top: 1.5rem;
+    border-top: 1px solid var(--rule);
+    font-size: .85rem;
+    color: var(--muted);
+  }
+  footer a { color: var(--muted); }
+
+  /* ---------- Impressão / PDF ---------- */
+  @page { size: A4; margin: 18mm 16mm; }
+  @media print {
+    :root {
+      --paper: #ffffff; --surface: #ffffff; --text: #10161f;
+      --muted: #4b5768; --rule: #c8cfda; --ink: #0f2557;
+      --gold: #8a4108; --gold-bg: #ffffff;
+      --green: #04613f; --green-bg: #ffffff;
+      --shadow: none;
+    }
+    body { font-size: 10.5pt; line-height: 1.5; background: #fff; }
+    .folha { max-width: none; padding: 0; }
+    h1 { font-size: 24pt; }
+    h2 { font-size: 14pt; page-break-after: avoid; }
+    h3 { page-break-after: avoid; }
+    section { margin-top: 1.6rem; }
+    .aviso, .numeros, table, .fluxo { page-break-inside: avoid; }
+    thead { display: table-header-group; }
+    tr { page-break-inside: avoid; }
+    .aviso { border-left-width: 3px; box-shadow: none; }
+    a { text-decoration: none; }
+  }
+</style>
+
+<div class="folha">
+
+  <header class="capa">
+    <p class="selo">
+      <span>Revvo · <b>uso interno</b></span>
+      <span>30 de julho de 2026</span>
+      <span>preços conferidos na fonte nesta data</span>
+    </p>
+    <h1>Revisão de e-learning por IA</h1>
+    <p class="linha-fina">
+      O que o sistema faz hoje, quanto custa cada revisão, como os fornecedores
+      cobram e o que vem pela frente.
+    </p>
+  </header>
+
+  <div class="numeros">
+    <div class="numero">
+      <span class="v">US$ 1,25</span>
+      <span class="r">custo de IA medido no maior curso já revisado (868 trechos)</span>
+    </div>
+    <div class="numero">
+      <span class="v">US$ 0,12</span>
+      <span class="r">custo medido num curso pequeno</span>
+    </div>
+    <div class="numero">
+      <span class="v">2 min 37 s</span>
+      <span class="r">tempo do curso grande, depois da paralelização</span>
+    </div>
+    <div class="numero">
+      <span class="v">484</span>
+      <span class="r">verificações automáticas de custo zero a cada alteração</span>
+    </div>
+  </div>
+
+  <section>
+    <h2><span class="n">1</span>O que o sistema é</h2>
+    <p>
+      Um sistema interno da Revvo que recebe um pacote de e-learning (SCORM, PPTX
+      ou DOCX), extrai o texto revisável, manda esse texto para uma IA revisar
+      segundo as regras do cliente, apresenta os apontamentos para uma pessoa
+      aprovar ou rejeitar, e <strong>devolve o pacote corrigido pronto para subir
+      no LMS</strong>.
+    </p>
+    <p>
+      Não é um corretor ortográfico: ele aplica o padrão editorial da Revvo e o do
+      cliente, e registra por que cada apontamento existiu.
+    </p>
+  </section>
+
+  <section>
+    <h2><span class="n">2</span>Como funciona</h2>
+
+    <div class="fluxo">
+      <div class="etapa"><span class="p">1</span><span class="d">O revisor envia o arquivo e escolhe o projeto</span><span class="c zero">sem custo</span></div>
+      <div class="etapa"><span class="p">2</span><span class="d">O sistema separa o texto revisável do código</span><span class="c zero">sem custo</span></div>
+      <div class="etapa"><span class="p">3</span><span class="d">Carrega as regras do projeto e congela o conjunto usado</span><span class="c zero">sem custo</span></div>
+      <div class="etapa"><span class="p">4</span><span class="d">A IA revisa o texto, em lotes paralelos</span><span class="c paga">gasta IA</span></div>
+      <div class="etapa"><span class="p">5</span><span class="d">Confere paleta de marca e integridade do pacote</span><span class="c zero">sem custo</span></div>
+      <div class="etapa"><span class="p">6</span><span class="d">Monta o relatório com categoria, severidade e tela</span><span class="c zero">sem custo</span></div>
+      <div class="etapa"><span class="p">7</span><span class="d">Uma pessoa aceita, rejeita ou ignora cada apontamento</span><span class="c zero">sem custo</span></div>
+      <div class="etapa"><span class="p">8</span><span class="d">O sistema gera o pacote corrigido</span><span class="c zero">sem custo</span></div>
+    </div>
+
+    <h3>Quatro pontos que costumam surpreender</h3>
+    <p>
+      <strong>O original nunca é alterado.</strong> A correção sai num arquivo novo,
+      e o pacote só é oferecido para download depois de passar por sete barreiras de
+      validação. Se o resultado não abre, não é entregue.
+    </p>
+    <p>
+      <strong>Nem tudo é aplicado automaticamente.</strong> Só correções objetivas
+      — ortografia, gramática, termo proibido com substituto definido — e que o
+      sistema saiba exatamente onde escrever. Sugestão de estilo, clareza ou
+      qualquer coisa visual nunca é aplicada sozinha.
+    </p>
+    <p>
+      <strong>As regras são do cliente, não do sistema.</strong> São quatro níveis,
+      do geral ao específico: <span class="marca-nivel">padrão da casa</span> →
+      cliente → projeto → regra válida só naquela revisão. O mais específico vence,
+      exceto regras da casa marcadas como não-negociáveis (inclusividade,
+      acessibilidade), que não podem ser desligadas em silêncio.
+    </p>
+    <p>
+      <strong>Toda revisão guarda o que valeu.</strong> As regras usadas ficam
+      congeladas no registro. Seis meses depois dá para responder “por que este
+      apontamento saiu?” mesmo que o catálogo tenha mudado.
+    </p>
+  </section>
+
+  <section>
+    <h2><span class="n">3</span>O que já existe, funcionando</h2>
+    <div class="rolagem">
+      <table>
+        <thead>
+          <tr><th scope="col">Área</th><th scope="col">Situação</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>Revisão de texto (SCORM, PPTX, DOCX)</td><td><span class="ok">pronto</span> — validado com 4 pacotes reais</td></tr>
+          <tr><td>Geração do pacote corrigido</td><td><span class="ok">pronto</span> — com validação antes de entregar</td></tr>
+          <tr><td>Relatório e triagem em massa</td><td><span class="ok">pronto</span> — 45% dos apontamentos caem na aba objetiva</td></tr>
+          <tr><td>Exportação em Excel, com o diff aplicado</td><td><span class="ok">pronto</span></td></tr>
+          <tr><td>Cadastro pelo Admin: clientes, projetos, usuários, regras, critérios, guias</td><td><span class="ok">pronto</span> — concluído em 30/07</td></tr>
+          <tr><td>Leitura de guia de estilo por IA, com aprovação humana</td><td><span class="ok">pronto</span></td></tr>
+          <tr><td>Paleta de marca (cor proibida) por verificação estática</td><td><span class="ok">pronto</span> — concluído em 30/07</td></tr>
+          <tr><td>Integridade do pacote (link quebrado, mídia vazia)</td><td><span class="ok">pronto</span> — concluído em 30/07</td></tr>
+          <tr><td>Teto e alerta de custo de IA</td><td><span class="ok">pronto</span> — desligado até definirem o limite</td></tr>
+          <tr><td>Trocar de fornecedor de IA sem mexer no código</td><td><span class="ok">pronto</span> — Gemini implementado, ainda não testado com dado real</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p>
+      <strong>Rede de segurança:</strong> 484 verificações automáticas rodam a cada
+      alteração do código, todas de custo zero. Elas não provam que está tudo certo
+      — provam que nada do que dá para conferir de graça quebrou.
+    </p>
+  </section>
+
+  <section>
+    <h2><span class="n">4</span>Quanto custa</h2>
+
+    <p>
+      Os números abaixo são medições reais do projeto, não estimativas de catálogo.
+      Modelo <span style="font-family:var(--mono);font-size:.9em">claude-sonnet-5</span>.
+    </p>
+
+    <div class="rolagem">
+      <table>
+        <caption>Medições reais, com data</caption>
+        <thead>
+          <tr>
+            <th scope="col">Pacote</th>
+            <th scope="col" class="num">Textos revisados</th>
+            <th scope="col" class="num">Tempo</th>
+            <th scope="col" class="num">Custo</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr><td>Curso corporativo grande (43 MB)</td><td class="num">821</td><td class="num">2 min 37 s</td><td class="num destaque">US$ 1,25</td></tr>
+          <tr><td>Curso médio (21 MB)</td><td class="num">119</td><td class="num">1 min 01 s</td><td class="num destaque">US$ 0,115</td></tr>
+          <tr><td>Curso pequeno (Storyline)</td><td class="num">~200</td><td class="num">—</td><td class="num destaque">~US$ 0,12</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="rolagem">
+      <table>
+        <caption>Régua para orçar — dólar a R$ 5,50, ordem de grandeza</caption>
+        <thead>
+          <tr>
+            <th scope="col">Porte do curso</th>
+            <th scope="col" class="num">Custo de IA</th>
+            <th scope="col" class="num">Em reais</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr><td>Pequeno — até ~250 trechos</td><td class="num">US$ 0,10 – 0,15</td><td class="num destaque">R$ 0,55 – 0,85</td></tr>
+          <tr><td>Médio — ~400 trechos</td><td class="num">US$ 0,12 – 0,30</td><td class="num destaque">R$ 0,65 – 1,65</td></tr>
+          <tr><td>Grande — ~850 trechos</td><td class="num">US$ 1,25</td><td class="num destaque">R$ 6,90</td></tr>
+          <tr><td>Muito grande — ~2.700 trechos</td><td class="num">US$ 0,55 – 2,00</td><td class="num destaque">R$ 3,00 – 11,00</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <p>
+      <strong>O custo é por trecho de texto distinto, não por megabyte.</strong> O
+      curso de 43 MB custou dez vezes mais que o de 21 MB não pelo tamanho do
+      arquivo, mas porque tinha sete vezes mais texto único. Um pacote pesado cheio
+      de vídeo pode custar menos que um PowerPoint denso.
+    </p>
+
+    <div class="aviso bom">
+      <span class="t">O que custa zero</span>
+      <p>
+        <strong>Gerar o pacote corrigido não chama a IA</strong> — é reescrever o
+        arquivo com as correções já aprovadas. Também não custam nada: extração,
+        relatório, exportação em Excel, triagem, e refazer qualquer um deles quantas
+        vezes quiser.
+      </p>
+      <p>
+        <strong>Só o passo 4 gasta</strong>, uma vez por revisão. Reenviar o mesmo
+        pacote é uma revisão nova e cobra de novo. A única outra chamada paga é ler
+        um guia de estilo com IA: alguns centavos, uma vez por documento, num botão
+        separado e com aviso.
+      </p>
+    </div>
+
+    <h3>Preços de tabela vigentes em 30/07/2026</h3>
+    <div class="rolagem">
+      <table>
+        <caption>Anthropic (Claude) — por milhão de tokens</caption>
+        <thead>
+          <tr><th scope="col">Modelo</th><th scope="col" class="num">Entrada</th><th scope="col" class="num">Saída</th><th scope="col" class="num">Leitura de cache</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>Claude Opus 5</td><td class="num">US$ 5</td><td class="num">US$ 25</td><td class="num">US$ 0,50</td></tr>
+          <tr><td class="destaque">Claude Sonnet 5 — em uso</td><td class="num destaque">US$ 2</td><td class="num destaque">US$ 10</td><td class="num">US$ 0,20</td></tr>
+          <tr><td>Claude Haiku 4.5</td><td class="num">US$ 1</td><td class="num">US$ 5</td><td class="num">US$ 0,10</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="rolagem">
+      <table>
+        <caption>Google (Gemini) — implementado, nunca testado com dado real</caption>
+        <thead>
+          <tr><th scope="col">Modelo</th><th scope="col" class="num">Entrada</th><th scope="col" class="num">Saída</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>Gemini 3.5 Flash</td><td class="num">US$ 1,50</td><td class="num">US$ 9,00</td></tr>
+          <tr><td>Gemini 3.5 Flash-Lite</td><td class="num">US$ 0,30</td><td class="num">US$ 2,50</td></tr>
+          <tr><td>Gemini 2.5 Pro</td><td class="num">US$ 1,25</td><td class="num">US$ 10,00</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="aviso dinheiro">
+      <span class="t">Aviso com data marcada · 1º de setembro de 2026</span>
+      <p>
+        O preço do Sonnet 5 que usamos hoje (US$ 2 / US$ 10) é
+        <strong>promocional de lançamento e vale até 31 de agosto de 2026</strong>.
+        A partir de 1º de setembro passa a US$ 3 / US$ 15.
+      </p>
+      <p>
+        Efeito prático, sem mudar mais nada: a revisão do curso grande vai de
+        <strong>US$ 1,25 para cerca de US$ 1,88</strong> — de R$ 6,90 para R$ 10,30.
+        Qualquer proposta com preço fechado por curso precisa considerar esta data.
+      </p>
+    </div>
+
+    <h3>Três alavancas para reduzir custo</h3>
+    <div class="rolagem">
+      <table>
+        <thead>
+          <tr><th scope="col">Alavanca</th><th scope="col">Efeito</th><th scope="col">Situação</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>Esforço de raciocínio menor</td><td class="destaque">−52% de custo, −56% de tempo <span style="font-weight:400;color:var(--muted)">(medido)</span></td><td>é mudar uma configuração</td></tr>
+          <tr><td>Revisão em lote (até 24 h)</td><td class="destaque">−50%</td><td>não implementado</td></tr>
+          <tr><td>Trocar Sonnet por Haiku</td><td class="destaque">−50%</td><td>disponível, exige medir a qualidade</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p>
+      As três se somam: levariam a revisão do curso grande de US$ 1,25 para a casa
+      de <strong>US$ 0,15</strong>. O que impede fazer isso hoje não é técnica — é
+      que <strong>ninguém mediu se a qualidade se mantém</strong>, e cortar custo às
+      cegas num sistema que corrige o curso do cliente é trocar dinheiro por risco.
+    </p>
+  </section>
+
+  <section>
+    <h2><span class="n">5</span>Como funciona a cobrança</h2>
+
+    <div class="aviso">
+      <span class="t">Precisa ficar claro</span>
+      <p>
+        <strong>O sistema não cobra do cliente.</strong> Não existe faturamento,
+        plano, assinatura ou noção de contrato. Ele não emite fatura nem conta
+        consumo por cliente para efeito comercial. Cobrar o cliente final é uma
+        decisão de negócio ainda não tomada — e, quando for, vira desenvolvimento
+        novo.
+      </p>
+    </div>
+
+    <p>
+      O que existe é o controle do <strong>nosso</strong> custo: cada revisão grava
+      provedor, modelo, tokens e custo estimado; o Admin vê o consumo do mês por
+      fornecedor numa tela; e há um teto mensal que avisa em 80% e bloqueia novos
+      envios em 100%. Duas ressalvas: é <strong>estimativa nossa, não o saldo do
+      fornecedor</strong> (se divergir da fatura, a fatura está certa), e está
+      <strong>desligado</strong> até alguém preencher o limite — deliberado, porque
+      um teto mal calibrado trava a equipe inteira.
+    </p>
+
+    <h3>Como os fornecedores cobram a Revvo</h3>
+    <div class="rolagem">
+      <table>
+        <thead>
+          <tr><th scope="col">Fornecedor</th><th scope="col">Como paga</th><th scope="col">Validade do crédito</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Anthropic (Claude)</td>
+            <td>Crédito pré-pago <em>ou</em> fatura mensal. Via AWS Marketplace é só pós-pago</td>
+            <td>1 ano, não reembolsável</td>
+          </tr>
+          <tr>
+            <td>Google (Gemini)</td>
+            <td>Pré-pago (mínimo US$ 10). Pós-pago exige US$ 1.000 já pagos e está temporariamente indisponível</td>
+            <td>12 meses; ao migrar para pós-pago, o saldo volta ao cartão</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <p>
+      <strong>Situação atual:</strong> a conta da Anthropic é a de produção. A do
+      Gemini foi criada em 29/07 para experimento, com US$ 10, numa conta Google
+      pessoal do responsável técnico — dívida registrada, a ser trocada por conta
+      corporativa se o Gemini deixar de ser experimento.
+    </p>
+
+    <h3>Se a Revvo for cobrar do cliente</h3>
+    <p>Nenhum destes está implementado. Ficam como opções para a decisão comercial:</p>
+    <div class="rolagem">
+      <table>
+        <thead>
+          <tr><th scope="col">Modelo</th><th scope="col">Como funciona</th><th scope="col">Quando faz sentido</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>Por curso revisado</td><td>Preço fixo por pacote, por faixa de tamanho</td><td>O mais simples de vender e de o cliente entender</td></tr>
+          <tr><td>Por franquia mensal</td><td>Pacote de cursos, excedente cobrado à parte</td><td>Cliente com volume recorrente</td></tr>
+          <tr><td>Repasse de custo + margem</td><td>Custo de IA medido, mais percentual</td><td>Só se o cliente aceitar variação mês a mês</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p>
+      <strong>O dado que falta para qualquer um dos três:</strong> quanto uma revisão
+      custa de verdade na média dos cursos da Revvo. Há duas medições reais e elas
+      variam dez vezes entre si. Com cinco cursos representativos medidos, o preço
+      por faixa deixa de ser chute.
+    </p>
+  </section>
+
+  <section>
+    <h2><span class="n">6</span>O que vem pela frente</h2>
+
+    <h3>Pendências que não são código</h3>
+    <div class="rolagem">
+      <table>
+        <thead><tr><th scope="col">Item</th><th scope="col">Por que importa</th></tr></thead>
+        <tbody>
+          <tr><td class="destaque">Gabarito de 5 cursos reais</td><td>É o maior item aberto. Sem ele não dá para afirmar taxa de acerto, comparar modelos nem baratear com segurança. Depende de agenda de pessoas</td></tr>
+          <tr><td>Definir o teto de custo mensal</td><td>O mecanismo está pronto e desligado</td></tr>
+          <tr><td>Decidir se o sistema entra em QA funcional</td><td>“O botão funciona?” é outra disciplina e muda a proposta de valor</td></tr>
+          <tr><td>Contrato de dados com o fornecedor de IA</td><td>Falta o documento formal citando a cláusula de não-treinamento</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h3>Roadmap técnico, em ordem</h3>
+    <div class="rolagem">
+      <table>
+        <thead><tr><th scope="col" class="num">#</th><th scope="col">Item</th><th scope="col">Esforço</th></tr></thead>
+        <tbody>
+          <tr><td class="num">1</td><td>Endurecimento para cliente real: HTTPS, criptografia do banco, cofre de segredos</td><td>dias</td></tr>
+          <tr><td class="num">2</td><td>Retomada por lote — hoje um erro no meio reprocessa e recobra tudo</td><td>dias</td></tr>
+          <tr><td class="num">3</td><td>Notificação por e-mail e recuperação de senha</td><td>dias</td></tr>
+          <tr><td class="num">4</td><td>Roteiro de referência: comparar o roteiro aprovado com o curso entregue</td><td>dias</td></tr>
+          <tr><td class="num">5</td><td>Revisão visual: renderizar o curso e analisar com modelo de visão</td><td>semanas</td></tr>
+          <tr><td class="num">6</td><td>Legenda de vídeo (.vtt/.srt) — é texto, entra no pipeline atual</td><td>dias</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h3>O que o sistema não faz</h3>
+    <p>Dito aqui para não virar expectativa errada em reunião. O sistema:</p>
+    <ul>
+      <li>não avalia imagem, layout ou identidade visual, além de procurar cores proibidas escritas no código-fonte;</li>
+      <li>não executa o curso: não clica em botão, não testa navegação, não conversa com o LMS;</li>
+      <li>não transcreve áudio ou vídeo — exigiria outro fornecedor, com custo por minuto;</li>
+      <li>não avalia qualidade instrucional no sentido pedagógico — avalia texto segundo regras;</li>
+      <li>não substitui o revisor: entrega apontamentos para uma pessoa decidir.</li>
+    </ul>
+  </section>
+
+  <section>
+    <h2><span class="n">7</span>Riscos na mesa</h2>
+    <div class="rolagem">
+      <table>
+        <thead><tr><th scope="col">Risco</th><th scope="col">Situação</th></tr></thead>
+        <tbody>
+          <tr><td class="destaque">Preço do fornecedor sobe em 01/09/2026</td><td>+50% no custo por revisão. Data conhecida</td></tr>
+          <tr><td>Crédito acabar no meio de uma revisão</td><td>O lote em andamento é pago e a revisão falha. O teto existe para cortar antes, mas está desligado</td></tr>
+          <tr><td>Segredos sem cofre</td><td>Chaves de API em arquivo de configuração. Único item “Alto” da auditoria ainda aberto; resolver junto com o deploy</td></tr>
+          <tr><td>Qualidade não medida</td><td>Não há gabarito: “80% de detecção” é meta, não fato medido</td></tr>
+          <tr><td>Dependência de um fornecedor</td><td>Mitigada — trocar é configuração, não código. Mas o caminho alternativo nunca rodou com dado real</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <footer>
+    <p>
+      <strong>Fontes de preço</strong>, consultadas em 30/07/2026:
+      <a href="https://platform.claude.com/docs/en/about-claude/pricing">Anthropic — Pricing</a>,
+      <a href="https://support.anthropic.com/en/articles/8977456-how-do-i-pay-for-my-api-usage">Anthropic — pagamento da API</a>,
+      <a href="https://ai.google.dev/pricing">Google — Gemini API pricing</a>,
+      <a href="https://ai.google.dev/gemini-api/docs/billing">Google — Gemini API billing</a>.
+    </p>
+    <p>
+      Preço de API muda. Confirme na fonte antes de usar este documento para fechar
+      proposta. Documentos técnicos detalhados no repositório do projeto:
+      <span style="font-family:var(--mono);font-size:.9em">BACKLOG.md</span>,
+      <span style="font-family:var(--mono);font-size:.9em">AUDITORIA-TECNICA.md</span>,
+      <span style="font-family:var(--mono);font-size:.9em">SEGURANCA-DADOS-E-IA-MULTIPROVEDOR.md</span>.
+    </p>
+  </footer>
+
+</div>
