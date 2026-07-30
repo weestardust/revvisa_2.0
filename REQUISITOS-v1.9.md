@@ -2,8 +2,8 @@
 
 > Data: 2026-07-30
 > Base: Caderno v1.0 + adendos [v1.1](REQUISITOS-v1.1.md) a [v1.8](REQUISITOS-v1.8.md)
-> Status: **em construção, fatia a fatia** (mesmo método do P1.5, registrado na
-> [v1.6](REQUISITOS-v1.6.md)). Este documento cresce a cada fatia entregue.
+> Status: **completo — as 5 fatias** (mesmo método do P1.5, registrado na
+> [v1.6](REQUISITOS-v1.6.md)).
 
 ## Por que este item é o de maior valor da fila
 
@@ -20,7 +20,7 @@ RF-050 (paleta proibida), que sem tela nasceria inutilizável.
 | 2 | Usuários, papéis e vínculos com projeto | ✅ 2026-07-30 |
 | 3 | Regras de estilo (4 níveis + não-negociável) | ✅ 2026-07-30 |
 | 4 | Critérios de qualidade e categorias por projeto | ✅ 2026-07-30 |
-| 5 | Guias de estilo e aprovação de candidatas (RF-011) | — |
+| 5 | Guias de estilo e aprovação de candidatas (RF-011) | ✅ 2026-07-30 |
 
 ---
 
@@ -320,3 +320,89 @@ herança campo a campo (o projeto muda o tom e herda público-alvo e instruçõe
 tela × worker, upsert sem criar registro duplicado, campo não enviado que não apaga nada,
 categorias válidas e inválidas, desativação com retorno ao nível superior, auditoria de
 criação e edição, e os três endpoints recusando quem não é Admin.
+
+---
+
+## Fatia 5 — guias de estilo e aprovação de candidatas (2026-07-30)
+
+`GET/POST /api/v1/admin/guias`, `POST /guias/{id}/extrair`, `GET /guias/{id}/candidatas` e
+`POST /candidatas/{id}/aprovar|rejeitar`, com o bloco **Guias de estilo** na tela.
+Migração `8f2c1a4b7d90`.
+
+O serviço (`app/services/guias.py`) já existia inteiro desde o P1.5 fatia 4, com 32
+verificações próprias. O que faltava era a porta — e ela dá acesso ao **único passo do
+sistema que exige decisão humana obrigatória**.
+
+### 5.1 A extração é um passo separado do upload, e o motivo é dinheiro
+
+Ler o guia manda o documento inteiro para a IA. Se o upload disparasse a extração sozinho:
+
+- clicar em "enviar" viraria uma cobrança sem aviso;
+- reenviar o mesmo arquivo por engano cobraria de novo.
+
+Por isso o upload apenas guarda o arquivo (status `Pendente`), e a chamada paga acontece num
+botão próprio — que na tela pede confirmação dizendo, com todas as letras, que **gasta
+crédito de IA**. É o único botão do cadastro com esse aviso, porque é o único que gasta.
+
+Guia já processado **não** é reprocessado (409): duplicaria as candidatas e cobraria a IA
+de novo pelo mesmo documento. Para extrair outra vez, envia-se o arquivo de novo — uma
+ação deliberada, não um clique repetido.
+
+### 5.2 Candidata não é regra
+
+Nenhuma proposta da IA passa a valer sozinha. A aprovação cria a `RegraEstilo` de verdade,
+pela mesma `criar_regra()` do RF-013 — inclusive com a checagem de termo duplicado, que
+recusa com 409 em vez de criar uma segunda regra concorrente para o mesmo termo.
+
+A **rejeitada permanece na lista**, marcada. Saber que a IA propôs algo e que uma pessoa
+disse não evita reprocessar o mesmo guia esperando resultado diferente, e mostra onde a
+extração erra. Na tela, o `trecho_origem` fica no `title` de cada proposta: é o que permite
+conferir a sugestão contra o guia antes de decidir — sem ele, aprovar vira aposta.
+
+### 5.3 Um esquecimento registrado como esquecimento
+
+A migração `77b8955661a3` (fatia 1) acrescentou "todo o vocabulário de auditoria do P1.6 de
+uma vez" justamente para não repetir uma operação que **recria a tabela de auditoria**.
+`guia.enviar` passou batido nesse lote e só apareceu aqui — daí a migração
+`8f2c1a4b7d90`, que existe só por causa disso.
+
+Ficou registrado no próprio enum e na migração como o que é: um esquecimento, não uma
+decisão. A alternativa seria não auditar o envio do guia, o que é pior — o guia define
+regras que vão corrigir o curso do cliente, e quem o enviou é informação que a trilha
+precisa ter. A mecânica da fatia 1 (`copy_from` + `create_constraint=True` + recriação dos
+índices) foi reaproveitada sem surpresas: 96 registros intactos.
+
+### 5.4 Verificação
+
+`scripts/testar_admin.py` passou de 140 para **172 verificações** — e a extração por IA
+**nunca é executada de verdade** nelas: as candidatas são inseridas no estado em que a
+extração as deixaria, porque o que esta fatia precisa provar é a decisão humana, não a
+chamada paga (essa já tem 32 verificações com dublê em `testar_guias.py`).
+
+As 32 novas cobrem: upload que guarda sem chamar IA, formato recusado, guia herdando o
+nível do alvo, candidatas nascendo pendentes, aprovação criando exatamente uma regra,
+rejeição não criando nenhuma, dupla decisão recusada, contagem por status no resumo do
+guia, guia processado não reprocessável, 404s, auditoria distinguindo aprovação de
+rejeição e os seis endpoints recusando quem não é Admin.
+
+---
+
+## P1.6 completo — o que mudou para o Admin
+
+| Antes | Depois |
+|---|---|
+| Cadastrar cliente/projeto: SQL no servidor | Tela, com desativação que **de fato** desativa |
+| Criar usuário e dar acesso a projeto: SQL | Tela, com travas contra ficar sem administrador |
+| Cadastrar regra: SQL | Tela, com os níveis e quem vence visíveis |
+| Configurar tom/público/categorias: SQL | Tela, com herança campo a campo explicada |
+| Aprovar regra proposta por IA: SQL | Tela, com o trecho de origem à vista |
+
+**Três achados silenciosos corrigidos no caminho**, nenhum deles previsto no backlog:
+desativar cliente não desativava nada (fatia 1); a precedência de regras e a de critérios
+viviam só no worker, onde a tela não podia alcançá-las sem reimplementar — e reimplementar
+significaria divergir em silêncio (fatias 3 e 4).
+
+**O que o P1.6 não fez:** converter `RoleUsuario` em tabela (§2.1 explica por que não vale
+hoje), editar teto e preços de IA pela tela (é configuração de ambiente, RF-052 §3.3), e
+qualquer coisa em navegador real — todas as 172 verificações são de servidor mais a
+análise estática de acessibilidade.

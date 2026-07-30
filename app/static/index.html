@@ -280,6 +280,42 @@
           <div id="criterio-vigente" class="text-xs text-slate-600"></div>
           <ul id="lista-criterios" class="space-y-1 text-sm mt-2"></ul>
         </div>
+
+        <!-- Guias de estilo (RF-011). O upload NÃO chama a IA: ler o guia
+             custa dinheiro, então a extração é um botão separado e explícito.
+             E nenhuma regra proposta pela IA passa a valer sozinha — a
+             aprovação humana é obrigatória. -->
+        <div class="rounded-lg border border-slate-200 p-3">
+          <h3 class="text-sm font-medium text-slate-900 mb-2">Guias de estilo</h3>
+
+          <form id="form-guia" class="flex flex-wrap gap-2 mb-3 items-center">
+            <label for="guia-arquivo" class="apenas-leitor">Arquivo do guia</label>
+            <input id="guia-arquivo" type="file" required accept=".pdf,.docx,.xlsx,.csv"
+                   class="text-sm">
+            <label for="guia-nivel" class="apenas-leitor">Nível do guia</label>
+            <select id="guia-nivel"
+                    class="rounded-lg border border-traco px-2 py-1.5 text-sm bg-white focus:border-marca-500 focus:ring-2 focus:ring-marca-100 outline-none">
+              <option value="casa">Padrão da casa</option>
+              <option value="cliente">Cliente selecionado</option>
+              <option value="projeto">Projeto selecionado</option>
+            </select>
+            <button type="submit"
+                    class="rounded-lg bg-marca-900 text-white text-sm px-3 py-1.5 hover:bg-marca-700 transition">Enviar</button>
+            <span class="text-xs text-slate-500">PDF, DOCX, XLSX ou CSV · o envio não chama a IA</span>
+          </form>
+
+          <ul id="lista-guias" class="space-y-1 text-sm"></ul>
+
+          <div id="bloco-candidatas" hidden class="mt-3 rounded-lg border border-slate-200 p-3">
+            <div class="flex flex-wrap items-baseline justify-between gap-2 mb-2">
+              <h4 class="text-sm font-medium text-slate-900">
+                Regras propostas <span id="candidatas-guia" class="text-slate-500 font-normal"></span>
+              </h4>
+              <span class="text-xs text-slate-500">nenhuma vale antes de você aprovar</span>
+            </div>
+            <ul id="lista-candidatas" class="space-y-1 text-sm"></ul>
+          </div>
+        </div>
       </div>
     </section>
 
@@ -776,6 +812,7 @@ async function carregarCadastro() {
     await carregarTiposRegra();
     await desenharRegras();
     await desenharCriterios();
+    await desenharGuias();
   } catch (erro) {
     return;
   }
@@ -1378,6 +1415,156 @@ el('form-criterio').addEventListener('submit', (ev) => {
     el('criterio-publico').value = '';
     el('criterio-instrucoes').value = '';
     await desenharCriterios();
+  });
+});
+
+/* ---------- Guias de estilo e candidatas (fatia 5) ---------- */
+const CORES_STATUS_GUIA = {
+  Pendente: 'text-slate-500',
+  Processando: 'text-amber-700',
+  Processado: 'text-emerald-700',
+  Falha: 'text-red-700'
+};
+
+async function desenharGuias() {
+  const guias = await apiAdmin('/api/v1/admin/guias');
+  const lista = el('lista-guias');
+  lista.innerHTML = '';
+  if (!guias.length) {
+    lista.innerHTML = '<li class="text-slate-500">Nenhum guia enviado ainda.</li>';
+    return;
+  }
+
+  guias.forEach((g) => {
+    const li = document.createElement('li');
+    li.className = 'flex flex-wrap items-center gap-2 rounded-lg px-2 py-1 hover:bg-slate-50';
+
+    const nivel = document.createElement('span');
+    nivel.className = `text-xs px-2 py-0.5 rounded-full ${CORES_NIVEL[g.nivel] || CORES_NIVEL.revisao}`;
+    nivel.textContent = g.nivel;
+
+    const nome = document.createElement('span');
+    nome.className = 'flex-1 text-slate-900';
+    nome.textContent = `${g.nome_arquivo} (${g.formato})`;
+
+    const estado = document.createElement('span');
+    estado.className = `text-xs ${CORES_STATUS_GUIA[g.status] || 'text-slate-500'}`;
+    estado.textContent = g.status === 'Processado'
+      ? `${g.pendentes} pendente(s) · ${g.aprovadas} aprovada(s) · ${g.rejeitadas} rejeitada(s)`
+      : (g.erro ? `${g.status}: ${g.erro}` : g.status);
+
+    const acoes = document.createElement('span');
+    acoes.className = 'flex gap-2 shrink-0';
+
+    if (g.status !== 'Processado') {
+      const btn = document.createElement('button');
+      btn.className = 'text-xs text-marca-700 hover:underline';
+      btn.textContent = 'extrair regras';
+      /* O aviso é literal porque a consequência é dinheiro: este é o único
+         botão do cadastro que gasta crédito de IA. */
+      btn.addEventListener('click', () => {
+        if (!window.confirm(
+          `Ler "${g.nome_arquivo}" com a IA para propor regras?\n\n` +
+          'Esta ação CHAMA A API DE IA e gasta crédito. As regras propostas ' +
+          'ficam como candidatas e só passam a valer depois que você aprovar ' +
+          'uma a uma.')) return;
+        acaoAdmin(async () => {
+          await apiAdmin(`/api/v1/admin/guias/${g.id}/extrair`, { method: 'POST' });
+          await desenharGuias();
+          await verCandidatas(g);
+        });
+      });
+      acoes.appendChild(btn);
+    }
+
+    if (g.total_candidatas) {
+      const btn = document.createElement('button');
+      btn.className = 'text-xs text-marca-700 hover:underline';
+      btn.textContent = 'ver propostas';
+      btn.addEventListener('click', () => acaoAdmin(() => verCandidatas(g)));
+      acoes.appendChild(btn);
+    }
+
+    li.append(nivel, nome, estado, acoes);
+    lista.appendChild(li);
+  });
+}
+
+async function verCandidatas(guia) {
+  const candidatas = await apiAdmin(`/api/v1/admin/guias/${guia.id}/candidatas`);
+  el('candidatas-guia').textContent = `· ${guia.nome_arquivo}`;
+  const lista = el('lista-candidatas');
+  lista.innerHTML = '';
+
+  if (!candidatas.length) {
+    lista.innerHTML = '<li class="text-slate-500">Nenhuma regra proposta neste guia.</li>';
+  }
+
+  candidatas.forEach((c) => {
+    const li = document.createElement('li');
+    li.className = 'flex flex-wrap items-center gap-2 rounded-lg px-2 py-1 hover:bg-slate-50';
+
+    const texto = document.createElement('span');
+    texto.className = c.status === 'Pendente' ? 'flex-1 text-slate-900' : 'flex-1 text-slate-500';
+    texto.textContent = `${c.termo} → ${c.recomendacao}`;
+    /* O trecho de origem é o que permite conferir a proposta contra o guia
+       antes de aprovar — sem ele a decisão vira aposta. */
+    if (c.trecho_origem) texto.title = c.trecho_origem;
+
+    const estado = document.createElement('span');
+    estado.className = 'text-xs ' + (
+      c.status === 'Aprovada' ? 'text-emerald-700'
+        : c.status === 'Rejeitada' ? 'text-slate-500' : 'text-amber-700');
+    estado.textContent = c.status;
+
+    li.append(texto, estado);
+
+    if (c.status === 'Pendente') {
+      const acoes = document.createElement('span');
+      acoes.className = 'flex gap-2 shrink-0';
+      [['aprovar', 'aprovar'], ['rejeitar', 'rejeitar']].forEach(([rotulo, acao]) => {
+        const btn = document.createElement('button');
+        btn.className = 'text-xs text-marca-700 hover:underline';
+        btn.textContent = rotulo;
+        btn.addEventListener('click', () => acaoAdmin(async () => {
+          await apiAdmin(`/api/v1/admin/candidatas/${c.id}/${acao}`, { method: 'POST' });
+          await desenharGuias();
+          await verCandidatas(guia);
+          await desenharRegras();
+        }));
+        acoes.appendChild(btn);
+      });
+      li.appendChild(acoes);
+    }
+    lista.appendChild(li);
+  });
+
+  mostrar('bloco-candidatas', true);
+}
+
+el('form-guia').addEventListener('submit', (ev) => {
+  ev.preventDefault();
+  const arquivo = el('guia-arquivo').files[0];
+  if (!arquivo) { erroAdmin('Escolha o arquivo do guia.'); return; }
+
+  const nivel = el('guia-nivel').value;
+  const dados = new FormData();
+  dados.append('arquivo', arquivo);
+  if (nivel === 'cliente') {
+    if (!clienteSelecionado) { erroAdmin('Selecione um cliente na lista acima.'); return; }
+    dados.append('cliente_id', clienteSelecionado.id);
+  } else if (nivel === 'projeto') {
+    const projetoId = el('regras-projeto').value;
+    if (!projetoId) { erroAdmin('Escolha um projeto em "ver como no projeto".'); return; }
+    dados.append('projeto_id', projetoId);
+  }
+
+  /* FormData não leva Content-Type manual: o navegador precisa gerar o
+     boundary do multipart sozinho. */
+  acaoAdmin(async () => {
+    await apiAdmin('/api/v1/admin/guias', { method: 'POST', body: dados });
+    el('guia-arquivo').value = '';
+    await desenharGuias();
   });
 });
 

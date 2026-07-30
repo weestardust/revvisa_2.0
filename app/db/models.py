@@ -152,6 +152,10 @@ class AcaoAuditoria(str, enum.Enum):
     CRITERIO_CRIAR = "criterio.criar"
     CRITERIO_EDITAR = "criterio.editar"
     CANDIDATA_DECIDIR = "candidata.decidir"
+    # Acrescentado na fatia 5: passou batido no lote da fatia 1, e a
+    # migracao 8f2c1a4b7d90 existe so por causa disso. Registrado aqui
+    # para a proxima pessoa entender por que ha duas migracoes de enum.
+    GUIA_ENVIAR = "guia.enviar"
 
 
 class StatusApontamento(str, enum.Enum):

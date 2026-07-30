@@ -25,9 +25,20 @@ que a tela exibe diz isso, porque um numero de dinheiro sem essa ressalva vira
 
 import json
 import logging
+import os
+import tempfile
+import uuid
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    Form,
+    HTTPException,
+    UploadFile,
+    status,
+)
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import and_, desc, func, or_, select
 from sqlalchemy.exc import IntegrityError
@@ -41,18 +52,23 @@ from app.db.models import (
     CategoriaApontamento,
     Cliente,
     CriterioQualidade,
+    GuiaEstilo,
     ProjetoCurso,
     EscopoApontamento,
+    RegraCandidata,
     RegraEstilo,
     RevisaoSCORM,
     RoleUsuario,
     SeveridadeApontamento,
+    StatusCandidata,
+    StatusGuia,
     TipoRegra,
     Usuario,
     UsuarioProjeto,
 )
 from app.services import custos
 from app.services import criterios as svc_criterios
+from app.services import guias as svc_guias
 from app.services import regras as svc_regras
 from app.services.auditoria import registrar as registrar_auditoria
 from app.services.regras import _nivel_regra, _obter_regras_ativas
@@ -1366,3 +1382,263 @@ def alternar_criterio(
         db.rollback()
 
     return _criterio_saida(criterio)
+
+
+# ---------------------------------------------------------------------------
+# Guias de estilo e aprovacao de candidatas (P1.6 fatia 5 / RF-011)
+# ---------------------------------------------------------------------------
+# O servico (`app/services/guias.py`) ja existia inteiro desde o P1.5 fatia 4,
+# com 32 verificacoes. O que faltava era a porta: enviar o guia e DECIDIR sobre
+# cada regra candidata — o unico passo do sistema que exige decisao humana
+# obrigatoria, e que ate aqui so acontecia por SQL.
+#
+# A extracao e um passo SEPARADO do upload, de proposito
+# ------------------------------------------------------
+# Ler o guia custa dinheiro: manda o documento inteiro para a IA. Se o upload
+# disparasse a extracao sozinho, um clique em "enviar" viraria uma cobranca
+# sem aviso — e reenviar o mesmo arquivo por engano cobraria de novo. Aqui o
+# upload so guarda o arquivo (status Pendente); a chamada paga acontece quando
+# alguem clica em "extrair regras", que e um pedido explicito.
+_GUIA_MAX_BYTES: int = int(os.getenv("GUIA_MAX_BYTES", str(20 * 1024**2)))
+
+# Guias ficam numa pasta propria, separada dos pacotes SCORM: sao artefatos de
+# CADASTRO (vivem enquanto o cliente existir), nao insumos de uma revisao que o
+# `scripts/limpeza.py` apaga por retencao.
+_GUIAS_DIR: str = os.getenv(
+    "GUIAS_DIR", os.path.join(tempfile.gettempdir(), "guias_estilo")
+)
+
+
+class CandidataSaida(BaseModel):
+    id: int
+    guia_id: int
+    tipo: str
+    termo: str
+    recomendacao: str
+    severidade: str
+    escopo: str
+    trecho_origem: str | None
+    status: str
+    regra_id: int | None
+
+
+class GuiaSaida(BaseModel):
+    id: int
+    nome_arquivo: str
+    formato: str
+    status: str
+    erro: str | None
+    cliente_id: int | None
+    projeto_id: int | None
+    nivel: str
+    total_candidatas: int
+    pendentes: int
+    aprovadas: int
+    rejeitadas: int
+
+
+def _candidata_saida(c: RegraCandidata) -> CandidataSaida:
+    return CandidataSaida(
+        id=c.id, guia_id=c.guia_id, tipo=c.tipo.value, termo=c.termo,
+        recomendacao=c.recomendacao, severidade=c.severidade.value,
+        escopo=c.escopo.value, trecho_origem=c.trecho_origem,
+        status=c.status.value, regra_id=c.regra_id,
+    )
+
+
+def _guia_saida(db: Session, guia: GuiaEstilo) -> GuiaSaida:
+    def contar(status: StatusCandidata) -> int:
+        return int(db.execute(
+            select(func.count(RegraCandidata.id)).where(
+                RegraCandidata.guia_id == guia.id,
+                RegraCandidata.status == status,
+            )
+        ).scalar_one())
+
+    nivel = "projeto" if guia.projeto_id else ("cliente" if guia.cliente_id else "casa")
+    return GuiaSaida(
+        id=guia.id, nome_arquivo=guia.nome_arquivo, formato=guia.formato.value,
+        status=guia.status.value, erro=guia.erro,
+        cliente_id=guia.cliente_id, projeto_id=guia.projeto_id, nivel=nivel,
+        total_candidatas=guia.total_candidatas,
+        pendentes=contar(StatusCandidata.PENDENTE),
+        aprovadas=contar(StatusCandidata.APROVADA),
+        rejeitadas=contar(StatusCandidata.REJEITADA),
+    )
+
+
+@router.get("/guias", response_model=list[GuiaSaida])
+def listar_guias(
+    db: Session = Depends(get_db),
+    _admin: Usuario = Depends(get_current_admin),
+) -> list[GuiaSaida]:
+    guias = db.execute(
+        select(GuiaEstilo).order_by(desc(GuiaEstilo.data_envio))
+    ).scalars().all()
+    return [_guia_saida(db, g) for g in guias]
+
+
+@router.post("/guias", response_model=GuiaSaida, status_code=201)
+async def enviar_guia(
+    arquivo: UploadFile = File(...),
+    cliente_id: int | None = Form(None),
+    projeto_id: int | None = Form(None),
+    db: Session = Depends(get_db),
+    admin: Usuario = Depends(get_current_admin),
+) -> GuiaSaida:
+    """
+    Guarda o arquivo do guia. NAO chama a IA — ver o comentario do bloco.
+
+    O guia herda o nivel do alvo informado: projeto, cliente, ou nenhum dos
+    dois (padrao da casa). As regras aprovadas a partir dele nascem nesse mesmo
+    nivel, entao errar o alvo aqui e cadastrar regra no lugar errado.
+    """
+    formato = svc_guias.detectar_formato(arquivo.filename or "")
+
+    if projeto_id is not None:
+        projeto = db.get(ProjetoCurso, projeto_id)
+        if projeto is None:
+            raise HTTPException(status_code=404, detail="Projeto nao encontrado.")
+        cliente_id = projeto.cliente_id
+    elif cliente_id is not None and db.get(Cliente, cliente_id) is None:
+        raise HTTPException(status_code=404, detail="Cliente nao encontrado.")
+
+    os.makedirs(_GUIAS_DIR, exist_ok=True)
+    destino = os.path.join(
+        _GUIAS_DIR, f"{uuid.uuid4().hex}{os.path.splitext(arquivo.filename or '')[1]}"
+    )
+
+    # Limite aplicado byte a byte durante a copia, como no upload de pacote:
+    # confiar no `Content-Length` deixaria um cliente mentiroso gravar 1 GB.
+    total = 0
+    try:
+        with open(destino, "wb") as saida:
+            while pedaco := await arquivo.read(1024 * 1024):
+                total += len(pedaco)
+                if total > _GUIA_MAX_BYTES:
+                    raise HTTPException(
+                        status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                        detail=(
+                            "Guia excede o limite de "
+                            f"{_GUIA_MAX_BYTES // 1024**2} MB."
+                        ),
+                    )
+                saida.write(pedaco)
+    except Exception:
+        # Arquivo parcial nao pode ficar em disco: ele nao serve para nada e
+        # ainda entraria na contagem de espaco do servidor.
+        if os.path.exists(destino):
+            os.remove(destino)
+        raise
+
+    guia = GuiaEstilo(
+        cliente_id=cliente_id, projeto_id=projeto_id,
+        nome_arquivo=arquivo.filename or "guia",
+        caminho_arquivo=destino, formato=formato,
+        status=StatusGuia.PENDENTE, enviado_por_id=admin.id,
+    )
+    db.add(guia)
+    db.commit()
+    db.refresh(guia)
+
+    registrar_auditoria(
+        db, admin, AcaoAuditoria.GUIA_ENVIAR, f"guia:{guia.id}",
+        detalhe=f"arquivo='{guia.nome_arquivo}'; formato={formato.value}",
+    )
+    return _guia_saida(db, guia)
+
+
+@router.post("/guias/{guia_id}/extrair", response_model=GuiaSaida)
+def extrair_do_guia(
+    guia_id: int,
+    db: Session = Depends(get_db),
+    admin: Usuario = Depends(get_current_admin),
+) -> GuiaSaida:
+    """
+    Le o guia com a IA e grava as regras propostas como CANDIDATAS.
+
+    **Esta chamada gasta credito de IA.** E por isso que ela e um passo
+    proprio, disparado por um clique explicito, e nao um efeito colateral do
+    upload.
+
+    Candidata nao e regra: nenhuma delas passa a valer sozinha. A aprovacao
+    humana e obrigatoria (RF-011) e acontece em `/candidatas/{id}/aprovar`.
+    """
+    guia = db.get(GuiaEstilo, guia_id)
+    if guia is None:
+        raise HTTPException(status_code=404, detail="Guia nao encontrado.")
+    if guia.status == StatusGuia.PROCESSADO:
+        # Reprocessar duplicaria as candidatas e cobraria a IA de novo pelo
+        # mesmo documento.
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                "Este guia ja foi processado. Para extrair de novo, envie o "
+                "arquivo outra vez."
+            ),
+        )
+
+    svc_guias.extrair_candidatas(db, guia)
+    db.refresh(guia)
+    return _guia_saida(db, guia)
+
+
+@router.get("/guias/{guia_id}/candidatas", response_model=list[CandidataSaida])
+def listar_candidatas(
+    guia_id: int,
+    db: Session = Depends(get_db),
+    _admin: Usuario = Depends(get_current_admin),
+) -> list[CandidataSaida]:
+    """
+    Candidatas do guia — pendentes, aprovadas e rejeitadas.
+
+    As decididas continuam na lista de proposito: saber que a IA propos algo e
+    que uma pessoa disse nao evita reprocessar o mesmo guia esperando
+    resultado diferente, e mostra onde a extracao erra.
+    """
+    if db.get(GuiaEstilo, guia_id) is None:
+        raise HTTPException(status_code=404, detail="Guia nao encontrado.")
+    candidatas = db.execute(
+        select(RegraCandidata)
+        .where(RegraCandidata.guia_id == guia_id)
+        .order_by(RegraCandidata.status, RegraCandidata.id)
+    ).scalars().all()
+    return [_candidata_saida(c) for c in candidatas]
+
+
+@router.post("/candidatas/{candidata_id}/aprovar", response_model=CandidataSaida)
+def aprovar(
+    candidata_id: int,
+    db: Session = Depends(get_db),
+    admin: Usuario = Depends(get_current_admin),
+) -> CandidataSaida:
+    """
+    Aprova a candidata: ela vira uma `RegraEstilo` de verdade.
+
+    Toda a logica esta em `services.guias.aprovar_candidata`, que passa pela
+    mesma `criar_regra()` do RF-013 — inclusive pela checagem de termo
+    duplicado, que devolve 409 em vez de criar uma segunda regra concorrente.
+    """
+    svc_guias.aprovar_candidata(db, admin, candidata_id)
+    candidata = db.get(RegraCandidata, candidata_id)
+    registrar_auditoria(
+        db, admin, AcaoAuditoria.CANDIDATA_DECIDIR, f"candidata:{candidata_id}",
+        detalhe=(
+            f"APROVADA; termo='{candidata.termo}' -> regra:{candidata.regra_id}"
+        ),
+    )
+    return _candidata_saida(candidata)
+
+
+@router.post("/candidatas/{candidata_id}/rejeitar", response_model=CandidataSaida)
+def rejeitar(
+    candidata_id: int,
+    db: Session = Depends(get_db),
+    admin: Usuario = Depends(get_current_admin),
+) -> CandidataSaida:
+    candidata = svc_guias.rejeitar_candidata(db, admin, candidata_id)
+    registrar_auditoria(
+        db, admin, AcaoAuditoria.CANDIDATA_DECIDIR, f"candidata:{candidata_id}",
+        detalhe=f"REJEITADA; termo='{candidata.termo}'",
+    )
+    return _candidata_saida(candidata)

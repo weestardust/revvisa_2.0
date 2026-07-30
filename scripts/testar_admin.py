@@ -9,6 +9,7 @@ Testa o cadastro administrativo (P1.6 / RF-002) — custo zero, sem IA.
 Fatia 1: clientes e projetos. Fatia 2: usuarios, papeis e vinculos.
 Fatia 3: regras de estilo, com os quatro niveis de precedencia.
 Fatia 4: criterios de qualidade e categorias por projeto.
+Fatia 5: guias de estilo e aprovacao de candidatas (RF-011).
 
 O que este teste protege
 ------------------------
@@ -796,10 +797,173 @@ def teste_criterios_permissao(cli, admin, comum) -> None:
     como(admin)
 
 
+
+
+# ---------------------------------------------------------------------------
+# FATIA 5 — guias de estilo e aprovacao de candidatas
+# ---------------------------------------------------------------------------
+# A extracao chama a IA e CUSTA DINHEIRO. Aqui ela nunca acontece de verdade:
+# `svc_guias.extrair_candidatas` recebe o cliente da Anthropic por parametro, e
+# o endpoint e exercitado com as candidatas inseridas direto no banco — o que
+# este teste precisa cobrir e a decisao humana (aprovar/rejeitar), nao a
+# chamada paga, que ja tem 32 verificacoes proprias em `testar_guias.py`.
+def _csv_de_guia() -> bytes:
+    return (
+        "termo,recomendacao\n"
+        "colaborador interno,pessoa colaboradora\n"
+    ).encode("utf-8")
+
+
+def teste_guias_upload(db, cli, cliente_id: int) -> int:
+    secao("24. Guia de estilo: upload guarda, mas NAO gasta IA")
+
+    from app.db.models import GuiaEstilo as G, StatusGuia as SG
+
+    r = cli.post(
+        "/api/v1/admin/guias",
+        files={"arquivo": ("manual-de-estilo.csv", _csv_de_guia(), "text/csv")},
+        data={"cliente_id": str(cliente_id)},
+    )
+    checar(r.status_code == 201, "guia enviado com 201", r.text[:200])
+    guia = r.json()
+    checar(guia["formato"] == "CSV", "o formato e detectado pela extensao")
+    checar(guia["status"] == "Pendente",
+           "o guia fica PENDENTE — o upload nao dispara a IA sozinho",
+           guia["status"])
+    checar(guia["nivel"] == "cliente", "o guia herda o nivel do alvo informado")
+    checar(guia["total_candidatas"] == 0,
+           "nenhuma candidata existe antes da extracao")
+
+    gravado = db.get(G, guia["id"])
+    checar(gravado.status == SG.PENDENTE and gravado.caminho_arquivo,
+           "o arquivo foi guardado em disco e o caminho gravado")
+
+    r = cli.post(
+        "/api/v1/admin/guias",
+        files={"arquivo": ("planilha.txt", b"nada", "text/plain")},
+        data={"cliente_id": str(cliente_id)},
+    )
+    checar(r.status_code == 422,
+           "formato nao suportado e recusado", f"veio {r.status_code}")
+
+    return guia["id"]
+
+
+def teste_candidatas_decisao(db, cli, admin, guia_id: int) -> None:
+    secao("25. Candidata NUNCA vira regra sozinha (RF-011)")
+
+    from app.db.models import (
+        EscopoApontamento as E, RegraCandidata as RC, RegraEstilo as RE,
+        SeveridadeApontamento as S, StatusCandidata as SC, TipoRegra as T,
+    )
+
+    # Candidatas inseridas direto: e o estado em que a extracao por IA as
+    # deixaria, sem pagar pela chamada.
+    for termo, rec in (("colaborador interno", "pessoa colaboradora"),
+                       ("usuario leigo", "pessoa usuaria")):
+        db.add(RC(guia_id=guia_id, tipo=T.TERMO_PROIBIDO, termo=termo,
+                  recomendacao=rec, severidade=S.MEDIA, escopo=E.TEXTO,
+                  trecho_origem="pagina 3", status=SC.PENDENTE))
+    db.commit()
+
+    lista = cli.get(f"/api/v1/admin/guias/{guia_id}/candidatas").json()
+    checar(len(lista) == 2, "as candidatas aparecem para decisao", str(len(lista)))
+    checar(all(c["status"] == "Pendente" for c in lista),
+           "todas nascem PENDENTES — nenhuma vale por si")
+    checar(lista[0]["trecho_origem"] == "pagina 3",
+           "o trecho de origem acompanha a candidata (para conferir no guia)")
+
+    antes = db.query(RE).count()
+    checar(antes >= 0, "contagem de regras registrada antes da decisao")
+
+    r = cli.post(f"/api/v1/admin/candidatas/{lista[0]['id']}/aprovar")
+    checar(r.status_code == 200 and r.json()["status"] == "Aprovada",
+           "aprovar devolve a candidata como Aprovada", r.text[:160])
+    checar(r.json()["regra_id"] is not None,
+           "a aprovacao CRIA a regra e guarda o vinculo com ela")
+    checar(db.query(RE).count() == antes + 1,
+           "exatamente uma regra nova foi criada")
+
+    r = cli.post(f"/api/v1/admin/candidatas/{lista[1]['id']}/rejeitar")
+    checar(r.status_code == 200 and r.json()["status"] == "Rejeitada",
+           "rejeitar marca a candidata, sem criar regra")
+    checar(db.query(RE).count() == antes + 1,
+           "rejeitar NAO cria regra nenhuma")
+
+    depois = cli.get(f"/api/v1/admin/guias/{guia_id}/candidatas").json()
+    checar(len(depois) == 2,
+           "a candidata rejeitada CONTINUA na lista (mostra onde a IA erra)")
+
+    r = cli.post(f"/api/v1/admin/candidatas/{lista[0]['id']}/aprovar")
+    checar(r.status_code == 409,
+           "decidir duas vezes a mesma candidata e recusado",
+           f"veio {r.status_code}")
+
+    resumo = next(g for g in cli.get("/api/v1/admin/guias").json() if g["id"] == guia_id)
+    checar(resumo["aprovadas"] == 1 and resumo["rejeitadas"] == 1
+           and resumo["pendentes"] == 0,
+           "o resumo do guia conta pendentes, aprovadas e rejeitadas",
+           str(resumo))
+
+
+def teste_guias_extracao_protegida(db, cli, guia_id: int) -> None:
+    secao("26. Extracao: passo separado, e nao repetivel por engano")
+
+    from app.db.models import GuiaEstilo as G, StatusGuia as SG
+
+    guia = db.get(G, guia_id)
+    guia.status = SG.PROCESSADO      # simula guia ja processado
+    db.commit()
+
+    r = cli.post(f"/api/v1/admin/guias/{guia_id}/extrair")
+    checar(r.status_code == 409,
+           "guia ja processado NAO e reprocessado (duplicaria e cobraria de novo)",
+           f"veio {r.status_code}")
+    checar("ja foi processado" in r.json()["detail"],
+           "a recusa explica o motivo e o que fazer", r.text[:160])
+
+    r = cli.post("/api/v1/admin/guias/99999/extrair")
+    checar(r.status_code == 404, "guia inexistente devolve 404")
+
+    r = cli.get("/api/v1/admin/guias/99999/candidatas")
+    checar(r.status_code == 404, "candidatas de guia inexistente devolvem 404")
+
+
+def teste_guias_auditoria_e_permissao(db, cli, admin, comum, guia_id: int) -> None:
+    secao("27. Auditoria da decisao e permissao")
+
+    from app.db.models import AcaoAuditoria as A, LogAuditoria as L
+
+    acoes = [a.acao for a in db.query(L).all()]
+    checar(A.GUIA_ENVIAR in acoes, "o envio do guia fica auditado")
+    checar(A.CANDIDATA_DECIDIR in acoes, "a decisao sobre a candidata fica auditada")
+
+    detalhes = " | ".join(a.detalhe or "" for a in db.query(L).all())
+    checar("APROVADA" in detalhes and "REJEITADA" in detalhes,
+           "a trilha distingue aprovacao de rejeicao")
+
+    como(comum)
+    for metodo, caminho in (
+        ("get", "/api/v1/admin/guias"),
+        ("post", f"/api/v1/admin/guias/{guia_id}/extrair"),
+        ("get", f"/api/v1/admin/guias/{guia_id}/candidatas"),
+        ("post", "/api/v1/admin/candidatas/1/aprovar"),
+        ("post", "/api/v1/admin/candidatas/1/rejeitar"),
+    ):
+        r = getattr(cli, metodo)(caminho)
+        checar(r.status_code == 403,
+               f"{metodo.upper()} {caminho} recusa quem nao e Admin",
+               f"veio {r.status_code}")
+    r = cli.post("/api/v1/admin/guias",
+                 files={"arquivo": ("x.csv", b"a,b", "text/csv")})
+    checar(r.status_code == 403, "POST /guias recusa quem nao e Admin")
+    como(admin)
+
+
 # ---------------------------------------------------------------------------
 def main() -> int:
     print("=" * 70)
-    print("TESTE DO CADASTRO ADMINISTRATIVO (P1.6 fatias 1 a 4) — CUSTO ZERO")
+    print("TESTE DO CADASTRO ADMINISTRATIVO (P1.6 — as 5 fatias) — CUSTO ZERO")
     print("=" * 70)
 
     db, cli, admin, comum = montar()
@@ -827,6 +991,10 @@ def main() -> int:
         teste_categorias(db, cli, cliente_id, projeto_id)
         teste_criterios_desativar(db, cli, cliente_id, projeto_id)
         teste_criterios_permissao(cli, admin, comum)
+        guia_id = teste_guias_upload(db, cli, cliente_id)
+        teste_candidatas_decisao(db, cli, admin, guia_id)
+        teste_guias_extracao_protegida(db, cli, guia_id)
+        teste_guias_auditoria_e_permissao(db, cli, admin, comum, guia_id)
     finally:
         app.dependency_overrides.clear()
         db.close()

@@ -21,7 +21,7 @@ já tem familiaridade com o código e prefere respostas diretas.
   local antigo — venvs do Windows não sobrevivem bem a mudança de caminho). Instalado a
   partir de `requirements.txt`, que inclui `alembic` (faltava antes, foi corrigido).
 - **Banco de dados**: `scorm_review.db` (SQLite), migrações Alembic na cabeça
-  (`77b8955661a3`). Dados históricos preservados (30 revisões, 348 apontamentos, 96 logs
+  (`8f2c1a4b7d90`). Dados históricos preservados (30 revisões, 348 apontamentos, 96 logs
   de auditoria, conferidos antes e depois de cada uma das 5 migrações do P1.5, da do P0.12 e da do P1.6).
 - **Auditoria técnica** (`AUDITORIA-TECNICA.md`): 12 corrigidos, 1 parcial, 15 abertos
   (todo o Crítico, a maior parte do Alto, 3 do Médio) — ver seção 8 do arquivo para a
@@ -72,7 +72,7 @@ já tem familiaridade com o código e prefere respostas diretas.
   **O adaptador do Gemini nunca rodou contra a API real** — verificado só contra dublê;
   a primeira chamada paga é decisão do usuário. Decisões em `REQUISITOS-v1.8.md`;
   como trocar de provedor, na §6 de lá (atenção: **reiniciar o worker**).
-- **Cadastro administrativo (P1.6 — 🟡 fatias 1 a 4 de 5, 2026-07-30)**: clientes e projetos
+- **Cadastro administrativo (P1.6 — ✅ completo, 5 fatias, 2026-07-30)**: clientes e projetos
   ganharam API (`/api/v1/admin/clientes` e `/projetos`) e a seção **Cadastro** na tela, só
   para AdminGlobal. Migração `77b8955661a3` (vocabulário de auditoria do P1.6 inteiro, de
   uma vez — alterar esse enum recria a tabela de auditoria). **Corrigiu um buraco
@@ -90,7 +90,11 @@ já tem familiaridade com o código e prefere respostas diretas.
   campo** (o projeto muda o tom e herda o resto), também movida do worker para
   `app/services/criterios.py`; endpoint upsert, campo ausente não apaga valor herdado;
   `categorias_ativas` nulo (todas) ≠ vazio (nenhuma).
-  `testar_admin.py` (140 verificações). Falta a fatia 5 (guias de estilo) — ver `REQUISITOS-v1.9.md`.
+  **Fatia 5:** guias de estilo e aprovação de candidatas (RF-011) — o upload **não**
+  chama a IA (a extração é botão à parte, com aviso de custo explícito) e candidata
+  **nunca** vira regra sozinha; migração `8f2c1a4b7d90` (o valor `guia.enviar` faltou
+  no lote da fatia 1). `testar_admin.py` (172 verificações). **P1.6 COMPLETO:**
+  cadastrar cliente, usuário, regra, critério e guia não exige mais SQL — ver `REQUISITOS-v1.9.md`.
 - **Teto e alerta de custo de IA (P0.12 — ✅ 2026-07-29)**: cada revisão grava provedor,
   modelo, tokens e **custo estimado congelado** (migração `0af810e482bc`, 7 colunas
   nuláveis). `app/services/custos.py` soma o mês por provedor; **avisa em 80% e bloqueia
@@ -122,8 +126,8 @@ regras, critérios e precedência), `testar_guias.py` (32 checagens do RF-011, c
 da API da Anthropic) e `testar_ia.py` (78 checagens do RF-052 — requisição da Anthropic
 campo a campo, adaptador do Gemini e retentativa, com dublê dos dois provedores) e
 `testar_custos.py` (54 checagens do P0.12 — aritmética de custo, limiares, recusa no
-upload e painel do Admin) e `testar_admin.py` (140 checagens do RF-002 — clientes,
-projetos, usuários, papéis, vínculos, regras, critérios, permissão e auditoria).
+upload e painel do Admin) e `testar_admin.py` (172 checagens do RF-002 — clientes,
+projetos, usuários, papéis, vínculos, regras, critérios, guias, permissão e auditoria).
 
 **Nunca acrescente `testar_fluxo.py` a esse workflow** — ele cobra da conta real da
 Anthropic a cada execução. Consequência: um verde na CI significa "não quebrei o que dá
