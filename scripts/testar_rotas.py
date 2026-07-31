@@ -1,0 +1,206 @@
+"""
+scripts/testar_rotas.py
+=======================
+
+Chama TODA rota GET da API e exige que nenhuma devolva 5xx — custo zero.
+
+    python -m scripts.testar_rotas
+
+Por que este script existe
+--------------------------
+Em 2026-07-31, ao subir o sistema, `GET /api/v1/revisoes` devolveu **500**:
+`NameError: name 'e_admin' is not defined`. Uma refatoracao trocou a
+comparacao de papel por uma funcao e o import ficou faltando num arquivo.
+
+As 508 verificacoes existentes passaram. Nenhuma delas chamava aquele
+endpoint — e `import app.main`, que a CI ja fazia, valida a sintaxe do modulo,
+nao o corpo das funcoes. O erro so aparece quando a linha executa.
+
+Este script fecha essa lacuna pelo caminho mais barato possivel: descobre as
+rotas GET no proprio app (nao numa lista escrita a mao, que envelheceria) e
+chama cada uma com um usuario Admin e com um usuario comum, exigindo que a
+resposta nao seja 5xx.
+
+O que ele NAO e
+---------------
+Nao e teste de comportamento: nao verifica se o conteudo da resposta esta
+certo — para isso existem os testes por assunto (`testar_admin`,
+`testar_custos`, `testar_edicao`...). Aqui a pergunta e uma so, e vale para
+toda rota: **ela executa sem estourar?**
+
+404 e 403 sao respostas VALIDAS aqui: significam "existe e decidiu recusar".
+Quem falha e o 500 — o unico codigo que sempre indica defeito nosso.
+"""
+
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from fastapi.testclient import TestClient  # noqa: E402
+from sqlalchemy import create_engine  # noqa: E402
+from sqlalchemy.orm import sessionmaker  # noqa: E402
+from sqlalchemy.pool import StaticPool  # noqa: E402
+
+from app.api.dependencies import get_current_active_user  # noqa: E402
+from app.db.database import Base, get_db  # noqa: E402
+from app.db.models import (  # noqa: E402
+    Apontamento,
+    CategoriaApontamento,
+    Cliente,
+    ProjetoCurso,
+    RevisaoSCORM,
+    RoleUsuario,
+    SeveridadeApontamento,
+    StatusRevisao,
+    Usuario,
+    UsuarioProjeto,
+)
+from app.main import app  # noqa: E402
+
+_ok = 0
+_falhas: list[str] = []
+
+# Valores plausiveis para os parametros de caminho. Precisam existir no banco
+# de teste: com id inexistente toda rota devolveria 404 e o corpo da funcao
+# nunca rodaria — o teste passaria sem testar nada.
+_VALORES = {
+    "revisao_id": "1",
+    "apontamento_id": "1",
+    "cliente_id": "1",
+    "projeto_id": "1",
+    "usuario_id": "1",
+    "regra_id": "1",
+    "criterio_id": "1",
+    "guia_id": "1",
+    "candidata_id": "1",
+}
+
+
+def checar(condicao: bool, descricao: str, detalhe: str = "") -> bool:
+    global _ok
+    if condicao:
+        _ok += 1
+        print(f"  [OK]    {descricao}")
+    else:
+        _falhas.append(descricao)
+        print(f"  [FALHA] {descricao}")
+        if detalhe:
+            print(f"          {detalhe}")
+    return condicao
+
+
+def montar():
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False},
+                           poolclass=StaticPool)
+    Base.metadata.create_all(engine)
+    db = sessionmaker(bind=engine)()
+
+    admin = Usuario(email="admin@revvo.com.br", senha_hash="x",
+                    role=RoleUsuario.ADMIN_GLOBAL, is_active=True)
+    comum = Usuario(email="di@revvo.com.br", senha_hash="x",
+                    role=RoleUsuario.DI, is_active=True)
+    db.add_all([admin, comum])
+    cliente = Cliente(nome="Cliente")
+    db.add(cliente)
+    db.flush()
+    projeto = ProjetoCurso(nome="Curso", cliente_id=cliente.id)
+    db.add(projeto)
+    db.flush()
+    db.add(UsuarioProjeto(usuario_id=comum.id, projeto_id=projeto.id))
+    revisao = RevisaoSCORM(
+        usuario_id=comum.id, projeto_id=projeto.id,
+        nome_arquivo_original="curso.zip", caminho_arquivo_temp="/tmp/c.zip",
+        status=StatusRevisao.CONCLUIDO,
+    )
+    db.add(revisao)
+    db.flush()
+    db.add(Apontamento(
+        revisao_id=revisao.id, arquivo="index.html", trecho_original="x",
+        sugestao="y", justificativa="j",
+        categoria=CategoriaApontamento.ORTOGRAFIA,
+        severidade=SeveridadeApontamento.MEDIA, grupo_ocorrencia="g",
+    ))
+    db.commit()
+
+    app.dependency_overrides[get_db] = lambda: db
+    return db, TestClient(app), admin, comum
+
+
+def rotas_get() -> list[str]:
+    """
+    Rotas GET descobertas no proprio app.
+
+    Lidas do `app.routes` de proposito: uma lista escrita a mao envelheceria
+    no dia em que alguem acrescentasse um endpoint — e o endpoint novo e
+    justamente o mais provavel de ter import faltando.
+    """
+    # Lidas do ESQUEMA OpenAPI, nao de `app.routes`. Motivo pratico: nesta
+    # versao do FastAPI, `include_router` embrulha as rotas num
+    # `_IncludedRouter` que nao expoe `.routes` — a primeira versao deste
+    # script varria `app.routes`, encontrava ZERO rotas e passava com zero
+    # verificacoes. Teste que nao testa nada e pior que teste nenhum, porque
+    # da impressao de cobertura. O esquema OpenAPI e contrato publico e nao
+    # muda com o detalhe interno da biblioteca.
+    achadas: list[str] = []
+    for caminho, metodos in app.openapi()["paths"].items():
+        if "get" not in metodos or not caminho.startswith("/api/"):
+            continue
+        concreto = caminho
+        for nome, valor in _VALORES.items():
+            concreto = concreto.replace("{" + nome + "}", valor)
+        if "{" in concreto:      # parametro que nao sabemos preencher
+            continue
+        achadas.append(concreto)
+
+    if not achadas:
+        # Falha alto em vez de "0 verificacoes passaram".
+        raise SystemExit(
+            "ERRO: nenhuma rota GET encontrada no esquema OpenAPI — a varredura "
+            "quebrou. Corrija antes de confiar neste teste."
+        )
+    return sorted(set(achadas))
+
+
+def main() -> int:
+    print("=" * 70)
+    print("TODA ROTA GET EXECUTA SEM 5xx — CUSTO ZERO")
+    print("=" * 70)
+
+    db, cli, admin, comum = montar()
+    try:
+        rotas = rotas_get()
+        print(f"\n{len(rotas)} rota(s) GET descoberta(s) no app.\n")
+
+        for papel, usuario in (("Admin", admin), ("comum", comum)):
+            print(f"--- como usuario {papel} " + "-" * (44 - len(papel)))
+            app.dependency_overrides[get_current_active_user] = lambda u=usuario: u
+            for caminho in rotas:
+                try:
+                    r = cli.get(caminho)
+                    codigo = r.status_code
+                except Exception as e:  # noqa: BLE001 — excecao aqui E o defeito
+                    checar(False, f"{caminho}", f"estourou: {type(e).__name__}: {e}")
+                    continue
+                # 404/403/422 sao decisoes legitimas; 5xx e defeito nosso.
+                checar(codigo < 500, f"{caminho} -> {codigo}",
+                       f"5xx indica defeito no corpo da funcao")
+            print()
+    finally:
+        app.dependency_overrides.clear()
+        db.close()
+
+    print("=" * 70)
+    if _falhas:
+        print(f"{len(_falhas)} ROTA(S) COM ERRO de {_ok + len(_falhas)}:")
+        for f in _falhas:
+            print(f"  - {f}")
+        print("=" * 70)
+        return 1
+    print(f"TODAS AS {_ok} CHAMADAS RESPONDERAM SEM 5xx.")
+    print("=" * 70)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -42,7 +42,7 @@ from app.db.models import (
     UsuarioProjeto,
 )
 from app.services.auditoria import registrar as registrar_auditoria
-from app.services.permissoes import validar_acesso_revisao
+from app.services.permissoes import e_admin, validar_acesso_revisao
 
 logger = logging.getLogger(__name__)
 

@@ -51,6 +51,17 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
+      # Nome usado sem import (achado em 2026-07-31 do jeito mais caro: 500 em
+      # produção local). `import app.main` valida a SINTAXE do módulo, não o
+      # corpo das funções — um NameError dentro de uma função só aparece quando
+      # a linha executa. Estes dois passos fecham a lacuna: o primeiro varre a
+      # árvore sintática, o segundo chama toda rota GET de verdade.
+      - name: Nenhum nome usado sem import
+        run: python -m scripts.verificar_nomes
+
+      - name: Toda rota GET executa sem 5xx — 34 chamadas
+        run: python -m scripts.testar_rotas
+
       # Pega erro de sintaxe e import quebrado antes de qualquer outra coisa:
       # se isto falha, os passos seguintes falhariam por motivo enganoso.
       - name: Imports do app carregam

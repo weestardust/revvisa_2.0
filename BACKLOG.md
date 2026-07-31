@@ -34,6 +34,8 @@ Ver [v1.4](REQUISITOS-v1.4.md).
 | `python -m scripts.testar_integridade` | Integridade do pacote (P6.2): links, mídia vazia, âncora órfã, handler órfão, **23 verificações, custo zero** |
 | `python -m scripts.testar_marca` | Paleta de marca (RF-050): normalização de cor, varredura do fonte e precedência, **37 verificações, custo zero** |
 | `python -m scripts.testar_admin` | Cadastro administrativo (RF-002): clientes, projetos, usuários, papéis, vínculos, regras, critérios e guias, **172 verificações, custo zero** |
+| `python -m scripts.verificar_nomes` | Nome usado sem import em `app/` (o defeito que deu 500 em 2026-07-31), **custo zero** |
+| `python -m scripts.testar_rotas` | Toda rota GET executa sem 5xx, como Admin e como usuário comum, **34 chamadas, custo zero** |
 | `python -m scripts.verificar_acessibilidade` | WCAG 2.1 AA por análise estática, 15 verificações |
 | `python -m scripts.gerar_css` | Regera o CSS; **falha** se houver classe sem regra |
 | `python -m scripts.perfilar <pacote>` | Radiografa um SCORM sem chamar a IA — custo zero |

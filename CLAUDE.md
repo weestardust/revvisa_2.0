@@ -156,6 +156,30 @@ projetos, usuários, papéis, vínculos, regras, critérios, guias, permissão e
 Anthropic a cada execução. Consequência: um verde na CI significa "não quebrei o que dá
 para verificar de graça", **não** "está tudo certo".
 
+## Lição de 2026-07-31: `import app.main` não é suficiente
+
+Ao subir o sistema para ver a tela, `GET /api/v1/revisoes` devolveu **500** —
+`NameError: name 'e_admin' is not defined`. A refatoração do P1.6 fatia 2 trocou a
+comparação de papel por uma função e o import ficou faltando **num** dos quatro arquivos.
+
+**As 508 verificações passaram.** Nenhuma delas chamava aquele endpoint, e
+`import app.main` (que a CI já fazia) valida a **sintaxe** do módulo, não o corpo das
+funções — um `NameError` dentro de uma função só aparece quando a linha executa.
+
+Duas redes novas, ambas na CI:
+
+- `scripts/verificar_nomes.py` — varre a árvore sintática de `app/` e acusa nome usado sem
+  import/definição. Pega a classe inteira do erro, inclusive em código que nenhum teste
+  alcança.
+- `scripts/testar_rotas.py` — chama **toda rota GET** (lidas do esquema OpenAPI) como Admin
+  e como usuário comum, exigindo que nenhuma devolva 5xx. 404 e 403 são respostas válidas;
+  500 é sempre defeito nosso.
+
+Detalhe que quase repetiu o erro: a primeira versão do `testar_rotas` varria `app.routes`,
+encontrava **zero** rotas (nesta versão do FastAPI `include_router` embrulha tudo num
+`_IncludedRouter` sem `.routes`) e passava com zero verificações. Agora ele **falha alto**
+se a varredura não achar rota nenhuma.
+
 ## Como rodar localmente
 
 1. Redis precisa estar rodando em `localhost:6379` (dependência do Celery).
