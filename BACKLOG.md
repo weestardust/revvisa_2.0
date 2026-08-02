@@ -3,6 +3,10 @@
 > Atualizado: 2026-08-01
 > Base: Caderno v1.0 + adendos [v1.1](docs/requisitos/REQUISITOS-v1.1.md), [v1.2](docs/requisitos/REQUISITOS-v1.2.md), [v1.3](docs/requisitos/REQUISITOS-v1.3.md), [v1.4](docs/requisitos/REQUISITOS-v1.4.md), [v1.5](docs/requisitos/REQUISITOS-v1.5.md), [v1.6](docs/requisitos/REQUISITOS-v1.6.md), [v1.7](docs/requisitos/REQUISITOS-v1.7.md), [v1.8](docs/requisitos/REQUISITOS-v1.8.md), [v1.9](docs/requisitos/REQUISITOS-v1.9.md) e [v2.0](docs/requisitos/REQUISITOS-v2.0.md) e [v2.1](docs/requisitos/REQUISITOS-v2.1.md)
 
+**Plano de ataque vigente (2026-08-02): [PLANO-EVOLUCAO.md](PLANO-EVOLUCAO.md)** — por
+dimensão da auditoria, com critério de aceite por item. Este backlog segue sendo o
+registro histórico; o plano diz o que atacar agora.
+
 ## Roadmap por fases (2026-08-01) — lê-se ANTES da priorização antiga
 
 A diretoria não quer o SCORM agora: ele é a etapa **final** do projeto, e a prioridade é a

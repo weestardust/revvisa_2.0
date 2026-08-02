@@ -368,6 +368,7 @@ sem API/worker/Redis. **763 verificações + 34 chamadas de rota**, nesta ordem:
 | `testar_parecer.py` (54) | parecer — critério não respondido não vira "atende"; `evidencia` obrigatória |
 | `testar_falhas.py` (36) | a causa da falha chega à tela; **todos os lotes perdidos = Falha**, não "Parcial" |
 | `testar_baixador.py` (37) | Fase 2 — **SSRF**: o servidor busca endereço que o usuário deu |
+| `verificar_js.py` | sintaxe do JS das telas via `node --check` — uma crase derrubou o `<script>` inteiro |
 | `verificar_docs.py` | link quebrado entre os `.md` (não falha em lugar nenhum sozinho) |
 
 **Teste não pode afirmar o estado do ambiente de quem roda.** O `testar_parecer` nasceu
@@ -432,6 +433,18 @@ encontrava **zero** rotas (nesta versão do FastAPI `include_router` embrulha tu
 `_IncludedRouter` sem `.routes`) e passava com zero verificações. Agora ele **falha alto**
 se a varredura não achar rota nenhuma.
 
+## Lição de 2026-08-01: o JavaScript da tela não era verificado
+
+Um comentário explicando CSS — com crases em volta de `border-color` — foi parar
+dentro de um template literal do `index.html`. A crase fechou a string, o resto do
+arquivo virou lixo sintático e o navegador descartou o bloco `<script>` **inteiro**:
+**ninguém conseguia logar**, e o defeito estava ~2.000 linhas depois do login, num
+trecho que só roda no parecer. As 763 verificações passaram verdes — nenhuma olhava
+o JS. Corrigido em outra sessão, que criou `scripts/verificar_js.py` (`node --check`
+por bloco, com a linha real do HTML no erro) e o pôs na CI. É a terceira rede da
+mesma família (NameError de 2026-07-31 → `verificar_nomes`; rota 500 → `testar_rotas`);
+a regra que fica: **linguagem embutida sem parser na CI é defeito esperando data**.
+
 ## Como rodar localmente
 
 1. Redis precisa estar rodando em `localhost:6379` (dependência do Celery).
@@ -469,6 +482,8 @@ desenvolvimento. Não foram apagados por não haver como saber se existe outra c
 
 ## Documentos do projeto (não duplicar conteúdo deles aqui, só consultar)
 
+- `PLANO-EVOLUCAO.md` — **plano de ataque vigente** (2026-08-02): itens por dimensão da
+  auditoria com critério de aceite, mais a dimensão de features; proposta de semana.
 - `AUDITORIA-TECNICA.md` — auditoria técnica completa, achados por severidade.
 - `BACKLOG.md` — backlog de funcionalidades e status de cada item.
 - `CADERNO-DEFINITIVO.md`, `RELATORIO-EXECUTIVO.md` — visão de produto/negócio.
