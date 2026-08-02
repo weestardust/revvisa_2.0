@@ -281,4 +281,4 @@ Nenhuma destas é impossível. A tabela separa o que é limite técnico real do 
 Documentos técnicos relacionados, no repositório: `BACKLOG.md` (backlog completo),
 `AUDITORIA-TECNICA.md` (achados de segurança e robustez),
 `SEGURANCA-DADOS-E-IA-MULTIPROVEDOR.md` (política de dados dos fornecedores),
-`REQUISITOS-v1.1.md` a `v1.9.md` (histórico de decisões).
+`docs/requisitos/REQUISITOS-v1.1.md` a `v1.9.md` (histórico de decisões).

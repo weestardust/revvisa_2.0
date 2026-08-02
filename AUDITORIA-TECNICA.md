@@ -110,10 +110,10 @@ deles, não para os três. Ao conferir as dependências reais:
 | `verificar.py` | Redis, API, worker, banco | zero | ❌ diagnóstico local |
 | `testar_fluxo.py` | API + worker + Redis + **crédito real** | centavos | ❌ manual |
 
-`.github/workflows/verificacao.yml` roda as quatro primeiras a cada push e pull
-request: imports do app, cabeça única de migração, CSS em dia, 15 verificações
-de acessibilidade e as 14 verificações do RF-035 (aplicação de ajustes byte a
-byte, incluindo os casos que devem ser recusados).
+`.github/workflows/verificacao.yml` roda todas as de custo zero a cada push e
+pull request — **763 verificações mais 34 chamadas de rota** na data desta
+revisão. A lista atual, passo a passo, está na seção "CI (GitHub Actions)" do
+`CLAUDE.md`; repeti-la aqui só criaria duas contagens para manter.
 
 **O que continua em aberto, e por quê:** `testar_fluxo.py` — o teste de fumaça
 ponta a ponta, e o mais valioso que existe — segue fora da CI de propósito:
@@ -164,7 +164,7 @@ revisado: **12 corrigidos, 1 parcial, 15 abertos.** Único "Alto" inteiramente e
 aberto agora é o **I.2** (cofre de segredos).
 
 **Atualização 2026-07-29: W.4 corrigido** como efeito colateral do P7.1 (camada
-de provedor de IA — ver [REQUISITOS-v1.8.md](REQUISITOS-v1.8.md) §2.9). O
+de provedor de IA — ver [REQUISITOS-v1.8.md](docs/requisitos/REQUISITOS-v1.8.md) §2.9). O
 cliente da Anthropic não é mais criado no worker; o provedor tem `fechar()`,
 chamado num `finally`. Placar revisado: **13 corrigidos, 1 parcial, 14
 abertos.** Médios/Baixos ainda abertos: I.3, I.4, V.2, V.3, D.3, D.4, T.3, T.4,
@@ -272,3 +272,202 @@ redescobrir:
 de apontamentos e cobrança dupla de IA em redelivery do worker) — é o único achado desta
 auditoria que é simultaneamente crítico, barato de corrigir e já tem precedente real
 registrado no histórico do próprio projeto.
+
+---
+
+## 12. Rodada de 2026-08-01 (noite) — observabilidade de falha
+
+> Escopo desta rodada, declarado para não ser lido como mais do que foi: varredura
+> **dirigida** sobre os caminhos de erro (`except`, escrita de status, mensagens que
+> chegam à tela), sobre o código alterado no mesmo dia (camada de IA, guias, worker)
+> e sobre o **histórico real do banco** — não uma releitura integral de `app/` como
+> a rodada de 2026-07-27. O que ela achou veio do banco e do uso real, não de
+> inspeção teórica.
+
+### 12.1 Achados
+
+| # | Achado | Severidade | Situação |
+|---|---|---|---|
+| O.1 | **Recusa do fornecedor de IA virava `500 Internal Server Error`** | Alto | ✅ Corrigido |
+| O.2 | **`revisoes_scorm` não tinha coluna de erro** — a tela mandava o usuário "verificar o terminal do worker" | Alto | ✅ Corrigido |
+| O.3 | **Falha total de IA registrada como "Concluído Parcial"** com zero apontamentos | Alto | ✅ Corrigido |
+| O.4 | `criar_provedor()` fora do `try` em `extrair_candidatas` — erro de digitação no `.env` voltaria a produzir 500 mudo | Médio | ✅ Corrigido |
+| O.5 | Leitura de guia fincada no SDK da Anthropic — funcionalidade **inalcançável** para quem só tem crédito no Gemini | Médio | ✅ Corrigido |
+| O.6 | Sem `IA_PRECOS_USD`, não há estimativa de custo **nem teto ativo** | Baixo | ⬜ Aberto (decisão de configuração) |
+| O.7 | Mensagem genérica leva 300 caracteres do texto do fornecedor para a tela | Baixo | ⬜ Aberto (aceito) |
+| O.8 | Leitura de guia não grava consumo de IA no banco (só em log) | Baixo | ⬜ Aberto |
+
+### 12.2 O que une O.1, O.2 e O.3
+
+Os três são a mesma falha de desenho: **o sistema sabia por que tinha falhado e não
+contava a ninguém**. Em O.1 a explicação ficou na coluna `erro` e no log; em O.2 não
+havia sequer onde gravá-la; em O.3 o estado final tinha nome de sucesso.
+
+Nenhum dos três aparece em log de erro, quebra teste ou dispara alarme. O sintoma é
+sempre o mesmo relato do usuário: **"não aconteceu nada"**. E O.3 é o mais perigoso
+dos três porque não parece falha nenhuma: uma revisão com zero apontamentos lê-se como
+"revisamos e não achamos nada", e o revisor aprova material que ninguém revisou.
+
+Detalhe que merece registro: **O.1 foi reportado como problema de interface** ("preciso
+ver isso sendo carregado") e a primeira correção foi só de interface. O defeito real só
+apareceu porque o usuário insistiu — *"não deveria ser só uma questão de mensagem"*.
+Feedback de usuário sobre sintoma não determina onde está a causa.
+
+### 12.3 O.4 — o mesmo erro, duas vezes, no mesmo dia
+
+A varredura que produziu esta rodada encontrou o defeito de O.1 **no código escrito
+para corrigir O.1**. `criar_provedor()` ficou fora do bloco protegido, então um valor
+inválido em `IA_GUIA_PROVEDOR` voltaria a subir cru até o FastAPI.
+
+É a justificativa mais concreta possível para o teste dedicado
+(`scripts/testar_falhas.py`): a classe de erro é fácil de reintroduzir justamente
+porque não dói na hora.
+
+### 12.4 O.6 — o teto de custo está desligado hoje
+
+`IA_PRECOS_USD` e `IA_TETO_USD_*` estão vazios. É o comportamento projetado no P0.12
+(**"teto vazio = desligado"**, e nenhuma tabela de preços no código), mas com o Gemini
+ativo o efeito prático é: tokens são registrados, dinheiro não é somado e **nenhum
+limite bloqueia upload**. Não é regressão — é uma configuração que ninguém preencheu, e
+que fica mais visível agora que o provedor mudou.
+
+### 12.5 O que esta rodada NÃO cobriu
+
+- Releitura integral de `app/` (a de 2026-07-27 segue sendo a auditoria de referência).
+- Os achados abertos da rodada anterior: **I.2** (segredos sem cofre) continua sendo o
+  único "Alto" inteiramente aberto, e **W.1** (redelivery do Celery duplicando
+  apontamentos e cobrança de IA) segue sendo o item que mais pesa contra a nota.
+- Qualquer verificação que exija chamada paga de API. O adaptador do Gemini agora tem
+  **evidência de funcionamento real** (revisão #33, 64.467 tokens de entrada), o que
+  corrige a afirmação anterior de que ele nunca havia rodado — mas o caminho de
+  **documento** (PDF do guia) no Gemini foi verificado só contra dublê.
+
+---
+
+## 13. Auditoria de 2026-08-01 (noite) — reavaliação com nota
+
+### 13.0 Declaração de conflito de interesse — leia antes da nota
+
+**Esta auditoria NÃO é independente no sentido pleno.** Quem a executou escreveu boa
+parte do código auditado, incluindo as correções desta mesma data. A seção 10 registra,
+com razão, que *"quem corrigiu o achado não é a fonte independente que deveria reavaliar
+a nota"*.
+
+O que foi feito para reduzir — não eliminar — o viés:
+
+- **Medição, não impressão.** Cobertura de linha obtida por instrumentação real
+  (`sys.settrace` + `threading.settrace` sobre os 15 scripts), enumeração de rotas pelo
+  esquema OpenAPI, leitura de `PRAGMA` no banco de verdade. Nenhuma nota apoiada em
+  "parece bom".
+- **Duas medições foram descartadas por estarem erradas** antes de virar número: a
+  primeira passada de cobertura rodou os scripts sem executar `main()` (deu 25%, valor
+  sem sentido) e a segunda não instrumentava as threads do TestClient (routers em 0%).
+  Ambas ficam registradas aqui porque um número errado de cobertura é pior que nenhum.
+- **A busca priorizou achar defeito, não confirmar acerto** — e achou: o item **A.1**
+  abaixo é um XSS armazenado que sobreviveu a todas as rodadas anteriores.
+
+Ainda assim, quem quiser a nota com validade externa precisa de outra pessoa (ou outro
+modelo, em contexto limpo) refazendo a leitura. Este documento entrega a **evidência**
+para isso, com métodos reproduzíveis.
+
+### 13.1 O que foi verificado por execução
+
+| Verificação | Método | Resultado |
+|---|---|---|
+| Rotas sem autenticação | OpenAPI + inspeção de `dependant` | **2 de 43**: `/` e `/health` — correto |
+| Rotas `/admin/` sem `get_current_admin` | idem | **nenhuma** |
+| IDOR em revisão/apontamento | leitura das 8 rotas com `{revisao_id}` | **todas** passam por `validar_acesso_revisao` |
+| Idempotência de redelivery (W.1) | leitura de `tasks.py:2369` | presente e correta |
+| Cobertura de linha de `app/` | `settrace` nos 15 scripts | **41%** (1.732 / 4.259) |
+| Verificações que inspecionam texto-fonte | análise das chamadas `checar()` | **2%** (11 de 708) — o resto testa comportamento |
+| FKs aplicadas no SQLite | `PRAGMA foreign_keys` | **desligadas** → achado A.2 |
+| Escape de HTML na tela | interpolações em `innerHTML` | **1 real** → achado A.1 |
+
+### 13.2 Achados novos
+
+| # | Achado | Severidade | Local |
+|---|---|---|---|
+| **A.1** | **XSS armazenado via nome de cliente/projeto** | **Médio-Alto** | `app/static/index.html:1971` |
+| A.2 | FKs declaradas **não são aplicadas** — `PRAGMA foreign_keys` nunca é ligado | Médio | toda conexão SQLite |
+| A.3 | **Login, JWT e rate limit sem nenhuma verificação automatizada** | Médio-Alto | `auth.py` 0%, `security.py` 5%, `rate_limit.py` 0% |
+| A.4 | `ancoragem.py` a **30%** — é o módulo que decide onde escrever no pacote do cliente | Médio | `app/services/ancoragem.py` |
+| A.5 | `erro.message` interpolado em `innerHTML` sem escape | Baixo | `app/static/index.html:1975` |
+
+#### A.1 — XSS armazenado (o mais grave desta rodada)
+
+A linha monta `<option>` por concatenação e joga em `innerHTML`:
+
+    seletor.innerHTML = '<option value="">Selecione…</option>' + projetos.map(
+      (p) => `<option value="${p.projeto_id}">${p.cliente_nome} — ${p.projeto_nome}</option>`
+    ).join('');
+
+`cliente_nome` vem de `Cliente.nome`, cadastrado pelo AdminGlobal e validado apenas por
+`Field(min_length=1, max_length=255)` — sem sanitização de HTML. A função de escape
+**existe e é correta** (`esc()`, linha 2496) e é usada em quase toda a tela; aqui, não.
+
+Um cliente cadastrado como `</option><img src=x onerror=...>` executa JavaScript no
+navegador de **todo usuário** que abre a tela de upload, não só de quem cadastrou.
+
+**Mitigante:** exige privilégio de AdminGlobal para plantar. **Agravante:** o payload
+executa em sessões de usuários comuns — é escalada lateral. E o vetor mais provável nem
+é ataque: é um nome legítimo com `&` ou `<` quebrando a tela em silêncio.
+
+Correção: uma linha (`${esc(p.cliente_nome)}`). **Não aplicada nesta rodada de
+propósito** — corrigir e reavaliar no mesmo ato é exatamente a mistura de papéis que a
+§13.0 tenta conter.
+
+#### A.2 — as chaves estrangeiras são decorativas em dev
+
+`PRAGMA foreign_keys` volta **0** no banco real, e o pragma não é ligado em lugar nenhum
+do código. Todos os `ondelete` declarados nos modelos (`RESTRICT` em
+`revisoes_scorm.usuario_id`, `CASCADE` em `apontamentos`, `SET NULL` em `editado_por_id`)
+**não são aplicados pelo SQLite**. Em Postgres passam a valer.
+
+É a mesma classe do D.2 — divergência dev/prod que esconde bug até o pior momento —
+corrigida para enums em julho e não estendida às FKs. O cascade de apontamentos funciona
+hoje só porque o SQLAlchemy o faz em ORM; qualquer operação fora do ORM não tem rede.
+
+#### A.3 — o portão de entrada não tem teste
+
+`app/api/routers/auth.py` tem **0%** de cobertura e `app/core/security.py`, **5%**.
+Emissão de token, expiração, assinatura e o rate limit de login (achado S.3, marcado como
+corrigido) não são exercitados por nenhuma verificação da CI. `verificar_senha` é tocada
+de raspão por `testar_admin.py`.
+
+O único script que faz login de verdade é `testar_fluxo.py` — que **não roda na CI** por
+cobrar da conta de IA. Ou seja: a autenticação é verificada apenas quando alguém roda
+manualmente o teste pago.
+
+### 13.3 Notas por dimensão
+
+Escala 0–10, estado **hoje**. Entre parênteses, a nota de 2026-07-27.
+
+| Dimensão | Nota | Justificativa |
+|---|---|---|
+| Arquitetura e qualidade de código | **8,0** (8,0) | Camadas seguem limpas, e o último caminho fora da camada de IA (leitura de guia) entrou nela hoje. A densidade de comentário explicando *por quê* está acima da média de mercado. Não sobe porque `tasks.py` chegou a **2.836 linhas** concentrando o pipeline inteiro, e porque V.3 (duplicação de regra de autorização) segue aberto. |
+| Segurança | **6,5** (7,0) | **Cai.** O que já era bom continua verificado por execução: 41 de 43 rotas exigem autenticação, nenhuma rota `/admin/` sem guarda, nenhum IDOR nas 8 rotas de revisão, SSRF tratado com resolução de IP, zip bomb corrigido. Mas **A.1 é um XSS armazenado real e aberto**, num arquivo revisado várias vezes — e `esc()` ser usada em todo lugar menos ali mostra que o problema é ausência de verificação, não desconhecimento. |
+| Robustez do pipeline / integridade | **7,0** (5,0) | **Maior salto.** W.1/W.2/W.3 corrigidos, com idempotência de redelivery confirmada em código; e os três achados de observabilidade de hoje (O.1–O.3) fecharam a lacuna mais perigosa: falha que se apresentava como sucesso. Não vai além de 7,0 porque a cobertura de `tasks.py` é **30%** e o caminho ponta a ponta continua sem teste automatizado. |
+| Banco de dados e migrações | **7,0** (7,5) | **Cai levemente.** As migrações seguem exemplares — 14 revisões, cabeça única, contagens conferidas antes e depois de cada uma, e a de hoje (`47fd63d265f9`) preservou 36/558/124. Mas **A.2**: as FKs declaradas não valem nada em SQLite, porque o pragma nunca é ligado — a mesma divergência dev/prod do D.2, corrigida para enums e não estendida às FKs. |
+| Testes e integração contínua | **6,5** (4,0) | **Segundo maior salto.** De "não existe suíte" para **763 verificações + 34 chamadas de rota** na CI, custo zero, com **41%** de cobertura de linha medida — e, o que importa mais que o número, **98% delas testam comportamento**, não presença de string no fonte. Trava em 6,5 por A.3 (autenticação sem teste), A.4 (ancoragem a 30%) e porque o teste mais valioso (`testar_fluxo.py`) segue fora da CI por decisão de custo. |
+| Disciplina operacional e infraestrutura | **6,0** (4,0) | **Sobe.** Git com remoto privado, CI a cada push, backup antes de cada migração com verificação de integridade, e um `verificar.bat` que hoje deixou de **afirmar** o passado por texto fixo e passou a consultar o banco. Não passa de 6,0 com **I.2 aberto** (segredos em `.env` sem cofre), sem HTTPS, sem deploy real e com o **teto de custo efetivamente desligado** (`IA_PRECOS_USD` vazio). |
+| Documentação e honestidade do backlog | **8,5** (9,0) | **Cai levemente, e o motivo interessa.** O conteúdo continua específico, datado e rastreável, agora com o histórico organizado em `docs/requisitos/`. Mas esta sessão encontrou **duas afirmações que envelheceram para falsas** — "o adaptador do Gemini nunca rodou contra a API real" (rodou: revisão #33), repetida em três documentos, e o texto fixo do `verificar.bat` dizendo o mesmo. Documentação boa que afirma o passado sem consultá-lo apodrece em silêncio. |
+
+### Nota final: **7,1 / 10** (era 6,4)
+
+Média simples das sete dimensões, mesmo método da seção 10.
+
+**Leitura:** o projeto saiu de *"MVP bem construído sem rede de segurança"* para
+*"produto com rede de segurança montada e duas lacunas conhecidas"*. As duas dimensões
+que mais puxavam a nota para baixo — testes/CI e disciplina operacional — subiram 2
+pontos cada, e por motivo verificável, não declarado.
+
+O que impede ir além de 7,1 não mudou de natureza: **continua sendo o que não é
+verificado**. A.1 (XSS) e A.3 (login sem teste) são a mesma história do W.1 de julho —
+código correto na maior parte, com um ponto que ninguém exercita. E as duas maiores
+dimensões de risco de produção (segredos sem cofre, sem HTTPS) seguem exatamente onde
+estavam, porque são decisão de infraestrutura, não de código.
+
+**Se eu tivesse que escolher UM item para justificar a nota não ser mais alta:** **A.1**
+— um XSS armazenado, com correção de uma linha, num arquivo que passou por várias
+revisões sem ninguém notar. Ele mede exatamente o que a nota de Testes tenta medir: a
+diferença entre código revisado e código verificado.

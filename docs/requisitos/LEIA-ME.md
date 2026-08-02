@@ -1,0 +1,43 @@
+# Requisitos — índice
+
+**Vigente: [v2.1](REQUISITOS-v2.1.md)** (2026-08-01) — a falha que chega a quem clicou, e tudo no Gemini.
+
+Cada arquivo aqui é um **adendo datado**, não uma reescrita do anterior. Eles registram
+*por que* cada decisão foi tomada e o que foi medido na época — por isso não são
+consolidados num arquivo só: o valor deles está justamente em serem imutáveis e datados,
+como um registro de commits. Juntar tudo daria 3.000 linhas e apagaria a cronologia, que
+é a parte útil quando alguém pergunta "por que isso é assim?".
+
+**Para saber o estado ATUAL do sistema, leia o [CLAUDE.md](../../CLAUDE.md).** Estes
+documentos dizem o que foi decidido em cada marco, não o que existe hoje.
+
+| Versão | Data | Assunto |
+|---|---|---|
+| [v1.1](REQUISITOS-v1.1.md) | 2026-07-25 | Adendo consolidado sobre o caderno original (v1.0) |
+| [v1.2](REQUISITOS-v1.2.md) | 2026-07-25 | Revisão visual: entidades e escopo |
+| [v1.3](REQUISITOS-v1.3.md) | 2026-07-26 | Triagem por abas e política de aprovar antes de aplicar |
+| [v1.4](REQUISITOS-v1.4.md) | 2026-07-27 | Aplicação de ajustes e pacote revisado (RF-035, RF-043) |
+| [v1.5](REQUISITOS-v1.5.md) | 2026-07-28 | Limites de escopo: imagem, vídeo, UX e teste funcional |
+| [v1.6](REQUISITOS-v1.6.md) | 2026-07-28 | Regras e critérios reais, fatia a fatia (P1.5) |
+| [v1.7](REQUISITOS-v1.7.md) | 2026-07-28 | Cadastro de requisitos, padrão da casa, IA por tipo de revisão |
+| [v1.8](REQUISITOS-v1.8.md) | 2026-07-29 | Camada de provedor de IA (RF-052) e teto de custo (P0.12) |
+| [v1.9](REQUISITOS-v1.9.md) | 2026-07-30 | Cadastro administrativo (RF-002, P1.6) |
+| [v2.0](REQUISITOS-v2.0.md) | 2026-08-01 | Entrega por fases; SRT; calibração de ruído; DOCX de tradução e link do Review 360 |
+| **[v2.1](REQUISITOS-v2.1.md)** | **2026-08-01** | **Recusa de fornecedor nunca vira 500; motivo da falha na tela; leitura de guia sai do SDK da Anthropic** |
+
+## Onde está o resto
+
+| Documento | Para quê |
+|---|---|
+| [CLAUDE.md](../../CLAUDE.md) | Estado atual do sistema — **comece por aqui** |
+| [BACKLOG.md](../../BACKLOG.md) | O que falta, com esforço e origem de cada item |
+| [AUDITORIA-TECNICA.md](../../AUDITORIA-TECNICA.md) | Achados de segurança e qualidade, por severidade |
+| [CADERNO-DEFINITIVO.md](../../CADERNO-DEFINITIVO.md) | Caderno de requisitos original consolidado |
+| [RELATORIO-EXECUTIVO.md](../../RELATORIO-EXECUTIVO.md) | Medições de 2026-07-26: tempo, custo, **qualidade** e cobertura por ferramenta |
+| [RESUMO-E-CUSTOS.md](../../RESUMO-E-CUSTOS.md) | Visão de negócio e preços conferidos em 2026-07-30 (fonte do PDF) |
+| [SEGURANCA-DADOS-E-IA-MULTIPROVEDOR.md](../../SEGURANCA-DADOS-E-IA-MULTIPROVEDOR.md) | Retenção de dados por fornecedor e estratégia multi-provedor |
+
+`RELATORIO-EXECUTIVO` e `RESUMO-E-CUSTOS` se sobrepõem em custo e riscos, mas **não são
+redundantes**: o primeiro é o único que traz medição de *qualidade da revisão* e de
+*cobertura por ferramenta de autoria*, e o segundo é o único com preços conferidos na
+fonte e modelo de cobrança. Nenhum dos dois substitui o outro.

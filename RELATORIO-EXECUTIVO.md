@@ -443,4 +443,4 @@ cegas evita que a referência contamine o resultado.
 
 ---
 
-*Documentos relacionados: [BACKLOG.md](BACKLOG.md) · [REQUISITOS-v1.3.md](REQUISITOS-v1.3.md) · [REQUISITOS-v1.2.md](REQUISITOS-v1.2.md) · [REQUISITOS-v1.1.md](REQUISITOS-v1.1.md)*
+*Documentos relacionados: [BACKLOG.md](BACKLOG.md) · [REQUISITOS-v1.3.md](docs/requisitos/REQUISITOS-v1.3.md) · [REQUISITOS-v1.2.md](docs/requisitos/REQUISITOS-v1.2.md) · [REQUISITOS-v1.1.md](docs/requisitos/REQUISITOS-v1.1.md)*
