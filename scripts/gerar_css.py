@@ -201,6 +201,10 @@ def regra(classe: str) -> str | None:
         "truncate": "overflow:hidden;text-overflow:ellipsis;white-space:nowrap",
         "whitespace-nowrap": "white-space:nowrap",
         "line-through": "text-decoration-line:line-through",
+        # Citacao do material dentro do parecer: marca o texto como sendo do
+        # curso, nao da avaliacao. Vem acompanhada de `border-l-2`, porque
+        # italico sozinho e distincao fraca demais.
+        "italic": "font-style:italic",
         # Sublinhado no hover das acoes do cadastro (P1.6): botao de texto sem
         # nenhuma mudanca visivel ao passar o mouse nao se anuncia como
         # clicavel — e cor sozinha nao serve de indicador (WCAG 1.4.1).
@@ -224,6 +228,10 @@ def regra(classe: str) -> str | None:
         # (P0.12). Existe pelo mesmo motivo do `border-b`: e a unica borda que
         # a tabela usa, e o `border` completo desenharia caixa em cada celula.
         "border-t": "border-top-width:1px;border-top-style:solid",
+        # Barra LATERAL da evidencia no parecer andragogico. Sem cor propria de
+        # proposito: `border-color` nasce em `currentColor`, entao a barra segue
+        # a cor da situacao do criterio sem uma classe de cor por situacao.
+        "border-l-2": "border-left-width:2px;border-left-style:solid",
         "border-dashed": "border-style:dashed",
         "shadow-sm": "box-shadow:0 1px 2px 0 rgba(15,23,42,.06)",
         "ring-2": "box-shadow:0 0 0 2px var(--cor-anel,rgba(46,90,172,.35))",
@@ -272,6 +280,9 @@ def regra(classe: str) -> str | None:
         # `pr` separa colunas de tabela sem deslocar a primeira, o que `px`
         # faria (padding dos dois lados desalinha a coluna da esquerda).
         "pr": ("padding-right",),
+        # `pl` afasta o texto da barra lateral da evidencia (border-l-2). `px`
+        # nao serve: recuaria a direita tambem, sem barra nenhuma daquele lado.
+        "pl": ("padding-left",),
         "m": ("margin",), "mt": ("margin-top",), "mb": ("margin-bottom",),
         "ml": ("margin-left",),
         "gap": ("gap",), "w": ("width",), "h": ("height",),

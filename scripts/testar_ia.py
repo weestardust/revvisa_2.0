@@ -40,6 +40,7 @@ provam que o corpo montado corresponde ao contrato documentado da API, nao que
 a API o aceita. A primeira execucao real segue sendo validacao pendente.
 """
 
+import base64
 import json
 import os
 import sys
@@ -620,8 +621,17 @@ def teste_worker() -> None:
     guias = open(os.path.join(raiz, "app", "services", "guias.py"), encoding="utf-8").read()
     checar("from app.worker.tasks import ANTHROPIC_MODEL" not in guias,
            "services/guias.py nao importa mais o modelo do worker")
-    checar("from app.services.ia import modelo_anthropic_direto" in guias,
-           "services/guias.py pega o modelo da camada de IA")
+    # Ate 2026-08-01 a afirmacao aqui era "guias.py pega o MODELO da camada de
+    # IA" — e ela passava enquanto o guia ainda montava a requisicao a mao com
+    # o SDK da Anthropic. Pegar o modelo da camada nao e o mesmo que passar
+    # pela camada, e a diferenca custou caro: era o unico caminho de IA que nao
+    # acompanhava a troca de provedor.
+    checar("import anthropic" not in guias,
+           "services/guias.py NAO fala mais com o SDK da Anthropic direto")
+    checar("provedor.responder_json(" in guias,
+           "services/guias.py chama a camada de provedor, como o worker")
+    checar("provedor_guia_configurado" in guias,
+           "e escolhe o provedor pela configuracao (acompanha o de texto)")
     # Sobra UMA importacao de servico para worker: `_RE_DOCX_TEXTO`, a regex de
     # texto de DOCX. E anterior ao P7.1, e de outra natureza (extracao, nao IA)
     # e mexer nela tocaria o caminho verificado do P5.2 sem necessidade. Fica
@@ -640,6 +650,118 @@ def teste_worker() -> None:
            "tasks.ErroProcessamento continua sendo o mesmo tipo (perfilar.py depende)")
 
 
+def teste_documento() -> None:
+    """
+    PDF enviado inteiro, nos dois dialetos (leitura de guia — RF-011).
+
+    Ate 2026-08-01 este caminho nao existia na camada: a extracao de guia
+    falava com o SDK da Anthropic diretamente, e por isso era a UNICA
+    funcionalidade de IA que nao acompanhava a troca de provedor. Para quem so
+    tem credito no Gemini, ela era simplesmente inalcancavel.
+    """
+    secao("10. Documento (PDF) enviado inteiro, nos dois dialetos")
+
+    pdf = ia.Documento(dados=b"%PDF-1.7 conteudo", mime="application/pdf")
+    esperado_b64 = base64.standard_b64encode(b"%PDF-1.7 conteudo").decode("utf-8")
+    schema = {"type": "object", "properties": {"x": {"type": "string"}}}
+
+    # --- Anthropic ---
+    cliente = ClienteAnthropicFalso(texto='{"x": "ok"}')
+    prov = ia.ProvedorAnthropic("claude-opus-5", client=cliente)
+    prov.responder_json("SYS", "Extraia as regras.", schema, "guia 1",
+                        documento=pdf)
+    conteudo = cliente.chamadas[0]["messages"][0]["content"]
+    checar(isinstance(conteudo, list) and len(conteudo) == 2,
+           "anthropic: o conteudo vira lista de dois blocos com documento")
+    checar(conteudo[0]["type"] == "document",
+           "anthropic: o PDF vai no bloco `document`")
+    checar(conteudo[0]["source"]["media_type"] == "application/pdf",
+           "anthropic: media_type application/pdf")
+    checar(conteudo[0]["source"]["data"] == esperado_b64,
+           "anthropic: os bytes vao em base64")
+    checar(conteudo[1] == {"type": "text", "text": "Extraia as regras."},
+           "anthropic: a instrucao vem DEPOIS do documento")
+
+    # Sem documento a requisicao tem de continuar EXATAMENTE como era: o
+    # parecer andragogico usa o mesmo metodo, e um formato diferente de
+    # `content` mudaria a resposta do modelo sem ninguem ter pedido.
+    cliente2 = ClienteAnthropicFalso(texto='{"x": "ok"}')
+    ia.ProvedorAnthropic("claude-opus-5", client=cliente2).responder_json(
+        "SYS", "Pergunta simples.", schema, "parecer")
+    checar(cliente2.chamadas[0]["messages"][0]["content"] == "Pergunta simples.",
+           "anthropic: SEM documento, `content` continua sendo a string pura")
+
+    # --- Gemini ---
+    http = ClienteHTTPFalso([resposta_gemini_ok(texto='{"x": "ok"}')])
+    ia.ProvedorGemini("gemini-3.5-flash", cliente_http=http,
+                      chave="K").responder_json(
+        "SYS", "Extraia as regras.", schema, "guia 1", documento=pdf)
+    partes = http.chamadas[0]["json"]["contents"][0]["parts"]
+    checar(len(partes) == 2, "gemini: duas partes (arquivo + texto)")
+    checar("inline_data" in partes[0],
+           "gemini: o PDF vai em `inline_data`, o MESMO campo da imagem — "
+           "nao existe bloco `document` neste dialeto")
+    checar(partes[0]["inline_data"]["mime_type"] == "application/pdf",
+           "gemini: mime_type application/pdf")
+    checar(partes[0]["inline_data"]["data"] == esperado_b64,
+           "gemini: os bytes vao em base64")
+    checar(partes[1] == {"text": "Extraia as regras."},
+           "gemini: a instrucao vem DEPOIS do documento (mesma ordem)")
+
+    http2 = ClienteHTTPFalso([resposta_gemini_ok(texto='{"x": "ok"}')])
+    ia.ProvedorGemini("gemini-3.5-flash", cliente_http=http2,
+                      chave="K").responder_json(
+        "SYS", "Pergunta simples.", schema, "parecer")
+    checar(http2.chamadas[0]["json"]["contents"][0]["parts"]
+           == [{"text": "Pergunta simples."}],
+           "gemini: SEM documento, so a parte de texto (nada a mais)")
+
+
+def teste_roteamento_do_guia() -> None:
+    """Qual provedor le o guia de estilo."""
+    secao("11. Provedor da leitura de guia (RF-011)")
+
+    guardadas = {k: os.environ.get(k) for k in
+                 ("IA_GUIA_PROVEDOR", "IA_GUIA_MODELO",
+                  "IA_TEXTO_PROVEDOR", "IA_TEXTO_MODELO", "ANTHROPIC_MODEL")}
+    try:
+        for k in guardadas:
+            os.environ.pop(k, None)
+
+        checar(ia.provedor_guia_configurado() == "anthropic",
+               "sem configuracao nenhuma, segue na Anthropic (como antes)")
+
+        # O ponto do pedido de 2026-08-01: trocar o provedor de TEXTO leva a
+        # leitura de guia junto. Antes disso, o guia ficava na Anthropic e a
+        # funcionalidade era inalcancavel para quem so tem credito no Gemini.
+        os.environ["IA_TEXTO_PROVEDOR"] = "gemini"
+        checar(ia.provedor_guia_configurado() == "gemini",
+               "IA_TEXTO_PROVEDOR=gemini leva a leitura de guia junto")
+        checar(ia.modelo_guia_configurado("gemini") == ia.MODELOS_PADRAO["gemini"],
+               "e usa o modelo padrao do Gemini, nao um nome de modelo Claude")
+
+        # ANTHROPIC_MODEL nao pode vazar para o outro fornecedor: mandaria um
+        # nome de modelo Claude para a API do Google.
+        os.environ["ANTHROPIC_MODEL"] = "claude-opus-5"
+        checar(ia.modelo_guia_configurado("gemini") != "claude-opus-5",
+               "ANTHROPIC_MODEL NAO vaza para o Gemini")
+        checar(ia.modelo_guia_configurado("anthropic") == "claude-opus-5",
+               "mas continua valendo na Anthropic (compatibilidade)")
+
+        # Override proprio, para o dia em que houver credito nos dois.
+        os.environ["IA_GUIA_PROVEDOR"] = "anthropic"
+        checar(ia.provedor_guia_configurado() == "anthropic",
+               "IA_GUIA_PROVEDOR separa o guia do provedor de texto")
+        os.environ["IA_GUIA_MODELO"] = "modelo-x"
+        checar(ia.modelo_guia_configurado("anthropic") == "modelo-x",
+               "IA_GUIA_MODELO vence tudo")
+    finally:
+        for k, v in guardadas.items():
+            os.environ.pop(k, None)
+            if v is not None:
+                os.environ[k] = v
+
+
 # ---------------------------------------------------------------------------
 def main() -> int:
     print("=" * 70)
@@ -655,6 +777,8 @@ def main() -> int:
     teste_erros_gemini()
     teste_vazamento()
     teste_worker()
+    teste_documento()
+    teste_roteamento_do_guia()
 
     print("\n" + "=" * 70)
     if _falhas:

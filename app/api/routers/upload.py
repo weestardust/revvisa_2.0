@@ -23,6 +23,7 @@ Variavel de ambiente:
 
 import logging
 import os
+import re
 import shutil
 import tempfile
 import uuid
@@ -35,7 +36,7 @@ from sqlalchemy.orm import Session
 from app.api.dependencies import get_current_active_user
 from app.db.database import get_db
 from app.db.models import AcaoAuditoria, RevisaoSCORM, StatusRevisao, Usuario
-from app.services import custos
+from app.services import baixador, custos
 from app.services.auditoria import registrar as registrar_auditoria
 from app.services.permissoes import validar_acesso_projeto
 from app.worker.tasks import processar_scorm_task
@@ -59,7 +60,9 @@ _CHUNK_SIZE: int = 1024 * 1024
 # (P5.1/P5.2, pedido do cliente 2026-07-27): sao Office Open XML, ou seja,
 # ja sao um .zip com XML dentro — o mesmo pipeline de extracao/ancoragem que
 # hoje le HTML/JSON, aplicado a `ppt/slides/slideN.xml`/`word/document.xml`.
-_EXTENSOES_ACEITAS: tuple[str, ...] = (".zip", ".pptx", ".docx")
+# `.srt` (Fase 1 — roteiros) e o unico que NAO e um container: entra como
+# texto puro e e reconhecido pela linha de tempo, nao por assinatura de bytes.
+_EXTENSOES_ACEITAS: tuple[str, ...] = (".zip", ".pptx", ".docx", ".srt")
 
 # Tamanho maximo do upload: 1GB, conforme RF-005 do Caderno v1.1 (2026-07-25).
 # O limite e aplicado byte a byte durante o streaming (o Content-Length do
@@ -137,6 +140,13 @@ class UploadResponse(BaseModel):
     revisao_id: int
     status: str
     mensagem: str
+
+
+class UploadUrlRequest(BaseModel):
+    """Entrada por endereco web (Fase 2)."""
+
+    projeto_id: int
+    url: str
 
 
 # ---------------------------------------------------------------------------
@@ -288,3 +298,122 @@ def upload_scorm(
         status=revisao.status.value,
         mensagem="Upload concluido, processamento iniciado",
     )
+
+
+# ---------------------------------------------------------------------------
+# POST /api/v1/upload/url  (Fase 2 — curso publicado na web)
+# ---------------------------------------------------------------------------
+@router.post(
+    "/url",
+    response_model=UploadResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="Baixa um curso publicado na web e enfileira a revisao",
+)
+def upload_por_url(
+    corpo: UploadUrlRequest,
+    usuario: Usuario = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+) -> UploadResponse:
+    """
+    Recebe o endereco de um curso publicado, baixa e enfileira a revisao.
+
+    O download acontece AQUI, e nao no worker, por uma razao pratica: so sao
+    baixados os arquivos que o extrator le (`.html`, `.js`, `.json`), o que
+    torna a operacao leve — o curso real da CAIXA sao 210 KB em 5 arquivos.
+    Trazer isso para o worker exigiria uma coluna nova so para guardar a URL,
+    e o ganho seria pequeno. Se algum dia aparecer curso publicado que demore,
+    a mudanca e mover esta chamada para a tarefa.
+
+    O resultado e um `.zip` igual ao de um upload: dali para a frente nao ha
+    caminho separado nenhum.
+    """
+    validar_acesso_projeto(db, usuario, corpo.projeto_id)
+    _validar_limite_simultaneas(db, usuario)
+    custos.garantir_dentro_do_teto(db, usuario)
+
+    os.makedirs(SCORM_TEMP_DIR, exist_ok=True)
+    caminho_temp = os.path.join(SCORM_TEMP_DIR, f"{uuid.uuid4().hex}.zip")
+
+    try:
+        resumo = baixador.baixar_curso(corpo.url.strip(), caminho_temp)
+    except baixador.ErroDownload as e:
+        # A mensagem do baixador e escrita para o usuario ler (endereco
+        # interno recusado, pagina fora do ar, nada utilizavel encontrado).
+        if os.path.exists(caminho_temp):
+            os.remove(caminho_temp)
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+    except Exception:
+        logger.exception("Falha inesperada ao baixar %r.", corpo.url)
+        if os.path.exists(caminho_temp):
+            os.remove(caminho_temp)
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Nao foi possivel baixar o curso desse endereco.",
+        )
+
+    # Nome de exibicao derivado da URL — e o que o revisor ve na lista.
+    nome_original = _nome_a_partir_da_url(corpo.url)
+
+    revisao = RevisaoSCORM(
+        usuario_id=usuario.id,
+        projeto_id=corpo.projeto_id,
+        nome_arquivo_original=nome_original,
+        caminho_arquivo_temp=caminho_temp,
+        status=StatusRevisao.PENDENTE,
+    )
+    db.add(revisao)
+    db.commit()
+    db.refresh(revisao)
+
+    try:
+        processar_scorm_task.delay(revisao.id)
+    except Exception:
+        logger.exception("Broker indisponivel ao enfileirar revisao %s.", revisao.id)
+        revisao.status = StatusRevisao.FALHA
+        db.commit()
+        if os.path.exists(caminho_temp):
+            os.remove(caminho_temp)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Servico de processamento indisponivel. Tente novamente em instantes.",
+        )
+
+    registrar_auditoria(
+        db,
+        usuario,
+        AcaoAuditoria.UPLOAD,
+        recurso=f"revisao:{revisao.id}",
+        detalhe=f"projeto={corpo.projeto_id} url={resumo['url']!r} "
+                f"arquivos={resumo['arquivos']}",
+    )
+
+    aviso = (
+        " Atencao: o teto de arquivos foi atingido e parte do curso pode ter "
+        "ficado de fora." if resumo["truncado"] else ""
+    )
+    return UploadResponse(
+        revisao_id=revisao.id,
+        status=revisao.status.value,
+        mensagem=(
+            f"{resumo['arquivos']} arquivo(s) baixados, processamento iniciado."
+            f"{aviso}"
+        ),
+    )
+
+
+def _nome_a_partir_da_url(url: str) -> str:
+    """
+    Nome de exibicao para uma revisao vinda de URL.
+
+    Usa host + ultimo trecho do caminho ("somosrevvo.kinghost.net/v02"), que e
+    o que identifica o curso para quem olha a lista. `.zip` no fim porque o
+    artefato guardado E um zip, e a tela deriva o formato da extensao.
+    """
+    from urllib.parse import urlparse
+
+    partes = urlparse(url.strip())
+    trechos = [t for t in (partes.path or "").split("/") if t]
+    final = trechos[-1] if trechos else ""
+    bruto = f"{partes.hostname or 'curso'}-{final}" if final else (partes.hostname or "curso")
+    limpo = re.sub(r"[^A-Za-z0-9._-]+", "_", bruto).strip("._") or "curso"
+    return f"{limpo}.zip"

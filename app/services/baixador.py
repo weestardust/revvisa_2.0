@@ -1,0 +1,381 @@
+"""
+services/baixador.py
+====================
+
+Baixa um curso publicado na web e o empacota como `.zip`, para entrar no mesmo
+pipeline de sempre (Fase 2).
+
+Por que empacotar em vez de processar direto
+--------------------------------------------
+O sistema inteiro — extracao, ancoragem, relatorio — ja trabalha sobre uma
+pasta extraida de um `.zip`. Entregando um `.zip`, a entrada por URL vira mais
+uma origem de arquivo, e nao um segundo caminho de processamento que precisaria
+ser mantido em paralelo (e que divergiria).
+
+O que e baixado, e o que NAO e
+------------------------------
+So o que o extrator sabe ler: `.html`, `.js` e `.json`. Imagem, video e fonte
+ficam de fora de proposito — sao a quase totalidade do peso de um curso e
+**nenhum byte deles seria revisado**. Num curso real da CAIXA isso e a
+diferenca entre baixar 220 KB e baixar dezenas de megabytes.
+
+Consequencia declarada: o pacote montado aqui **nao e um curso funcional**. E
+material de leitura para revisao, e nao deve ser publicado em lugar nenhum.
+
+Seguranca (SSRF)
+----------------
+Este e o primeiro ponto do sistema em que o SERVIDOR faz requisicao para um
+endereco que o USUARIO forneceu. Sem trava, viraria um proxy para a rede
+interna: bastaria pedir `http://169.254.169.254/...` para ler credenciais de
+nuvem, ou `http://localhost:6379` para falar com o Redis.
+
+As defesas, todas obrigatorias:
+    - so `http`/`https`;
+    - o host e RESOLVIDO e o IP conferido antes de conectar — nome publico que
+      aponta para IP privado (rebinding) e recusado;
+    - redirecionamento e re-verificado a cada salto, pelo mesmo motivo;
+    - lista branca opcional (`BAIXADOR_HOSTS`), para quem quiser restringir
+      ainda mais;
+    - tetos de arquivos, bytes e profundidade, para um site enorme (ou um laco
+      de links) nao consumir o worker.
+"""
+
+import ipaddress
+import logging
+import os
+import re
+import socket
+import zipfile
+from urllib.parse import urljoin, urlparse, urlunparse
+
+import httpx
+
+logger = logging.getLogger(__name__)
+
+
+class ErroDownload(Exception):
+    """O download nao pode ser concluido. A mensagem vai para o usuario."""
+
+
+# Extensoes que o extrator le. Baixar alem disso e pagar banda por byte que
+# ninguem vai revisar.
+EXTENSOES_BAIXADAS = (".html", ".htm", ".js", ".json")
+
+# Tetos. Generosos para curso real, apertados o bastante para um site grande
+# nao virar um download infinito dentro do worker.
+MAX_ARQUIVOS: int = int(os.getenv("BAIXADOR_MAX_ARQUIVOS", "300"))
+MAX_BYTES: int = int(os.getenv("BAIXADOR_MAX_BYTES", str(80 * 1024**2)))
+MAX_PROFUNDIDADE: int = int(os.getenv("BAIXADOR_PROFUNDIDADE", "3"))
+TIMEOUT: float = float(os.getenv("BAIXADOR_TIMEOUT", "30"))
+
+# Lista branca opcional: vazia = qualquer host publico. Existe para quem
+# preferir restringir a origem, sem impedir os testes de ferramenta nova.
+_HOSTS_PERMITIDOS: frozenset[str] = frozenset(
+    h.strip().lower()
+    for h in os.getenv("BAIXADOR_HOSTS", "").split(",")
+    if h.strip()
+)
+
+# `src`/`href` de tag. Aspas simples e duplas; ignora o resto do atributo.
+_RE_REFERENCIA = re.compile(
+    r"""(?:src|href)\s*=\s*(?:"([^"]+)"|'([^']+)')""", re.I
+)
+
+
+def _conferir_endereco(url: str) -> None:
+    """
+    Recusa endereco que nao deve ser buscado pelo servidor.
+
+    Resolve o nome ANTES de conectar e confere TODOS os IPs devolvidos: um
+    host publico pode apontar para `127.0.0.1` ou para a faixa de metadados da
+    nuvem, e confiar no nome deixaria a porta aberta.
+    """
+    partes = urlparse(url)
+
+    if partes.scheme not in ("http", "https"):
+        raise ErroDownload(
+            f"Endereco recusado: apenas http e https sao aceitos (veio {partes.scheme!r})."
+        )
+
+    host = (partes.hostname or "").lower()
+    if not host:
+        raise ErroDownload("Endereco sem host.")
+
+    if _HOSTS_PERMITIDOS and host not in _HOSTS_PERMITIDOS:
+        raise ErroDownload(
+            f"Host {host!r} nao esta na lista de origens permitidas "
+            "(BAIXADOR_HOSTS)."
+        )
+
+    try:
+        infos = socket.getaddrinfo(host, partes.port or (443 if partes.scheme == "https" else 80))
+    except socket.gaierror as e:
+        raise ErroDownload(f"Nao foi possivel resolver o endereco {host!r}: {e}") from e
+
+    for info in infos:
+        ip = ipaddress.ip_address(info[4][0])
+        # `is_global` cobre de uma vez privado, loopback, link-local (onde vive
+        # o endpoint de metadados da nuvem), multicast e reservado.
+        if not ip.is_global:
+            raise ErroDownload(
+                f"Endereco recusado: {host!r} resolve para {ip}, que e um "
+                "endereco interno. O servidor nao busca conteudo da propria rede."
+            )
+
+
+def _normalizar(url: str) -> str:
+    """Remove fragmento e normaliza, para nao baixar a mesma pagina duas vezes."""
+    p = urlparse(url)
+    return urlunparse((p.scheme, p.netloc, p.path or "/", p.params, p.query, ""))
+
+
+def _e_baixavel(url: str, base: str) -> bool:
+    """
+    Decide se vale baixar: mesma origem, dentro do curso, extensao conhecida.
+
+    Restringir ao PREFIXO da URL inicial — e nao so ao host — importa: um
+    curso em `/CAIXA/proficiencia/gov/v02/` nao deve arrastar o site inteiro
+    do dominio junto.
+    """
+    p, b = urlparse(url), urlparse(base)
+    if (p.scheme, p.netloc) != (b.scheme, b.netloc):
+        return False
+    if not p.path.startswith(b.path.rsplit("/", 1)[0]):
+        return False
+    caminho = p.path.lower()
+    # Caminho sem extensao e tratado como pagina (diretorio com index).
+    return caminho.endswith(EXTENSOES_BAIXADAS) or "." not in caminho.rsplit("/", 1)[-1]
+
+
+def _nome_interno(url: str, base: str) -> str:
+    """Caminho do arquivo DENTRO do .zip, relativo a raiz do curso."""
+    p, b = urlparse(url), urlparse(base)
+    raiz = b.path.rsplit("/", 1)[0]
+    if p.path.startswith(raiz):
+        relativo = p.path[len(raiz):].lstrip("/") or "index.html"
+    else:
+        # Fora da arvore da base — acontece com o reconhecedor do Builder, cujas
+        # paginas vivem em `/preview/get_page_content/...` enquanto a base e
+        # `/preview/project/<id>/public`. Cortar pelo tamanho da raiz produziria
+        # um caminho picado no meio de um segmento; o caminho inteiro, sem a
+        # barra inicial, e correto e continua legivel no relatorio.
+        relativo = p.path.lstrip("/") or "index.html"
+    if relativo.endswith("/"):
+        relativo += "index.html"
+    if "." not in relativo.rsplit("/", 1)[-1]:
+        relativo += "/index.html" if not relativo.endswith("/") else "index.html"
+    # Nunca deixa o caminho escapar da raiz do zip.
+    partes = [p for p in relativo.split("/") if p not in ("", ".", "..")]
+    return "/".join(partes) or "index.html"
+
+
+# --- Reconhecedor: Builder da Revvo ----------------------------------------
+# O Builder e uma aplicacao Livewire: a pagina inicial NAO contem o curso, mas
+# contem o INVENTARIO completo dele (uma entrada por pagina, com id e titulo)
+# dentro do snapshot que o Livewire embute no HTML. Cada pagina e servida por
+# um endpoint proprio.
+#
+# Isto e um caso ESPECIAL de proposito, e nao uma tentativa de adivinhar
+# aplicacoes JavaScript em geral: o Builder e da propria Revvo, e a rota veio
+# de observacao direta da rede, nao de suposicao.
+#
+# TEMPORARIO. A solucao acordada e o Builder expor um endpoint proprio para
+# revisao (ver REQUISITOS-v2.0 §4.9). Enquanto isso nao existe, este caminho
+# evita que o revisor tenha de copiar 5, 11 ou 40 telas na mao.
+_RE_BUILDER_PROJETO = re.compile(
+    r"^https?://builder\.revvo\.com\.br/preview/project/(\d+)/", re.I
+)
+_RE_SNAPSHOT = re.compile(r'wire:snapshot="(.*?)"', re.S)
+
+# Idioma do conteudo. O `lang` do HTML diz "en" (e da interface do editor,
+# nao do curso), entao nao serve. Os cursos da Revvo sao em portugues; fica
+# configuravel para o dia em que houver curso em outro idioma.
+IDIOMA_BUILDER: str = os.getenv("BUILDER_IDIOMA", "pt-BR")
+
+
+def _paginas_do_builder(html_inicial: str) -> list[str]:
+    """
+    Extrai os ids das paginas do snapshot Livewire da pagina inicial.
+
+    Devolve lista vazia (em vez de levantar) quando a estrutura nao for a
+    esperada: o Builder pode mudar, e nesse caso o baixador segue pelo caminho
+    generico em vez de falhar a revisao inteira.
+    """
+    import html as _html
+    import json as _json
+
+    achado = _RE_SNAPSHOT.search(html_inicial)
+    if not achado:
+        return []
+    try:
+        dados = _json.loads(_html.unescape(achado.group(1)))["data"]
+        paginas = dados["previewPages"][0]
+    except (KeyError, IndexError, ValueError, TypeError):
+        logger.info("Builder: snapshot presente mas sem previewPages reconheciveis.")
+        return []
+
+    ids: list[str] = []
+    for pagina in paginas:
+        # A entrada vem embrulhada em lista pelo formato do Livewire.
+        item = pagina[0] if isinstance(pagina, list) and pagina else pagina
+        if isinstance(item, dict) and item.get("id") is not None:
+            ids.append(str(item["id"]))
+    return ids
+
+
+def _resolver_base(url: str) -> str:
+    """
+    Descobre a URL que de fato serve o curso, seguindo redirecionamento.
+
+    Importa mais do que parece. `.../gov/v02` redireciona para `.../gov/v02/`,
+    e a barra final muda o que e considerado "dentro do curso": sem ela, o
+    diretorio de referencia vira `/gov`, e o baixador passaria a aceitar
+    tambem `v01`, `v03` e qualquer outro irmao — arrastando versoes antigas do
+    curso para dentro da revisao.
+
+    Cada salto e reconferido: um redirecionamento e uma URL nova, e vale a
+    mesma regra de endereco interno.
+    """
+    atual = _normalizar(url)
+    try:
+        with httpx.Client(timeout=TIMEOUT, follow_redirects=False) as cliente:
+            for _ in range(5):
+                resposta = cliente.head(atual)
+                if not resposta.is_redirect:
+                    break
+                destino = _normalizar(urljoin(atual, resposta.headers["location"]))
+                _conferir_endereco(destino)
+                atual = destino
+    except ErroDownload:
+        raise
+    except httpx.HTTPError:
+        # HEAD pode nao ser suportado; nesse caso segue com a URL informada e
+        # o GET adiante resolve o redirecionamento do mesmo jeito.
+        pass
+    return atual
+
+
+def baixar_curso(url: str, destino_zip: str) -> dict:
+    """
+    Baixa o curso publicado em `url` e grava um `.zip` em `destino_zip`.
+
+    Returns:
+        Resumo com o que foi baixado — vai para o log e para a resposta da API.
+
+    Raises:
+        ErroDownload: endereco recusado, pagina inicial inacessivel ou nenhum
+            arquivo utilizavel encontrado.
+    """
+    _conferir_endereco(url)
+
+    base = _resolver_base(url)
+    fila: list[tuple[str, int]] = [(base, 0)]
+    vistos: set[str] = {base}
+    baixados: dict[str, bytes] = {}
+    total_bytes = 0
+    ignorados = 0
+
+    with httpx.Client(
+        timeout=TIMEOUT,
+        # Redirecionamento e seguido MANUALMENTE para reconferir o destino a
+        # cada salto: seguir automatico deixaria um redirect levar o servidor
+        # para a rede interna, exatamente o que `_conferir_endereco` impede.
+        follow_redirects=False,
+        headers={"User-Agent": "RevvoRevisor/1.0 (revisao linguistica)"},
+    ) as cliente:
+        while fila:
+            if len(baixados) >= MAX_ARQUIVOS or total_bytes >= MAX_BYTES:
+                logger.warning(
+                    "Download interrompido pelo teto: %d arquivo(s), %d byte(s).",
+                    len(baixados), total_bytes,
+                )
+                break
+
+            atual, profundidade = fila.pop(0)
+
+            try:
+                resposta = cliente.get(atual)
+                saltos = 0
+                while resposta.is_redirect and saltos < 5:
+                    destino = _normalizar(urljoin(atual, resposta.headers["location"]))
+                    _conferir_endereco(destino)
+                    resposta = cliente.get(destino)
+                    atual, saltos = destino, saltos + 1
+            except ErroDownload:
+                raise
+            except httpx.HTTPError as e:
+                if atual == base:
+                    raise ErroDownload(
+                        f"Nao foi possivel abrir o endereco informado: {e}"
+                    ) from e
+                logger.info("Recurso ignorado (%s): %s", type(e).__name__, atual)
+                ignorados += 1
+                continue
+
+            if resposta.status_code >= 400:
+                if atual == base:
+                    raise ErroDownload(
+                        f"O endereco informado respondeu HTTP {resposta.status_code}."
+                    )
+                ignorados += 1
+                continue
+
+            corpo = resposta.content
+            total_bytes += len(corpo)
+            baixados[_nome_interno(atual, base)] = corpo
+
+            # So paginas HTML levam a outros arquivos; um .js nao e varrido
+            # atras de links, porque montar caminho em JavaScript e comum e
+            # tentar adivinhar geraria pedido para URL que nao existe.
+            tipo = resposta.headers.get("content-type", "")
+            if profundidade >= MAX_PROFUNDIDADE or "html" not in tipo.lower():
+                continue
+
+            texto = corpo.decode("utf-8", errors="replace")
+
+            # Reconhecedor do Builder: a pagina inicial nao tem o curso, mas
+            # tem o inventario dele. Sem isto, o download traria uma casca
+            # vazia — e o relatorio sairia dizendo que o curso nao tem texto.
+            if atual == base and _RE_BUILDER_PROJETO.match(atual):
+                ids = _paginas_do_builder(texto)
+                logger.info("Builder reconhecido: %d pagina(s) no projeto.", len(ids))
+                origem = urlparse(atual)
+                for pagina_id in ids:
+                    alvo = (
+                        f"{origem.scheme}://{origem.netloc}/preview/get_page_content/"
+                        f"{IDIOMA_BUILDER}/{pagina_id}.html"
+                    )
+                    if alvo not in vistos:
+                        vistos.add(alvo)
+                        fila.append((alvo, profundidade + 1))
+                # A casca nao tem texto de curso e so geraria ruido no relatorio.
+                baixados.pop(_nome_interno(atual, base), None)
+                continue
+            for aspas_duplas, aspas_simples in _RE_REFERENCIA.findall(texto):
+                referencia = (aspas_duplas or aspas_simples).strip()
+                if not referencia or referencia.startswith(("data:", "#", "mailto:", "javascript:")):
+                    continue
+                alvo = _normalizar(urljoin(atual, referencia))
+                if alvo in vistos or not _e_baixavel(alvo, base):
+                    continue
+                vistos.add(alvo)
+                fila.append((alvo, profundidade + 1))
+
+    if not baixados:
+        raise ErroDownload(
+            "Nenhum arquivo utilizavel foi encontrado no endereco informado."
+        )
+
+    with zipfile.ZipFile(destino_zip, "w", zipfile.ZIP_DEFLATED) as zf:
+        for nome, conteudo in baixados.items():
+            zf.writestr(nome, conteudo)
+
+    resumo = {
+        "url": base,
+        "arquivos": len(baixados),
+        "bytes": total_bytes,
+        "ignorados": ignorados,
+        "truncado": len(baixados) >= MAX_ARQUIVOS or total_bytes >= MAX_BYTES,
+    }
+    logger.info("Curso baixado de %s: %s", base, resumo)
+    return resumo

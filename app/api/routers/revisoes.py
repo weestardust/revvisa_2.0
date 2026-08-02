@@ -115,6 +115,11 @@ class StatusOut(BaseModel):
     total_apontamentos: int
     nome_arquivo_original: str
 
+    # Motivo da falha, em portugues e pronto para exibir. Nulo quando a revisao
+    # nao falhou ou quando falhou antes de 2026-08-01 (nao havia onde gravar).
+    # A tela cai no texto generico nesse caso — ver `erro-proc` no index.html.
+    erro: Optional[str] = None
+
     # --- Pacote revisado (RF-035) ---------------------------------------
     # A tela usa estes dois para decidir se mostra o botao de download e o
     # resumo do que entrou. `pacote_pronto` e derivado do arquivo existir em
@@ -122,6 +127,12 @@ class StatusOut(BaseModel):
     # limpeza nao pode continuar sendo oferecido.
     pacote_pronto: bool = False
     resumo_aplicacao: Optional[dict] = None
+
+    # --- Parecer andragogico (2026-08-01) --------------------------------
+    # `None` significa NAO GERADO (revisao antiga, ou `IA_PARECER_ATIVO`
+    # desligado) — a tela precisa distinguir isso de um parecer sem ressalvas,
+    # ou mostraria "nada a apontar" para uma avaliacao que nunca rodou.
+    parecer: Optional[dict] = None
 
 
 def _pacote_disponivel(revisao: RevisaoSCORM) -> bool:
@@ -142,6 +153,23 @@ def _resumo_aplicacao(revisao: RevisaoSCORM) -> Optional[dict]:
         return None
     try:
         valor = json.loads(revisao.resumo_aplicacao)
+        return valor if isinstance(valor, dict) else None
+    except json.JSONDecodeError:
+        return None
+
+
+def _parecer(revisao: RevisaoSCORM) -> Optional[dict]:
+    """
+    Le o parecer andragogico gravado pelo worker.
+
+    Parecer ilegivel vira ausente pelo mesmo motivo do resumo: um JSON
+    corrompido nao pode virar meia tela renderizada. `None` aqui e lido pela
+    tela como "nao gerado", que e a verdade nos dois casos.
+    """
+    if not revisao.parecer_json:
+        return None
+    try:
+        valor = json.loads(revisao.parecer_json)
         return valor if isinstance(valor, dict) else None
     except json.JSONDecodeError:
         return None
@@ -193,6 +221,13 @@ def _encerrar_se_abandonada(db: Session, revisao: RevisaoSCORM) -> bool:
         return False
 
     revisao.status = StatusRevisao.FALHA
+    # A causa quase sempre e uma so, e e acionavel: o worker nao esta no ar.
+    # Dizer isso poupa a investigacao que a mensagem generica obrigava.
+    revisao.erro = (
+        f"A revisao ficou {MINUTOS_ABANDONO} minutos sem avancar e foi "
+        "encerrada. A causa mais comum e o worker nao estar em execucao — "
+        "rode iniciar-worker.bat e envie o arquivo de novo."
+    )
     db.commit()
     logger.warning(
         "Revisao %s encerrada por abandono: %d min em '%s' sem concluir.",
@@ -342,8 +377,10 @@ def status_revisao(
         terminal=terminal,
         total_apontamentos=total,
         nome_arquivo_original=revisao.nome_arquivo_original,
+        erro=revisao.erro,
         pacote_pronto=_pacote_disponivel(revisao),
         resumo_aplicacao=_resumo_aplicacao(revisao),
+        parecer=_parecer(revisao),
     )
 
 
@@ -597,6 +634,10 @@ def baixar_pacote(
 _MEDIA_TYPES_PACOTE_REVISADO = {
     ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
     ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    # Fase 1: legenda sai como legenda. `application/x-subrip` e o tipo
+    # registrado do formato; charset=utf-8 evita que o navegador adivinhe
+    # errado a acentuacao ao abrir em vez de baixar.
+    ".srt": "application/x-subrip; charset=utf-8",
     ".zip": "application/zip",
 }
 
@@ -622,6 +663,10 @@ def _nome_pacote_revisado(revisao: RevisaoSCORM) -> str:
         base, extensao_saida = base[:-5], ".pptx"
     elif baixo.endswith(".docx"):
         base, extensao_saida = base[:-5], ".docx"
+    elif baixo.endswith(".srt"):
+        # Mesma razao do pptx/docx: a legenda revisada e um .srt valido, e
+        # entrega-la como .zip obrigaria a descompactar para usar no player.
+        base, extensao_saida = base[:-4], ".srt"
     else:
         extensao_saida = ".zip"
         if baixo.endswith(".zip"):

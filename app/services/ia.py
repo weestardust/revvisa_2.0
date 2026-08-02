@@ -37,6 +37,8 @@ from __future__ import annotations
 import json
 import logging
 import os
+import base64
+import dataclasses
 import threading
 import time
 from typing import Any
@@ -88,6 +90,106 @@ INSTRUCAO_USUARIO: str = (
     "no formato especificado.\n\n"
 )
 
+# --- Analise visual de telas (Fase 2) --------------------------------------
+# Provedor e modelo da revisao VISUAL. Nomes ja reservados desde a v1.7 §3.2;
+# so agora passam a fazer alguma coisa. Cai para o provedor de TEXTO quando
+# nao configurado, para nao exigir configuracao nova de quem so quer usar.
+def provedor_visual_configurado() -> str:
+    """Nome do provedor de analise visual ativo, normalizado."""
+    return (
+        os.getenv("IA_VISUAL_PROVEDOR", "").strip().lower()
+        or provedor_configurado()
+    )
+
+
+def modelo_visual_configurado(provedor: str) -> str:
+    """Modelo de analise visual; cai para o padrao do provedor."""
+    return (
+        os.getenv("IA_VISUAL_MODELO", "").strip()
+        or MODELOS_PADRAO.get(provedor, "")
+    )
+
+
+# Teto por imagem. Os dois provedores recusam imagem grande demais, com
+# mensagens diferentes e nenhuma delas clara. Barrar aqui transforma um erro
+# de API no meio de um lote pago numa recusa explicada ANTES de enviar.
+MAX_BYTES_IMAGEM: int = int(os.getenv("IA_VISUAL_MAX_BYTES_IMAGEM", str(4 * 1024**2)))
+
+# Telas por chamada. Baixo de proposito: cada imagem custa MUITO mais token que
+# texto, e um lote grande estoura o teto de saida no meio — perdendo tudo o que
+# ja foi pago naquela chamada. Ajustavel por ambiente para calibrar medindo.
+TELAS_POR_CHAMADA: int = max(1, int(os.getenv("IA_VISUAL_TELAS_POR_CHAMADA", "4")))
+
+# Tipos de imagem que os dois provedores aceitam. PNG e o que o Storyline
+# exporta; os demais entram porque nao custa nada aceitar.
+MIMES_IMAGEM_ACEITOS: frozenset[str] = frozenset(
+    {"image/png", "image/jpeg", "image/gif", "image/webp"}
+)
+
+INSTRUCAO_VISUAL: str = (
+    "Cada imagem a seguir e a captura de UMA tela do curso, seguida dos "
+    "textos que essa tela contem.\n\n"
+    "Aponte apenas o que se ve NA IMAGEM e que prejudica o aluno: texto "
+    "cortado, sobreposto ou fora da area visivel; contraste insuficiente para "
+    "leitura; elemento desalinhado a ponto de parecer defeito; texto que nao "
+    "corresponde ao que a tela mostra; e conteudo nao finalizado visivel "
+    "(placeholder, 'Lorem ipsum', imagem quebrada).\n\n"
+    "NAO aponte questoes de redacao — outra etapa ja revisa o texto. NAO "
+    "opine sobre gosto ou preferencia estetica. Na duvida sobre se algo e "
+    "defeito ou decisao de design, NAO aponte: um relatorio barulhento faz o "
+    "revisor ignorar a secao inteira.\n\n"
+)
+
+# Schema da resposta da analise visual. Deliberadamente DIFERENTE do
+# `SCHEMA_APONTAMENTOS`: um achado visual nao tem `trecho_original` nem
+# `sugestao` aplicavel — nao ha texto a reescrever, e corrigir layout exigiria
+# mexer em CSS, que e codigo. O que ele precisa e dizer ONDE na tela esta o
+# problema, para o revisor achar sem procurar.
+SCHEMA_ACHADOS_VISUAIS: dict = {
+    "type": "object",
+    "properties": {
+        "achados": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "tela": {
+                        "type": "string",
+                        "description": (
+                            "Identificador da tela, copiado exatamente do "
+                            "rotulo que acompanha a imagem."
+                        ),
+                    },
+                    "onde": {
+                        "type": "string",
+                        "description": (
+                            "Localizacao do problema na tela, em palavras "
+                            "('titulo no topo', 'botao inferior direito'), "
+                            "para o revisor encontrar sem procurar."
+                        ),
+                    },
+                    "problema": {
+                        "type": "string",
+                        "description": "O que esta errado, em uma frase objetiva.",
+                    },
+                    "justificativa": {
+                        "type": "string",
+                        "description": "Por que isso prejudica o aluno.",
+                    },
+                    "severidade": {
+                        "type": "string",
+                        "enum": [s.value for s in SeveridadeApontamento],
+                    },
+                },
+                "required": ["tela", "onde", "problema", "justificativa", "severidade"],
+                "additionalProperties": False,
+            },
+        }
+    },
+    "required": ["achados"],
+    "additionalProperties": False,
+}
+
 
 def provedor_configurado() -> str:
     """Nome do provedor de texto ativo, normalizado."""
@@ -117,19 +219,48 @@ def modelo_configurado(provedor: str) -> str:
 
 def modelo_anthropic_direto() -> str:
     """
-    Modelo Claude para os usos que NAO passam pela camada de provedor de texto.
+    Modelo Claude para os usos que NAO passam pela camada de provedor.
 
-    Hoje ha um: a extracao de regras candidatas de guia de estilo (RF-011, em
-    `services/guias.py`), que manda o documento inteiro para a Claude. Ela
-    ficou fora do RF-052 de proposito — o requisito fala de tipos de REVISAO
-    (texto, visual, transcricao), e leitura de guia nao e nenhum dos tres.
-
-    Le `ANTHROPIC_MODEL` e NAO `IA_TEXTO_MODELO`: se o provedor de texto for
-    trocado para gemini, este caminho continua na Anthropic, e herdar o modelo
-    do outro provedor mandaria um nome de modelo Google para a API da
-    Anthropic.
+    Sobrou sem nenhum chamador em 2026-08-01, quando a leitura de guia passou a
+    usar a camada (ver `provedor_guia_configurado`). Mantida porque le
+    `ANTHROPIC_MODEL` — a variavel historica — e porque continua sendo a
+    resposta certa para "qual Claude usar" em qualquer caminho que precise
+    falar com a Anthropic especificamente.
     """
     return os.getenv("ANTHROPIC_MODEL", "").strip() or MODELOS_PADRAO["anthropic"]
+
+
+# --- Leitura de guia de estilo (RF-011) ------------------------------------
+# Ate 2026-08-01 este caminho era o unico fincado no SDK da Anthropic, com a
+# justificativa de que "leitura de guia nao e um tipo de revisao" — verdade no
+# papel, e um beco sem saida na pratica: quem tem credito so no Gemini nao
+# conseguia usar a funcionalidade DE JEITO NENHUM, nem trocando o provedor de
+# texto. O caminho agora acompanha o provedor de texto, com override proprio
+# para o dia em que houver credito nos dois e valer a pena separa-los.
+def provedor_guia_configurado() -> str:
+    """Provedor da leitura de guia; cai para o provedor de TEXTO."""
+    return (
+        os.getenv("IA_GUIA_PROVEDOR", "").strip().lower()
+        or provedor_configurado()
+    )
+
+
+def modelo_guia_configurado(provedor: str) -> str:
+    """
+    Modelo da leitura de guia.
+
+    Precedencia: `IA_GUIA_MODELO` -> (so na Anthropic) `ANTHROPIC_MODEL` ->
+    padrao do provedor. O degrau do meio existe para compatibilidade: quem ja
+    tinha `ANTHROPIC_MODEL` configurado e nao trocou de provedor continua
+    exatamente onde estava. Ele NAO vale para outros provedores — herdar ali
+    mandaria um nome de modelo Claude para a API do Google.
+    """
+    escolhido = os.getenv("IA_GUIA_MODELO", "").strip()
+    if escolhido:
+        return escolhido
+    if provedor == "anthropic":
+        return modelo_anthropic_direto()
+    return MODELOS_PADRAO.get(provedor, "")
 
 
 # ---------------------------------------------------------------------------
@@ -279,6 +410,91 @@ class ErroProvedorIA(Exception):
 
 
 # ---------------------------------------------------------------------------
+# Analise visual — unidade de trabalho
+# ---------------------------------------------------------------------------
+@dataclasses.dataclass(frozen=True)
+class Tela:
+    """
+    Uma captura de tela e os textos que ela contem.
+
+    Os textos vao JUNTO com a imagem, e nao numa chamada separada, porque
+    metade dos defeitos visuais so existe na relacao entre os dois: texto
+    cortado, texto que nao corresponde ao que a tela mostra, rotulo que sumiu
+    atras de um elemento. Mandar a imagem sozinha entregaria menos do que o
+    modelo consegue ver.
+
+    `identificador` e o que volta em `achado["tela"]` — precisa ser algo que o
+    revisor reconheca (numero e nome do slide), nao um id interno.
+    """
+
+    identificador: str
+    imagem: bytes
+    mime: str
+    textos: tuple[str, ...] = ()
+
+    def rotulo(self) -> str:
+        """Bloco de texto que acompanha a imagem na requisicao."""
+        linhas = [f"Tela: {self.identificador}"]
+        if self.textos:
+            linhas.append("Textos desta tela:")
+            linhas.extend(f"- {t}" for t in self.textos)
+        else:
+            linhas.append("(nenhum texto extraido para esta tela)")
+        return "\n".join(linhas)
+
+
+@dataclasses.dataclass(frozen=True)
+class Documento:
+    """
+    Um arquivo enviado INTEIRO para a IA ler — hoje so o PDF do guia de estilo.
+
+    Existe porque `responder_json` so sabia mandar texto, e a leitura de guia
+    (RF-011) precisa entregar o PDF sem converte-lo: extrair texto de PDF perde
+    tabela, hierarquia de titulo e caixa de exemplo, que e justamente onde um
+    guia de estilo guarda as regras. Enquanto isso nao existia, a extracao de
+    guia ficou presa no SDK da Anthropic e NAO acompanhava a troca de provedor
+    — o que, para quem so tem credito no Gemini, significa que a funcionalidade
+    inteira era inalcancavel.
+
+    `dados` sao os bytes crus. A codificacao base64 fica em cada provedor: os
+    dois exigem base64, mas em campos e formatos diferentes, e guardar ja
+    codificado obrigaria a decodificar em algum deles.
+    """
+
+    dados: bytes
+    mime: str = "application/pdf"
+
+
+def validar_telas(telas: "list[Tela]") -> None:
+    """
+    Recusa telas que a API rejeitaria, ANTES de gastar a chamada.
+
+    Sem isto, uma imagem grande demais ou de tipo nao suportado derruba um
+    lote que ja consumiu tokens das imagens anteriores — e a mensagem que
+    volta do fornecedor nao diz qual das telas causou o problema.
+
+    Raises:
+        ErroProcessamento: com o identificador da tela problematica.
+    """
+    for tela in telas:
+        if tela.mime not in MIMES_IMAGEM_ACEITOS:
+            raise ErroProcessamento(
+                f"Tela '{tela.identificador}': tipo de imagem {tela.mime!r} "
+                f"nao suportado (aceitos: {', '.join(sorted(MIMES_IMAGEM_ACEITOS))})."
+            )
+        if not tela.imagem:
+            raise ErroProcessamento(
+                f"Tela '{tela.identificador}': imagem vazia."
+            )
+        if len(tela.imagem) > MAX_BYTES_IMAGEM:
+            raise ErroProcessamento(
+                f"Tela '{tela.identificador}': imagem tem "
+                f"{len(tela.imagem) // 1024} KB e excede o limite de "
+                f"{MAX_BYTES_IMAGEM // 1024} KB por imagem."
+            )
+
+
+# ---------------------------------------------------------------------------
 # Provedores
 # ---------------------------------------------------------------------------
 class ProvedorIA:
@@ -317,6 +533,52 @@ class ProvedorIA:
         self, system_prompt: str, lote: list[dict], numero_lote: int
     ) -> list[dict]:
         raise NotImplementedError
+
+    def analisar_telas(
+        self, system_prompt: str, telas: "list[Tela]", numero_lote: int
+    ) -> list[dict]:
+        """
+        Analisa capturas de tela e devolve achados visuais (Fase 2).
+
+        Metodo separado de `revisar_lote` de proposito, e nao um parametro
+        opcional dele: sao tarefas diferentes, com schema de resposta
+        diferente e custo por chamada de outra ordem. Misturar as duas faria
+        o caminho de texto — que roda em toda revisao e cuja requisicao esta
+        travada campo a campo por teste — carregar codigo de imagem que ele
+        nunca usa.
+
+        Levanta NotImplementedError por padrao: um provedor que nao enxerga
+        deve falhar dizendo isso, e nao devolver lista vazia (que seria lida
+        como "nenhum problema visual encontrado").
+        """
+        raise NotImplementedError(
+            f"O provedor '{self.nome}' nao implementa analise visual."
+        )
+
+    def responder_json(
+        self, system_prompt: str, pergunta: str, schema: dict, rotulo: str,
+        documento: "Documento | None" = None,
+    ) -> dict:
+        """
+        Uma pergunta, um JSON de volta no formato do `schema`.
+
+        Metodo generico de proposito, ao contrario de `revisar_lote` e
+        `analisar_telas`: aqueles dois carregam a forma de UMA tarefa (lote de
+        fragmentos; imagens + textos de tela). Este serve a qualquer tarefa que
+        seja "manda texto, recebe estrutura" — hoje o parecer andragogico e a
+        leitura de guia, e o que vier depois — para nao acrescentar um metodo
+        por tarefa a interface.
+
+        `documento` e opcional e, quando ausente, a requisicao sai EXATAMENTE
+        como saia antes de ele existir. Isso importa: o parecer andragogico usa
+        este mesmo metodo, e um campo a mais na requisicao mudaria a resposta
+        do modelo sem que ninguem tivesse pedido.
+
+        `rotulo` entra nas mensagens de erro (equivalente ao numero do lote).
+        """
+        raise NotImplementedError(
+            f"O provedor '{self.nome}' nao implementa `responder_json`."
+        )
 
     def fechar(self) -> None:
         """Libera conexoes. Sem efeito por padrao."""
@@ -442,6 +704,157 @@ class ProvedorAnthropic(ProvedorIA):
         )
         return apontamentos
 
+    def montar_conteudo_visual(self, telas: "list[Tela]") -> list[dict]:
+        """
+        Monta os blocos de conteudo da analise visual. Separado para o dublê
+        poder conferi-los sem rede — mesmo padrao de `montar_corpo` no Gemini.
+
+        A ordem imagem -> rotulo importa: o modelo le em sequencia, e o rotulo
+        depois da imagem age como legenda do que acabou de ser visto. Invertida,
+        a lista de textos e lida antes de haver imagem a que se referir.
+        """
+        blocos: list[dict] = [{"type": "text", "text": INSTRUCAO_VISUAL}]
+        for tela in telas:
+            blocos.append(
+                {
+                    "type": "image",
+                    "source": {
+                        "type": "base64",
+                        "media_type": tela.mime,
+                        "data": base64.b64encode(tela.imagem).decode("ascii"),
+                    },
+                }
+            )
+            blocos.append({"type": "text", "text": tela.rotulo()})
+        return blocos
+
+    def analisar_telas(
+        self, system_prompt: str, telas: "list[Tela]", numero_lote: int
+    ) -> list[dict]:
+        """Analisa capturas de tela pelo Claude (Fase 2)."""
+        validar_telas(telas)
+
+        output_config: dict = {
+            "format": {"type": "json_schema", "schema": SCHEMA_ACHADOS_VISUAIS}
+        }
+        if _IA_EFFORT:
+            output_config["effort"] = _IA_EFFORT
+
+        with self._client.messages.stream(
+            model=self.modelo,
+            max_tokens=MAX_TOKENS_IA,
+            system=[
+                {
+                    "type": "text",
+                    "text": system_prompt,
+                    "cache_control": {"type": "ephemeral"},
+                }
+            ],
+            output_config=output_config,
+            messages=[
+                {"role": "user", "content": self.montar_conteudo_visual(telas)}
+            ],
+        ) as stream:
+            response = stream.get_final_message()
+
+        if response.stop_reason == "refusal":
+            raise ErroProcessamento(
+                f"Lote visual {numero_lote}: analise recusada pela API (refusal)."
+            )
+        if response.stop_reason == "max_tokens":
+            raise ErroProcessamento(
+                f"Lote visual {numero_lote}: resposta truncada (max_tokens). "
+                "Reduza IA_VISUAL_TELAS_POR_CHAMADA."
+            )
+
+        texto = next(b.text for b in response.content if b.type == "text")
+        achados: list[dict] = json.loads(texto)["achados"]
+
+        self._somar_uso(
+            Uso(
+                entrada=response.usage.input_tokens,
+                saida=response.usage.output_tokens,
+                cache_leitura=response.usage.cache_read_input_tokens or 0,
+                cache_escrita=getattr(
+                    response.usage, "cache_creation_input_tokens", 0
+                ) or 0,
+            )
+        )
+
+        logger.info(
+            "Lote visual %d: %d telas -> %d achados (tokens: in=%d out=%d)",
+            numero_lote, len(telas), len(achados),
+            response.usage.input_tokens, response.usage.output_tokens,
+        )
+        return achados
+
+    def responder_json(
+        self, system_prompt: str, pergunta: str, schema: dict, rotulo: str,
+        documento: "Documento | None" = None,
+    ) -> dict:
+        """Pergunta unica com resposta estruturada (ver a classe base)."""
+        output_config: dict = {"format": {"type": "json_schema", "schema": schema}}
+        if _IA_EFFORT:
+            output_config["effort"] = _IA_EFFORT
+
+        # Sem documento, `content` continua sendo a STRING pura — e nao uma
+        # lista de um bloco de texto. As duas formas sao aceitas pela API, mas
+        # so a string reproduz byte a byte a requisicao que o parecer ja fazia.
+        if documento is None:
+            conteudo: Any = pergunta
+        else:
+            conteudo = [
+                {
+                    "type": "document",
+                    "source": {
+                        "type": "base64",
+                        "media_type": documento.mime,
+                        "data": base64.standard_b64encode(
+                            documento.dados
+                        ).decode("utf-8"),
+                    },
+                },
+                {"type": "text", "text": pergunta},
+            ]
+
+        with self._client.messages.stream(
+            model=self.modelo,
+            max_tokens=MAX_TOKENS_IA,
+            system=[
+                {
+                    "type": "text",
+                    "text": system_prompt,
+                    "cache_control": {"type": "ephemeral"},
+                }
+            ],
+            output_config=output_config,
+            messages=[{"role": "user", "content": conteudo}],
+        ) as stream:
+            response = stream.get_final_message()
+
+        if response.stop_reason == "refusal":
+            raise ErroProcessamento(f"{rotulo}: recusado pela API (refusal).")
+        if response.stop_reason == "max_tokens":
+            raise ErroProcessamento(f"{rotulo}: resposta truncada (max_tokens).")
+
+        texto = next(b.text for b in response.content if b.type == "text")
+
+        self._somar_uso(
+            Uso(
+                entrada=response.usage.input_tokens,
+                saida=response.usage.output_tokens,
+                cache_leitura=response.usage.cache_read_input_tokens or 0,
+                cache_escrita=getattr(
+                    response.usage, "cache_creation_input_tokens", 0
+                ) or 0,
+            )
+        )
+        logger.info(
+            "%s: resposta estruturada (tokens: in=%d out=%d)",
+            rotulo, response.usage.input_tokens, response.usage.output_tokens,
+        )
+        return json.loads(texto)
+
     def fechar(self) -> None:
         """
         Fecha o client HTTP do SDK.
@@ -512,6 +925,63 @@ class ProvedorGemini(ProvedorIA):
     def _url(self) -> str:
         return f"{self.BASE_URL}/models/{self.modelo}:generateContent"
 
+    def _conferir_status(self, resposta: Any, contexto: str) -> None:
+        """
+        Traduz o HTTP do Gemini em erro nosso.
+
+        Compartilhado por `revisar_lote` e `analisar_telas` de proposito: se um
+        dia 429 deixar de ser transiente, ou aparecer um status novo que valha
+        repetir, a mudanca acontece num lugar so. Duas copias divergiriam em
+        silencio, e a que divergisse seria a menos exercitada.
+        """
+        status = resposta.status_code
+        if status in self._STATUS_TRANSIENTES:
+            # Repetivel: quem trata e `revisar_lote_com_retentativa`.
+            raise ErroTransienteIA(
+                f"{contexto}: gemini respondeu HTTP {status} (transiente)."
+            )
+        if status >= 400:
+            # 404 aqui e o caso REAL observado em 2026-07-29: modelo que
+            # aparece em /models mas nao esta liberado para o projeto
+            # ("no longer available to new users"). Mensagem sem corpo da
+            # resposta, para nao vazar conteudo de cliente no log.
+            raise ErroProvedorIA(
+                f"{contexto}: gemini respondeu HTTP {status} "
+                f"para o modelo {self.modelo}.",
+                provedor=self.nome,
+                status=status,
+            )
+
+    def _primeiro_candidato(
+        self, dados: dict, contexto: str, dica_truncado: str = ""
+    ) -> dict:
+        """
+        Devolve o candidato utilizavel, ou levanta explicando por que nao ha.
+
+        `dica_truncado` muda entre os dois usos: no texto quem se reduz e o
+        lote de fragmentos, na analise visual e o numero de telas por chamada.
+        """
+        candidatos = dados.get("candidates") or []
+        if not candidatos:
+            # Sem candidato = problema no prompt (promptFeedback), nao no lote.
+            raise ErroProcessamento(
+                f"{contexto}: gemini nao devolveu candidato (prompt recusado)."
+            )
+
+        candidato = candidatos[0]
+        motivo = candidato.get("finishReason")
+        if motivo == "MAX_TOKENS":
+            sufixo = f" {dica_truncado}" if dica_truncado else \
+                " Reduza IA_VISUAL_TELAS_POR_CHAMADA."
+            raise ErroProcessamento(
+                f"{contexto}: resposta truncada (MAX_TOKENS).{sufixo}"
+            )
+        if motivo in ("SAFETY", "RECITATION", "BLOCKLIST", "PROHIBITED_CONTENT"):
+            raise ErroProcessamento(
+                f"{contexto}: revisao recusada pela API (finishReason={motivo})."
+            )
+        return candidato
+
     def montar_corpo(self, system_prompt: str, lote: list[dict]) -> dict:
         """
         Monta o corpo do POST. Separado para o dublê poder conferi-lo sem rede.
@@ -556,47 +1026,11 @@ class ProvedorGemini(ProvedorIA):
             json=self.montar_corpo(system_prompt, lote),
         )
 
-        status = resposta.status_code
-        if status in self._STATUS_TRANSIENTES:
-            # Repetivel: quem trata e `revisar_lote_com_retentativa`.
-            raise ErroTransienteIA(
-                f"Lote {numero_lote}: gemini respondeu HTTP {status} "
-                "(transiente)."
-            )
-        if status >= 400:
-            # 404 aqui e o caso REAL observado em 2026-07-29: modelo que
-            # aparece em /models mas nao esta liberado para o projeto
-            # ("no longer available to new users"). Mensagem sem corpo da
-            # resposta, para nao vazar conteudo de cliente no log.
-            raise ErroProvedorIA(
-                f"Lote {numero_lote}: gemini respondeu HTTP {status} "
-                f"para o modelo {self.modelo}.",
-                provedor=self.nome,
-                status=status,
-            )
-
+        self._conferir_status(resposta, f"Lote {numero_lote}")
         dados = resposta.json()
-
-        candidatos = dados.get("candidates") or []
-        if not candidatos:
-            # Sem candidato = problema no prompt (promptFeedback), nao no lote.
-            raise ErroProcessamento(
-                f"Lote {numero_lote}: gemini nao devolveu candidato "
-                "(prompt recusado)."
-            )
-
-        candidato = candidatos[0]
-        motivo = candidato.get("finishReason")
-        if motivo == "MAX_TOKENS":
-            raise ErroProcessamento(
-                f"Lote {numero_lote}: resposta truncada (MAX_TOKENS). "
-                "Reduza IA_TAMANHO_LOTE."
-            )
-        if motivo in ("SAFETY", "RECITATION", "BLOCKLIST", "PROHIBITED_CONTENT"):
-            raise ErroProcessamento(
-                f"Lote {numero_lote}: revisao recusada pela API "
-                f"(finishReason={motivo})."
-            )
+        candidato = self._primeiro_candidato(
+            dados, f"Lote {numero_lote}", dica_truncado="Reduza IA_TAMANHO_LOTE."
+        )
 
         partes = (candidato.get("content") or {}).get("parts") or []
         texto = next((p["text"] for p in partes if "text" in p), None)
@@ -629,6 +1063,148 @@ class ProvedorGemini(ProvedorIA):
             uso.get("cachedContentTokenCount", 0),
         )
         return apontamentos
+
+    def montar_corpo_visual(self, system_prompt: str, telas: "list[Tela]") -> dict:
+        """
+        Monta o corpo do POST da analise visual. Separado para o dublê conferir
+        sem rede, igual a `montar_corpo`.
+
+        O dialeto e outro, mas a estrutura e a mesma da Anthropic: imagem
+        seguida do rotulo, na mesma ordem e pela mesma razao. Aqui a imagem vai
+        em `inline_data` (base64 com mimeType), nao num bloco `image`.
+        """
+        partes: list[dict] = [{"text": INSTRUCAO_VISUAL}]
+        for tela in telas:
+            partes.append(
+                {
+                    "inline_data": {
+                        "mimeType": tela.mime,
+                        "data": base64.b64encode(tela.imagem).decode("ascii"),
+                    }
+                }
+            )
+            partes.append({"text": tela.rotulo()})
+
+        return {
+            "systemInstruction": {"parts": [{"text": system_prompt}]},
+            "contents": [{"role": "user", "parts": partes}],
+            "generationConfig": {
+                "responseMimeType": "application/json",
+                "responseSchema": schema_para_gemini(SCHEMA_ACHADOS_VISUAIS),
+                "maxOutputTokens": MAX_TOKENS_IA,
+            },
+        }
+
+    def analisar_telas(
+        self, system_prompt: str, telas: "list[Tela]", numero_lote: int
+    ) -> list[dict]:
+        """Analisa capturas de tela pelo Gemini (Fase 2)."""
+        validar_telas(telas)
+
+        resposta = self._http.post(
+            self._url(),
+            headers={
+                "x-goog-api-key": self._chave,
+                "Content-Type": "application/json",
+            },
+            json=self.montar_corpo_visual(system_prompt, telas),
+        )
+
+        # Mesmo tratamento de status de `revisar_lote` — extraido para nao
+        # divergir: se um dia 429 deixar de ser transiente, muda num lugar so.
+        self._conferir_status(resposta, f"Lote visual {numero_lote}")
+        dados = resposta.json()
+
+        candidato = self._primeiro_candidato(dados, f"Lote visual {numero_lote}")
+        partes = (candidato.get("content") or {}).get("parts") or []
+        texto = next((p["text"] for p in partes if "text" in p), None)
+        if texto is None:
+            raise ErroProcessamento(
+                f"Lote visual {numero_lote}: resposta do gemini sem bloco de texto."
+            )
+
+        achados: list[dict] = json.loads(texto)["achados"]
+
+        uso = dados.get("usageMetadata") or {}
+        self._somar_uso(
+            Uso(
+                entrada=uso.get("promptTokenCount", 0) or 0,
+                saida=(uso.get("candidatesTokenCount", 0) or 0)
+                + (uso.get("thoughtsTokenCount", 0) or 0),
+                cache_leitura=uso.get("cachedContentTokenCount", 0) or 0,
+            )
+        )
+
+        logger.info(
+            "Lote visual %d: %d telas -> %d achados (tokens: in=%d out=%d)",
+            numero_lote, len(telas), len(achados),
+            uso.get("promptTokenCount", 0), uso.get("candidatesTokenCount", 0),
+        )
+        return achados
+
+    def responder_json(
+        self, system_prompt: str, pergunta: str, schema: dict, rotulo: str,
+        documento: "Documento | None" = None,
+    ) -> dict:
+        """Pergunta unica com resposta estruturada (ver a classe base)."""
+        # No Gemini o PDF entra como `inline_data`, o MESMO campo da imagem —
+        # o que muda e so o `mime_type`. Nao ha bloco `document` como na
+        # Anthropic. A parte do arquivo vem ANTES do texto nos dois provedores:
+        # a instrucao se refere ao documento, e ler a ordem inversa e pedir ao
+        # modelo que guarde a pergunta antes de saber sobre o que ela e.
+        partes: list[dict] = []
+        if documento is not None:
+            partes.append({
+                "inline_data": {
+                    "mime_type": documento.mime,
+                    "data": base64.standard_b64encode(
+                        documento.dados
+                    ).decode("utf-8"),
+                }
+            })
+        partes.append({"text": pergunta})
+
+        corpo = {
+            "systemInstruction": {"parts": [{"text": system_prompt}]},
+            "contents": [{"role": "user", "parts": partes}],
+            "generationConfig": {
+                "responseMimeType": "application/json",
+                "responseSchema": schema_para_gemini(schema),
+                "maxOutputTokens": MAX_TOKENS_IA,
+            },
+        }
+        resposta = self._http.post(
+            self._url(),
+            headers={
+                "x-goog-api-key": self._chave,
+                "Content-Type": "application/json",
+            },
+            json=corpo,
+        )
+
+        self._conferir_status(resposta, rotulo)
+        dados = resposta.json()
+        candidato = self._primeiro_candidato(dados, rotulo, dica_truncado="")
+
+        partes = (candidato.get("content") or {}).get("parts") or []
+        texto = next((p["text"] for p in partes if "text" in p), None)
+        if texto is None:
+            raise ErroProcessamento(f"{rotulo}: resposta do gemini sem bloco de texto.")
+
+        uso = dados.get("usageMetadata") or {}
+        self._somar_uso(
+            Uso(
+                entrada=uso.get("promptTokenCount", 0) or 0,
+                saida=(uso.get("candidatesTokenCount", 0) or 0)
+                + (uso.get("thoughtsTokenCount", 0) or 0),
+                cache_leitura=uso.get("cachedContentTokenCount", 0) or 0,
+            )
+        )
+        logger.info(
+            "%s: resposta estruturada (tokens: in=%d out=%d)",
+            rotulo, uso.get("promptTokenCount", 0), uso.get("candidatesTokenCount", 0),
+        )
+        return json.loads(texto)
 
     def fechar(self) -> None:
         fechar = getattr(self._http, "close", None)

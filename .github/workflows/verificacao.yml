@@ -62,6 +62,15 @@ jobs:
       - name: Toda rota GET executa sem 5xx — 34 chamadas
         run: python -m scripts.testar_rotas
 
+      # Terceira rede da mesma família, e a que faltava: o JavaScript da tela.
+      # Em 2026-08-01 uma crase dentro de um comentário HTML fechou um template
+      # literal e derrubou o bloco <script> INTEIRO — ninguém conseguia logar,
+      # e o defeito estava ~2000 linhas depois do login, num trecho que só roda
+      # no parecer. As 763 verificações passavam verdes: nenhuma olhava o JS.
+      # Usa só `node --check` (o runner já traz o Node; nada é instalado).
+      - name: JavaScript das telas carrega
+        run: python -m scripts.verificar_js
+
       # Pega erro de sintaxe e import quebrado antes de qualquer outra coisa:
       # se isto falha, os passos seguintes falhariam por motivo enganoso.
       - name: Imports do app carregam
@@ -93,7 +102,7 @@ jobs:
       # A verificação mais importante do lote: exercita o RF-035 de verdade
       # (aplica ajuste real no pacote e confere byte a byte), incluindo os
       # casos que DEVEM ser recusados. Custo zero — não chama IA.
-      - name: Aplicação de ajustes (RF-035) — 14 verificações
+      - name: Aplicação de ajustes (RF-035) — 18 verificações
         run: python -m scripts.testar_aplicacao
 
       # Precedência de regras (RF-014) é regra de negócio SILENCIOSA: quando
@@ -105,7 +114,7 @@ jobs:
       # Guia de estilo (RF-011). Roda a extração inteira com um DUBLÊ da API
       # da Anthropic — o caminho todo é exercitado, só a cobrança não acontece.
       # Cobre o ponto mais perigoso do RF-011: candidata não vira regra sozinha.
-      - name: Guia de estilo e regras candidatas (RF-011) — 32 verificações
+      - name: Guia de estilo e regras candidatas (RF-011) — 56 verificações
         run: python -m scripts.testar_guias
 
       # Camada de provedor de IA (RF-052). Trava a requisição enviada à
@@ -114,7 +123,7 @@ jobs:
       # alterado em silêncio invalidaria a comparabilidade do histórico.
       # Também verifica o adaptador do Gemini contra o contrato documentado —
       # com dublê, sem chave e sem chamada paga de nenhum provedor.
-      - name: Camada de provedor de IA (RF-052) — 78 verificações
+      - name: Camada de provedor de IA (RF-052) — 99 verificações
         run: python -m scripts.testar_ia
 
       # Teto e alerta de custo (P0.12). É o único mecanismo que RECUSA trabalho
@@ -151,3 +160,52 @@ jobs:
       # aceitando upload e gastando IA, e o Admin acreditava tê-lo encerrado.
       - name: Cadastro administrativo (RF-002) — 172 verificações
         run: python -m scripts.testar_admin
+
+      # Legendas .srt (Fase 1). Único formato aceito que NÃO é container:
+      # percorre caminho próprio na detecção, extração, validação e entrega.
+      # O que ele protege é a sincronia com o vídeo — uma linha em branco
+      # gravada no meio de uma fala parte o bloco e desalinha a numeração
+      # dali em diante, estragando o vídeo inteiro em silêncio.
+      - name: Revisão de legendas .srt (Fase 1) — 26 verificações
+        run: python -m scripts.testar_legendas
+
+      # Adaptador de análise visual (Fase 2). Até aqui o sistema só sabia
+      # mandar TEXTO — nenhuma linha lia um PNG ou o enviava. Verifica a
+      # montagem da requisição nos DOIS dialetos (bloco `image` na Anthropic,
+      # `inline_data` no Gemini) e, principalmente, que o caminho de texto
+      # continua intacto: ele roda em toda revisão e está travado campo a campo.
+      - name: Análise visual e export de tradução (Fase 2) — 53 verificações
+        run: python -m scripts.testar_visual
+
+      # Parecer andragógico. O risco aqui é de LEITURA: um critério que a IA
+      # não respondeu não pode sumir da tela nem aparecer como aprovado — seria
+      # lido como "sem problema aqui". Também trava os 13 critérios do prompt
+      # original e confirma que o prompt do parecer não é o da revisão de
+      # texto, que está travado byte a byte desde o P1.5.
+      #
+      # A seção 3 trava o que separa parecer de ensaio: `evidencia` é campo
+      # OBRIGATÓRIO do schema. Sem ela a IA produz frases que serviriam para
+      # qualquer curso — verdadeiras, inúteis e caras.
+      - name: Parecer andragógico — 54 verificações
+        run: python -m scripts.testar_parecer
+
+      # Falha que chega a quem clicou. Encontrado em 2026-08-01: um guia de
+      # estilo cuja extração falhou por FALTA DE CRÉDITO devolvia 500 mudo, e a
+      # tela de revisão mandava o usuário "verificar o terminal do worker".
+      # Ficar sem crédito, chave recusada e limite de taxa não são defeito
+      # nosso — mas responder "erro interno" a eles é.
+      - name: Falha que chega a quem clicou — 36 verificações
+        run: python -m scripts.testar_falhas
+
+      # Entrada por endereço web (Fase 2). É o primeiro ponto em que o
+      # SERVIDOR busca um endereço que o USUÁRIO forneceu — sem trava, seria
+      # um proxy para a rede interna (metadados de nuvem, Redis local). A
+      # seção de SSRF é a razão de esta suíte existir; roda sem rede.
+      - name: Entrada por endereço web e SSRF (Fase 2) — 37 verificações
+        run: python -m scripts.testar_baixador
+
+      # Links entre documentos. Link quebrado em markdown não falha em lugar
+      # nenhum: o arquivo continua abrindo e só quem clica descobre. Entrou ao
+      # mover os requisitos para docs/requisitos/ — 43 referências de uma vez.
+      - name: Links entre documentos
+        run: python -m scripts.verificar_docs

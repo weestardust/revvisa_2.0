@@ -87,6 +87,13 @@ def _ler_arquivo(caminho_abs: str, e_html: bool) -> tuple[str, str]:
         conteudo, _ = _ler_texto_html(caminho_abs)
         soup = BeautifulSoup(bruto, "html.parser")
         encoding = soup.original_encoding or "utf-8"
+    elif caminho_abs.lower().endswith(".srt"):
+        # Mesma funcao que o extrator usou (Fase 1): uma legenda em latin-1
+        # lida como utf-8 tolerante viraria U+FFFD e seria recusada logo
+        # abaixo, quando na verdade o arquivo e perfeitamente valido.
+        from app.worker.tasks import _ler_texto_srt
+
+        conteudo, encoding = _ler_texto_srt(caminho_abs)
     else:
         encoding = "utf-8"
         conteudo = bruto.decode(encoding, errors="replace")
@@ -155,6 +162,31 @@ def _e_texto_ooxml(caminho_rel: str) -> bool:
     return baixo == _ASSINATURA_DOCX or bool(_RE_SLIDE_PPTX.match(baixo))
 
 
+def _validar_srt(antes: str, depois: str) -> None:
+    """
+    Confere que a legenda continua sincronizada com o video.
+
+    O que precisa ser identico apos os ajustes e a ESTRUTURA temporal: mesma
+    quantidade de blocos e exatamente as mesmas linhas de tempo, na mesma
+    ordem. Se qualquer uma mudou, um ajuste escapou do intervalo da fala e
+    atingiu o tempo — e uma legenda dessincronizada e pior do que uma legenda
+    com erro de portugues, porque estraga o video inteiro a partir dali.
+
+    Note que o TEXTO das falas nao e comparado: mudar as falas e exatamente o
+    que se pediu.
+    """
+    from app.worker.tasks import _RE_SRT_TEMPO
+
+    tempos_antes = _RE_SRT_TEMPO.findall(antes)
+    tempos_depois = _RE_SRT_TEMPO.findall(depois)
+    if tempos_antes != tempos_depois:
+        raise ErroPacote(
+            f"as linhas de tempo da legenda mudaram apos os ajustes "
+            f"({len(tempos_antes)} antes, {len(tempos_depois)} depois); "
+            "a legenda ficaria fora de sincronia com o video"
+        )
+
+
 def _validar_arquivo(caminho_rel: str, antes: str, depois: str) -> None:
     """Valida o resultado conforme o tipo. Levanta ErroPacote se algo quebrou."""
     baixo = caminho_rel.lower()
@@ -162,6 +194,8 @@ def _validar_arquivo(caminho_rel: str, antes: str, depois: str) -> None:
         _validar_json(depois)
     elif baixo.endswith(_EXT_HTML):
         _validar_html(antes, depois)
+    elif baixo.endswith(".srt"):
+        _validar_srt(antes, depois)
     elif _e_texto_ooxml(baixo):
         _validar_ooxml(depois)
     # .js nao tem validador: nao ha parser de JavaScript aqui. A seguranca vem
@@ -258,6 +292,35 @@ def _remontar_zip(pasta: str, destino: str) -> None:
                 zf.write(completo, interno)
 
 
+def _entregar_srt(pasta: str, destino: str) -> None:
+    """
+    Copia a legenda ajustada da pasta de trabalho para o destino final.
+
+    Faz o papel que `_remontar_zip` + `_validar_zip` fazem para os formatos de
+    container, e pela mesma razao: e a ULTIMA barreira antes de o arquivo ser
+    oferecido para download. Aqui a conferencia e reler o resultado e exigir
+    que ele ainda tenha linha de tempo — um arquivo vazio ou truncado por
+    falha de escrita nao pode ser entregue como legenda revisada.
+    """
+    from app.worker.tasks import _RE_SRT_TEMPO, _NOME_SRT_INTERNO
+
+    origem = os.path.join(pasta, _NOME_SRT_INTERNO)
+    if not os.path.isfile(origem):
+        raise ErroPacote("a legenda ajustada nao foi encontrada na pasta de trabalho")
+
+    shutil.copyfile(origem, destino)
+
+    if os.path.getsize(destino) == 0:
+        raise ErroPacote("a legenda gerada esta vazia")
+    with open(destino, "rb") as f:
+        amostra = f.read(8192).decode("utf-8", errors="replace")
+    if not _RE_SRT_TEMPO.search(amostra):
+        raise ErroPacote(
+            "a legenda gerada nao tem linha de tempo reconhecivel — "
+            "o arquivo nao sera oferecido para download"
+        )
+
+
 def _validar_zip(caminho: str, formato: str = "zip") -> None:
     """
     Reabre o pacote gerado e confere que ele e utilizavel.
@@ -275,6 +338,11 @@ def _validar_zip(caminho: str, formato: str = "zip") -> None:
         "docx": _ASSINATURA_DOCX,
     }.get(formato)
 
+    # Curso publicado para web (Fase 2): nao ha arquivo-assinatura a exigir.
+    # Ele nao e SCORM (nao tem manifesto) nem OOXML, e cobrar `imsmanifest.xml`
+    # aqui reprovaria um pacote que o sistema acabou de aceitar na entrada.
+    exigir_assinatura = formato != "html"
+
     try:
         with zipfile.ZipFile(caminho) as zf:
             ruim = zf.testzip()
@@ -282,6 +350,12 @@ def _validar_zip(caminho: str, formato: str = "zip") -> None:
                 raise ErroPacote(f"o pacote gerado esta corrompido em '{ruim}'")
 
             nomes = zf.namelist()
+            if not exigir_assinatura:
+                # A garantia que resta e a que importa aqui: o .zip abre e
+                # nao esta corrompido (`testzip` acima) e tem conteudo.
+                if not nomes:
+                    raise ErroPacote("o pacote gerado nao tem nenhum arquivo")
+                return
             if assinatura is None:
                 # SCORM (comportamento original): o manifesto e localizado
                 # pelo NOME do arquivo, nao pelo caminho completo — algumas
@@ -401,8 +475,15 @@ def gerar(
             f"Nenhum ajuste pudera ser aplicado com seguranca. Motivos: {motivos}"
         )
 
-    _remontar_zip(pasta_trabalho, destino_zip)
-    _validar_zip(destino_zip, formato)  # levanta ErroPacote e o download nao e oferecido
+    if formato == "srt":
+        # Legenda solta (Fase 1): a entrega e o proprio .srt, nao um container.
+        # Compacta-lo obrigaria quem recebe a descompactar para usar, e o
+        # arquivo ja e o artefato final.
+        _entregar_srt(pasta_trabalho, destino_zip)
+    else:
+        _remontar_zip(pasta_trabalho, destino_zip)
+        # levanta ErroPacote e o download nao e oferecido
+        _validar_zip(destino_zip, formato)
 
     # Idempotencia contra redelivery do Celery (task_acks_late=True): se o
     # worker morrer entre o commit final de aplicar_ajustes_task (que inclui

@@ -6,7 +6,7 @@ Pacotes SCORM mínimos, feitos à mão, usados pelos scripts de verificação.
 | Pasta | O que é | Usado por |
 |---|---|---|
 | `teste-scorm/` | 1 tela, o menor SCORM válido possível | `scripts/testar_fluxo.py` (pacote padrão) |
-| `teste-multi/` | 4 telas, para exercitar a navegação e o agrupamento de ocorrências | teste manual; medição registrada na [v1.4](../REQUISITOS-v1.4.md) |
+| `teste-multi/` | 4 telas, para exercitar a navegação e o agrupamento de ocorrências | teste manual; medição registrada na [v1.4](../docs/requisitos/REQUISITOS-v1.4.md) |
 
 ## Por que existem a pasta e o `.zip`
 

@@ -144,10 +144,50 @@ def verificar_chave_ia() -> bool:
     visivel = f"{chave[:11]}...{chave[-4:]}" if len(chave) > 20 else "***"
     print(f"{VERDE} Chave presente ({visivel}).")
     print(f"         Modelo configurado: {modelo}")
-    if provedor == "gemini":
-        print(f"{AVISO} Provedor gemini nunca foi exercitado contra a API real.")
-        print("           -> presenca de chave nao garante modelo liberado")
+    if provedor != "anthropic":
+        _relatar_uso_real(provedor, modelo)
     return True
+
+
+def _relatar_uso_real(provedor: str, modelo: str) -> None:
+    """
+    Diz se ESTE provedor ja concluiu alguma revisao de verdade.
+
+    Antes esta funcao afirmava, fixo no codigo, que "o provedor gemini nunca
+    foi exercitado contra a API real". Virou mentira em 2026-08-01, quando a
+    revisao #33 rodou no Gemini com 64.467 tokens de entrada — e um diagnostico
+    que afirma o passado por texto fixo envelhece sem avisar ninguem. Agora ele
+    PERGUNTA AO BANCO, que e quem sabe.
+    """
+    url = os.getenv("DATABASE_URL", "sqlite:///./scorm_review.db")
+    if not url.startswith("sqlite"):
+        return
+    caminho = url.replace("sqlite:///", "").replace("./", "")
+    if not os.path.exists(caminho):
+        return
+    try:
+        import sqlite3
+
+        conexao = sqlite3.connect(caminho)
+        linha = conexao.execute(
+            "select count(*), max(ia_tokens_entrada) from revisoes_scorm "
+            "where ia_provedor = ? and ia_tokens_entrada > 0",
+            (provedor,),
+        ).fetchone()
+        conexao.close()
+    except Exception:  # pragma: no cover — diagnostico nao pode derrubar nada
+        return
+
+    quantas = linha[0] if linha else 0
+    if quantas:
+        print(f"{VERDE} Provedor {provedor} ja concluiu {quantas} revisao(oes) "
+              f"real(is) (maior lote: {linha[1]:,} tokens de entrada).")
+        print(f"           -> mas o modelo agora e '{modelo}'; se voce o trocou, "
+              "isso ainda nao foi exercitado")
+    else:
+        print(f"{AVISO} Provedor {provedor} ainda nao concluiu nenhuma revisao "
+              "real neste banco.")
+        print("           -> presenca de chave nao garante modelo liberado")
 
 
 def verificar_banco() -> bool:

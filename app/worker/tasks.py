@@ -79,15 +79,22 @@ import httpx
 from bs4 import BeautifulSoup
 
 from app.core.celery_app import celery_app
-from app.core.erros import ErroProcessamento, RevisaoCancelada
+from app.core.erros import (
+    ErroProcessamento,
+    RevisaoCancelada,
+    classificar_erro_de_ia,
+)
 from app.core.progresso import (
     cancelamento_pedido,
     definir_detalhe,
     limpar_cancelamento,
     limpar_detalhe,
 )
+from app.services import andragogia as svc_andragogia
+from app.services import ia as svc_ia
 from app.services import integridade as svc_integridade
 from app.services import marca as svc_marca
+from app.services import traducao as svc_traducao
 from app.services.criterios import _obter_criterios_ativos
 from app.services.custos import Uso, registrar_consumo
 from app.services.regras import (
@@ -107,6 +114,7 @@ from app.services.ancoragem import (
     COD_JS_DUPLA,
     COD_JS_SIMPLES,
     COD_TEXTO_HTML,
+    COD_TEXTO_SRT,
     ancora_json,
     ancora_json_em_js,
     ancora_span,
@@ -150,6 +158,32 @@ RETENCAO_RELATORIO_DIAS: int = int(os.getenv("RETENCAO_RELATORIO_DIAS", "30"))
 _EXT_HTML = {".html", ".htm"}
 _EXT_JS = {".js"}
 _EXT_JSON = {".json"}
+_EXT_SRT = {".srt"}
+
+# Linha de tempo de uma legenda .srt: `00:00:01,000 --> 00:00:04,000`.
+# Aceita virgula (padrao SRT) e ponto (gerado por algumas ferramentas), hora
+# com um ou dois digitos, e milissegundos com 1 a 3 casas — todas variacoes
+# vistas em arquivo real. O que vem depois na linha (coordenadas de posicao,
+# que o formato permite) e ignorado de proposito.
+# O `\r?` antes do `$` e obrigatorio, nao decorativo: em modo MULTILINE o `$`
+# casa antes do `\n`, e num arquivo CRLF sobra um `\r` no meio — sem ele a
+# regex nao reconhece NENHUMA legenda gerada no Windows, que sao quase todas.
+_RE_SRT_TEMPO = re.compile(
+    r"^[ \t]*(\d{1,3}:\d{2}:\d{2}[,.]\d{1,3})[ \t]*-->[ \t]*"
+    r"(\d{1,3}:\d{2}:\d{2}[,.]\d{1,3})[^\r\n]*\r?$",
+    re.M,
+)
+
+# Fim de um bloco de legenda: uma linha vazia (ou so com espacos). Precisa
+# ser a MESMA nocao de "linha em branco" que `ancoragem.codificar` recusa no
+# texto novo — se divergissem, um ajuste aceito por uma poderia partir um
+# bloco segundo a outra.
+_RE_SRT_SEPARADOR = re.compile(r"\r?\n[ \t]*\r?\n")
+
+# Nome do arquivo unico dentro da pasta de trabalho de uma revisao de .srt.
+# Fixo de proposito: o nome que o usuario enviou e metadado de exibicao e
+# nunca vira caminho em disco (mesma regra do upload).
+_NOME_SRT_INTERNO = "legenda.srt"
 
 # Arquivos .json que sao configuracao de build, nunca conteudo de curso.
 _JSON_IGNORADOS: frozenset[str] = frozenset(
@@ -204,6 +238,36 @@ _RE_REFERENCIA_INTERNA = re.compile(r"^[_$#@]|^0x[0-9A-Fa-f]+$|^[\w$]+(\.[\w$#]+
 
 # Lista de numeros (coordenadas, tempos): "10 27.72 43.44 69.58".
 _RE_LISTA_NUMEROS = re.compile(r"^[\d\s.,;\-]+$")
+
+# Subarvores de JSON que guardam a INTERFACE da ferramenta de autoria, nao o
+# curso. Medido num Storyline real (54 slides): 85 textos em ingles como
+# "Hide captions (Ctrl+Alt+C)" e "%answer% (correct choice)" — mensagens do
+# player da Articulate, iguais em todo curso publicado por ela.
+#
+# Revisa-las e errado em duas frentes: paga-se IA por texto que nao e da
+# Revvo nem do cliente, e um apontamento ali seria inaplicavel (corrigir o
+# player do fornecedor nao e o trabalho). Testado contra o mesmo pacote:
+# nenhum texto do curso vive sob essas chaves.
+#
+# Precisa olhar o caminho INTEIRO, e nao a ultima chave: o caminho real e
+# `stringTables.<tabela>.string.hide_captions`, cuja ultima chave e o nome da
+# mensagem — diferente em cada uma, entao uma lista fechada nunca as pegaria.
+_RE_SUBARVORE_DO_PLAYER = re.compile(r"(^|\.)(stringtables|string_table)\b")
+
+# Valor que e nome de arquivo de midia ("btn_home_n.png", "Grupo 25153.png").
+# O Storyline preenche `altText` com o nome do arquivo por padrao, e isso
+# rendeu 112 textos num curso real. Nao e texto do aluno: e o nome do arquivo
+# que o autor arrastou para a tela.
+#
+# NOTA: um `alt` assim e um problema REAL de acessibilidade — so nao e um
+# problema de REDACAO. Mandar para a IA produz "corrija a grafia de
+# btn_home_n.png", que nao ajuda ninguem. Se um dia virar apontamento, o
+# lugar e a verificacao estatica (services/integridade.py), com texto
+# proprio, e nao a revisao linguistica.
+_RE_NOME_DE_MIDIA = re.compile(
+    r"^[\w \-.()\[\]]+\.(png|jpe?g|gif|svg|bmp|webp|mp4|mp3|wav|webm|ogg|woff2?|ttf)$",
+    re.I,
+)
 
 # Deteccao de JSON embutido em string JavaScript. O Articulate Storyline guarda
 # o curso inteiro assim: window.globalProvideData('slide', '{"title":...}').
@@ -319,7 +383,7 @@ def _detectar_formato(caminho: str) -> str | None:
     convencao; os bytes sao o fato.
 
     Returns:
-        'zip', 'tar' ou None quando nao e nenhum dos dois.
+        'zip', 'tar', 'srt' ou None quando nao e nenhum dos tres.
     """
     if zipfile.is_zipfile(caminho):
         return "zip"
@@ -328,7 +392,50 @@ def _detectar_formato(caminho: str) -> str | None:
             return "tar"
     except (OSError, tarfile.TarError):
         pass
+    if _parece_srt(caminho):
+        return "srt"
     return None
+
+
+def _parece_curso_html(nomes: list[str]) -> bool:
+    """
+    Reconhece um curso publicado para WEB dentro de um .zip sem manifesto.
+
+    Criterio deliberadamente simples — existir ao menos um `.html`. Nao se
+    tenta adivinhar a ferramenta de autoria (`story.html` do Storyline,
+    `index.html` do Rise, e o que mais vier): a varredura que vem depois ja e
+    generica sobre HTML/JS/JSON, e uma lista de nomes conhecidos so criaria
+    manutencao para recusar cursos legitimos de ferramentas que ninguem
+    mapeou.
+
+    O que este teste PRECISA garantir e nao confundir com outro tipo de .zip
+    que chegue por engano — e um .zip de fotos ou de planilhas nao tem HTML.
+    """
+    return any(n.lower().endswith((".html", ".htm")) for n in nomes)
+
+
+def _parece_srt(caminho: str) -> bool:
+    """
+    Reconhece uma legenda .srt pelo conteudo (Fase 1 — roteiros).
+
+    Diferente de todos os outros formatos aceitos, o .srt NAO e um container:
+    e texto puro. Entao a deteccao nao pode ser por assinatura de bytes — o
+    que identifica o formato e a presenca de LINHA DE TEMPO, que nenhum outro
+    tipo de texto tem:
+
+        00:00:01,000 --> 00:00:04,000
+
+    Le so o comeco do arquivo: uma legenda de duas horas nao precisa ser
+    carregada inteira para sabermos o que ela e.
+    """
+    try:
+        with open(caminho, "rb") as f:
+            inicio = f.read(8192)
+    except OSError:
+        return False
+    # errors="replace": a deteccao nao pode falhar por causa de um byte
+    # invalido; a leitura de verdade decide o encoding depois.
+    return bool(_RE_SRT_TEMPO.search(inicio.decode("utf-8", errors="replace")))
 
 
 def _validar_caminhos(nomes: list[str], pasta_destino: str) -> None:
@@ -373,12 +480,31 @@ def _validar_e_extrair_pacote(caminho_pacote: str, pasta_destino: str) -> str:
         # Mensagem explicita: "nao e um ZIP valido" nao ajuda quem enviou um
         # arquivo que abre normalmente no proprio computador.
         raise ErroProcessamento(
-            "O arquivo nao e um pacote valido: nao foi reconhecido como ZIP "
-            "nem como TAR. Verifique se o .zip nao esta corrompido ou se nao "
-            "e outro formato (7z, RAR) renomeado."
+            "O arquivo nao e um pacote valido: nao foi reconhecido como ZIP, "
+            "TAR nem legenda .srt. Verifique se o .zip nao esta corrompido ou "
+            "se nao e outro formato (7z, RAR) renomeado."
         )
 
     os.makedirs(pasta_destino, exist_ok=True)
+
+    if formato == "srt":
+        # Legenda solta (Fase 1): nao ha container, entao "extrair" e apenas
+        # colocar o arquivo na pasta de trabalho com nome interno, para que o
+        # resto do fluxo — varredura, ancoragem, aplicacao de ajustes — nao
+        # precise saber que este caso e diferente.
+        #
+        # As duas defesas do caminho de container nao se aplicam: nao ha
+        # membro que possa escapar da pasta (zip-slip) porque nao ha membro, e
+        # o tamanho ja foi limitado no upload. Mas o teto vale do mesmo jeito:
+        # um .srt absurdamente grande viraria milhares de fragmentos.
+        if os.path.getsize(caminho_pacote) > MAX_EXTRACTED_BYTES:
+            raise ErroProcessamento(
+                "Legenda excede o tamanho maximo permitido."
+            )
+        shutil.copyfile(
+            caminho_pacote, os.path.join(pasta_destino, _NOME_SRT_INTERNO)
+        )
+        return formato
 
     if formato == "zip":
         with zipfile.ZipFile(caminho_pacote) as zf:
@@ -393,11 +519,22 @@ def _validar_e_extrair_pacote(caminho_pacote: str, pasta_destino: str) -> str:
                 formato = "pptx"
             elif "word/document.xml" in nomes:
                 formato = "docx"
+            elif _parece_curso_html(nomes):
+                # Curso publicado para WEB (Fase 2). A publicacao "Web" das
+                # ferramentas de autoria nao gera `imsmanifest.xml` — ela nao e
+                # SCORM, e nao ha LMS envolvido. Antes disso o pacote era
+                # recusado com uma mensagem sobre manifesto, que nao diz nada a
+                # quem so publicou do Storyline e nao pediu SCORM nenhum.
+                #
+                # Le a MESMA arvore de HTML/JS/JSON do SCORM (por isso cai no
+                # dispatch de 'zip' em `_varrer_e_extrair`); o que muda e nao
+                # exigir manifesto na entrada nem na validacao do pacote gerado.
+                formato = "html"
             else:
                 raise ErroProcessamento(
-                    "Manifesto ausente: o pacote nao foi reconhecido como "
-                    "SCORM (imsmanifest.xml), PPTX (ppt/presentation.xml) "
-                    "nem DOCX (word/document.xml)."
+                    "Pacote nao reconhecido: nao tem `imsmanifest.xml` (SCORM), "
+                    "`ppt/presentation.xml` (PPTX), `word/document.xml` (DOCX) "
+                    "nem nenhum arquivo .html (curso publicado para web)."
                 )
             # Rejeicao rapida e barata: `file_size` e metadado do cabecalho
             # ZIP, controlado por quem criou o arquivo. NAO e garantia contra
@@ -767,9 +904,11 @@ def _extrair_de_js(caminho_abs: str, caminho_rel: str) -> list[dict]:
 
     de_conteudo = _e_arquivo_de_conteudo(caminho_rel)
 
-    # errors="replace": um encoding exotico nao pode derrubar a revisao toda.
-    with open(caminho_abs, "r", encoding="utf-8", errors="replace") as f:
-        conteudo = f.read()
+    # Leitura que casa com a escrita (ver `_ler_para_ancora`). O `.js` de um
+    # curso salvo no Windows vem com CRLF, e ler em modo texto deslocaria toda
+    # ancora deste arquivo. `errors="replace"` continua valendo la dentro: um
+    # encoding exotico nao pode derrubar a revisao toda.
+    conteudo = _ler_para_ancora(caminho_abs)
 
     # Minificado = codigo de biblioteca ou bundle da ferramenta de autoria.
     # Ignorar evita inundar o relatorio e gastar IA com ruido.
@@ -874,6 +1013,13 @@ def _parece_texto_json(texto: str, caminho_json: str) -> bool:
     if _RE_LISTA_NUMEROS.match(s):          # "10 27.72 43.44"
         return False
     if _RE_TOKEN_HASH.search(s):            # "Char63B78109"
+        return False
+    if _RE_NOME_DE_MIDIA.match(s):          # "btn_home_n.png"
+        return False
+
+    # Interface da ferramenta de autoria, nao o curso — ver a constante.
+    # Vale para o caminho inteiro, por isso antes de olhar a ultima chave.
+    if _RE_SUBARVORE_DO_PLAYER.search(caminho_json.lower()):
         return False
 
     chave = _ultima_chave(caminho_json)
@@ -1059,8 +1205,9 @@ def _extrair_texto_ooxml(
     convencao de `_extrair_de_html`, para o intervalo ancorado corresponder
     exatamente ao trecho no arquivo.
     """
-    with open(caminho_abs, "r", encoding="utf-8", errors="replace") as f:
-        bruto = f.read()
+    # Leitura que casa com a escrita (ver `_ler_para_ancora`): modo texto
+    # converteria CRLF e deslocaria toda ancora deste arquivo.
+    bruto = _ler_para_ancora(caminho_abs)
 
     fragmentos: list[dict] = []
     for m in padrao.finditer(bruto):
@@ -1096,6 +1243,50 @@ def _extrair_de_docx_documento(caminho_abs: str, caminho_rel: str) -> list[dict]
     return _extrair_texto_ooxml(caminho_abs, caminho_rel, _RE_DOCX_TEXTO, "paragrafo")
 
 
+def _extrair_de_traducao_storyline(caminho_abs: str, caminho_rel: str) -> list[dict]:
+    """
+    Extrai SO a coluna `Translation` de um export de traducao do Storyline.
+
+    As outras tres colunas nao sao revisaveis, e duas delas sao perigosas:
+
+        ID          -> o Storyline usa para casar cada texto na reimportacao;
+                       reescrever perde o ajuste inteiro
+        Type        -> nome do objeto no editor ("Text Box 1")
+        Source Text -> o original, que e a base de comparacao de quem revisa
+
+    Medido no arquivo real (54 slides): revisar tudo dava 1.447 textos
+    distintos, dos quais 675 eram IDs curtos e 189 UUIDs. So a coluna certa
+    corta esse ruido e, ao mesmo tempo, garante que o ajuste cai onde o
+    Storyline vai le-lo.
+
+    A ancora continua sendo o mesmo intervalo bruto do resto do sistema — o
+    filtro decide QUAIS `<w:t>` entram, nao muda como se escreve neles.
+    """
+    # Leitura que casa com a escrita (ver `_ler_para_ancora`): modo texto
+    # converteria CRLF e deslocaria toda ancora deste arquivo.
+    bruto = _ler_para_ancora(caminho_abs)
+
+    fragmentos: list[dict] = []
+    for ini_bruto, fim_bruto in svc_traducao.intervalos_da_coluna_traducao(bruto):
+        cru = bruto[ini_bruto:fim_bruto]
+        texto = cru.strip()
+        if not texto:
+            continue
+        desloc = len(cru) - len(cru.lstrip())
+        ini = ini_bruto + desloc
+        fragmentos.append(
+            {
+                "arquivo": caminho_rel,
+                "texto": texto,
+                "tipo": "ooxml",
+                "elemento": "traducao",
+                "tela": None,
+                "ancora": ancora_span(ini, ini + len(texto), COD_TEXTO_HTML),
+            }
+        )
+    return fragmentos
+
+
 def _varrer_pptx(pasta_raiz: str) -> list[dict]:
     """Varre so os slides — os demais XML do PPTX (layout, tema) nao tem texto de aluno."""
     fragmentos: list[dict] = []
@@ -1119,6 +1310,11 @@ def _varrer_docx(pasta_raiz: str) -> list[dict]:
     if not os.path.isfile(caminho_abs):
         return []
     try:
+        # Export de traducao do Storyline (Fase 2) tem caminho proprio: so a
+        # coluna `Translation` e revisavel. Um DOCX comum segue como sempre.
+        if svc_traducao.e_traducao_storyline(pasta_raiz):
+            logger.info("DOCX reconhecido como export de traducao do Storyline.")
+            return _extrair_de_traducao_storyline(caminho_abs, caminho_rel)
         return _extrair_de_docx_documento(caminho_abs, caminho_rel)
     except Exception:
         logger.exception("Erro ao extrair textos de '%s'; pulando.", caminho_rel)
@@ -1128,6 +1324,260 @@ def _varrer_docx(pasta_raiz: str) -> list[dict]:
 # ---------------------------------------------------------------------------
 # 3-4. Varredura da pasta extraida
 # ---------------------------------------------------------------------------
+def _ler_para_ancora(caminho_abs: str) -> str:
+    """
+    Le um arquivo como texto de forma que as POSICOES batam com a escrita.
+
+    Obrigatoria em todo extrator que grava ancora por intervalo.
+
+    O motivo e um defeito real, encontrado em 2026-08-01 num PPTX da CAIXA:
+    `open(caminho, "r", encoding="utf-8")` abre em modo TEXTO, e no Windows o
+    modo texto converte `\\r\\n` em `\\n`. Cada quebra CRLF antes do trecho
+    encurta o conteudo em um caractere. `pacote.py` grava lendo em modo
+    BINARIO, que preserva o `\\r\\n` — entao as duas leituras discordam, e a
+    discordancia CRESCE ao longo do arquivo.
+
+    O sintoma na tela era este, e nao um erro:
+
+        esperado  'Cada um desses clientes possui necessida'
+        encontrado '>Cada um desses clientes possui necessid'
+
+    A conferencia byte a byte da ancoragem pegou tudo e recusou os ajustes —
+    fez o que devia. Mas o resultado pratico era um pacote que nunca gerava,
+    num arquivo que so tem CRLF por ter sido salvo no Windows.
+
+    Ler em binario e decodificar deixa as duas pontas com o MESMO texto.
+    """
+    with open(caminho_abs, "rb") as f:
+        return f.read().decode("utf-8", errors="replace")
+
+
+def _ler_texto_srt(caminho_abs: str) -> tuple[str, str]:
+    """
+    Le uma legenda como texto e devolve (conteudo, encoding).
+
+    O extrator e o aplicador de ajustes usam ESTA MESMA funcao, pelo mesmo
+    motivo de `_ler_texto_html`: se cada um decidisse o encoding por conta
+    propria, as posicoes gravadas na ancora poderiam nao corresponder ao texto
+    lido na hora de escrever.
+
+    UTF-8 primeiro; latin-1 so depois de o UTF-8 falhar, porque legenda antiga
+    ainda circula nesse encoding e tentar latin-1 antes decodificaria errado um
+    arquivo que era valido (latin-1 aceita qualquer byte, entao nunca falha —
+    se viesse primeiro, venceria sempre).
+
+    Um eventual BOM e mantido no texto de proposito: ele fica antes do numero
+    da primeira legenda, longe de qualquer fala, e preserva-lo faz o texto
+    reproduzir os bytes originais — que e o que a validacao de `pacote.py`
+    exige antes de gravar.
+    """
+    with open(caminho_abs, "rb") as f:
+        bruto = f.read()
+    try:
+        return bruto.decode("utf-8"), "utf-8"
+    except UnicodeDecodeError:
+        return bruto.decode("latin-1"), "latin-1"
+
+
+def _extrair_de_srt(caminho_abs: str, caminho_rel: str) -> list[dict]:
+    """
+    Extrai as FALAS de uma legenda .srt (Fase 1 — roteiros).
+
+    Estrutura do formato:
+
+        12                                <- numero da legenda   (nao revisar)
+        00:00:07,500 --> 00:00:11,200     <- linha de tempo      (nao revisar)
+        Analise a operacao e construa     <- fala                (REVISAR)
+        o parecer final.                  <- continuacao da fala (REVISAR)
+                                          <- linha em branco: fim do bloco
+
+    Duas decisoes que valem registro:
+
+    1. A unidade extraida e o BLOCO INTEIRO, com as quebras de linha internas,
+       e nao cada linha. Uma legenda e quebrada em duas linhas por limite de
+       largura na tela, no meio da frase: mandar "Analise a operacao e
+       construa" sozinho para a IA daria uma revisao sobre meia frase. O custo
+       aceito e que uma sugestao possa vir sem a quebra, juntando as duas
+       linhas — visivel para quem revisa, e preferivel a revisar picado.
+
+    2. O numero e o tempo NUNCA entram. Corrigir "12" ou um timestamp
+       dessincronizaria a legenda do video inteiro a partir dali — e nao ha
+       nada de linguistico ali para revisar.
+
+    O `tela` de cada fragmento fica sendo o numero e o tempo de entrada, para
+    o revisor localizar a fala no video direto pelo relatorio.
+    """
+    texto, _ = _ler_texto_srt(caminho_abs)
+
+    fragmentos: list[dict] = []
+
+    for tempo in _RE_SRT_TEMPO.finditer(texto):
+        # A fala comeca na linha seguinte a linha de tempo...
+        quebra = texto.find("\n", tempo.end())
+        if quebra == -1:
+            continue
+        inicio = quebra + 1
+
+        # ...e vai ate a linha em branco que fecha o bloco (ou o fim).
+        fim_bloco = _RE_SRT_SEPARADOR.search(texto, inicio)
+        fim = fim_bloco.start() if fim_bloco else len(texto)
+
+        cru = texto[inicio:fim]
+        fala = cru.strip()
+        if not fala:
+            continue
+
+        # A ancora aponta a fala SEM os espacos das pontas, para o intervalo
+        # corresponder byte a byte ao `trecho_original` gravado — mesma regra
+        # do extrator de HTML. O indice e de CARACTERE no texto decodificado,
+        # que e o que `aplicar_em_conteudo` recebe.
+        desloc = len(cru) - len(cru.lstrip())
+        ini = inicio + desloc
+
+        fragmentos.append(
+            {
+                "arquivo": caminho_rel,
+                "texto": fala,
+                "tipo": "legenda",
+                "elemento": "srt:fala",
+                "tela": f"{tempo.group(1)} --> {tempo.group(2)}",
+                "ancora": ancora_span(ini, ini + len(fala), COD_TEXTO_SRT),
+            }
+        )
+
+    return fragmentos
+
+
+def _varrer_srt(pasta_raiz: str) -> list[dict]:
+    """Varredura de uma revisao de legenda: ha exatamente um arquivo."""
+    caminho = os.path.join(pasta_raiz, _NOME_SRT_INTERNO)
+    if not os.path.isfile(caminho):
+        return []
+    return _extrair_de_srt(caminho, _NOME_SRT_INTERNO)
+
+
+# ---------------------------------------------------------------------------
+# Analise visual das telas (Fase 2)
+# ---------------------------------------------------------------------------
+# DESLIGADA por padrao. Analisar 173 telas custa varias vezes uma revisao de
+# texto, e ninguem deve descobrir isso pela fatura: quem quiser, liga.
+_IA_VISUAL_ATIVA: bool = os.getenv("IA_VISUAL_ATIVA", "").strip().lower() in (
+    "1", "true", "sim",
+)
+
+# Teto de telas por revisao. Mesma logica do teto de lotes do texto: um curso
+# grande geraria dezenas de chamadas com imagem, que sao as mais caras do
+# sistema. Ao exceder, analisa o inicio e diz que foi parcial.
+_MAX_TELAS_VISUAL: int = int(os.getenv("IA_VISUAL_MAX_TELAS", "60"))
+
+
+def _converter_achado_visual(achado: dict) -> dict:
+    """
+    Traduz um achado visual para o formato de apontamento que o resto do
+    sistema ja grava — o mesmo caminho de `marca.py` e `integridade.py`.
+
+    Escopo `Visual` e `objetivo=False` nao sao decoracao: sao o que impede
+    este apontamento de ser escrito automaticamente no pacote. Corrigir
+    layout exige mexer em CSS ou reposicionar elemento no editor, e nenhuma
+    das duas coisas se faz reescrevendo um texto.
+    """
+    tela = (achado.get("tela") or "").strip() or "(tela nao identificada)"
+    onde = (achado.get("onde") or "").strip()
+    problema = (achado.get("problema") or "").strip()
+    justificativa = (achado.get("justificativa") or "").strip()
+
+    detalhe = f"{problema} ({onde})" if onde else problema
+    return {
+        # O "arquivo" de um achado visual e a TELA: e assim que o revisor a
+        # localiza, e nao ha caminho de arquivo que faca sentido aqui.
+        "arquivo": tela,
+        "trecho_original": "",
+        "sugestao": "",
+        "justificativa": (
+            f"{detalhe}. {justificativa} Analise VISUAL da captura de tela: "
+            "aponta o que se ve na imagem, e nao substitui a revisao do texto."
+        ).strip(),
+        "categoria": CategoriaApontamento.QUALIDADE_INSTRUCIONAL.value,
+        "severidade": achado.get("severidade") or SeveridadeApontamento.MEDIA.value,
+        "objetivo": False,
+        "regra_origem": "",
+        "escopo": EscopoApontamento.VISUAL.value,
+    }
+
+
+def _analisar_telas_por_ia(
+    telas: "list[svc_ia.Tela]",
+    revisao_id: int,
+    ao_consumir=None,
+) -> tuple[list[dict], bool]:
+    """
+    Roda a analise visual em lotes e devolve (apontamentos, parcial).
+
+    A orquestracao fica AQUI, e nao na camada de provedor, pela mesma razao
+    dos lotes de texto: quem decide tamanho de lote e teto e o worker; o
+    provedor so sabe falar com um fornecedor.
+
+    Sequencial de proposito, diferente dos lotes de texto: cada chamada leva
+    varias imagens e ja e pesada, e disparar varias em paralelo multiplica o
+    pico de memoria (as imagens vao em base64) sem ganho claro. Se virar
+    gargalo, medir antes de paralelizar.
+    """
+    if not telas:
+        return [], False
+
+    parcial = len(telas) > _MAX_TELAS_VISUAL
+    if parcial:
+        logger.warning(
+            "Revisao %s: %d telas excedem o teto de %d; analisando as primeiras.",
+            revisao_id, len(telas), _MAX_TELAS_VISUAL,
+        )
+        telas = telas[:_MAX_TELAS_VISUAL]
+
+    provedor_nome = svc_ia.provedor_visual_configurado()
+    modelo = svc_ia.modelo_visual_configurado(provedor_nome)
+    apontamentos: list[dict] = []
+
+    with svc_ia.criar_provedor(provedor_nome, modelo) as provedor:
+        try:
+            passo = svc_ia.TELAS_POR_CHAMADA
+            for numero, inicio in enumerate(range(0, len(telas), passo), start=1):
+                _abortar_se_cancelada(revisao_id, f"antes do lote visual {numero}")
+                lote = telas[inicio:inicio + passo]
+                achados = provedor.analisar_telas(
+                    _montar_system_prompt_visual(), lote, numero
+                )
+                apontamentos.extend(_converter_achado_visual(a) for a in achados)
+        finally:
+            # Mesmo tratamento do texto (P0.12): o que ja foi consumido conta,
+            # inclusive quando a revisao falha ou e cancelada no meio — aquelas
+            # chamadas foram pagas do mesmo jeito.
+            if ao_consumir is not None:
+                ao_consumir(provedor_nome, modelo, provedor.uso)
+
+    return apontamentos, parcial
+
+
+def _montar_system_prompt_visual() -> str:
+    """
+    System prompt da analise visual.
+
+    Separado do prompt de texto de proposito: aquele esta travado byte a byte
+    por teste na CI, porque muda-lo invalidaria a comparabilidade de todo o
+    historico de medicao do projeto. A analise visual e uma tarefa nova, com
+    historico proprio a comecar.
+    """
+    return (
+        "Voce revisa a APARENCIA de telas de curso de e-learning corporativo "
+        "em portugues do Brasil.\n\n"
+        "Seu trabalho e olhar a captura de cada tela e encontrar o que "
+        "prejudica o aluno. Voce NAO revisa redacao: outra etapa ja faz isso, "
+        "e repetir aqui polui o relatorio.\n\n"
+        "Seja conservador. Um relatorio barulhento faz o revisor ignorar a "
+        "secao inteira, e secao ignorada e pior que secao ausente — da a "
+        "impressao de que alguem conferiu."
+    )
+
+
 def _varrer_e_extrair(pasta_raiz: str, formato: str = "zip") -> list[dict]:
     """
     Percorre a arvore extraida (os.walk) e consolida os fragmentos.
@@ -1147,6 +1597,8 @@ def _varrer_e_extrair(pasta_raiz: str, formato: str = "zip") -> list[dict]:
         return _varrer_pptx(pasta_raiz)
     if formato == "docx":
         return _varrer_docx(pasta_raiz)
+    if formato == "srt":
+        return _varrer_srt(pasta_raiz)
 
     fragmentos: list[dict] = []
 
@@ -1518,6 +1970,20 @@ def _revisar_fragmentos(
         )
         parcial = True
 
+    # TODOS os lotes perdidos nao e conclusao parcial: e falha total, com nome
+    # de sucesso. Achado em 2026-08-01 olhando o historico — as revisoes #34 e
+    # #36 aparecem como "Concluido Parcial" com ZERO tokens e ZERO
+    # apontamentos, porque a conta da Anthropic estava sem credito e cada lote
+    # falhou na primeira chamada. Na tela isso e indistinguivel de "revisamos e
+    # nao achamos nada", que e a leitura mais perigosa possivel: o revisor
+    # aprova um material que ninguem revisou.
+    if total and lotes_perdidos == total:
+        raise ErroProcessamento(
+            f"Nenhum dos {total} lote(s) pode ser revisado — a IA recusou ou "
+            "nao respondeu a todas as chamadas. Verifique o provedor de IA "
+            "configurado e tente de novo."
+        )
+
     return apontamentos, parcial
 
 
@@ -1851,6 +2317,27 @@ def _atualizar_status(db, revisao: RevisaoSCORM, status: StatusRevisao) -> None:
     logger.info("Revisao %s -> status '%s'", revisao.id, status.value)
 
 
+def _marcar_falha(db, revisao: RevisaoSCORM | None, motivo: str) -> None:
+    """
+    Grava Falha JUNTO COM O MOTIVO que a tela vai mostrar.
+
+    Antes de 2026-08-01 cada bloco `except` escrevia so o status, e o motivo
+    ficava apenas no log do worker — a tela chegava a instruir o usuario a
+    "verificar o terminal do worker", que e um lugar a que ele quase nunca tem
+    acesso. As causas mais comuns (conta sem credito, chave recusada, limite de
+    taxa) pedem acoes diferentes e viravam a mesma tela cinza.
+
+    `motivo` e texto de EXIBICAO: em portugues, sem traceback e sem nenhum
+    trecho do pacote do cliente (RNF-006).
+    """
+    if revisao is None:
+        return
+    db.rollback()
+    revisao.status = StatusRevisao.FALHA
+    revisao.erro = motivo[:500]
+    db.commit()
+
+
 @celery_app.task(name="scorm.processar", bind=True, max_retries=0)
 def processar_scorm_task(self, tarefa_id: int) -> dict:
     """
@@ -2034,6 +2521,84 @@ def processar_scorm_task(self, tarefa_id: int) -> dict:
                 "o relatorio segue com o resultado da IA.", revisao.id,
             )
 
+        # ------------------- 5d. Analise visual das telas (Fase 2)
+        # So roda com IA_VISUAL_ATIVA ligada E quando o pacote TRAZ as
+        # capturas prontas — hoje, o export de traducao do Storyline. Nao ha
+        # renderizacao aqui: se o arquivo nao traz print, nao ha o que
+        # analisar (isso e o P3, e continua nao existindo).
+        #
+        # Diferente da paleta e da integridade, esta verificacao CUSTA
+        # DINHEIRO, e por isso vem desligada de fabrica: 173 telas valem
+        # varias revisoes de texto, e ninguem deve descobrir isso pela fatura.
+        if _IA_VISUAL_ATIVA and formato == "docx":
+            try:
+                telas_doc = [
+                    t for t in svc_traducao.ler_telas(pasta_extracao) if t.tem_imagem
+                ]
+                if telas_doc:
+                    definir_detalhe(tarefa_id, "Analisando as telas")
+                    _atualizar_status(db, revisao, StatusRevisao.REVISANDO_VISUAL)
+                    telas_ia = [
+                        svc_ia.Tela(
+                            identificador=t.nome,
+                            imagem=open(t.caminho_imagem, "rb").read(),
+                            mime=t.mime,
+                            textos=tuple(t.textos),
+                        )
+                        for t in telas_doc
+                    ]
+                    achados_visuais, visual_parcial = _analisar_telas_por_ia(
+                        telas_ia, revisao.id, ao_consumir=_gravar_consumo
+                    )
+                    if achados_visuais:
+                        logger.info(
+                            "Revisao %s: %d apontamento(s) visuais de %d tela(s).",
+                            revisao.id, len(achados_visuais), len(telas_ia),
+                        )
+                        apontamentos.extend(achados_visuais)
+                    parcial = parcial or visual_parcial
+            except RevisaoCancelada:
+                raise
+            except Exception:  # pragma: no cover — extra nao derruba a revisao
+                logger.exception(
+                    "Revisao %s: falha na analise visual; o relatorio segue "
+                    "com o resultado da revisao de texto.", revisao.id,
+                )
+
+        # ------------------- 5e. Parecer andragogico (2026-08-01)
+        # Avaliacao do material COMO UM TODO — nao vira apontamento (nao ha
+        # trecho nem correcao a aplicar), entao nao entra em `apontamentos` e
+        # nao polui a triagem. Prompt proprio: o da revisao de texto esta
+        # travado byte a byte por teste desde o P1.5.
+        #
+        # DESLIGADO de fabrica (`IA_PARECER_ATIVO`): e uma chamada de IA a mais,
+        # com o material inteiro no prompt.
+        if svc_andragogia.PARECER_ATIVO:
+            try:
+                definir_detalhe(tarefa_id, "Avaliando o material")
+                textos_material = [f["texto"] for f in fragmentos]
+                with criar_provedor() as provedor_parecer:
+                    try:
+                        parecer = svc_andragogia.avaliar(
+                            provedor_parecer, textos_material, criterios
+                        )
+                        revisao.parecer_json = json.dumps(parecer, ensure_ascii=False)
+                    finally:
+                        # Mesma regra do texto e da analise visual (P0.12): o
+                        # que foi consumido conta, inclusive quando falha.
+                        _gravar_consumo(
+                            provedor_parecer.nome,
+                            provedor_parecer.modelo,
+                            provedor_parecer.uso,
+                        )
+            except RevisaoCancelada:
+                raise
+            except Exception:  # pragma: no cover — extra nao derruba a revisao
+                logger.exception(
+                    "Revisao %s: falha ao gerar o parecer; o relatorio segue "
+                    "com o resultado da revisao de texto.", revisao.id,
+                )
+
         # ---------------------------------- 6. Persistencia do relatorio
         definir_detalhe(tarefa_id, "Gravando o relatorio")
         total = _persistir_apontamentos(db, revisao, apontamentos, fragmentos, regras)
@@ -2074,6 +2639,10 @@ def processar_scorm_task(self, tarefa_id: int) -> dict:
             revisao = db.get(RevisaoSCORM, tarefa_id)
             if revisao is not None:
                 revisao.status = StatusRevisao.FALHA
+                # Cancelamento nao e erro, mas cai no mesmo status `Falha` — e
+                # sem esta linha a tela mostrava, para um cancelamento pedido
+                # pelo proprio usuario, o mesmo texto de "algo deu errado".
+                revisao.erro = "Revisao cancelada a pedido do usuario."
                 db.commit()
         return {
             "revisao_id": tarefa_id,
@@ -2085,10 +2654,9 @@ def processar_scorm_task(self, tarefa_id: int) -> dict:
         # Erro de NEGOCIO (zip invalido, manifesto ausente, lote recusado...):
         # Falha + motivo registrado.
         logger.error("Revisao %s reprovada: %s", tarefa_id, e)
-        if revisao is not None:
-            db.rollback()
-            revisao.status = StatusRevisao.FALHA
-            db.commit()
+        # `ErroProcessamento` ja nasce com mensagem segura e em portugues (e a
+        # regra da classe), entao vai inteira para a tela.
+        _marcar_falha(db, revisao, str(e))
         # Nao re-levanta: falha de validacao e resultado esperado do dominio,
         # nao um crash — o retorno registra o motivo no result backend.
         return {"revisao_id": tarefa_id, "status": StatusRevisao.FALHA.value, "erro": str(e)}
@@ -2103,10 +2671,7 @@ def processar_scorm_task(self, tarefa_id: int) -> dict:
             "Revisao %s: erro do provedor %s (HTTP %s): %s",
             tarefa_id, e.provedor, e.status, e,
         )
-        if revisao is not None:
-            db.rollback()
-            revisao.status = StatusRevisao.FALHA
-            db.commit()
+        _marcar_falha(db, revisao, classificar_erro_de_ia(e).mensagem)
         return {
             "revisao_id": tarefa_id,
             "status": StatusRevisao.FALHA.value,
@@ -2121,10 +2686,10 @@ def processar_scorm_task(self, tarefa_id: int) -> dict:
             "Revisao %s: erro da API Anthropic (HTTP %s, tipo=%s): %s",
             tarefa_id, e.status_code, e.type, e.message,
         )
-        if revisao is not None:
-            db.rollback()
-            revisao.status = StatusRevisao.FALHA
-            db.commit()
+        # Este e o bloco que capturou a falta de credito no guia de estilo: a
+        # Anthropic devolve 400 com "Your credit balance is too low". Sem
+        # traducao, a tela mostraria "HTTP 400" — que soa como arquivo invalido.
+        _marcar_falha(db, revisao, classificar_erro_de_ia(e).mensagem)
         return {
             "revisao_id": tarefa_id,
             "status": StatusRevisao.FALHA.value,
@@ -2136,19 +2701,25 @@ def processar_scorm_task(self, tarefa_id: int) -> dict:
         # Marca Falha e re-levanta: e um erro de infraestrutura transiente —
         # visivel como FAILURE no Celery, candidato a retry no futuro.
         logger.exception("Revisao %s: falha de conexao com a API de IA.", tarefa_id)
-        if revisao is not None:
-            db.rollback()
-            revisao.status = StatusRevisao.FALHA
-            db.commit()
+        _marcar_falha(
+            db, revisao,
+            "Nao foi possivel falar com a API de IA (rede ou tempo esgotado). "
+            "Verifique a conexao e tente de novo.",
+        )
         raise
 
     except Exception:
         # Erro INESPERADO: Falha no banco + traceback no log + FAILURE no Celery.
         logger.exception("Erro inesperado ao processar revisao %s.", tarefa_id)
-        if revisao is not None:
-            db.rollback()
-            revisao.status = StatusRevisao.FALHA
-            db.commit()
+        # Aqui a mensagem e mesmo generica, e de proposito: erro inesperado e o
+        # unico caso em que "procure o log" e a instrucao honesta — qualquer
+        # texto mais especifico seria adivinhacao. O que muda em relacao a antes
+        # e que a tela DIZ isso, em vez de mostrar "Falha" sem explicacao.
+        _marcar_falha(
+            db, revisao,
+            "Erro inesperado no processamento. O traceback completo esta no log "
+            "do worker — este e defeito nosso, nao do arquivo enviado.",
+        )
         raise
 
     finally:

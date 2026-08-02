@@ -67,6 +67,7 @@ from app.db.models import (
     Usuario,
     UsuarioProjeto,
 )
+from app.core.erros import ErroFornecedorIA
 from app.services import custos
 from app.services import criterios as svc_criterios
 from app.services import guias as svc_guias
@@ -1401,7 +1402,11 @@ def alternar_criterio(
 # sem aviso — e reenviar o mesmo arquivo por engano cobraria de novo. Aqui o
 # upload so guarda o arquivo (status Pendente); a chamada paga acontece quando
 # alguem clica em "extrair regras", que e um pedido explicito.
-_GUIA_MAX_BYTES: int = int(os.getenv("GUIA_MAX_BYTES", str(20 * 1024**2)))
+# 23 MB alinha o upload ao teto real do envio a IA (ver `_MAX_BYTES_PDF` em
+# services/guias.py): o request da API nao passa de 32 MB e o PDF viaja em
+# base64, que infla ~33%. Aceitar mais aqui so adiaria a recusa para depois do
+# upload — pior para quem envia, porque o arquivo ja subiu.
+_GUIA_MAX_BYTES: int = int(os.getenv("GUIA_MAX_BYTES", str(23 * 1024**2)))
 
 # Guias ficam numa pasta propria, separada dos pacotes SCORM: sao artefatos de
 # CADASTRO (vivem enquanto o cliente existir), nao insumos de uma revisao que o
@@ -1437,6 +1442,10 @@ class GuiaSaida(BaseModel):
     pendentes: int
     aprovadas: int
     rejeitadas: int
+    # O que a IA entendeu do documento. `None` = guia processado antes deste
+    # campo existir (ou ainda nao processado) — a tela omite a secao em vez de
+    # mostrar um resumo vazio, que pareceria "a IA nao entendeu nada".
+    leitura: dict | None = None
 
 
 def _candidata_saida(c: RegraCandidata) -> CandidataSaida:
@@ -1458,6 +1467,17 @@ def _guia_saida(db: Session, guia: GuiaEstilo) -> GuiaSaida:
         ).scalar_one())
 
     nivel = "projeto" if guia.projeto_id else ("cliente" if guia.cliente_id else "casa")
+
+    # Leitura ilegivel e tratada como ausente: um JSON corrompido nao pode
+    # virar meia secao renderizada na tela.
+    leitura = None
+    if guia.leitura_json:
+        try:
+            valor = json.loads(guia.leitura_json)
+            leitura = valor if isinstance(valor, dict) else None
+        except json.JSONDecodeError:
+            leitura = None
+
     return GuiaSaida(
         id=guia.id, nome_arquivo=guia.nome_arquivo, formato=guia.formato.value,
         status=guia.status.value, erro=guia.erro,
@@ -1466,6 +1486,7 @@ def _guia_saida(db: Session, guia: GuiaEstilo) -> GuiaSaida:
         pendentes=contar(StatusCandidata.PENDENTE),
         aprovadas=contar(StatusCandidata.APROVADA),
         rejeitadas=contar(StatusCandidata.REJEITADA),
+        leitura=leitura,
     )
 
 
@@ -1580,7 +1601,15 @@ def extrair_do_guia(
             ),
         )
 
-    svc_guias.extrair_candidatas(db, guia)
+    try:
+        svc_guias.extrair_candidatas(db, guia)
+    except ErroFornecedorIA as e:
+        # O fornecedor recusar a chamada NAO e defeito nosso, e a resposta
+        # nunca deve ser 500: ficar sem credito, chave errada ou limite de taxa
+        # sao condicoes previsiveis, e cada uma pede uma acao diferente de quem
+        # esta na tela. Ver a docstring de ErroFornecedorIA — este endpoint
+        # devolvia 500 mudo, e o usuario concluia que "nao aconteceu nada".
+        raise HTTPException(status_code=e.status_http, detail=e.mensagem) from e
     db.refresh(guia)
     return _guia_saida(db, guia)
 

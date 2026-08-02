@@ -26,6 +26,12 @@ validacao/
 *.db.bak*
 *.db.backup*
 *.bak
+# `*.bak` so casa nome que TERMINA em .bak — `.env.bak-antes-gemini` (backup
+# feito ao trocar de provedor em 2026-08-01, com as chaves REAIS dentro)
+# passava batido e apareceu como untracked, a um `git add -A` de virar
+# segredo versionado. Mesma classe do caso do banco logo acima.
+.env.bak*
+.env.*.bak*
 
 # --- Ambiente virtual e cache do Python -----------------------------------
 # `.venv*/` cobre `.venv/` e o `.venv-1/` que existe hoje como resquicio de

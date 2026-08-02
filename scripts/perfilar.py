@@ -7,6 +7,8 @@ Radiografia de um pacote SCORM — SEM chamar a IA, portanto sem custo.
     python -m scripts.perfilar caminho\\do\\pacote.zip
     python -m scripts.perfilar validacao\\scorms\\*.zip
     python -m scripts.perfilar pacote.zip --amostras 20
+    python -m scripts.perfilar publicado-web.zip --sem-manifesto
+    python -m scripts.perfilar C:\\pasta\\do\\curso\\publicado
 
 Para que serve: os pacotes vem de origens muito diferentes (ferramentas de
 autoria, ferramentas proprias, codigo sob medida) e cada uma guarda o texto
@@ -21,6 +23,17 @@ num lugar diferente. Antes de rodar a revisao de verdade, este script diz:
     - avisos: conteudo em extensoes que ainda nao lemos, cobertura suspeita.
 
 Assim se decide onde a calibracao e necessaria — em minutos, e de graca.
+
+Duas entradas fora do caminho normal, para diagnosticar pacote que o SISTEMA
+ainda nao aceita (e assim saber se valeria a pena aceitar):
+
+    --sem-manifesto  perfila um .zip sem `imsmanifest.xml` — e o caso da
+                     publicacao "Web" das ferramentas de autoria (Storyline,
+                     Rise), que nao e SCORM e por isso seria recusada no
+                     upload. As travas de seguranca (anti zip-slip e
+                     anti-bomba) continuam valendo; so a exigencia de
+                     manifesto e suspensa.
+    <pasta>          perfila uma pasta ja solta em disco, sem compactar.
 """
 
 import argparse
@@ -30,27 +43,32 @@ import os
 import shutil
 import sys
 import tempfile
+import zipfile
 
 from app.worker.tasks import (
     _MAX_LOTES_IA,
     _TAMANHO_LOTE_IA,
+    MAX_EXTRACTED_BYTES,
     ErroProcessamento,
     _deduplicar,
     _detectar_formato,
     _e_arquivo_de_biblioteca,
     _e_arquivo_de_conteudo,
     _parece_minificado,
+    _validar_caminhos,
     _validar_e_extrair_pacote,
     _varrer_e_extrair,
 )
 
-# Extensoes que o extrator LE hoje.
-LIDAS = {".html", ".htm", ".js"}
+# Extensoes que o extrator LE hoje. `.json` entrou junto com `_extrair_de_json`
+# (tasks.py) e faltava aqui — o perfil declarava "NAO LIDO" justamente o
+# formato onde as ferramentas modernas guardam o texto, o que inverte a
+# conclusao do diagnostico em pacote de Storyline/Rise.
+LIDAS = {".html", ".htm", ".js", ".json"}
 
 # Extensoes que costumam guardar texto de curso e que ainda NAO lemos.
 # Se aparecerem com tamanho relevante, e sinal de conteudo perdido.
 SUSPEITAS = {
-    ".json": "dados de curso (comum em Rise/ferramentas modernas)",
     ".xml": "conteudo estruturado (comum em Captivate)",
     ".vtt": "legendas de video",
     ".srt": "legendas de video",
@@ -67,6 +85,19 @@ PRECOS = {
 
 def _mb(b: int) -> str:
     return f"{b / 1024 / 1024:.2f} MB"
+
+
+def _seguro(texto: str) -> str:
+    """
+    Torna um trecho do pacote imprimivel no console em uso.
+
+    O console do Windows costuma estar em cp1252, que nao tem emoji: um
+    unico 🔒 num curso derrubava o perfil inteiro com UnicodeEncodeError,
+    depois de ja ter feito todo o trabalho de extracao. O diagnostico nao
+    pode morrer por causa de um caractere do CONTEUDO analisado.
+    """
+    enc = sys.stdout.encoding or "utf-8"
+    return texto.encode(enc, errors="replace").decode(enc, errors="replace")
 
 
 def _inventario(pasta: str) -> dict[str, tuple[int, int]]:
@@ -105,6 +136,10 @@ def _analisar_texto(pasta: str) -> list[dict]:
                     with open(caminho, "r", encoding="utf-8", errors="replace") as f:
                         if _parece_minificado(f.read()):
                             info["motivo"] = "ignorado: parece minificado"
+            elif ext == ".json" and _e_arquivo_de_biblioteca(rel):
+                # Mesmo filtro que `_varrer_e_extrair` aplica ao .json:
+                # package.json e afins sao configuracao de build.
+                info["motivo"] = "ignorado: configuracao de build"
             resultado.append(info)
     return sorted(resultado, key=lambda x: -x["tamanho"])
 
@@ -131,14 +166,75 @@ def _estimar_custo(fragmentos: list[dict], distintos: int) -> None:
     print(f"    tempo estimado   : ~{lotes_reais * 25}s a {lotes_reais * 60}s")
 
 
-def perfilar(caminho: str, amostras: int) -> None:
-    print("\n" + "=" * 72)
-    print(f"PACOTE: {os.path.basename(caminho)}")
-    print("=" * 72)
+def _extrair_sem_manifesto(caminho_zip: str, pasta_destino: str) -> None:
+    """
+    Extrai um .zip SEM exigir manifesto, mantendo as travas de seguranca.
+
+    Existe para diagnosticar pacote que o sistema hoje RECUSA no upload: a
+    publicacao "Web" das ferramentas de autoria nao tem `imsmanifest.xml` e
+    portanto nao e SCORM. Quanto texto sairia dela e o que decide se vale
+    construir esse caminho de entrada — e nao se descobre isso sem extrair.
+
+    As duas travas que importam continuam de pe, iguais as de
+    `_validar_e_extrair_pacote`: nenhum membro escapa da pasta destino
+    (zip-slip) e a soma dos bytes REAIS que saem do stream tem teto
+    (anti-bomba, contado na descompactacao e nao pelo `file_size` declarado).
+    O que cai e apenas a exigencia de manifesto.
+    """
+    if not zipfile.is_zipfile(caminho_zip):
+        raise ErroProcessamento(
+            "--sem-manifesto vale so para .zip (um TAR sem manifesto nao "
+            "aparece na pratica)."
+        )
+
+    os.makedirs(pasta_destino, exist_ok=True)
+    with zipfile.ZipFile(caminho_zip) as zf:
+        _validar_caminhos(zf.namelist(), pasta_destino)
+        total = 0
+        for info in zf.infolist():
+            destino = os.path.realpath(os.path.join(pasta_destino, info.filename))
+            if info.is_dir():
+                os.makedirs(destino, exist_ok=True)
+                continue
+            os.makedirs(os.path.dirname(destino), exist_ok=True)
+            with zf.open(info) as origem, open(destino, "wb") as saida:
+                while bloco := origem.read(1024 * 1024):
+                    total += len(bloco)
+                    if total > MAX_EXTRACTED_BYTES:
+                        raise ErroProcessamento(
+                            "Pacote excede o tamanho maximo descompactado permitido."
+                        )
+                    saida.write(bloco)
+
+
+def _preparar(caminho: str, sem_manifesto: bool) -> tuple[str | None, bool, str]:
+    """
+    Deixa o conteudo pronto para analise em uma pasta.
+
+    Returns:
+        (pasta, e_temporaria, formato). `None` na pasta significa que nao ha
+        o que analisar e o motivo ja foi impresso.
+
+        `e_temporaria` decide se a pasta pode ser APAGADA no fim. Pasta
+        informada pelo usuario nunca e removida: apagar o curso publicado
+        dele por causa de um diagnostico seria um estrago silencioso.
+
+        `formato` e o que `_validar_e_extrair_pacote` detectou ('zip', 'tar',
+        'pptx' ou 'docx') e PRECISA chegar a `_varrer_e_extrair`: PPTX e DOCX
+        usam varredura dedicada, e sem esse valor a varredura cai no dispatch
+        por extensao (HTML/JS/JSON), que nao encontra `<a:t>`/`<w:t>` nenhum
+        e devolve ZERO fragmentos para um arquivo cheio de texto.
+    """
+    # --- Entrada por pasta -------------------------------------------------
+    if os.path.isdir(caminho):
+        print("  entrada          : PASTA (nada a descompactar)")
+        # Pasta solta nao passou por deteccao; o unico caso pratico e uma
+        # arvore de curso HTML/JS ja extraida.
+        return caminho, False, "zip"
 
     if not os.path.isfile(caminho):
-        print("  ERRO: arquivo nao encontrado.")
-        return
+        print("  ERRO: arquivo ou pasta nao encontrado.")
+        return None, False, "zip"
 
     print(f"  tamanho no disco : {_mb(os.path.getsize(caminho))}")
     formato = _detectar_formato(caminho)
@@ -149,38 +245,80 @@ def perfilar(caminho: str, amostras: int) -> None:
         print()
     if formato is None:
         print("  Nao e ZIP nem TAR — o sistema recusaria este arquivo.")
-        return
+        return None, False, "zip"
 
     pasta = os.path.join(tempfile.gettempdir(), "perfil_scorm")
     shutil.rmtree(pasta, ignore_errors=True)
+
     try:
-        _validar_e_extrair_pacote(caminho, pasta)
+        if sem_manifesto:
+            _extrair_sem_manifesto(caminho, pasta)
+            print("  validacao        : IGNORADA (--sem-manifesto)")
+            print("                     ATENCAO: sem `imsmanifest.xml` o sistema")
+            print("                     RECUSARIA este pacote no upload de hoje.")
+        else:
+            # O subformato so e conhecido AQUI (pptx/docx sao .zip por dentro).
+            formato = _validar_e_extrair_pacote(caminho, pasta)
+            print(f"  subformato       : {formato.upper()}")
     except ErroProcessamento as e:
         print(f"  REPROVADO na validacao: {e}")
+        if "Manifesto ausente" in str(e):
+            print("    Dica: se este for um pacote publicado como 'Web' (e nao")
+            print("    como SCORM), repita com --sem-manifesto para medir")
+            print("    quanto texto sairia dele.")
         shutil.rmtree(pasta, ignore_errors=True)
+        return None, False, "zip"
+
+    return pasta, True, formato
+
+
+def perfilar(caminho: str, amostras: int, sem_manifesto: bool = False) -> None:
+    print("\n" + "=" * 72)
+    print(f"PACOTE: {os.path.basename(os.path.normpath(caminho))}")
+    print("=" * 72)
+
+    pasta, temporaria, formato = _preparar(caminho, sem_manifesto)
+    if pasta is None:
         return
+    try:
+        _perfilar_pasta(pasta, amostras, formato)
+    finally:
+        if temporaria:
+            shutil.rmtree(pasta, ignore_errors=True)
+
+
+def _perfilar_pasta(pasta: str, amostras: int, formato: str = "zip") -> None:
+    """Analisa a arvore ja extraida. Nao remove nada — quem chamou decide."""
+    # PPTX/DOCX guardam o texto em XML especifico, nao na arvore de HTML/JS —
+    # entao o que conta como "arquivo de texto" muda com o formato. Sem isto,
+    # o inventario de um DOCX marca `.xml` como "NAO LIDO" bem no arquivo de
+    # onde o texto sai.
+    ooxml = formato in ("pptx", "docx")
+    lidas = {".xml"} if ooxml else LIDAS
 
     # --- Inventario -------------------------------------------------------
     print("\n  INVENTARIO (por extensao, maiores primeiro)")
     inv = _inventario(pasta)
     for ext, (qtd, tam) in list(inv.items())[:12]:
-        marca = " <- LIDO" if ext in LIDAS else ""
-        if ext in SUSPEITAS and tam > 10_000:
+        marca = " <- LIDO" if ext in lidas else ""
+        if not ooxml and ext in SUSPEITAS and tam > 10_000:
             marca = f" <- NAO LIDO: {SUSPEITAS[ext]}"
         print(f"    {qtd:>4} arq  {_mb(tam):>10}  {ext}{marca}")
 
     # --- Arquivos de texto ------------------------------------------------
-    print("\n  ARQUIVOS DE TEXTO")
-    for info in _analisar_texto(pasta)[:12]:
-        print(f"    {info['tamanho']:>9,} B  {info['arquivo']:<38} {info['motivo']}")
+    # `_analisar_texto` fala de HTML/JS/JSON; num OOXML nao ha o que dizer
+    # (o texto sai sempre do mesmo XML), e a lista sairia vazia e confusa.
+    if not ooxml:
+        print("\n  ARQUIVOS DE TEXTO")
+        for info in _analisar_texto(pasta)[:12]:
+            print(f"    {info['tamanho']:>9,} B  {info['arquivo']:<38} {info['motivo']}")
 
     # --- Fragmentos -------------------------------------------------------
-    frag = _varrer_e_extrair(pasta)
+    frag = _varrer_e_extrair(pasta, formato)
     print(f"\n  FRAGMENTOS EXTRAIDOS: {len(frag)}")
     if not frag:
         print("    NENHUM texto extraido — este pacote guarda o conteudo em")
         print("    lugar que o extrator ainda nao le. Precisa de calibracao.")
-        shutil.rmtree(pasta, ignore_errors=True)
         return
 
     por_elemento = collections.Counter(f["elemento"] for f in frag)
@@ -207,14 +345,14 @@ def perfilar(caminho: str, amostras: int) -> None:
     repetidos = sorted(grupos.items(), key=lambda x: -len(x[1]))[:3]
     for _, itens in repetidos:
         if len(itens) > 1:
-            print(f"      {len(itens):>4}x  {itens[0]['texto'][:52]!r}")
+            print(f"      {len(itens):>4}x  {_seguro(repr(itens[0]['texto'][:52]))}")
 
     _estimar_custo(frag, len(reps))
 
     # --- Amostras ---------------------------------------------------------
     print(f"\n  AMOSTRA DE TEXTOS EXTRAIDOS ({amostras} primeiros)")
     for f in frag[:amostras]:
-        print(f"    [{f['elemento']:<16}] {f['texto'][:64]!r}")
+        print(f"    [{_seguro(f['elemento'][:16]):<16}] {_seguro(repr(f['texto'][:64]))}")
 
     # --- Avisos -----------------------------------------------------------
     avisos = []
@@ -235,13 +373,20 @@ def perfilar(caminho: str, amostras: int) -> None:
         for a in avisos:
             print(f"    ! {a}")
 
-    shutil.rmtree(pasta, ignore_errors=True)
-
 
 def main() -> None:
     p = argparse.ArgumentParser(description="Radiografia de pacotes SCORM (sem custo de IA).")
-    p.add_argument("pacotes", nargs="+", help="Caminhos .zip (aceita curinga *)")
+    p.add_argument("pacotes", nargs="+", help="Caminhos .zip ou pastas (aceita curinga *)")
     p.add_argument("--amostras", type=int, default=12, help="Quantos textos exibir")
+    p.add_argument(
+        "--sem-manifesto",
+        action="store_true",
+        help=(
+            "Perfila .zip sem imsmanifest.xml (publicacao 'Web' de ferramenta "
+            "de autoria). O sistema RECUSARIA esse pacote no upload — serve "
+            "para medir quanto texto sairia dele."
+        ),
+    )
     args = p.parse_args()
 
     caminhos: list[str] = []
@@ -250,7 +395,7 @@ def main() -> None:
         caminhos.extend(achados or [padrao])
 
     for c in caminhos:
-        perfilar(c, args.amostras)
+        perfilar(c, args.amostras, args.sem_manifesto)
     print()
 
 

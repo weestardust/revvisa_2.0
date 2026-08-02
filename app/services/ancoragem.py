@@ -61,6 +61,12 @@ COD_JS_SIMPLES = "js1"   # dentro de '...'
 COD_ATRIBUTO = "attr"    # dentro de um atributo HTML delimitado por aspas duplas
 COD_ATRIBUTO_SIMPLES = "attr1"  # idem, delimitado por aspas simples (achado V.1)
 COD_TEXTO_HTML = "texto"  # no de texto de HTML
+COD_TEXTO_SRT = "srt"     # bloco de fala de uma legenda .srt
+
+
+# Linha vazia (ou so com espacos) entre duas quebras — o separador de blocos
+# do .srt. Aceita CRLF porque legenda costuma vir de ferramenta Windows.
+_RE_LINHA_EM_BRANCO = re.compile(r"\r?\n[ \t]*\r?\n")
 
 
 class ErroAplicacao(Exception):
@@ -200,6 +206,33 @@ def codificar(texto: str, codificacao: str) -> str:
     if codificacao == COD_TEXTO_HTML:
         # `<` e `&` sao os unicos que mudam a estrutura num no de texto.
         return texto.replace("&", "&amp;").replace("<", "&lt;")
+
+    if codificacao == COD_TEXTO_SRT:
+        # SRT nao tem escape nenhum: o texto e literal, e por isso nada a
+        # codificar. O que existe sao duas sequencias que mudam a ESTRUTURA
+        # do arquivo, e ambas sao recusadas em vez de "consertadas":
+        #
+        #   linha em branco -> encerra o bloco de legenda. Gravar uma aqui
+        #       parte uma legenda em duas, e da segunda metade em diante todo
+        #       o arquivo passa a ser lido com a numeracao trocada.
+        #   `-->`           -> e a marca de uma linha de tempo. Uma fala que
+        #       contenha isso pode ser lida como cabecalho por parte dos
+        #       reprodutores.
+        #
+        # Escapar nao e opcao (nao ha escape no formato) e remover alteraria
+        # o texto que a pessoa aprovou. Recusar deixa o ajuste para a mao,
+        # que e o padrao da casa quando a alternativa e corromper silenciosamente.
+        if _RE_LINHA_EM_BRANCO.search(texto):
+            raise ErroAplicacao(
+                "o texto novo contem linha em branco, que encerraria o bloco "
+                "da legenda e desalinharia o restante do arquivo .srt"
+            )
+        if "-->" in texto:
+            raise ErroAplicacao(
+                "o texto novo contem '-->', que um reprodutor pode ler como "
+                "linha de tempo da legenda"
+            )
+        return texto
 
     raise ErroAplicacao(f"Codificacao desconhecida: {codificacao!r}")
 

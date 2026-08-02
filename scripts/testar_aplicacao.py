@@ -347,6 +347,71 @@ def main() -> int:
     finally:
         shutil.rmtree(trabalho, ignore_errors=True)
 
+    # ------------------------------------------------------------------
+    # A ancora do EXTRATOR aponta o mesmo texto que o APLICADOR le?
+    # ------------------------------------------------------------------
+    # Defeito real encontrado em 2026-08-01 num PPTX da CAIXA: o extrator lia
+    # em modo TEXTO (que no Windows converte CRLF em LF) e o aplicador em modo
+    # BINARIO. Cada `\r\n` antes do trecho deslocava a ancora em um caractere,
+    # e o desvio CRESCIA ao longo do arquivo. Resultado: 210 apontamentos e
+    # ZERO ajustes aplicados, com "Conteudo divergente" para cada um.
+    #
+    # Nenhum teste pegava isso porque os pacotes fabricados aqui usavam LF.
+    # Este bloco monta os arquivos com CRLF de proposito.
+    print("\n8. ANCORA DO EXTRATOR x LEITURA DO APLICADOR (CRLF)")
+    import zipfile as _zip
+
+    from app.services.pacote import _ler_arquivo as _ler_ap
+
+    crlf = tempfile.mkdtemp(prefix="teste_crlf_")
+    try:
+        caminho_pptx = os.path.join(crlf, "curso.pptx")
+        slide = (
+            b'<?xml version="1.0"?>\r\n<p:sld xmlns:a="x">\r\n'
+            b"<a:t>Cada um desses clientes possui necessidade</a:t>\r\n"
+            b"<a:t>Segundo trecho, com acentuacao: coracao</a:t>\r\n</p:sld>"
+        )
+        documento = (
+            b'<?xml version="1.0"?>\r\n<w:document>\r\n'
+            b"<w:p><w:r><w:t>Primeiro paragrafo do roteiro</w:t></w:r></w:p>\r\n"
+            b"<w:p><w:r><w:t>Segundo paragrafo do roteiro</w:t></w:r></w:p>\r\n"
+            b"</w:document>"
+        )
+        with _zip.ZipFile(caminho_pptx, "w") as zf:
+            zf.writestr("ppt/presentation.xml", "<x/>")
+            zf.writestr("ppt/slides/slide1.xml", slide)
+
+        caminho_docx = os.path.join(crlf, "roteiro.docx")
+        with _zip.ZipFile(caminho_docx, "w") as zf:
+            zf.writestr("word/document.xml", documento)
+
+        for rotulo, caminho, interno in (
+            ("PPTX", caminho_pptx, "ppt/slides/slide1.xml"),
+            ("DOCX", caminho_docx, "word/document.xml"),
+        ):
+            pasta_crlf = os.path.join(crlf, f"ex_{rotulo}")
+            formato = _validar_e_extrair_pacote(caminho, pasta_crlf)
+            frags = _varrer_e_extrair(pasta_crlf, formato)
+            checar(len(frags) >= 2, f"{rotulo} com CRLF: extraiu os textos",
+                   f"extraiu={len(frags)}")
+
+            lido, _enc = _ler_ap(os.path.join(pasta_crlf, *interno.split("/")), False)
+            divergentes = [
+                f for f in frags
+                if lido[f["ancora"]["ini"]:f["ancora"]["fim"]] != f["texto"]
+            ]
+            checar(
+                not divergentes,
+                f"{rotulo} com CRLF: toda ancora aponta o texto certo",
+                "; ".join(
+                    f"esperado={f['texto'][:28]!r} "
+                    f"achado={lido[f['ancora']['ini']:f['ancora']['fim']][:28]!r}"
+                    for f in divergentes[:2]
+                ),
+            )
+    finally:
+        shutil.rmtree(crlf, ignore_errors=True)
+
     print("\n" + "=" * 70)
     if _falhas:
         print(f"{_ok} verificacoes OK, {len(_falhas)} FALHA(S):")

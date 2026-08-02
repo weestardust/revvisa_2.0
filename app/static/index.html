@@ -73,7 +73,18 @@
           <p class="text-xs text-white/60 leading-tight">Revvo</p>
         </div>
       </div>
+      <!-- Navegação principal. O Cadastro saiu da tela de revisão (2026-08-01):
+           misturado ali, ele empurrava o upload para baixo e aparecia no meio
+           do trabalho de quem só quer revisar. São duas atividades diferentes,
+           feitas em momentos diferentes — cadastrar cliente é raro, revisar é
+           diário. Só AdminGlobal enxerga o item. -->
       <div class="flex items-center gap-4">
+        <nav id="menu-principal" hidden aria-label="Seções" class="flex items-center gap-1">
+          <button id="nav-revisao" type="button"
+                  class="text-sm rounded-lg px-3 py-1.5 transition">Revisão</button>
+          <button id="nav-cadastro" type="button"
+                  class="text-sm rounded-lg px-3 py-1.5 transition">Cadastro</button>
+        </nav>
         <span id="rotulo-usuario" class="text-sm text-white/80"></span>
         <button id="btn-sair" class="text-sm rounded-lg border border-white/25 px-3 py-1.5 hover:bg-white/10 transition">Sair</button>
       </div>
@@ -301,8 +312,14 @@
             </select>
             <button type="submit"
                     class="rounded-lg bg-marca-900 text-white text-sm px-3 py-1.5 hover:bg-marca-700 transition">Enviar</button>
-            <span class="text-xs text-slate-500">PDF, DOCX, XLSX ou CSV · o envio não chama a IA</span>
+            <span class="text-xs text-slate-500">PDF, DOCX, XLSX ou CSV · até 23 MB · o envio não chama a IA</span>
           </form>
+          <p class="text-xs text-slate-500 mb-3">
+            O limite de 23 MB é da API de IA, não do sistema: o arquivo viaja embutido na
+            requisição (que não pode passar de 32 MB) e o formato de transporte aumenta o
+            tamanho em cerca de um terço. Guia maior que isso precisa ser dividido em partes —
+            cada parte vira um guia, e as regras aprovadas se somam.
+          </p>
 
           <ul id="lista-guias" class="space-y-1 text-sm"></ul>
 
@@ -397,8 +414,48 @@
       <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-6">
         <div class="flex items-baseline gap-2 mb-4">
           <span class="h-6 w-6 shrink-0 rounded-full bg-marca-900 text-white text-xs grid place-items-center font-semibold">2</span>
-          <h2 class="font-semibold text-slate-900">Pacote SCORM</h2>
+          <h2 class="font-semibold text-slate-900">O que você quer revisar</h2>
         </div>
+
+        <!-- Abas por TIPO DE ENTREGA, e nao por extensao (2026-08-01).
+             Agrupar por extensao daria sete itens quase iguais; o que muda de
+             verdade — e o que a pessoa precisa saber ANTES de subir — e o que
+             ela recebe de volta. Um DOCX de traducao volta com texto corrigido
+             E analise das telas; um curso publicado volta so com relatorio e
+             nenhum download. Sem isso, quem sobe um pacote web fica esperando
+             um botao de baixar que nunca aparece.
+
+             role="tablist" + aria-selected: o leitor de tela anuncia quantas
+             opcoes existem e qual esta ativa. As setas do teclado navegam
+             entre elas (ver `montarAbasEntrada`), que e o comportamento
+             esperado de um tablist (WCAG 2.1.1). -->
+        <div id="abas-entrada" role="tablist" aria-label="Tipo de material" class="flex flex-wrap gap-2 mb-4"></div>
+
+        <p id="contrato-entrada" class="text-sm rounded-lg bg-slate-50 border border-slate-200 px-3 py-2 mb-4 text-slate-700"></p>
+
+        <!-- Entrada por endereco web (Fase 2). Fica na aba "Curso publicado":
+             o curso ja esta no ar, e exigir que alguem baixe e recompacte para
+             revisar seria trabalho manual que o sistema pode fazer. -->
+        <div id="area-url" hidden class="mb-4">
+          <label for="url-curso" class="block text-sm font-medium text-slate-700 mb-1">
+            Endereço do curso publicado
+          </label>
+          <div class="flex gap-2">
+            <input id="url-curso" type="url" inputmode="url"
+                   placeholder="https://exemplo.com.br/curso/"
+                   class="flex-1 rounded-lg border border-traco px-3 py-2 text-sm">
+            <button id="btn-enviar-url" type="button" disabled
+                    class="rounded-lg bg-marca-900 text-white px-4 py-2 text-sm font-medium disabled:opacity-40">
+              Revisar
+            </button>
+          </div>
+          <p class="text-xs text-slate-500 mt-1">
+            Baixa apenas os arquivos de texto do curso (.html, .js, .json) — imagens e vídeos
+            não são baixados nem revisados.
+          </p>
+        </div>
+
+        <p id="ou-arquivo" hidden class="text-xs text-slate-500 mb-2">ou envie o pacote:</p>
 
         <!-- O <input type="file"> fica escondido pela classe `.apenas-leitor`, e
              NAO pelo atributo `hidden`. A diferenca importa: `hidden` tira o
@@ -412,10 +469,10 @@
             <path stroke-linecap="round" stroke-linejoin="round" d="M12 16.5V9.75m0 0-3 3m3-3 3 3M6.75 19.5a4.5 4.5 0 0 1-1.41-8.775 5.25 5.25 0 0 1 10.233-2.33 3 3 0 0 1 3.758 3.848A3.752 3.752 0 0 1 18 19.5H6.75Z"/>
           </svg>
           <label for="arquivo" class="font-medium text-slate-700 cursor-pointer">
-            Arraste o pacote aqui
+            Arraste o arquivo aqui
           </label>
-          <p class="text-sm text-slate-500 mt-1">.zip, .pptx ou .docx · ou clique para escolher · máximo 1 GB</p>
-          <input id="arquivo" type="file" accept=".zip,.pptx,.docx,application/zip,application/vnd.openxmlformats-officedocument.presentationml.presentation,application/vnd.openxmlformats-officedocument.wordprocessingml.document" class="apenas-leitor">
+          <p id="formatos-aceitos" class="text-sm text-slate-500 mt-1"></p>
+          <input id="arquivo" type="file" class="apenas-leitor">
         </div>
 
         <!-- Arquivo escolhido -->
@@ -536,6 +593,28 @@
 
         <!-- Contadores -->
         <div id="cartoes" class="grid grid-cols-2 sm:grid-cols-4 gap-3 mt-6"></div>
+
+        <!-- ---------- Parecer andragógico (2026-08-01) ----------
+             Fica FORA da triagem de propósito: avalia o material como um todo,
+             não trechos, e nenhum item aqui tem correção a aplicar. Misturá-lo
+             à lista de apontamentos encheria a triagem de linhas sem botão de
+             aceitar — e o revisor aprenderia a ignorar a seção inteira. -->
+        <section id="bloco-parecer" hidden
+                 class="mt-6 rounded-xl border border-slate-200 bg-white p-5">
+          <div class="flex flex-wrap items-baseline justify-between gap-2 mb-1">
+            <h3 class="font-semibold text-slate-900">Parecer andragógico e de engajamento</h3>
+            <button id="btn-parecer" type="button"
+                    class="text-sm text-marca-700 hover:underline">ocultar</button>
+          </div>
+          <p class="text-xs text-slate-500 mb-3">
+            Avaliação do material <strong>como um todo</strong> — não são apontamentos de
+            texto e não há ajuste a aplicar. A revisão linguística está na lista abaixo.
+          </p>
+          <p id="parecer-truncado" hidden
+             class="text-sm text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 mb-3"></p>
+          <p id="parecer-sintese" class="text-sm text-slate-700 mb-4"></p>
+          <div id="parecer-itens" class="space-y-3"></div>
+        </section>
 
         <!-- ---------- Pacote revisado (RF-035) ---------- -->
         <!-- Aparece apenas quando ha ajuste aprovado que o sistema saiba
@@ -760,7 +839,26 @@ async function api(caminho, opcoes = {}) {
 
   if (!resposta.ok) {
     let detalhe = 'Erro ' + resposta.status;
-    try { const j = await resposta.json(); if (j.detail) detalhe = j.detail; } catch (_) {}
+    try {
+      const j = await resposta.json();
+      /* `detail` nem sempre é texto: num 422 o FastAPI devolve uma LISTA de
+         objetos (um por campo inválido), e jogá-la em `new Error()` produzia
+         a mensagem inútil "[object Object]" na tela — foi o que apareceu no
+         primeiro teste de upload por URL. Aqui a lista vira frase legível. */
+      if (typeof j.detail === 'string') {
+        detalhe = j.detail;
+      } else if (Array.isArray(j.detail)) {
+        detalhe = j.detail
+          .map((e) => {
+            const campo = Array.isArray(e.loc) ? e.loc[e.loc.length - 1] : '';
+            return campo ? `${campo}: ${e.msg}` : e.msg;
+          })
+          .filter(Boolean)
+          .join('; ') || detalhe;
+      } else if (j.detail) {
+        detalhe = JSON.stringify(j.detail);
+      }
+    } catch (_) {}
     throw new Error(detalhe);
   }
   return resposta;
@@ -820,6 +918,7 @@ async function iniciarApp() {
   mostrar('app', true);
   el('rotulo-usuario').textContent = el('email').value.trim();
   irPara('tela-upload');
+  montarAbasEntrada();      // antes dos projetos: define o `accept` do campo
   await carregarProjetos();
   carregarPainelCustos();   // sem await: painel do admin nao atrasa o upload
   carregarCadastro();
@@ -846,7 +945,11 @@ async function carregarCadastro() {
   } catch (erro) {
     return;
   }
-  mostrar('painel-admin', true);
+  // O menu só existe para quem tem acesso ao Cadastro; para os demais, a
+  // tela continua sendo só a de revisão, sem item que leva a um 403.
+  temAcessoCadastro = true;
+  mostrar('menu-principal', true);
+  mostrarSecao('revisao');   // entra pela revisão, que é o trabalho diário
 }
 
 /* A lista de papéis vem do servidor, não escrita aqui: um papel novo aparece
@@ -861,6 +964,11 @@ async function carregarPapeis() {
 function erroAdmin(mensagem) {
   el('admin-erro').textContent = mensagem;
   mostrar('admin-erro', !!mensagem);
+  /* A faixa fica no topo da seção, e as listas de guia e de regra ficam bem
+     abaixo dela: quem clicou lá embaixo não via a mensagem aparecer e concluía
+     que o clique não fez nada. Rolar até ela é o que transforma "não aconteceu
+     nada" em "aconteceu isto". */
+  if (mensagem) el('admin-erro').scrollIntoView({ block: 'nearest' });
 }
 
 /* O corpo da resposta de erro do FastAPI vem em `detail`; sem isto, uma recusa
@@ -950,13 +1058,26 @@ async function selecionarCliente(cliente) {
   });
 }
 
-async function acaoAdmin(fn) {
+/* `botao` é opcional e existe por um motivo concreto: sem nenhum sinal na tela
+   o usuário clica, não vê nada mudar e conclui que o botão está quebrado — foi
+   o relato dos dois primeiros testes (envio de guia e extração de regras).
+   Desabilitar e trocar o texto dá o retorno que faltava e, de quebra, impede o
+   clique duplo que criaria dois registros.
+
+   `emAndamento` permite um rótulo próprio: "Enviando…" é certo para um upload
+   e errado para a extração, que pode levar dezenas de segundos lendo o PDF —
+   ali o usuário precisa ler "Lendo o guia…" para saber que a espera é normal. */
+async function acaoAdmin(fn, botao, emAndamento) {
   erroAdmin('');
+  const rotulo = botao ? botao.textContent : null;
+  if (botao) { botao.disabled = true; botao.textContent = emAndamento || 'Enviando…'; }
   try {
     await fn();
     await desenharClientes();
   } catch (erro) {
-    erroAdmin(erro.message);
+    erroAdmin(erro.message || 'Não foi possível concluir a operação.');
+  } finally {
+    if (botao) { botao.disabled = false; botao.textContent = rotulo; }
   }
 }
 
@@ -1491,19 +1612,38 @@ async function desenharGuias() {
       const btn = document.createElement('button');
       btn.className = 'text-xs text-marca-700 hover:underline';
       btn.textContent = 'extrair regras';
-      /* O aviso é literal porque a consequência é dinheiro: este é o único
-         botão do cadastro que gasta crédito de IA. */
+      /* A confirmação continua (impede clique acidental e diz a coisa que
+         importa: nada passa a valer sozinho), mas sem linguagem de crédito —
+         quem cadastra guia é a equipe de conteúdo, para quem "gasta crédito"
+         assusta sem informar. O custo é decisão de quem administra a conta, e
+         está no painel de custos. Decisão do responsável em 2026-08-01,
+         revendo o aviso literal que o RF-011 pedia. */
       btn.addEventListener('click', () => {
         if (!window.confirm(
           `Ler "${g.nome_arquivo}" com a IA para propor regras?\n\n` +
-          'Esta ação CHAMA A API DE IA e gasta crédito. As regras propostas ' +
-          'ficam como candidatas e só passam a valer depois que você aprovar ' +
-          'uma a uma.')) return;
+          'A leitura pode levar alguns minutos, dependendo do tamanho do guia. ' +
+          'As regras propostas ficam como candidatas e só passam a valer ' +
+          'depois que você aprovar uma a uma.')) return;
+
+        /* A linha inteira muda de estado, não só o botão: a leitura de um PDF
+           grande leva minutos, e nesse tempo o usuário precisa ver que ALGO
+           está acontecendo sem depender de reparar num botão pequeno. */
+        estado.textContent = 'lendo com a IA… (pode levar alguns minutos)';
+        estado.className = 'text-xs text-marca-700 animate-pulse';
+
         acaoAdmin(async () => {
-          await apiAdmin(`/api/v1/admin/guias/${g.id}/extrair`, { method: 'POST' });
-          await desenharGuias();
+          try {
+            await apiAdmin(`/api/v1/admin/guias/${g.id}/extrair`, { method: 'POST' });
+          } finally {
+            /* Repinta TAMBÉM quando falha. Sem o finally, a exceção pulava o
+               desenho e a linha ficava em "lendo com a IA…" para sempre —
+               indistinguível de uma leitura ainda em curso, justamente no caso
+               em que o servidor já sabe que acabou. O status real (Falha, com
+               a causa) está no banco desde o instante do erro. */
+            await desenharGuias();
+          }
           await verCandidatas(g);
-        });
+        }, btn, 'lendo o guia…');
       });
       acoes.appendChild(btn);
     }
@@ -1517,6 +1657,41 @@ async function desenharGuias() {
     }
 
     li.append(nivel, nome, estado, acoes);
+
+    /* O que a IA entendeu do documento. Vem ANTES da lista de propostas de
+       propósito: quem aprova precisa saber se ela leu o guia certo antes de
+       percorrer 40 regras. Ausente = guia processado antes deste campo
+       existir — some, em vez de mostrar um resumo vazio que pareceria "a IA
+       não entendeu nada". */
+    if (g.leitura) {
+      const box = document.createElement('div');
+      box.className = 'w-full mt-1 mb-1 text-xs rounded-lg border px-3 py-2 '
+        + (g.leitura.e_guia_de_estilo
+          ? 'bg-slate-50 border-slate-200 text-slate-700'
+          : 'bg-amber-50 border-amber-200 text-amber-800');
+
+      const partes = [];
+      if (!g.leitura.e_guia_de_estilo) {
+        partes.push('<p class="font-semibold mb-1">A IA não reconheceu este arquivo '
+          + 'como um guia de estilo. Confira o documento antes de aprovar as regras — '
+          + 'regra tirada de outro tipo de material tende a ser invenção.</p>');
+      }
+      if (g.leitura.resumo) {
+        partes.push(`<p><strong>Entendimento:</strong> ${esc(g.leitura.resumo)}</p>`);
+      }
+      if ((g.leitura.temas || []).length) {
+        partes.push('<p class="mt-1"><strong>Temas:</strong> '
+          + g.leitura.temas.map((t) => esc(t)).join(' · ') + '</p>');
+      }
+      /* O campo mais honesto do bloco: mostra o tamanho do que ficou de fora,
+         para "40 regras extraídas" não ser lido como "guia todo coberto". */
+      if (g.leitura.nao_extraido) {
+        partes.push(`<p class="mt-1"><strong>Não virou regra:</strong> ${esc(g.leitura.nao_extraido)}</p>`);
+      }
+      box.innerHTML = partes.join('');
+      if (partes.length) li.appendChild(box);
+    }
+
     lista.appendChild(li);
   });
 }
@@ -1577,6 +1752,15 @@ el('form-guia').addEventListener('submit', (ev) => {
   ev.preventDefault();
   const arquivo = el('guia-arquivo').files[0];
   if (!arquivo) { erroAdmin('Escolha o arquivo do guia.'); return; }
+  /* Barra o arquivo grande demais ANTES de enviar: sem isto o navegador sobe
+     20 MB para receber um 413 no fim, e quem está do outro lado só vê a tela
+     parada. O limite espelha GUIA_MAX_BYTES no servidor. */
+  const LIMITE_GUIA = 23 * 1024 * 1024;
+  if (arquivo.size > LIMITE_GUIA) {
+    erroAdmin(`O guia tem ${formatarTamanho(arquivo.size)} e o limite é 23 MB. `
+            + 'Envie um arquivo menor ou divida o guia em partes.');
+    return;
+  }
 
   const nivel = el('guia-nivel').value;
   const dados = new FormData();
@@ -1596,7 +1780,7 @@ el('form-guia').addEventListener('submit', (ev) => {
     await apiAdmin('/api/v1/admin/guias', { method: 'POST', body: dados });
     el('guia-arquivo').value = '';
     await desenharGuias();
-  });
+  }, ev.submitter);
 });
 
 /* ---------- Paleta de marca (P6.5 / RF-050) ---------- */
@@ -1825,6 +2009,110 @@ function formatarTamanho(bytes) {
   return valor.toFixed(i === 0 ? 0 : 1) + ' ' + unidades[i];
 }
 
+// --- Abas por tipo de entrega (2026-08-01) ---------------------------------
+// Agrupadas pelo que a pessoa RECEBE DE VOLTA, nao pela extensao do arquivo.
+// Essa e a unica diferenca que importa na hora de decidir o que subir: o mesmo
+// botao levava a resultados muito diferentes sem avisar, e quem subia um curso
+// publicado ficava esperando um download que nunca vem.
+//
+// `formatos` espelha `_EXTENSOES_ACEITAS` no upload.py. A checagem daqui e
+// so para retorno imediato — o servidor valida de novo, e e ele quem manda.
+const TIPOS_ENTRADA = [
+  {
+    id: 'roteiro',
+    rotulo: 'Roteiro',
+    formatos: ['.pptx', '.docx', '.srt'],
+    dica: '.pptx, .docx ou .srt',
+    contrato: 'Revisão de texto. Você recebe o relatório e o arquivo corrigido para baixar.',
+  },
+  {
+    id: 'publicado',
+    rotulo: 'Curso publicado',
+    formatos: ['.zip'],
+    dica: '.zip publicado para web (não precisa ser SCORM)',
+    aceitaUrl: true,
+    contrato: 'Revisão de texto do curso já publicado — por endereço web ou pacote. '
+            + 'Você recebe apenas o relatório: nesta fase não há pacote corrigido para baixar.',
+  },
+  {
+    id: 'scorm',
+    rotulo: 'Pacote SCORM',
+    formatos: ['.zip'],
+    dica: '.zip com imsmanifest.xml',
+    contrato: 'Revisão completa. Você recebe o relatório e o pacote SCORM corrigido, '
+            + 'pronto para publicar no LMS.',
+  },
+];
+
+let tipoEntrada = TIPOS_ENTRADA[0];
+
+function montarAbasEntrada() {
+  const caixa = el('abas-entrada');
+  if (!caixa) return;
+  caixa.innerHTML = '';
+
+  TIPOS_ENTRADA.forEach((tipo, indice) => {
+    const botao = document.createElement('button');
+    botao.type = 'button';
+    botao.id = `aba-${tipo.id}`;
+    botao.setAttribute('role', 'tab');
+    botao.textContent = tipo.rotulo;
+    botao.className = 'px-3 py-1.5 rounded-lg text-sm border transition';
+    botao.addEventListener('click', () => selecionarTipoEntrada(tipo.id));
+    // Setas navegam entre abas: comportamento esperado de um tablist, e o
+    // que um leitor de tela anuncia como disponivel (WCAG 2.1.1).
+    botao.addEventListener('keydown', (evento) => {
+      const passo = evento.key === 'ArrowRight' ? 1 : evento.key === 'ArrowLeft' ? -1 : 0;
+      if (!passo) return;
+      evento.preventDefault();
+      const alvo = TIPOS_ENTRADA[(indice + passo + TIPOS_ENTRADA.length) % TIPOS_ENTRADA.length];
+      selecionarTipoEntrada(alvo.id);
+      el(`aba-${alvo.id}`).focus();
+    });
+    caixa.appendChild(botao);
+  });
+
+  selecionarTipoEntrada(tipoEntrada.id);
+}
+
+function selecionarTipoEntrada(id) {
+  const escolhido = TIPOS_ENTRADA.find((t) => t.id === id);
+  if (!escolhido) return;
+  tipoEntrada = escolhido;
+
+  TIPOS_ENTRADA.forEach((tipo) => {
+    const botao = el(`aba-${tipo.id}`);
+    if (!botao) return;
+    const ativo = tipo.id === id;
+    botao.setAttribute('aria-selected', ativo ? 'true' : 'false');
+    // `tabindex` -1 nos inativos: Tab entra e sai do grupo de abas uma vez
+    // so, e as setas percorrem as opcoes dentro dele.
+    botao.tabIndex = ativo ? 0 : -1;
+    botao.className = 'px-3 py-1.5 rounded-lg text-sm border transition '
+      + (ativo
+        ? 'bg-marca-900 text-white border-marca-900'
+        : 'bg-white text-slate-700 border-traco hover:border-marca-500');
+  });
+
+  el('contrato-entrada').textContent = escolhido.contrato;
+  el('formatos-aceitos').textContent =
+    `${escolhido.dica} · ou clique para escolher · máximo 1 GB`;
+  el('arquivo').setAttribute('accept', escolhido.formatos.join(','));
+
+  // O campo de endereço só existe onde faz sentido: um roteiro não está
+  // publicado em lugar nenhum, e um SCORM é arquivo por definição.
+  mostrar('area-url', !!escolhido.aceitaUrl);
+  mostrar('ou-arquivo', !!escolhido.aceitaUrl);
+
+  // Um arquivo ja escolhido pode nao servir para a aba nova. Revalidar em vez
+  // de manter mostra o problema agora, e nao depois de clicar em enviar.
+  if (arquivoEscolhido) {
+    const atual = arquivoEscolhido;
+    removerArquivo();
+    escolherArquivo(atual);
+  }
+}
+
 function escolherArquivo(arquivo) {
   mostrar('erro-upload', false);
   if (!arquivo) return;
@@ -1832,8 +2120,11 @@ function escolherArquivo(arquivo) {
   // Validacoes no navegador para dar retorno imediato. O servidor valida de
   // novo — checagem de cliente nunca substitui checagem de servidor.
   const nomeBaixo = arquivo.name.toLowerCase();
-  if (!nomeBaixo.endsWith('.zip') && !nomeBaixo.endsWith('.pptx') && !nomeBaixo.endsWith('.docx')) {
-    return falharUpload('Formato inválido: envie um arquivo .zip, .pptx ou .docx.');
+  if (!tipoEntrada.formatos.some((ext) => nomeBaixo.endsWith(ext))) {
+    return falharUpload(
+      `Para "${tipoEntrada.rotulo}", envie ${tipoEntrada.dica}. `
+      + 'Se o material for de outro tipo, troque a aba acima.'
+    );
   }
   if (arquivo.size > LIMITE_BYTES) {
     return falharUpload(`O arquivo tem ${formatarTamanho(arquivo.size)} e excede o limite de 1 GB.`);
@@ -1846,24 +2137,70 @@ function escolherArquivo(arquivo) {
   avaliarBotaoEnviar();
 }
 
-function falharUpload(mensagem) {
-  el('erro-upload').textContent = mensagem;
-  mostrar('erro-upload', true);
-  arquivoEscolhido = null;
-  mostrar('info-arquivo', false);
-  avaliarBotaoEnviar();
-}
-
-el('btn-remover').addEventListener('click', (ev) => {
-  ev.stopPropagation();
+// Limpa a escolha atual. Uma funcao so, usada pelo botao Remover e pela troca
+// de aba: as duas copias anteriores ja divergiam — a do botao zerava
+// `input.value` e a de `falharUpload` nao, e sem isso escolher o MESMO arquivo
+// de novo nao dispara `change` e a tela nao reage.
+function removerArquivo() {
   arquivoEscolhido = null;
   el('arquivo').value = '';
   mostrar('info-arquivo', false);
   avaliarBotaoEnviar();
+}
+
+function falharUpload(mensagem) {
+  el('erro-upload').textContent = mensagem;
+  mostrar('erro-upload', true);
+  removerArquivo();
+}
+
+el('btn-remover').addEventListener('click', (ev) => {
+  ev.stopPropagation();
+  removerArquivo();
 });
 
+/* --- Envio por endereço web (Fase 2) ------------------------------------ */
+/* Não usa XHR nem barra de progresso, ao contrário do upload: quem baixa é o
+   servidor, e o navegador não tem o que medir. O que ele mostra é que está
+   trabalhando, porque o download acontece dentro da requisição. */
+el('btn-enviar-url').addEventListener('click', async () => {
+  const url = el('url-curso').value.trim();
+  if (!url || !el('projeto').value) return;
+
+  await renovarSePreciso();
+  mostrar('erro-upload', false);
+  el('btn-enviar-url').disabled = true;
+  el('btn-enviar-url').textContent = 'Baixando…';
+
+  try {
+    /* Content-Type explícito: sem ele o fetch envia como text/plain e o
+       FastAPI recusa com 422 antes de olhar o corpo. E `api()` devolve o
+       Response, não o JSON — quem quer o corpo chama `.json()`. */
+    const resposta = await (await api('/api/v1/upload/url', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ projeto_id: Number(el('projeto').value), url }),
+    })).json();
+    revisaoAtual = resposta.revisao_id;
+    iniciarProcessamento(resposta.revisao_id, url);
+  } catch (erro) {
+    /* A mensagem do servidor é escrita para o usuário ler — endereço interno
+       recusado, página fora do ar, nada utilizável encontrado. Repassar é
+       melhor que traduzir para um genérico. */
+    falharUpload(erro.message || 'Não foi possível baixar o curso desse endereço.');
+  } finally {
+    el('btn-enviar-url').disabled = false;
+    el('btn-enviar-url').textContent = 'Revisar';
+    avaliarBotaoEnviar();
+  }
+});
+
+el('url-curso').addEventListener('input', avaliarBotaoEnviar);
+
 function avaliarBotaoEnviar() {
-  el('btn-enviar').disabled = !(arquivoEscolhido && el('projeto').value);
+  const temProjeto = !!el('projeto').value;
+  el('btn-enviar').disabled = !(arquivoEscolhido && temProjeto);
+  el('btn-enviar-url').disabled = !(el('url-curso').value.trim() && temProjeto);
 }
 
 /* --- Envio com progresso ------------------------------------------------ */
@@ -1938,6 +2275,38 @@ function irPara(idSecao) {
   ['tela-upload', 'tela-processando', 'tela-resultados'].forEach((s) => mostrar(s, s === idSecao));
 }
 
+/* --- Navegação entre Revisão e Cadastro (2026-08-01) --------------------
+   `secaoAtualRevisao` lembra em que ponto do fluxo o usuário estava, para
+   que ir ao Cadastro e voltar não jogue uma revisão em andamento de volta
+   para a tela de upload. */
+let secaoAtualRevisao = 'tela-upload';
+let temAcessoCadastro = false;
+
+function mostrarSecao(qual) {
+  const cadastro = qual === 'cadastro' && temAcessoCadastro;
+
+  if (!cadastro) {
+    // Guarda onde o fluxo de revisão estava antes de sair dele.
+    const visivel = ['tela-upload', 'tela-processando', 'tela-resultados']
+      .find((s) => el(s) && !el(s).hidden);
+    if (visivel) secaoAtualRevisao = visivel;
+  }
+
+  mostrar('painel-admin', cadastro);
+  ['tela-upload', 'tela-processando', 'tela-resultados'].forEach((s) =>
+    mostrar(s, !cadastro && s === secaoAtualRevisao));
+
+  const ativo = 'bg-white/15 text-white font-medium';
+  const inativo = 'text-white/70 hover:bg-white/10';
+  el('nav-revisao').className = `text-sm rounded-lg px-3 py-1.5 transition ${cadastro ? inativo : ativo}`;
+  el('nav-cadastro').className = `text-sm rounded-lg px-3 py-1.5 transition ${cadastro ? ativo : inativo}`;
+  el('nav-revisao').setAttribute('aria-current', cadastro ? 'false' : 'page');
+  el('nav-cadastro').setAttribute('aria-current', cadastro ? 'page' : 'false');
+}
+
+el('nav-revisao').addEventListener('click', () => mostrarSecao('revisao'));
+el('nav-cadastro').addEventListener('click', () => mostrarSecao('cadastro'));
+
 function desenharTrilha(etapaAtual, falhou) {
   el('trilha').innerHTML = ETAPAS.map((rotulo, i) => {
     let bola, texto;
@@ -1999,8 +2368,14 @@ async function consultarStatus(revisaoId) {
     mostrar('proc-detalhe', false);
 
     if (falhou) {
-      el('erro-proc').textContent =
-        'O processamento não foi concluído. Verifique o terminal do worker para o motivo (arquivo inválido, manifesto ausente, erro na chamada à IA — ou a revisão foi cancelada).';
+      /* `s.erro` é o motivo real, gravado pelo worker e já em português (ver
+         `_marcar_falha` em tasks.py). O texto genérico ficou só para revisões
+         anteriores a 2026-08-01, que falharam quando não havia onde gravar o
+         motivo — antes disso a tela mandava o usuário "verificar o terminal do
+         worker", um lugar a que quem usa o sistema não tem acesso. */
+      el('erro-proc').textContent = s.erro
+        || 'O processamento não foi concluído e o motivo não ficou registrado '
+         + '(revisão anterior ao registro de motivo). O terminal do worker tem o detalhe.';
       mostrar('erro-proc', true);
       mostrar('btn-cancelar', false);
       mostrar('btn-voltar', true);
@@ -2067,11 +2442,25 @@ async function carregarResultados(revisaoId, statusInfo) {
   const resumo = dados.resumo;
 
   const parcial = statusInfo && statusInfo.status === 'Concluido Parcial';
+  /* "Parcial" tem DUAS causas, e dizer só uma delas engana. A mensagem antiga
+     afirmava sempre "o pacote excedeu o limite", quando o caso mais comum na
+     prática é o oposto: lotes que a IA não conseguiu revisar (provedor fora,
+     modelo recusando, chave sem crédito). Num teste real isso apareceu como
+     "excedeu o limite" num arquivo que gerava 6 lotes de um teto de 40 — e
+     mandou o revisor procurar o problema no lugar errado.
+     Com ZERO apontamentos, "excedeu o limite" é praticamente impossível:
+     se parte foi analisada, teria vindo alguma coisa. */
+  const nada = !resumo.total_apontamentos;
+  const aviso = nada
+    ? 'relatório parcial e SEM apontamentos: a revisão por IA não completou nenhum lote. '
+      + 'Verifique o provedor configurado e o log do worker — não conclua que o material está correto.'
+    : 'relatório parcial: parte do material não foi revisada (teto de análise atingido '
+      + 'ou lote que a IA não completou). Veja o log do worker para saber qual dos dois.';
   el('res-subtitulo').innerHTML =
     esc(resumo.nome_arquivo_original) + ' · ' + resumo.total_apontamentos + ' apontamento(s)' +
-    (parcial
-      ? ' · <span class="text-amber-700 font-medium">relatório parcial: o pacote excedeu o limite de análise e parte dele não foi revisada</span>'
-      : '');
+    (parcial ? ' · <span class="text-amber-700 font-medium">' + esc(aviso) + '</span>' : '');
+
+  desenharParecer(statusInfo && statusInfo.parecer);
 
   // Cartoes de contagem
   const sev = resumo.por_severidade || {};
@@ -2488,9 +2877,129 @@ function atualizarBlocoPacote(statusInfo) {
   }
 }
 
+/* Traduz o motivo TÉCNICO da recusa para algo que o revisor possa usar.
+   O texto cru ("Conteudo divergente em 10170:10315: esperado 'Cada um…',
+   encontrado '>Cada um…'") é a informação certa para o log e a errada para a
+   tela: ele descreve o sintoma em coordenadas de arquivo, sem dizer o que
+   fazer. Agrupa por CAUSA, e não repete o mesmo motivo por apontamento. */
+function resumirMotivo(motivo) {
+  const m = String(motivo);
+  if (m.includes('Conteudo divergente') || m.includes('Conteúdo divergente')) {
+    return 'O texto no arquivo não é mais o mesmo que foi analisado. '
+         + 'Costuma acontecer quando o material foi editado depois da revisão — '
+         + 'gere uma revisão nova a partir do arquivo atual.';
+  }
+  if (m.includes('ancora') || m.includes('âncora')) {
+    return 'O sistema não conseguiu localizar com segurança onde escrever este '
+         + 'trecho. O ajuste está no relatório e pode ser aplicado à mão.';
+  }
+  if (m.includes('subjetivo')) {
+    return 'Ajuste subjetivo: precisa de decisão sua sobre a redação. '
+         + 'Edite a sugestão na lista acima para aplicá-lo.';
+  }
+  if (m.includes('visual')) {
+    return 'Apontamento visual: corrigir exige mexer no layout, não no texto.';
+  }
+  if (m.includes('JavaScript') || m.includes('chave de objeto')) {
+    return 'O texto está em código do curso; reescrevê-lo poderia quebrar o '
+         + 'funcionamento. Ajuste à mão se for necessário.';
+  }
+  if (m.includes('validacao') || m.includes('validação')) {
+    return 'O arquivo ficaria inválido com este ajuste, então nada foi gravado '
+         + 'nele — o material original está intacto.';
+  }
+  return m;
+}
+
+/* --- Parecer andragógico ------------------------------------------------ */
+/* Cores por situação. "Não avaliado" tem visual próprio (cinza, não verde):
+   um critério que a IA não respondeu não pode parecer aprovado. */
+const CORES_SITUACAO = {
+  'Atende':               'bg-emerald-50 text-emerald-800 border-emerald-200',
+  'Atende parcialmente':  'bg-amber-50 text-amber-800 border-amber-200',
+  'Nao atende':           'bg-red-50 text-red-800 border-red-200',
+  'Nao se aplica':        'bg-slate-50 text-slate-600 border-slate-200',
+  'Nao avaliado':         'bg-slate-50 text-slate-500 border-slate-200',
+};
+
+/* O backend grava sem acento (o schema da IA usa valores ASCII para não
+   depender de acentuação do modelo); a tela mostra em português correto. */
+const ROTULO_SITUACAO = {
+  'Nao atende': 'Não atende',
+  'Nao se aplica': 'Não se aplica',
+  'Nao avaliado': 'Não avaliado',
+};
+
+function desenharParecer(parecer) {
+  /* Ausente = não gerado (revisão antiga ou parecer desligado). Some a seção
+     em vez de mostrar "nada a apontar", que seria uma afirmação falsa. */
+  if (!parecer || !Array.isArray(parecer.avaliacoes) || !parecer.avaliacoes.length) {
+    mostrar('bloco-parecer', false);
+    return;
+  }
+
+  el('parecer-sintese').textContent = parecer.sintese || '';
+
+  mostrar('parecer-truncado', !!parecer.material_truncado);
+  if (parecer.material_truncado) {
+    el('parecer-truncado').textContent =
+      'O material excedeu o limite de análise e o parecer avaliou apenas o início dele. '
+      + 'Não leia este parecer como avaliação do curso completo.';
+  }
+
+  /* Agrupado por bloco (andragogia / engajamento) para o revisor ler por tema
+     em vez de percorrer 13 itens soltos. */
+  const porBloco = new Map();
+  parecer.avaliacoes.forEach((a) => {
+    if (!porBloco.has(a.bloco)) porBloco.set(a.bloco, []);
+    porBloco.get(a.bloco).push(a);
+  });
+
+  const partes = [];
+  porBloco.forEach((itens, bloco) => {
+    partes.push(`<p class="text-xs font-semibold uppercase tracking-wide text-slate-500 mt-4 mb-1">${esc(bloco)}</p>`);
+    itens.forEach((a) => {
+      const cor = CORES_SITUACAO[a.situacao] || CORES_SITUACAO['Nao avaliado'];
+      const rotulo = ROTULO_SITUACAO[a.situacao] || a.situacao;
+      // A evidencia nao leva cor de borda: border-color nasce em currentColor,
+      // entao a barra sai na cor da propria situacao (verde/ambar/vermelho) sem
+      // precisar de utilitario de opacidade no gerador de CSS.
+      // (Este comentario ja morou dentro do template abaixo, com crases em
+      //  volta dos nomes de propriedade — a crase FECHAVA o template literal e
+      //  derrubava o script inteiro, inclusive o listener do login.)
+      partes.push(`
+        <div class="rounded-lg border ${cor} px-3 py-2">
+          <div class="flex flex-wrap items-baseline justify-between gap-2">
+            <span class="font-medium text-sm">${esc(a.titulo)}</span>
+            <span class="text-xs font-semibold">${esc(rotulo)}</span>
+          </div>
+          <p class="text-xs opacity-80 mt-0.5">${esc(a.pergunta)}</p>
+          ${a.evidencia ? `<p class="text-sm mt-2 border-l-2 pl-2 italic">${esc(a.evidencia)}</p>` : ''}
+          ${a.observacao ? `<p class="text-sm mt-1">${esc(a.observacao)}</p>` : ''}
+          ${a.recomendacao ? `<p class="text-sm mt-1"><strong>Recomendação:</strong> ${esc(a.recomendacao)}</p>` : ''}
+        </div>`);
+    });
+  });
+
+  el('parecer-itens').innerHTML = partes.join('');
+  mostrar('bloco-parecer', true);
+}
+
+el('btn-parecer').addEventListener('click', () => {
+  const itens = el('parecer-itens');
+  const oculto = itens.hasAttribute('hidden');
+  mostrar('parecer-itens', oculto);
+  mostrar('parecer-sintese', oculto);
+  el('btn-parecer').textContent = oculto ? 'ocultar' : 'mostrar';
+});
+
 function mostrarResumoAplicacao(resumo) {
   if (resumo.erro) {
-    el('pacote-texto').textContent = 'Pacote não gerado: ' + resumo.erro;
+    /* O erro traz os motivos concatenados; mostra a causa em linguagem de
+       revisor e guarda o texto técnico no title, para quem for investigar. */
+    const caixa = el('pacote-texto');
+    caixa.textContent = 'Nenhum ajuste pôde ser aplicado. ' + resumirMotivo(resumo.erro);
+    caixa.title = resumo.erro;
     return;
   }
   if (typeof resumo.aplicados !== 'number') return;
@@ -2501,7 +3010,9 @@ function mostrarResumoAplicacao(resumo) {
     + ` em ${resumo.arquivos_alterados} arquivo(s) · ${mb} MB`;
 
   if (resumo.recusados > 0 && Array.isArray(resumo.motivos) && resumo.motivos.length) {
-    el('pacote-motivos').innerHTML = resumo.motivos
+    /* Set: o mesmo motivo repetido 40 vezes vira uma linha. */
+    const unicos = [...new Set(resumo.motivos.map(resumirMotivo))];
+    el('pacote-motivos').innerHTML = unicos
       .map((m) => `<li>· ${esc(m)}</li>`).join('');
     mostrar('pacote-recusas', true);
   }

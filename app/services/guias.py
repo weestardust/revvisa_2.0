@@ -29,7 +29,6 @@ Sem dependencia nova
     CSV  -> biblioteca padrao
 """
 
-import base64
 import csv
 import io
 import json
@@ -54,6 +53,7 @@ from app.db.models import (
     TipoRegra,
     Usuario,
 )
+from app.core.erros import classificar_erro_de_ia
 from app.services.permissoes import e_admin
 from app.services.regras import criar_regra
 
@@ -64,9 +64,22 @@ logger = logging.getLogger(__name__)
 # documento enviado por engano, e mandar tudo seria pagar caro para descobrir.
 _MAX_CARACTERES_GUIA = 200_000
 
-# Teto de tamanho do PDF enviado a API (limite de request da propria API e
-# protecao de custo: PDF grande vira muitos tokens de imagem).
-_MAX_BYTES_PDF = 25 * 1024 * 1024
+# Teto de tamanho do PDF enviado a API. NAO e escolha nossa: e aritmetica do
+# limite da propria API.
+#
+#   - o request inteiro nao pode passar de 32 MB;
+#   - o PDF vai embutido em BASE64, que infla o arquivo em ~33%;
+#   - 24 MB de PDF viram ~32 MB de base64 e ja estouram o request.
+#
+# 23 MB deixa margem para o resto do corpo (system prompt, schema, instrucao).
+# O valor anterior (25 MB) era otimista: passava daqui e falhava na API.
+#
+# Para aceitar arquivo MAIOR o caminho nao e aumentar este numero — e trocar o
+# envio embutido pela Files API (upload separado, referencia por `file_id`,
+# teto de 500 MB). Isso e mudanca de codigo, nao de configuracao, e esbarra
+# depois no limite de PAGINAS (600 por documento) e no custo: cada pagina de
+# PDF vira tokens de imagem, entao um guia gigante custa caro para ler uma vez.
+_MAX_BYTES_PDF = 23 * 1024 * 1024
 
 _EXTENSAO_PARA_FORMATO = {
     ".pdf": FormatoGuia.PDF,
@@ -125,9 +138,59 @@ _SCHEMA_CANDIDATAS: dict = {
                 ],
                 "additionalProperties": False,
             },
-        }
+        },
+        # --- O que a IA entendeu do documento (2026-08-01) -----------------
+        # Pedido do responsavel: antes de aprovar regra por regra, ele precisa
+        # saber se a IA leu o guia CERTO e o compreendeu. A contagem de
+        # candidatas nao responde isso — 40 regras extraidas de um documento
+        # que nao era um guia de estilo tambem sao 40 regras.
+        #
+        # Custa quase nada: sao poucas centenas de tokens na mesma chamada que
+        # ja acontece, sem requisicao extra.
+        "leitura": {
+            "type": "object",
+            "properties": {
+                "e_guia_de_estilo": {
+                    "type": "boolean",
+                    "description": (
+                        "false quando o documento nao parece um guia de estilo "
+                        "editorial (contrato, apresentacao, roteiro enviado por "
+                        "engano). Responda com honestidade: dizer que e um guia "
+                        "para agradar produz regras inventadas."
+                    ),
+                },
+                "resumo": {
+                    "type": "string",
+                    "description": (
+                        "Em ate quatro frases: de que trata o documento, para "
+                        "quem parece ter sido escrito e que tipo de orientacao "
+                        "ele traz. Escreva para quem NAO leu o arquivo."
+                    ),
+                },
+                "temas": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": (
+                        "Assuntos que o guia cobre (ex.: 'tratamento ao "
+                        "leitor', 'uso de estrangeirismos', 'pontuacao em "
+                        "titulos'). Ate 8."
+                    ),
+                },
+                "nao_extraido": {
+                    "type": "string",
+                    "description": (
+                        "O que o guia orienta mas NAO virou regra, e por que "
+                        "(subjetivo demais, depende de contexto, e sobre "
+                        "layout). String vazia se nada ficou de fora. Este "
+                        "campo e o que revela a cobertura real da extracao."
+                    ),
+                },
+            },
+            "required": ["e_guia_de_estilo", "resumo", "temas", "nao_extraido"],
+            "additionalProperties": False,
+        },
     },
-    "required": ["regras"],
+    "required": ["regras", "leitura"],
     "additionalProperties": False,
 }
 
@@ -146,7 +209,13 @@ NAO extraia:
 
 Se o documento nao for um guia de estilo, ou nao contiver regra objetiva \
 nenhuma, devolva a lista vazia. Lista vazia e uma resposta correta e util — \
-melhor que inventar regra que o guia nao tem."""
+melhor que inventar regra que o guia nao tem.
+
+Preencha tambem "leitura": o que voce entendeu do documento. Quem vai aprovar \
+as regras nao leu o arquivo e precisa saber se voce leu o guia certo antes de \
+confiar no que voce extraiu. Em "nao_extraido", diga o que o guia orienta mas \
+nao virou regra, e por que — e o campo que mostra o tamanho do que ficou de \
+fora, e esconde-lo faria a extracao parecer mais completa do que foi."""
 
 
 # ---------------------------------------------------------------------------
@@ -243,8 +312,23 @@ def extrair_texto(caminho: str, formato: FormatoGuia) -> str:
     return texto
 
 
-def _montar_conteudo(caminho: str, formato: FormatoGuia) -> list[dict]:
-    """Monta o `content` da mensagem: documento para PDF, texto para o resto."""
+def _montar_conteudo(caminho: str, formato: FormatoGuia):
+    """
+    Devolve `(pergunta, documento)` para a camada de provedor.
+
+    O PDF vai INTEIRO como documento, e nao como texto extraido: um guia de
+    estilo guarda regra em tabela, hierarquia de titulo e caixa de exemplo, e
+    extrair texto de PDF achata as tres coisas. Nos demais formatos ja lemos o
+    texto, entao nao ha documento — `documento` sai None e a requisicao fica
+    identica a de qualquer outra pergunta de texto.
+
+    Ate 2026-08-01 esta funcao devolvia blocos no formato da Anthropic
+    (`{"type": "document", ...}`), o que amarrava a leitura de guia a um
+    fornecedor so. Agora ela devolve o par neutro e cada provedor monta o
+    proprio dialeto.
+    """
+    from app.services.ia import Documento
+
     if formato is FormatoGuia.PDF:
         tamanho = os.path.getsize(caminho)
         if tamanho > _MAX_BYTES_PDF:
@@ -256,18 +340,11 @@ def _montar_conteudo(caminho: str, formato: FormatoGuia) -> list[dict]:
                 ),
             )
         with open(caminho, "rb") as f:
-            dados = base64.standard_b64encode(f.read()).decode("utf-8")
-        return [
-            {
-                "type": "document",
-                "source": {
-                    "type": "base64",
-                    "media_type": "application/pdf",
-                    "data": dados,
-                },
-            },
-            {"type": "text", "text": "Extraia as regras objetivas deste guia."},
-        ]
+            dados = f.read()
+        return (
+            "Extraia as regras objetivas deste guia.",
+            Documento(dados=dados, mime="application/pdf"),
+        )
 
     texto = extrair_texto(caminho, formato)
     if not texto.strip():
@@ -275,58 +352,85 @@ def _montar_conteudo(caminho: str, formato: FormatoGuia) -> list[dict]:
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail="O arquivo enviado nao tem texto legivel.",
         )
-    return [{
-        "type": "text",
-        "text": f"Extraia as regras objetivas deste guia:\n\n{texto}",
-    }]
+    return (f"Extraia as regras objetivas deste guia:\n\n{texto}", None)
 
 
 # ---------------------------------------------------------------------------
 # Extracao por IA
 # ---------------------------------------------------------------------------
-def extrair_candidatas(db: Session, guia: GuiaEstilo, client=None) -> list[RegraCandidata]:
+def _normalizar_leitura(bruto: dict) -> dict:
+    """
+    Poe a leitura no formato que a tela consome, com os limites aplicados.
+
+    `e_guia_de_estilo` so vira `False` quando a IA disse `False` de forma
+    explicita. Um campo ausente ou de tipo inesperado nao pode virar "nao e
+    guia de estilo": isso poria um alerta vermelho na tela por causa de uma
+    resposta malformada, e o revisor aprenderia a ignorar o alerta.
+    """
+    temas = bruto.get("temas")
+    return {
+        "e_guia_de_estilo": bruto.get("e_guia_de_estilo") is not False,
+        "resumo": (bruto.get("resumo") or "").strip()[:2000],
+        "temas": [
+            str(t).strip()[:120]
+            for t in (temas if isinstance(temas, list) else [])
+            if str(t).strip()
+        ][:8],
+        "nao_extraido": (bruto.get("nao_extraido") or "").strip()[:2000],
+    }
+
+
+def extrair_candidatas(
+    db: Session, guia: GuiaEstilo, provedor=None
+) -> list[RegraCandidata]:
     """
     Le o guia com a IA e grava as regras propostas como candidatas PENDENTES.
 
     Args:
-        client: cliente da Anthropic. Injetavel de proposito — e o que permite
-            testar todo este caminho a custo zero, com um dublê, sem chamar a
-            API de verdade (mesma disciplina de `scripts/testar_aplicacao.py`).
+        provedor: instancia de `services.ia.ProvedorIA`. Injetavel de
+            proposito — e o que permite testar todo este caminho a custo zero,
+            com um dublê, sem chamar a API de verdade (mesma disciplina de
+            `scripts/testar_aplicacao.py`).
+
+    Ate 2026-08-01 o parametro era `client` e recebia o SDK da Anthropic
+    diretamente: este era o unico caminho de IA fora da camada de provedor, o
+    que tornava a leitura de guia INALCANCAVEL para quem so tem credito no
+    Gemini — nem trocando `IA_TEXTO_PROVEDOR`.
 
     A funcao NAO cria regras: cria candidatas. Aprovacao e passo separado.
     """
-    import anthropic
+    from app.services.ia import (
+        criar_provedor,
+        modelo_guia_configurado,
+        provedor_guia_configurado,
+    )
 
-    # Desde o P7.1 o modelo vem da camada de IA, nao de `worker.tasks` — um
-    # servico importar do worker era inversao de camada, e a variavel mudou de
-    # casa. `modelo_anthropic_direto()` le ANTHROPIC_MODEL de proposito: este
-    # caminho continua na Claude mesmo que a revisao de texto troque de
-    # provedor (ver a docstring da funcao).
-    from app.services.ia import modelo_anthropic_direto
-
-    ANTHROPIC_MODEL = modelo_anthropic_direto()
-
-    if client is None:  # pragma: no cover — caminho de producao
-        client = anthropic.Anthropic()
+    proprio = provedor is None
 
     guia.status = StatusGuia.PROCESSANDO
     guia.erro = None
     db.commit()
 
     try:
-        conteudo = _montar_conteudo(guia.caminho_arquivo, guia.formato)
-        with client.messages.stream(
-            model=ANTHROPIC_MODEL,
-            max_tokens=16000,
-            system=_SYSTEM_PROMPT_GUIA,
-            output_config={"format": {"type": "json_schema",
-                                      "schema": _SCHEMA_CANDIDATAS}},
-            messages=[{"role": "user", "content": conteudo}],
-        ) as stream:
-            resposta = stream.get_final_message()
+        # A criacao do provedor fica DENTRO do try: `criar_provedor` levanta
+        # `ErroProcessamento` quando o nome configurado nao existe, e um erro
+        # de digitacao em IA_GUIA_PROVEDOR subindo daqui viraria de novo um 500
+        # mudo — o mesmo defeito corrigido hoje neste arquivo. Aqui ele vira
+        # Falha registrada, com a mensagem chegando a quem clicou.
+        if proprio:  # pragma: no cover — caminho de producao
+            nome = provedor_guia_configurado()
+            provedor = criar_provedor(nome, modelo_guia_configurado(nome))
 
-        bruto = next(b.text for b in resposta.content if b.type == "text")
-        propostas = json.loads(bruto)["regras"]
+        pergunta, documento = _montar_conteudo(guia.caminho_arquivo, guia.formato)
+        payload = provedor.responder_json(
+            _SYSTEM_PROMPT_GUIA,
+            pergunta,
+            _SCHEMA_CANDIDATAS,
+            f"guia {guia.id}",
+            documento=documento,
+        )
+        propostas = payload["regras"]
+        leitura = payload.get("leitura") or {}
     except HTTPException:
         # 413/422 de validacao: sobem para o chamador com a mensagem util que
         # ja tem, mas o guia fica marcado como falho para nao parecer pendente.
@@ -338,10 +442,26 @@ def extrair_candidatas(db: Session, guia: GuiaEstilo, client=None) -> list[Regra
         # Falha de IA nao pode deixar o guia preso em "Processando" para
         # sempre — foi exatamente o defeito do achado P0.5 nas revisoes.
         logger.exception("Falha ao extrair regras do guia %s.", guia.id)
+        traduzido = classificar_erro_de_ia(e)
         guia.status = StatusGuia.FALHA
-        guia.erro = f"{type(e).__name__}: {e}"[:1000]
+        # A coluna guarda o texto CRU do fornecedor (para diagnostico) e a
+        # mensagem traduzida vai na excecao, para o endpoint devolve-la. Antes
+        # so o cru era gravado, e ele nunca chegava a lugar nenhum: a excecao
+        # subia sem tratamento e virava 500 mudo.
+        guia.erro = f"{traduzido.mensagem} [{traduzido.original}]"[:1000]
         db.commit()
-        raise
+        raise traduzido from e
+    finally:
+        # So fecha o que esta funcao abriu. Fechar um provedor injetado tiraria
+        # do teste (ou de um chamador futuro) o objeto que ele ainda usa.
+        # `provedor` pode continuar None se a propria criacao falhou.
+        if proprio and provedor is not None:
+            uso = provedor.uso
+            logger.info(
+                "Guia %s lido com %s/%s (tokens: in=%s out=%s).",
+                guia.id, provedor.nome, provedor.modelo, uso.entrada, uso.saida,
+            )
+            provedor.fechar()
 
     candidatas = [
         RegraCandidata(
@@ -362,7 +482,19 @@ def extrair_candidatas(db: Session, guia: GuiaEstilo, client=None) -> list[Regra
     guia.status = StatusGuia.PROCESSADO
     guia.total_candidatas = len(candidatas)
     guia.data_processamento = datetime.now(timezone.utc)
+    guia.leitura_json = json.dumps(_normalizar_leitura(leitura), ensure_ascii=False)
     db.commit()
+
+    if leitura.get("e_guia_de_estilo") is False:
+        # Nao e erro — o arquivo subiu e foi lido. Mas e o aviso mais util que
+        # esta extracao produz: regra extraida de documento que nao e guia de
+        # estilo tende a ser invencao, e quem aprova precisa saber disso ANTES
+        # de percorrer a lista.
+        logger.warning(
+            "Guia %s: a IA NAO reconheceu o documento como guia de estilo. "
+            "Confira o arquivo antes de aprovar as %d candidata(s).",
+            guia.id, len(candidatas),
+        )
 
     logger.info(
         "Guia %s (%s): %d regra(s) candidata(s) extraida(s) de %d proposta(s).",

@@ -809,6 +809,18 @@ class GuiaEstilo(Base):
         Integer, nullable=False, default=0, server_default="0"
     )
 
+    # O que a IA entendeu do documento (2026-08-01), em JSON: se reconheceu um
+    # guia de estilo, resumo, temas cobertos e o que NAO virou regra.
+    #
+    # Existe porque a contagem de candidatas nao responde a pergunta que quem
+    # aprova precisa fazer primeiro: "ela leu o guia certo?". Quarenta regras
+    # extraidas de um contrato tambem sao quarenta regras.
+    #
+    # Nulo = guia processado antes deste campo existir. A tela omite a secao
+    # nesse caso, em vez de exibir um resumo vazio que pareceria "a IA nao
+    # entendeu nada".
+    leitura_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+
     enviado_por_id: Mapped[Optional[int]] = mapped_column(
         ForeignKey("usuarios.id", ondelete="RESTRICT"), index=True, nullable=True
     )
@@ -1124,6 +1136,39 @@ class RevisaoSCORM(Base):
     ia_custo_usd: Mapped[Optional[float]] = mapped_column(
         Numeric(12, 6, asdecimal=False), nullable=True
     )
+
+    # Parecer andragogico e de engajamento (2026-08-01), em JSON.
+    #
+    # Coluna, e nao tabela: o parecer e um documento fechado sobre UMA revisao,
+    # sempre lido inteiro e nunca consultado por criterio ("quais revisoes
+    # falharam em `gancho_inicial`?" nao e pergunta que alguem faca hoje).
+    # Uma tabela filha custaria migracao e join para servir uma leitura que o
+    # JSON ja resolve — e a estrutura do parecer ainda vai mudar enquanto os
+    # criterios amadurecem, o que uma coluna JSON absorve sem migrar de novo.
+    #
+    # Nulo = parecer nao gerado (revisao anterior a este marco, ou
+    # `IA_PARECER_ATIVO` desligado). Distinguir de "gerado e vazio" importa: a
+    # tela nao pode mostrar "nada a apontar" para um parecer que nunca rodou.
+    parecer_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+
+    # --- Por que a revisao falhou (2026-08-01) ---------------------------
+    # Ate esta data o motivo da falha existia SO no terminal do worker — e a
+    # tela dizia isso com todas as letras: "Verifique o terminal do worker
+    # para o motivo". Quem usa o sistema nao tem o terminal aberto, e muitas
+    # vezes nem acesso a maquina; na pratica "Falha" era um beco sem saida.
+    #
+    # As causas mais comuns nao sao defeito de software e cada uma pede uma
+    # acao diferente de quem esta na tela: conta sem credito (recarregar),
+    # chave recusada (corrigir o .env), limite de taxa (esperar), arquivo
+    # invalido (trocar o arquivo). Sem esta coluna, as quatro eram a mesma
+    # tela cinza.
+    #
+    # Guarda MENSAGEM DE EXIBICAO, ja traduzida por
+    # `app.core.erros.classificar_erro_de_ia` — nunca traceback e nunca
+    # conteudo do pacote do cliente (RNF-006). Nulo = sem motivo registrado,
+    # que e a verdade para as revisoes anteriores a esta migracao e para toda
+    # revisao que nao falhou.
+    erro: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
 
     # --- Relacionamentos -------------------------------------------------
     usuario: Mapped["Usuario"] = relationship(back_populates="revisoes")
