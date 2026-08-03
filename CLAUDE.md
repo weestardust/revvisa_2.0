@@ -805,7 +805,7 @@ conferidas) e `verificar_docs`. Números anteriores: 1.020 no mesmo dia (antes d
 | imports + `alembic heads` + `gerar_css --conferir` | sintaxe, cabeça única de migração, CSS em dia |
 | `testar_banco.py` (30) | BD-1/BD-2 — `PRAGMA foreign_keys` ligado, FK órfã recusada, índices na ordem certa |
 | `verificar_acessibilidade.py` (15) | contraste, rótulo, foco |
-| `testar_aplicacao.py` (18) | RF-035 — aplica ajuste real e confere byte a byte |
+| `testar_aplicacao.py` (89) | RF-035 — aplica ajuste real e confere byte a byte; a **seção 9 é o ROB-2**: casos de borda da ancoragem (primeiro/último byte, multibyte, âncora duplicada, as duas recusas do `.srt`, a aspa simples do V.1) que levaram `ancoragem.py` de 47,7% para 96,6% |
 | `testar_regras.py` (59) | RF-013/014/041/042/051 — precedência e trava do system prompt |
 | `testar_guias.py` (56) | RF-011 — candidata **nunca** vira regra sozinha (dublê da API) |
 | `testar_ia.py` (99) | RF-052 — requisição campo a campo, Anthropic e Gemini (dublê) |
@@ -825,7 +825,7 @@ conferidas) e `verificar_docs`. Números anteriores: 1.020 no mesmo dia (antes d
 | `testar_cobertura.py` (40) | a tela **declara o que NÃO foi revisado**; rótulo de tela preenchido; reexpansão de ocorrências por âncora |
 | `testar_gabarito.py` | **MED-1** — o arnês que mede recall e precisão: planilha escrita e lida de volta (o comparador acha as colunas pelo nome, e um rename silencioso viraria "precisão não medida"), branco nunca contado como "sem erro", e o caractere de controle que o XLSX proíbe |
 | `testar_e2e.py` (68) | **ROB-1 — o caminho inteiro**: upload → worker em processo → apontamentos → triagem → aplicação → download, conferindo o arquivo entregue byte a byte, em PPTX, DOCX e SRT. Dublê de IA, sem Celery e sem Redis. **Validado por mutação** (4 mutações no cabeçalho do script) |
-| `medir_cobertura.py` | **TST-2** — cobertura de linha de `app/` com **piso que falha**: 75% no total (medido 81,1% em 2026-08-03) e pisos por módulo para quem escreve no arquivo do cliente (`ancoragem.py` ≥45%, `pacote.py` ≥75%). Roda os scripts de novo, um processo por script, com `sys.monitoring` — **não** `settrace`, que é por thread e fez a auditoria descartar uma medição inteira |
+| `medir_cobertura.py` | **TST-2** — cobertura de linha de `app/` com **piso que falha**: 75% no total (medido 81,1% em 2026-08-03) e pisos por módulo para quem escreve no arquivo do cliente (`ancoragem.py` ≥90%, `pacote.py` ≥75%). Roda os scripts de novo, um processo por script, com `sys.monitoring` — **não** `settrace`, que é por thread e fez a auditoria descartar uma medição inteira |
 | `verificar_docs.py` | link quebrado entre os `.md` (não falha em lugar nenhum sozinho), **contagem de verificação sem data** (DOC-2) e, desde 2026-08-03, **afirmação de capacidade sem data** (DOC-4: "não está ligado", "é a única", "hoje só") — autotesta as duas regras antes de varrer |
 
 **Teste não pode afirmar o estado do ambiente de quem roda.** O `testar_parecer` nasceu

@@ -81,10 +81,13 @@ PISO_ORIGEM = "81,1% medidos em 2026-08-03; ~6 pontos de folga"
 # de alguem. Cada valor esta abaixo do medido em 2026-08-03, e subir e ato
 # deliberado — a mesma regra do piso geral.
 #
-#   ancoragem.py  medido 47,7%  -> piso 45%   (achado A.4 da auditoria; ROB-2 sobe)
+#   ancoragem.py  medido 96,6%  -> piso 90%   (era 47,7% e piso 45%; o ROB-2 subiu
+#                                              no mesmo dia, 2026-08-03, e o piso
+#                                              subiu junto — piso que fica atras da
+#                                              realidade para de acusar queda)
 #   pacote.py     medido 80,6%  -> piso 75%
 PISOS_POR_MODULO = {
-    "app/services/ancoragem.py": 45.0,
+    "app/services/ancoragem.py": 90.0,
     "app/services/pacote.py": 75.0,
 }
 

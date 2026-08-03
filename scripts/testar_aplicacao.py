@@ -183,6 +183,308 @@ def fabricar_pacote(destino: str, telas: int = 4) -> str:
     return caminho
 
 
+def _recusa(fn, *args, **kwargs) -> str | None:
+    """Roda `fn` esperando `ErroAplicacao`; devolve a mensagem, ou None se passou."""
+    try:
+        fn(*args, **kwargs)
+    except ancoragem.ErroAplicacao as e:
+        return str(e)
+    return None
+
+
+def secao_ancoragem() -> None:
+    """
+    Casos de borda de `ancoragem.py` — ROB-2 do plano de evolucao.
+
+    Por que este modulo, e nao outro: e o unico que **escreve dentro do arquivo do
+    cliente**. Um defeito aqui nao aparece como erro; aparece como um curso que
+    abre e esta sutilmente corrompido — atributo fechado antes da hora, legenda
+    dessincronizada, JSON reserializado que o player nao le mais. A auditoria o
+    marcou como achado A.4 justamente por isso, e a cobertura medida em
+    2026-08-03 confirmou: 47,7%, o segundo menos exercitado de `app/`.
+
+    O que ele cobre, na ordem em que dói se quebrar: as fronteiras do intervalo
+    (primeiro e ultimo byte), o texto multibyte (offsets em codepoint, nao em
+    byte), a codificacao por contexto (a aspa simples do achado V.1, as duas
+    recusas do `.srt`), a divergencia que impede o dano, e a colisao entre dois
+    ajustes aprovados para o mesmo pedaco de texto.
+    """
+    print("\n9. ANCORAGEM — CASOS DE BORDA (ROB-2)")
+
+    # --- 9a. estreitar: da palavra apontada, nao do paragrafo -------------
+    span = ancoragem.ancora_span(10, 30, ancoragem.COD_TEXTO_HTML)
+    frag = "O prazo de certifcação vence"
+
+    checar(ancoragem.estreitar(span, frag, frag) is span,
+           "estreitar: trecho igual ao fragmento devolve a MESMA ancora")
+
+    estreita = ancoragem.estreitar(span, frag, "certifcação")
+    checar(estreita is not None and estreita["ini"] == 10 + frag.index("certifcação"),
+           "estreitar: uma ocorrencia desloca o inicio pelo indice no fragmento")
+    checar(estreita is not None
+           and estreita["fim"] - estreita["ini"] == len("certifcação"),
+           "estreitar: o intervalo encurta para o tamanho do trecho")
+
+    checar(ancoragem.estreitar(span, "ir e vir e ir", "ir") is None,
+           "estreitar: DUAS ocorrencias recusam — escolher uma seria adivinhar")
+    checar(ancoragem.estreitar(span, frag, "ausente") is None,
+           "estreitar: trecho que nao esta no fragmento recusa")
+    checar(ancoragem.estreitar(span, frag, "") is None,
+           "estreitar: trecho vazio recusa")
+    checar(ancoragem.estreitar(None, frag, "certifcação") is None,
+           "estreitar: sem ancora recusa")
+    checar(ancoragem.estreitar({"t": "span", "cod": "texto"}, frag, "vence") is None,
+           "estreitar: ancora de intervalo sem `ini` recusa")
+    checar(ancoragem.estreitar({"t": "tipo-novo"}, frag, "vence") is None,
+           "estreitar: tipo de ancora desconhecido recusa")
+
+    j = ancoragem.estreitar(ancoragem.ancora_json("slides[3].texto"), frag, "vence")
+    checar(j is not None and j["off"] == frag.index("vence") and j["len"] == 5,
+           "estreitar: ancora JSON guarda deslocamento e tamanho, nao posicao")
+
+    # --- 9b. serializar / desserializar ----------------------------------
+    volta = ancoragem.desserializar(ancoragem.serializar(span))
+    checar(volta == span, "serializar/desserializar: ida e volta preserva a ancora")
+    checar(ancoragem.serializar(None) is None, "serializar: None continua None")
+    checar(ancoragem.desserializar("{isso nao e json") is None,
+           "desserializar: ancora ilegivel e tratada como AUSENTE, nao explode")
+    checar(ancoragem.desserializar("[1,2]") is None,
+           "desserializar: JSON que nao e objeto recusa")
+    checar(ancoragem.desserializar("") is None, "desserializar: texto vazio recusa")
+    checar('"ini":10' in (ancoragem.serializar(span) or ""),
+           "serializar: formato compacto (milhares de linhas por relatorio)")
+
+    # --- 9c. codificar: cada contexto neutraliza o que quebra ele ---------
+    checar(ancoragem.codificar('a"b', ancoragem.COD_JS_DUPLA) == 'a\\"b',
+           "codificar js2: aspa dupla escapada")
+    checar(ancoragem.codificar("a'b", ancoragem.COD_JS_SIMPLES) == "a\\'b",
+           "codificar js1: aspa simples escapada")
+    checar(ancoragem.codificar("a\nb", ancoragem.COD_JS_DUPLA) == "a\\nb",
+           "codificar js2: nova linha vira \\n (nao parte a string)")
+    checar(ancoragem.codificar("a\\b", ancoragem.COD_JS_DUPLA) == "a\\\\b",
+           "codificar js2: a propria barra e escapada ANTES das aspas")
+    checar(ancoragem.codificar('a"b&c', ancoragem.COD_ATRIBUTO) == "a&quot;b&amp;c",
+           "codificar attr: aspa dupla e & viram entidade")
+    # O achado V.1 da auditoria, em uma linha:
+    checar(ancoragem.codificar("d'agua", ancoragem.COD_ATRIBUTO_SIMPLES) == "d&#39;agua",
+           "codificar attr1: apostrofo de \"d'agua\" nao fecha o atributo (achado V.1)")
+    checar("'" not in ancoragem.codificar("d'agua", ancoragem.COD_ATRIBUTO_SIMPLES),
+           "codificar attr1: nenhuma aspa simples crua sobra")
+    checar(ancoragem.codificar("a<b&c", ancoragem.COD_TEXTO_HTML) == "a&lt;b&amp;c",
+           "codificar texto: `<` e `&` viram entidade")
+    checar(ancoragem.codificar("ok", ancoragem.COD_TEXTO_SRT) == "ok",
+           "codificar srt: texto simples passa intacto (o formato nao tem escape)")
+    checar(_recusa(ancoragem.codificar, "a\n\nb", ancoragem.COD_TEXTO_SRT) is not None,
+           "codificar srt: linha em branco RECUSA (partiria o bloco da legenda)")
+    checar(_recusa(ancoragem.codificar, "a\r\n\r\nb",
+                   ancoragem.COD_TEXTO_SRT) is not None,
+           "codificar srt: linha em branco com CRLF tambem recusa")
+    checar(_recusa(ancoragem.codificar, "vai --> vem",
+                   ancoragem.COD_TEXTO_SRT) is not None,
+           "codificar srt: `-->` recusa (pode ser lido como linha de tempo)")
+    checar(_recusa(ancoragem.codificar, "x", "codificacao-que-nao-existe") is not None,
+           "codificar: codificacao desconhecida RECUSA em vez de gravar cru")
+
+    # --- 9d. aplicar span: as fronteiras do arquivo ----------------------
+    conteudo = "PRIMEIRO no comeco, meio, e ULTIMO"
+
+    # ini = 0: a ancora no primeiro byte. Um `if ini:` em vez de `if ini is None:`
+    # em qualquer ponto do caminho trataria isso como ausencia de ancora.
+    a_inicio = ancoragem.ancora_span(0, 8, ancoragem.COD_TEXTO_HTML)
+    novo = ancoragem.aplicar_em_conteudo(conteudo, a_inicio, "PRIMEIRO", "1o")
+    checar(novo == "1o no comeco, meio, e ULTIMO",
+           "aplicar span: ancora no PRIMEIRO byte (ini=0) aplica")
+
+    fim = len(conteudo)
+    a_fim = ancoragem.ancora_span(fim - 6, fim, ancoragem.COD_TEXTO_HTML)
+    novo = ancoragem.aplicar_em_conteudo(conteudo, a_fim, "ULTIMO", "final")
+    checar(novo.endswith("e final") and len(novo) == fim - 1,
+           "aplicar span: ancora no ULTIMO byte (fim=len) aplica")
+
+    vazia = ancoragem.ancora_span(5, 5, ancoragem.COD_TEXTO_HTML)
+    checar(ancoragem.aplicar_em_conteudo(conteudo, vazia, "", "X")
+           == conteudo[:5] + "X" + conteudo[5:],
+           "aplicar span: intervalo vazio (ini==fim) insere, nao explode")
+
+    # Texto novo maior e menor que o original — o caso que desloca tudo depois.
+    # Indice calculado, nao escrito a mao: a primeira versao deste teste fixou
+    # 18:22 e falhou por dois caracteres — teste com posicao chutada mede o chute.
+    i_meio = conteudo.index("meio")
+    a_meio = ancoragem.ancora_span(i_meio, i_meio + 4, ancoragem.COD_TEXTO_HTML)
+    maior = ancoragem.aplicar_em_conteudo(conteudo, a_meio, "meio", "muito mais longo")
+    checar(maior == conteudo[:i_meio] + "muito mais longo" + conteudo[i_meio + 4:],
+           "aplicar span: sugestao MAIOR que o original preserva o resto")
+    menor = ancoragem.aplicar_em_conteudo(conteudo, a_meio, "meio", "m")
+    checar(menor == conteudo[:i_meio] + "m" + conteudo[i_meio + 4:],
+           "aplicar span: sugestao MENOR que o original preserva o resto")
+
+    # --- 9e. multibyte: offset em codepoint, nao em byte -----------------
+    # Se em algum ponto o codigo misturasse byte com codepoint, o acento antes
+    # do trecho deslocaria a ancora — o mesmo defeito que o CRLF causou na
+    # secao 8, por outra via.
+    mb = "coração à côté 😀 ERRADO fim"
+    ini_mb = mb.index("ERRADO")
+    a_mb = ancoragem.ancora_span(ini_mb, ini_mb + 6, ancoragem.COD_TEXTO_HTML)
+    novo_mb = ancoragem.aplicar_em_conteudo(mb, a_mb, "ERRADO", "certo")
+    checar(novo_mb == "coração à côté 😀 certo fim",
+           "aplicar span: acento e emoji ANTES do trecho nao deslocam a ancora")
+    checar(len("😀") == 1 and mb[ini_mb:ini_mb + 6] == "ERRADO",
+           "aplicar span: emoji fora do BMP conta como UM codepoint")
+
+    # --- 9f. a verificacao que impede o dano ----------------------------
+    msg = _recusa(ancoragem.aplicar_em_conteudo, conteudo, a_meio, "OUTRO", "x")
+    checar(msg is not None and "divergente" in msg.lower(),
+           "aplicar span: conteudo divergente RECUSA (o arquivo mudou)")
+    checar(msg is not None and "meio" in msg,
+           "aplicar span: a recusa DIZ o que achou no lugar, nao so que falhou")
+
+    fora = ancoragem.ancora_span(0, len(conteudo) + 1, ancoragem.COD_TEXTO_HTML)
+    checar(_recusa(ancoragem.aplicar_em_conteudo, conteudo, fora, "x", "y") is not None,
+           "aplicar span: intervalo alem do fim do arquivo recusa")
+    invertida = ancoragem.ancora_span(20, 5, ancoragem.COD_TEXTO_HTML)
+    checar(_recusa(ancoragem.aplicar_em_conteudo, conteudo, invertida, "x", "y")
+           is not None,
+           "aplicar span: intervalo invertido (fim < ini) recusa")
+    negativa = ancoragem.ancora_span(-1, 5, ancoragem.COD_TEXTO_HTML)
+    checar(_recusa(ancoragem.aplicar_em_conteudo, conteudo, negativa, "x", "y")
+           is not None,
+           "aplicar span: posicao negativa recusa (nao vira indice do fim)")
+    checar(_recusa(ancoragem.aplicar_em_conteudo, conteudo,
+                   {"t": "span", "cod": "texto"}, "x", "y") is not None,
+           "aplicar span: ancora sem posicoes recusa")
+    checar(_recusa(ancoragem.aplicar_em_conteudo, conteudo,
+                   {"t": "span", "ini": "0", "fim": "3", "cod": "texto"},
+                   "x", "y") is not None,
+           "aplicar span: posicao como TEXTO ('0') recusa, nao e convertida")
+    checar(_recusa(ancoragem.aplicar_em_conteudo, conteudo,
+                   {"t": "tipo-que-nao-existe"}, "x", "y") is not None,
+           "aplicar: tipo de ancora desconhecido recusa")
+
+    # Escape ambiguo: o trecho ja vinha escapado no arquivo de origem.
+    com_escape = 'texto com \\u00e7 dentro'
+    a_esc = ancoragem.ancora_span(0, len(com_escape), ancoragem.COD_JS_DUPLA)
+    msg = _recusa(ancoragem.aplicar_em_conteudo, com_escape, a_esc, com_escape, "novo")
+    checar(msg is not None and "barra" in msg.lower(),
+           "aplicar span: trecho que JA tem barra invertida recusa (escape ambiguo)")
+
+    # --- 9g. ancora por caminho em .json --------------------------------
+    doc = '{"slides": [{"texto": "  Erro aqui  "}, {"texto": "outro"}]}'
+    a_json = ancoragem.ancora_json("slides[0].texto")
+    saida = ancoragem.aplicar_em_conteudo(doc, a_json, "Erro aqui", "Certo aqui")
+    import json as _json
+    lido = _json.loads(saida)
+    checar(lido["slides"][0]["texto"] == "  Certo aqui  ",
+           "aplicar json: os espacos das pontas sao PRESERVADOS (afetam o player)")
+    checar(lido["slides"][1]["texto"] == "outro",
+           "aplicar json: os outros valores ficam intactos")
+    checar("ç" not in saida or "\\u" not in saida,
+           "aplicar json: acento continua legivel (ensure_ascii=False)")
+
+    checar(_recusa(ancoragem.aplicar_em_conteudo, "{isso nao e json",
+                   a_json, "x", "y") is not None,
+           "aplicar json: arquivo invalido ANTES do ajuste recusa")
+    checar(_recusa(ancoragem.aplicar_em_conteudo, doc,
+                   ancoragem.ancora_json("slides[9].texto"), "x", "y") is not None,
+           "aplicar json: indice que nao existe mais recusa")
+    checar(_recusa(ancoragem.aplicar_em_conteudo, doc,
+                   ancoragem.ancora_json("nao.existe.nada"), "x", "y") is not None,
+           "aplicar json: caminho que nao resolve recusa")
+    checar(_recusa(ancoragem.aplicar_em_conteudo, doc,
+                   ancoragem.ancora_json("slides"), "x", "y") is not None,
+           "aplicar json: valor que nao e texto (lista) recusa")
+    checar(_recusa(ancoragem.aplicar_em_conteudo, doc,
+                   ancoragem.ancora_json(""), "x", "y") is not None,
+           "aplicar json: caminho vazio recusa")
+    checar(_recusa(ancoragem.aplicar_em_conteudo, doc,
+                   ancoragem.ancora_json("slides[[0]].texto"), "x", "y") is not None,
+           "aplicar json: caminho malformado recusa")
+    checar(_recusa(ancoragem.aplicar_em_conteudo, doc, a_json,
+                   "texto que nao esta la", "y") is not None,
+           "aplicar json: valor divergente recusa")
+
+    # Com deslocamento (`off`): corrigir UMA palavra dentro do valor.
+    a_off = dict(a_json, off=len("Erro "), len=len("aqui"))
+    saida = ancoragem.aplicar_em_conteudo(doc, a_off, "aqui", "ali")
+    checar(_json.loads(saida)["slides"][0]["texto"] == "  Erro ali  ",
+           "aplicar json: com deslocamento troca so a palavra, preserva o resto")
+    checar(_recusa(ancoragem.aplicar_em_conteudo, doc,
+                   dict(a_json, off=999, len=4), "aqui", "ali") is not None,
+           "aplicar json: deslocamento fora do valor recusa")
+    checar(_recusa(ancoragem.aplicar_em_conteudo, doc,
+                   dict(a_json, off="2", len=4), "aqui", "ali") is not None,
+           "aplicar json: deslocamento como TEXTO recusa")
+
+    # --- 9h. JSON dentro de string JavaScript (padrao Storyline) ---------
+    interno = '{"title":"Bem vindo","n":1}'
+    js = "window.globalProvideData('slide', '" + interno.replace('"', '\\"') + "');"
+    ini_js = js.index("'{") + 1
+    fim_js = js.index("}'") + 1
+    a_jjs = ancoragem.ancora_json_em_js(
+        ini_js, fim_js, ancoragem.COD_JS_SIMPLES, "title"
+    )
+    saida = ancoragem.aplicar_em_conteudo(js, a_jjs, "Bem vindo", "Bem-vindo")
+    checar("Bem-vindo" in saida and saida.startswith("window.globalProvideData("),
+           "aplicar json_js: troca o valor e mantem a chamada em volta")
+    checar(saida.endswith("');"),
+           "aplicar json_js: a string JavaScript continua fechada")
+    checar(_recusa(ancoragem.aplicar_em_conteudo, js,
+                   ancoragem.ancora_json_em_js(0, 5, ancoragem.COD_JS_SIMPLES, "title"),
+                   "x", "y") is not None,
+           "aplicar json_js: intervalo que nao contem JSON valido recusa")
+    checar(_recusa(ancoragem.aplicar_em_conteudo, js,
+                   ancoragem.ancora_json_em_js(
+                       ini_js, fim_js, ancoragem.COD_JS_SIMPLES, "n"),
+                   "1", "2") is not None,
+           "aplicar json_js: valor que nao e texto (numero) recusa")
+    checar(_recusa(ancoragem.aplicar_em_conteudo, js,
+                   {"t": "json_js", "cam": "title", "cod": "js1"},
+                   "x", "y") is not None,
+           "aplicar json_js: ancora sem posicoes recusa")
+
+    # --- 9i. dois ajustes disputando o mesmo texto ----------------------
+    a1 = ancoragem.ancora_span(10, 20, ancoragem.COD_TEXTO_HTML)
+    a2 = ancoragem.ancora_span(15, 25, ancoragem.COD_TEXTO_HTML)   # sobrepoe a1
+    a3 = ancoragem.ancora_span(20, 30, ancoragem.COD_TEXTO_HTML)   # encosta, nao sobrepoe
+    aceitos, conflitos = ancoragem.separar_sobrepostos(
+        [(a1, "um"), (a2, "dois"), (a3, "tres")]
+    )
+    checar([i for _, i in aceitos] == ["um", "tres"],
+           "sobrepostos: mantem o PRIMEIRO do conflito e o que nao sobrepoe")
+    checar([i for i, _ in conflitos] == ["dois"],
+           "sobrepostos: o segundo do conflito e devolvido, nao descartado calado")
+    checar(conflitos and "escolha um dos dois" in conflitos[0][1],
+           "sobrepostos: a explicacao diz ao revisor o que fazer")
+
+    # A fronteira exata: fim de um == inicio do outro NAO e sobreposicao.
+    aceitos, conflitos = ancoragem.separar_sobrepostos([(a1, "um"), (a3, "tres")])
+    checar(len(aceitos) == 2 and not conflitos,
+           "sobrepostos: intervalos que se ENCOSTAM (fim==ini) nao conflitam")
+
+    # Ancora duplicada: o mesmo intervalo aprovado duas vezes.
+    aceitos, conflitos = ancoragem.separar_sobrepostos([(a1, "um"), (dict(a1), "copia")])
+    checar(len(aceitos) == 1 and len(conflitos) == 1,
+           "sobrepostos: ancora DUPLICADA (mesmo intervalo) vira conflito")
+
+    estrutural = ancoragem.ancora_json("slides[0].texto")
+    aceitos, conflitos = ancoragem.separar_sobrepostos(
+        [(estrutural, "j1"), (dict(estrutural), "j2")]
+    )
+    checar(len(aceitos) == 2 and not conflitos,
+           "sobrepostos: ancora sem posicao passa direto (V.4, limite declarado)")
+
+    # --- 9j. ordem de aplicacao: de tras para frente --------------------
+    ordenados = ancoragem.ordenar_para_aplicacao(
+        [(ancoragem.ancora_span(5, 8, "texto"), "a"),
+         (estrutural, "j"),
+         (ancoragem.ancora_span(50, 60, "texto"), "b"),
+         (ancoragem.ancora_span(20, 25, "texto"), "c")]
+    )
+    checar([i for _, i in ordenados] == ["b", "c", "a", "j"],
+           "ordenar: do FIM para o comeco, e a estrutural por ultimo")
+    checar([i for _, i in ancoragem.ordenar_para_aplicacao([])] == [],
+           "ordenar: lista vazia nao explode")
+
+
 def main() -> int:
     p = argparse.ArgumentParser(description="Testa a geracao do pacote revisado.")
     p.add_argument(
@@ -411,6 +713,8 @@ def main() -> int:
             )
     finally:
         shutil.rmtree(crlf, ignore_errors=True)
+
+    secao_ancoragem()
 
     print("\n" + "=" * 70)
     if _falhas:
