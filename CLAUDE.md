@@ -37,8 +37,10 @@ Decisões e medições de cada fase em `docs/requisitos/REQUISITOS-v2.0.md`.
   pela nuvem). A pasta antiga no OneDrive ainda existe (não foi apagada), mas não deve
   mais ser usada — pode haver dessincronia se alguém rodar os dois lugares ao mesmo tempo.
 - **Git**: repositório local + remoto privado em `https://github.com/igormag/sistema-revisao-ia`
-  (branch `master`). Só faça commit/push quando o usuário pedir explicitamente — nunca
-  por conta própria.
+  (branch `master`). **Commit e push fazem parte do processo — ver a regra completa em
+  "Commit e push" no fim deste arquivo.** A regra mudou em 2026-08-02: antes exigia pedido
+  explícito a cada vez, e o efeito prático era trabalho de um dia inteiro parado em árvore
+  suja, com 19 commits nunca enviados ao remoto.
 - **Ambiente virtual**: `.venv/` foi recriado do zero nesta pasta (não foi copiado do
   local antigo — venvs do Windows não sobrevivem bem a mudança de caminho). Instalado a
   partir de `requirements.txt`, que inclui `alembic` (faltava antes, foi corrigido).
@@ -885,10 +887,63 @@ documento dizendo para que serve e para quem.
 - Nunca versionar conteúdo de cliente: `.gitignore` já bloqueia `*.zip`, `*.pptx`,
   `*.docx`, `*.xlsx`, `*.db`, `.env` — não remover essas linhas sem entender o motivo
   (ver achados I.1/I.4 da auditoria).
-- Nunca fazer commit ou push sem o usuário pedir explicitamente.
+- Commit e push são parte do processo — **mas nunca com a verificação vermelha.** Ver
+  "Commit e push" abaixo.
 - **Nunca gastar crédito de API por conta própria — de nenhum provedor.** Vale para a
   Anthropic (`testar_fluxo.py`, `scripts/experimento_variabilidade.py`) e para o Gemini.
   Chamada real só quando o usuário pedir explicitamente naquela conversa; o gasto tem de
   vir de ele testar a ferramenta, não de verificação nossa. Para verificar código, usar os
   scripts de custo zero (`testar_aplicacao`, `testar_regras`, `testar_guias`,
   `verificar_acessibilidade`, `perfilar`) ou dublê de API, como o `testar_guias.py` já faz.
+
+## Commit e push (regra vigente desde 2026-08-02)
+
+**Commitar e empurrar fazem parte do trabalho, não são um passo extra a pedir.** Decisão
+do responsável: *"O commit e push fazem parte do processo ideal? Se sim, sempre faça commit
+e push."*
+
+A regra anterior — pedido explícito a cada vez — tinha um custo que só apareceu na
+prática: um dia inteiro de trabalho ficou em árvore suja, e o remoto estava **19 commits
+atrás**. Código não commitado não tem histórico, não tem cópia fora da máquina e não dá
+para bisseccionar.
+
+### Quando
+
+Ao **terminar uma unidade de trabalho coerente**, com a verificação verde. Não a cada
+arquivo salvo, e nunca no meio de algo pela metade.
+
+### Condições que continuam valendo
+
+1. **Verificação verde primeiro.** Rodar a suíte de custo zero antes de commitar. Commit
+   vermelho não serve para bisseccionar depois — e foi por isso que os dois commits de
+   2026-08-02 foram conferidos separadamente, cada um num worktree próprio.
+2. **Nada de segredo nem conteúdo de cliente.** O `.gitignore` é a rede (`.env`,
+   `backups/`, `dados-cliente/`, `capturas/`, `*.db`, `*.zip`, `*.docx`), mas **conferir
+   antes**: `git status --porcelain --ignored` e `git ls-files` mostram o que escapou. Uma
+   pasta nova entra no `.gitignore` como PASTA, não só por extensão — basta salvar ali um
+   `.png` de print de curso para o material do cliente escapar por uma extensão que
+   ninguém listou.
+3. **Push só quando for fast-forward.** Conferir com
+   `git merge-base --is-ancestor origin/master HEAD`. Se o remoto tiver commit que não
+   está aqui, buscar e integrar — nunca resolver com `--force`.
+4. **Mensagem que explica o POR QUÊ.** O histórico deste projeto é usado para responder
+   "por que isso é assim?"; um `git log` de "ajustes" não responde nada.
+5. **Commits separados por assunto**, quando os arquivos permitirem. Quando não
+   permitirem — `index.html` foi tocado por seis frentes em 2026-08-02 e não há como
+   fatiar por trecho sem modo interativo —, é melhor um commit maior com mensagem
+   detalhada que um commit que quebra a verificação.
+
+### O que continua exigindo pedido explícito
+
+- **Reescrever histórico já enviado**: `push --force`, `rebase` do que está no remoto,
+  `reset --hard` sobre commit publicado.
+- **Apagar branch ou tag** no remoto.
+- **Pular hook ou assinatura** (`--no-verify`, `--no-gpg-sign`). Hook que falha se
+  investiga, não se contorna.
+
+### Branch
+
+O trabalho vai direto em `master` — é a convenção do projeto e todo o histórico está lá,
+com um único responsável. **Se o projeto ganhar mais de uma pessoa mexendo no código, isto
+muda**: aí passa a ser branch por assunto + pull request, e esta seção precisa ser
+reescrita.
