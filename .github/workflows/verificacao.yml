@@ -330,6 +330,21 @@ jobs:
       - name: Piso de cobertura de linha (TST-2)
         run: python -m scripts.medir_cobertura
 
+      # O .env.example documenta o que o código lê? (OPS-6). Medido em
+      # 2026-08-03: `app/` lia 58 variáveis e o exemplo documentava 31 — faltavam
+      # blocos inteiros (todo o RENDER_*, todo o IA_VISUAL_*, todos os limites que
+      # contêm o SSRF do baixador). Quem faz deploy a partir do repositório não
+      # tinha como saber que essas chaves existem.
+      #
+      # Nos DOIS sentidos: variável lida e não documentada é botão invisível;
+      # variável documentada e não lida é pior — alguém preenche, reinicia o
+      # worker e acredita ter mudado alguma coisa.
+      #
+      # Não olha o `.env` real (não é versionado, e o portão ficaria verde ou
+      # vermelho conforme a máquina). Essa metade é do `verificar.bat`.
+      - name: O .env.example documenta o que o código lê (OPS-6)
+        run: python -m scripts.verificar_env
+
       # Links entre documentos + duas afirmações que envelhecem em silêncio.
       # Link quebrado em markdown não falha em lugar nenhum: o arquivo continua
       # abrindo e só quem clica descobre. Entrou ao mover os requisitos para

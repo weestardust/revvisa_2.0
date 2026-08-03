@@ -19,6 +19,28 @@ VERDE = "  [OK]   "
 VERMELHO = "  [FALTA]"
 AVISO = "  [!]    "
 
+RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def _pids_dos_workers(nomes: list[str]) -> list[tuple[str, int | None]]:
+    """
+    Pareia cada worker com o PID dele, para dar o que encerrar.
+
+    O `ping` do Celery devolve so o nome do no (`celery@MAQUINA`), e com dois
+    workers na mesma maquina os nomes sao IGUAIS — o que nao ajuda a escolher qual
+    fechar. O PID vem de `inspect().stats()`. Se a consulta falhar, devolve None em
+    vez de esconder o aviso: saber que ha dois workers ja e a informacao principal.
+    """
+    pids: dict[str, int | None] = {}
+    try:
+        from app.core.celery_app import celery_app
+        estatisticas = celery_app.control.inspect(timeout=3).stats() or {}
+        for no, dados in estatisticas.items():
+            pids[no] = (dados or {}).get("pid")
+    except Exception:      # pragma: no cover - diagnostico
+        pass
+    return [(nome, pids.get(nome)) for nome in nomes]
+
 
 def _porta_aberta(host: str, porta: int, timeout: float = 3.0) -> bool:
     """Tenta abrir uma conexao TCP — e como saber se um servico esta no ar."""
@@ -83,8 +105,26 @@ def verificar_worker(tentativas: int = 4) -> bool:
             return False
 
         if respostas:
-            nomes = ", ".join(sorted(n for r in respostas for n in r))
-            print(f"{VERDE} {len(respostas)} worker(s) conectado(s): {nomes}")
+            nomes = sorted(n for r in respostas for n in r)
+            if len(nomes) > 1:
+                # OPS-2. Dois workers na mesma fila nao dao erro em lugar nenhum:
+                # os dois pegam tarefas, e a revisao roda no que pegou primeiro.
+                # O sintoma e indireto e caro — foi a pegadinha das revisoes #34 e
+                # #36, que terminaram com zero apontamentos enquanto o log da
+                # janela aberta nao mostrava nada de errado (estava tudo
+                # acontecendo na outra). Duplo consumo de fila tambem significa
+                # duplo consumo de IA se os dois processarem lotes.
+                print(f"{AVISO} {len(nomes)} workers conectados a MESMA fila:")
+                for nome, pid in _pids_dos_workers(nomes):
+                    print(f"           - {nome}{f'  (PID {pid})' if pid else ''}")
+                print("           Provavelmente ha uma janela de worker antiga")
+                print("           aberta. A revisao roda em QUALQUER um deles, e o")
+                print("           log aparece so na janela que pegou a tarefa —")
+                print("           foi o que fez as revisoes #34/#36 parecerem")
+                print("           silenciosas. Feche as janelas extras (ou encerre")
+                print("           os PIDs acima) e deixe UM worker.")
+                return True
+            print(f"{VERDE} {len(nomes)} worker(s) conectado(s): {', '.join(nomes)}")
             return True
 
         if tentativa < tentativas:
@@ -383,6 +423,54 @@ def verificar_material_das_revisoes() -> bool:
     return True
 
 
+def verificar_env_da_maquina() -> bool:
+    """
+    O `.env` desta maquina esta em dia com o `.env.example`? (OPS-6, metade local)
+
+    A outra metade — "o `.env.example` documenta tudo que o codigo le" — e portao
+    de CI (`scripts/verificar_env.py`), porque o exemplo esta no repositorio. Esta
+    aqui nao pode ser: o `.env` real nao e versionado, e um portao que dependesse
+    dele ficaria verde ou vermelho conforme a maquina.
+
+    O que se procura e a divergencia que engana em silencio: a maquina onde a Fase
+    2 foi medida rodava com `IA_VISUAL_MAX_TELAS=200` e o padrao do codigo e 60 —
+    quem reproduzir o ambiente pelo repositorio corta as telas de mais conteudo e
+    nao entende por que os numeros nao batem com os do relatorio.
+
+    Nao falha o diagnostico: chave comentada e uso legitimo (aceitar o padrao). O
+    que ela faz e mostrar a diferenca, que hoje nao aparece em lugar nenhum.
+    """
+    import re
+
+    print("\n9. .env DESTA MAQUINA x .env.example")
+    caminho_env = os.path.join(RAIZ, ".env")
+    caminho_ex = os.path.join(RAIZ, ".env.example")
+    if not os.path.exists(caminho_env):
+        print(f"{AVISO} Nao ha .env nesta pasta; o sistema roda nos padroes do codigo.")
+        return True
+
+    def _definidas(caminho: str, com_comentario: bool) -> set[str]:
+        padrao = r"^#?\s*([A-Z][A-Z0-9_]*)\s*=" if com_comentario else r"^([A-Z][A-Z0-9_]*)\s*="
+        with open(caminho, encoding="utf-8") as f:
+            return set(re.findall(padrao, f.read(), re.M))
+
+    reais = _definidas(caminho_env, False)
+    exemplo = _definidas(caminho_ex, True)
+
+    so_no_env = sorted(reais - exemplo)
+    if so_no_env:
+        print(f"{AVISO} {len(so_no_env)} chave(s) so no .env desta maquina, sem")
+        print("           equivalente no .env.example — outro ambiente nao tem como")
+        print(f"           saber que existem: {', '.join(so_no_env)}")
+    else:
+        print(f"{VERDE} Toda chave do .env desta maquina existe no .env.example.")
+
+    nao_definidas = sorted(exemplo - reais)
+    print(f"{VERDE} {len(reais)} chave(s) definida(s) aqui; {len(nao_definidas)} "
+          f"no padrao do codigo.")
+    return True
+
+
 def _pasta_de_uploads() -> str:
     """Onde os uploads caem hoje — lido do mesmo lugar que a API le."""
     import tempfile
@@ -403,6 +491,7 @@ def main() -> None:
         verificar_migracoes(),
         verificar_material_das_revisoes(),
         verificar_css(),
+        verificar_env_da_maquina(),
     ]
 
     print("\n" + "=" * 68)
