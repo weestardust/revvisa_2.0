@@ -34,6 +34,7 @@ primeiro; os preços conferidos na fonte e o modelo de cobrança, no segundo.
 |---|---|
 | [PLANO-EVOLUCAO.md](tecnico/PLANO-EVOLUCAO.md) | **Plano de ataque vigente.** Itens por dimensão da auditoria, com critério de aceite. Item sem critério de aceite não entra |
 | [AUDITORIA-TECNICA.md](tecnico/AUDITORIA-TECNICA.md) | Achados de segurança e qualidade, por severidade, com o método de medição e a declaração de conflito de interesse |
+| [ROTEIRO-SEG-5.md](tecnico/ROTEIRO-SEG-5.md) | **Passo a passo para executar**: rotacionar os segredos e apagar a pasta antiga do OneDrive. Escrito em 2026-08-03 para ser seguido na máquina, com os comandos prontos e o que conferir no fim |
 | [SEGURANCA-DADOS-E-IA-MULTIPROVEDOR.md](tecnico/SEGURANCA-DADOS-E-IA-MULTIPROVEDOR.md) · [.pdf](tecnico/SEGURANCA-DADOS-E-IA-MULTIPROVEDOR.pdf) | Retenção de dados por fornecedor de IA e estratégia de usar (ou não) mais de um |
 
 ## requisitos/

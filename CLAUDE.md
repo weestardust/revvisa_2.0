@@ -778,6 +778,53 @@ o item de maior tempo de espera do projeto. O roteiro do que ele precisa entrega
 tratado em sessão própria. Onde o sistema vai morar tem roteiro em duas etapas na §6c do
 plano; a Etapa 0 (endurecer a máquina atual) não depende de servidor.
 
+## Construir a medição antes de esperar por ela (2026-08-03, tarde)
+
+Rodada nascida de *"traga a estratégia de ataque"*. O diagnóstico que mudou a ordem:
+**o projeto não tem mais déficit de verificação de código** — 26 scripts verdes. O que
+trava valor é um segredo vivo fora do perímetro, uma medição de qualidade que não
+existe, e documentos que erram sobre o próprio produto. Detalhes na
+[v2.5](docs/requisitos/REQUISITOS-v2.5.md).
+
+- **O gabarito deixou de ser trabalho de dias (MED-1)**: `scripts/gabarito.py` troca o
+  enunciado de *escrever uma lista* para *preencher uma coluna*. `trechos` exporta os
+  fragmentos para marcação **às cegas** (recall), `achados` exporta os apontamentos para
+  julgamento explícito (precisão), `comparar` calcula os dois e **lista os erros que o
+  sistema não achou** — que é o produto mais útil. Dois arquivos, não duas abas: com as
+  listas juntas, quem marca lê os achados ao lado e o recall passa a medir concordância
+  com a IA. **Precisa de uma revisão nova** — as 41 existentes perderam o material.
+- **A triagem NÃO serve de gabarito (MED-2)**: 303 aceitos, **1 rejeitado**, 613
+  pendentes → "precisão" de **99,7%**. E a revisão #33 tem **210 aceitos com 4 registros
+  de auditoria de triagem** — saíram da ação em massa. **O FEAT-12 herda o furo** e não
+  deve ser construído antes de haver triagem item a item.
+- **A cobertura era 81%, não 41% (TST-2)**: `scripts/medir_cobertura.py` com piso que
+  falha. O plano pedia piso de 40% herdado da auditoria; a primeira execução deu
+  **81,1%** — a suíte crescera de 15 para 26 scripts, e o `testar_auth` levou `auth.py`
+  de 0% para 92,3%. Piso em **75%**. `sys.monitoring` e não `settrace`, que é por thread
+  e fez a auditoria descartar uma medição inteira.
+- **ROB-2**: `ancoragem.py` de **47,7% para 96,6%** (a auditoria dizia 30%); o
+  `testar_aplicacao` foi de 18 para 89 verificações.
+- **Três defeitos apareceram por terem ido medir**: o exportador de XLSX quebrava com
+  caractere de controle vindo do material do cliente (**ROB-5** — 0 dos 917 apontamentos
+  tem hoje, por isso nunca estourou); **41 de 41 revisões perderam o material original**
+  porque `SCORM_TEMP_DIR` cai na pasta temporária do Windows (**OPS-7**, "Gerar pacote
+  revisado" não tem de onde extrair, decisão pendente de onde o material deve morar); e
+  a capacidade negada em quatro lugares (abaixo).
+- **"Não está ligado ao pipeline" sobreviveu em quatro lugares até 2026-08-03 (DOC-4)**:
+  o renderizador foi ligado em 2026-08-02, e a §5.1 do relatório de diretoria, o USO-9, o `CLAUDE.md` e
+  **um comentário em cima da própria chamada** diziam o contrário. Desta vez o erro era
+  **para menos** — negava capacidade existente. Virou lint calibrado por medição:
+  vocabulário amplo acusa 40+ linhas (trabalho burro, lint desligado), o estreito acusou
+  **7, das quais 2 eram falsas de verdade**.
+- **OPS-6**: `app/` lê **58** variáveis e o `.env.example` documentava **31** — faltavam
+  `RENDER_*`, `IA_VISUAL_*` e **todos os limites que contêm o SSRF**.
+- **BD-3** (`scripts/backup.py`, cópia verificada com `integrity_check` +
+  `foreign_key_check`, cópia ruim apagada) e **OPS-2** (dois workers na fila viram aviso
+  com PID).
+- **SEG-5 pronto para executar**: [roteiro](docs/tecnico/ROTEIRO-SEG-5.md). Medido —
+  `ANTHROPIC_API_KEY` e `SECRET_KEY` em uso têm impressão digital **idêntica** à cópia no
+  OneDrive; o grave é o `SECRET_KEY`, que forja token de AdminGlobal sem senha e sem log.
+
 ## CI (GitHub Actions)
 
 `.github/workflows/verificacao.yml` roda a cada push/PR em `master`, tudo a custo zero e
