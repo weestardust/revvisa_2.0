@@ -1,0 +1,363 @@
+"""
+O que foi — e o que NAO foi — revisado nesta revisao.
+
+Por que este modulo existe
+--------------------------
+Dois relatos de uso real, no mesmo dia (2026-08-02), com a mesma causa:
+
+1. **"Revisei um DOCX, aceitei os ajustes, gerei o pacote e ao abrir o arquivo
+   nao veio nenhum ajuste aplicado."**
+   O sistema tinha aplicado tudo. Medicao no arquivo entregue: 35 linhas com a
+   coluna `Translation` alterada, 0 na `Source Text` — exatamente os "35 de 40"
+   que a tela informou. Acontece que aquele `.docx` era um **export de traducao
+   do Storyline**: uma tabela de 1.442 linhas em que `Source Text` e
+   `Translation` comecam IDENTICAS. Corrigimos a segunda e deixamos a primeira
+   intacta de proposito (e a base de comparacao, e e por ela que o Storyline
+   casa o texto na reimportacao). Quem abre o Word le a coluna da esquerda,
+   encontra o texto errado ainda la, e conclui que nada foi feito.
+
+2. **"Na revisao do link nao veio nenhum ajuste visual. Nao foi revisado ou
+   esta bom mesmo?"**
+   Nao foi revisado. A entrada por endereco baixa so `.html`, `.js` e `.json`
+   (`baixador.EXTENSOES_BAIXADAS`) — nenhuma imagem, nem o CSS. Nao havia o que
+   olhar. Mas a aba "Visual" aparecia vazia e **muda**, e aba vazia se le como
+   "conferimos e esta tudo certo".
+
+O defeito e o mesmo nos dois casos, e e o mesmo da familia registrada na v2.1
+("Concluido Parcial com zero apontamentos"): **a ausencia de achado nao se
+distingue da ausencia de verificacao**. Essa e a leitura mais cara que este
+sistema pode induzir, porque aprova material que ninguem olhou.
+
+Como e apurado
+--------------
+Tudo aqui e DERIVADO do que ja esta gravado — nao ha coluna nova e nao ha flag
+nova para alguem esquecer de preencher:
+
+- o formato vem da extensao do arquivo enviado;
+- "e export de traducao do Storyline?" vem de existir apontamento com
+  `tipo_elemento == 'traducao'`, que so o caminho de traducao produz;
+- "entrou por link?" vem da trilha de auditoria do upload, que grava `url=`;
+- "a paleta de marca chegou a rodar?" vem de existir paleta cadastrada.
+
+Consequencia boa de derivar: vale RETROATIVAMENTE, para as revisoes que ja
+estao no banco — inclusive as duas que geraram os relatos acima.
+
+O que este modulo NAO faz
+-------------------------
+Nao afirma que o que foi revisado esta correto. Ele responde "isto foi olhado,
+aquilo nao foi", que e outra pergunta — e a que estava sem resposta.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from app.db.models import (
+    Apontamento,
+    EscopoApontamento,
+    LogAuditoria,
+    PaletaMarca,
+    ProjetoCurso,
+    RevisaoSCORM,
+)
+
+logger = logging.getLogger(__name__)
+
+# Extensoes que o `baixador` traz numa entrada por endereco. Importado de la
+# para nao virar duas listas que divergem em silencio.
+try:
+    from app.services.baixador import EXTENSOES_BAIXADAS
+except Exception:  # pragma: no cover - o modulo existe; a guarda e barata
+    EXTENSOES_BAIXADAS = (".html", ".htm", ".js", ".json")
+
+
+def _entrou_por_link(db: Session, revisao: RevisaoSCORM) -> bool:
+    """A revisao nasceu de um endereco web? A trilha de upload grava `url=`."""
+    detalhe = db.execute(
+        select(LogAuditoria.detalhe).where(
+            LogAuditoria.recurso == f"revisao:{revisao.id}"
+        )
+    ).scalars().all()
+    return any(d and "url=" in d for d in detalhe)
+
+
+def _e_traducao_storyline(db: Session, revisao: RevisaoSCORM) -> bool:
+    """
+    O `.docx` era um export de traducao do Storyline?
+
+    `tipo_elemento == 'traducao'` so e gravado pelo caminho de traducao
+    (`tasks._extrair_de_traducao_storyline`). Um `.docx` comum grava
+    'paragrafo'. E o marcador mais confiavel que existe sem reabrir o arquivo.
+    """
+    n = db.execute(
+        select(func.count(Apontamento.id)).where(
+            Apontamento.revisao_id == revisao.id,
+            Apontamento.tipo_elemento == "traducao",
+        )
+    ).scalar_one()
+    return bool(n)
+
+
+def _tem_apontamento(db: Session, revisao: RevisaoSCORM) -> bool:
+    """Esta revisao gerou algum apontamento? (base da deducao de subtipo)"""
+    return bool(db.execute(
+        select(func.count(Apontamento.id)).where(
+            Apontamento.revisao_id == revisao.id
+        )
+    ).scalar_one())
+
+
+def _tem_paleta(db: Session, revisao: RevisaoSCORM) -> bool:
+    """Existe paleta de marca que alcance este projeto (casa, cliente ou ele)?"""
+    projeto = db.get(ProjetoCurso, revisao.projeto_id) if revisao.projeto_id else None
+    if projeto is None:
+        return False
+    n = db.execute(
+        select(func.count(PaletaMarca.id)).where(
+            (PaletaMarca.projeto_id == projeto.id)
+            | (PaletaMarca.cliente_id == projeto.cliente_id)
+            | (
+                (PaletaMarca.cliente_id.is_(None))
+                & (PaletaMarca.projeto_id.is_(None))
+            )
+        )
+    ).scalar_one()
+    return bool(n)
+
+
+def _visual_ligado() -> bool:
+    """
+    Leitura da MESMA variavel que o worker le (`tasks._IA_VISUAL_ATIVA`).
+
+    Ressalva honesta: o worker le o ambiente ao SUBIR. Se alguem editou o `.env`
+    sem reiniciar o worker, o que a API responde aqui e a intencao, nao o que
+    rodou. Por isso o texto que sai daqui nunca afirma "a analise visual rodou"
+    — quando ela roda, quem prova sao os apontamentos de escopo Visual.
+    """
+    return os.getenv("IA_VISUAL_ATIVA", "").strip().lower() in ("1", "true", "sim")
+
+
+def _telas_pedidas(revisao: RevisaoSCORM) -> bool:
+    """
+    Esta revisao pediu analise de telas?
+
+    Desde 2026-08-02 quem envia escolhe (`escopo_json`). Revisao anterior a
+    isso nao tem escolha gravada, e ai vale o que o ambiente dizia — que e o
+    unico dado disponivel e ja vem com a ressalva de `_visual_ligado`.
+    """
+    return bool(revisao.escopo_pedido({"telas": _visual_ligado()})["telas"])
+
+
+def descrever(db: Session, revisao: RevisaoSCORM) -> dict:
+    """
+    Monta o quadro de cobertura desta revisao, pronto para a tela.
+
+    Formato:
+        {
+          "formato": "texto curto do que foi reconhecido",
+          "revisado": ["..."],       # o que foi de fato olhado
+          "nao_revisado": ["..."],   # o que NAO foi, com o motivo em cada linha
+          "onde_o_ajuste_entra": "..." | None,
+        }
+
+    `nao_revisado` nunca vem vazio por preguica: se nao houver nada a declarar,
+    a lista fica vazia de verdade e a tela nao mostra a secao.
+    """
+    nome = (revisao.nome_arquivo_original or "").lower()
+    revisado: list[str] = []
+    nao_revisado: list[str] = []
+    onde: str | None = None
+
+    # "Revisar so as telas" e uma escolha valida desde 2026-08-02, e nesse caso
+    # a ausencia de apontamento de texto NAO e um resultado — e o que foi
+    # pedido. Sem esta linha o quadro diria "revisamos o texto" sobre uma
+    # revisao que nao mandou um unico fragmento de texto para a IA.
+    escopo = revisao.escopo_pedido({"telas": _visual_ligado()})
+    if not escopo["texto"]:
+        nao_revisado.append(
+            "O TEXTO do material: você pediu esta revisão sem ele. Nenhum "
+            "fragmento foi enviado para revisão linguística, e por isso não há "
+            "ajuste para aplicar no arquivo."
+        )
+
+    por_link = _entrou_por_link(db, revisao)
+    visual_encontrado = db.execute(
+        select(func.count(Apontamento.id)).where(
+            Apontamento.revisao_id == revisao.id,
+            Apontamento.escopo == EscopoApontamento.VISUAL,
+        )
+    ).scalar_one()
+
+    # ---------------------------------------------------------------- DOCX
+    if nome.endswith(".docx") and _e_traducao_storyline(db, revisao):
+        formato = "Word de exportação para tradução do Storyline"
+        revisado.append(
+            "O texto da coluna Translation — é a única coluna revisável e a "
+            "única que o Storyline lê ao reimportar."
+        )
+        nao_revisado.append(
+            "A coluna Source Text: ela é a base de comparação de quem revisa, e "
+            "é por ela que o Storyline reconhece qual texto substituir. "
+            "Alterá-la quebraria a reimportação."
+        )
+        nao_revisado.append(
+            "As colunas ID e Type: o ID é o que casa o texto com a tela na "
+            "reimportação; mudá-lo perderia o vínculo."
+        )
+        onde = (
+            "Somente na coluna Translation. A coluna Source Text continua "
+            "mostrando o texto ORIGINAL de propósito — as duas nascem iguais "
+            "neste arquivo, então, ao abrir no Word, compare-as: onde as duas "
+            "colunas diferem, houve correção. Depois é só reimportar o arquivo "
+            "no Storyline pela função de tradução."
+        )
+        if not _telas_pedidas(revisao):
+            # A frase muda conforme QUEM decidiu. Dizer "está desligada por
+            # custo" para quem desmarcou a caixa seria culpar a configuracao
+            # por uma escolha da pessoa — e ela reabriria o `.env` atras de um
+            # problema que nao existe.
+            if revisao.escopo_json:
+                nao_revisado.append(
+                    "A análise das telas: não foi pedida neste envio. Para "
+                    "incluí-la, marque \"Telas\" ao enviar o material."
+                )
+            else:
+                nao_revisado.append(
+                    "A análise visual das telas (os prints que este arquivo "
+                    "traz): não estava ligada quando esta revisão rodou."
+                )
+
+    elif nome.endswith(".docx"):
+        # O subtipo (export de tradução x Word comum) é deduzido dos
+        # apontamentos. Sem NENHUM apontamento não há do que deduzir — e
+        # afirmar "Word comum" seria inventar. Acontece de verdade quando a
+        # revisão de texto não foi pedida e a análise de telas não achou nada.
+        if not _tem_apontamento(db, revisao):
+            formato = "Documento Word (subtipo não identificado)"
+            nao_revisado.append(
+                "Não é possível dizer aqui se este arquivo é um Word comum ou "
+                "uma exportação de tradução do Storyline: essa distinção é "
+                "deduzida dos apontamentos, e esta revisão não gerou nenhum."
+            )
+        else:
+            formato = "Documento Word"
+        revisado.append("O texto do corpo do documento.")
+        nao_revisado.append(
+            "Cabeçalho, rodapé, notas de rodapé e comentários: só o corpo "
+            "(word/document.xml) é lido."
+        )
+        onde = "No próprio texto do documento."
+
+    # ---------------------------------------------------------------- PPTX
+    elif nome.endswith(".pptx"):
+        formato = "Apresentação PowerPoint"
+        revisado.append("O texto dos slides.")
+        nao_revisado.append(
+            "O que está dentro de imagem (texto em print, gráfico ou "
+            "diagrama): não é lido, porque não é texto para o arquivo."
+        )
+        nao_revisado.append(
+            "A aparência dos slides (alinhamento, sobreposição, corte de "
+            "texto): exigiria renderizar a apresentação, o que o sistema "
+            "ainda não faz."
+        )
+        onde = "No texto dos slides."
+
+    # ----------------------------------------------------------------- SRT
+    elif nome.endswith(".srt"):
+        formato = "Legenda .srt"
+        revisado.append("O texto de cada bloco de legenda.")
+        nao_revisado.append(
+            "Os tempos e a numeração: nunca são tocados — mexer neles "
+            "dessincronizaria o vídeo dali em diante."
+        )
+        nao_revisado.append(
+            "Se a frase corrigida ainda cabe na tela e dá tempo de ler: são "
+            "restrições de legenda que a revisão de texto não conhece. Se "
+            "importarem, cadastre-as como critério de qualidade do projeto."
+        )
+        onde = "No texto das legendas, com os tempos preservados."
+
+    # -------------------------------------------------- curso vindo de link
+    elif por_link:
+        formato = "Curso publicado, baixado por endereço"
+        revisado.append(
+            "O texto encontrado nos arquivos "
+            + ", ".join(EXTENSOES_BAIXADAS)
+            + " do endereço informado."
+        )
+        if not _telas_pedidas(revisao):
+            nao_revisado.append(
+                "Imagens, vídeos e CSS: não foram baixados — para revisão de "
+                "texto nenhum byte deles seria lido, e são a quase totalidade "
+                "do peso de um curso. Ao pedir a análise de telas, eles vêm."
+            )
+        if _telas_pedidas(revisao):
+            revisado.append(
+                "As telas do curso, renderizadas em navegador a partir do "
+                "material baixado."
+            )
+        else:
+            nao_revisado.append(
+                "As telas do curso: a análise visual não foi pedida neste "
+                "envio. Ao marcar \"Telas\", o curso é baixado com CSS e "
+                "imagens e cada tela é renderizada e analisada."
+            )
+        if not _tem_paleta(db, revisao):
+            nao_revisado.append(
+                "A conferência de cor da marca não rodou: não há paleta "
+                "cadastrada para este cliente/projeto. Cadastre em "
+                "Cadastro → Paleta de marca."
+            )
+
+    # ------------------------------------------------------- SCORM e afins
+    else:
+        formato = "Pacote do curso"
+        revisado.append("O texto encontrado nos arquivos do pacote.")
+        nao_revisado.append(
+            "O que está dentro de imagem ou vídeo: não é lido."
+        )
+        if _telas_pedidas(revisao):
+            revisado.append(
+                "As telas do curso, renderizadas em navegador a partir do "
+                "pacote."
+            )
+            nao_revisado.append(
+                "Telas que só aparecem depois de o aluno interagir (responder, "
+                "clicar, preencher): a captura não clica em nada. E tela com "
+                "rolagem interna é descartada da análise visual — o texto dela "
+                "é revisado, mas o visual precisa de conferência manual."
+            )
+        else:
+            nao_revisado.append(
+                "A aparência do curso no navegador: a análise de telas não foi "
+                "pedida neste envio. Ao marcar \"Telas\", o curso é aberto num "
+                "navegador e cada tela é capturada e analisada."
+            )
+        if not _tem_paleta(db, revisao):
+            nao_revisado.append(
+                "A conferência de cor da marca não rodou: não há paleta "
+                "cadastrada para este cliente/projeto."
+            )
+        onde = "Nos arquivos de texto do pacote."
+
+    return {
+        "formato": formato,
+        "revisado": revisado,
+        "nao_revisado": nao_revisado,
+        "onde_o_ajuste_entra": onde,
+        # A frase que fecha o buraco: aba "Visual" vazia deixa de poder ser
+        # lida como "conferimos e esta tudo certo". So aparece quando NAO ha
+        # achado visual — havendo achado, a lista fala por si.
+        "aviso_visual": (
+            None
+            if visual_encontrado
+            else "Esta revisão não gerou nenhum apontamento visual. Isso NÃO "
+                 "significa que o visual está aprovado — veja ao lado o que "
+                 "ficou de fora."
+        ),
+    }

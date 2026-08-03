@@ -85,6 +85,13 @@ _RE_EMBED = re.compile(r'r:embed="([^"]+)"')
 # relatorio: e como o autor ve a tela dentro da ferramenta.
 _RE_NOME_TELA = re.compile(r'<wp:docPr[^>]*name="([^"]*)"')
 
+# Identificador interno do Storyline (UUID). Quando a tela nao tem titulo
+# legivel, o recuo cai nele — e um UUID na coluna "Tela" do relatorio nao
+# ajuda o revisor a localizar nada dentro do editor.
+_RE_UUID = re.compile(
+    r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I
+)
+
 _RE_RELACAO_IMAGEM = re.compile(
     r'<Relationship[^>]*Id="([^"]+)"[^>]*/?>', re.S
 )
@@ -108,6 +115,17 @@ class TelaTraducao:
     caminho_imagem: str = ""
     mime: str = ""
     textos: list[str] = field(default_factory=list)
+    # Caminho do print DENTRO do container (ex.: "media/image37.bin"), como o
+    # `.docx` o nomeia. Diferente de `caminho_imagem`, que aponta para a pasta
+    # de extracao e morre com ela (o worker apaga a pasta num `finally`, e tem
+    # de apagar mesmo: conteudo de cliente nao fica residente em disco).
+    #
+    # Existe para o print sobreviver a revisao SEM copiar 150 MB de imagem
+    # para lugar nenhum: o `.docx` original ja fica guardado pelo mesmo prazo
+    # do relatorio, entao a referencia basta para reabrir e servir a imagem sob
+    # demanda. E o que a coluna `Apontamento.captura_ref` foi desenhada para
+    # guardar em 2026-07-25 (RF-047) e nunca recebeu.
+    membro: str = ""
 
     @property
     def tem_imagem(self) -> bool:
@@ -234,6 +252,10 @@ def ler_telas(pasta_raiz: str) -> list[TelaTraducao]:
                     if mime:
                         atual.caminho_imagem = absoluto
                         atual.mime = mime
+                        # `alvo` ja vem sem a barra inicial (o mapa faz lstrip):
+                        # e a chave do membro dentro do container, do jeito que
+                        # o `zipfile` vai pedir depois para servir a imagem.
+                        atual.membro = alvo
                     else:
                         logger.info(
                             "Tela '%s': imagem em formato nao reconhecido (%s).",
@@ -259,9 +281,35 @@ def ler_telas(pasta_raiz: str) -> list[TelaTraducao]:
     return telas
 
 
-def intervalos_da_coluna_traducao(documento: str) -> list[tuple[int, int]]:
+def mapa_de_capturas(pasta_raiz: str) -> dict[str, str]:
     """
-    Posicoes (inicio, fim) de cada `<w:t>` que vive na coluna `Translation`.
+    `{nome da tela: membro do print dentro do container}`.
+
+    Serve para o apontamento guardar em `captura_ref` a referencia do print da
+    tela onde ele foi encontrado — e o revisor abrir a imagem no relatorio em
+    vez de procurar a tela no editor.
+
+    Vale para apontamento de TEXTO tambem, nao so visual: num export de
+    traducao a esmagadora maioria dos apontamentos e de texto (768 de 812 no
+    banco em 2026-08-02), e sao justamente eles que o revisor precisa
+    localizar. O vinculo existe porque o nome da tela ja acompanha cada
+    fragmento desde `intervalos_da_coluna_traducao`.
+
+    Nomes repetidos: fica o PRIMEIRO. Duas telas com o mesmo titulo existem
+    (camadas de um mesmo slide costumam repetir o rotulo), e escolher a ultima
+    trocaria a imagem de todas as anteriores — errar sempre para o mesmo lado
+    e pior que errar no desempate, porque some com a primeira ocorrencia.
+    """
+    mapa: dict[str, str] = {}
+    for tela in ler_telas(pasta_raiz):
+        if tela.nome and tela.membro and tela.nome not in mapa:
+            mapa[tela.nome] = tela.membro
+    return mapa
+
+
+def intervalos_da_coluna_traducao(documento: str) -> list[tuple[int, int, str]]:
+    """
+    Posicoes (inicio, fim, tela) de cada `<w:t>` que vive na coluna `Translation`.
 
     E o que permite ao extrator revisar SO essa coluna, preservando a ancora
     por intervalo bruto que o resto do sistema usa. Trabalha sobre o texto do
@@ -272,15 +320,48 @@ def intervalos_da_coluna_traducao(documento: str) -> list[tuple[int, int]]:
     Storyline usa para casar o texto na reimportacao), o `Type` (nome do objeto
     no editor) e o `Source Text` (o original de referencia) — nenhum deles
     revisavel, e dois deles perigosos de reescrever.
+
+    O NOME DA TELA (terceiro item) foi acrescentado em 2026-08-02. Ele ja
+    existia no documento — e o titulo da tabela de cabecalho que abre cada
+    trecho, o mesmo que `ler_telas` usa — mas nao chegava ao apontamento, e por
+    isso a coluna "Tela" do relatorio aparecia vazia em TODA revisao. Sem ela,
+    um apontamento num arquivo de 1.442 linhas nao diz onde procurar: o revisor
+    recebe a correcao e nao sabe a que tela do curso ela pertence.
+
+    A varredura e a mesma de `ler_telas` (tabela de cabecalho abre a tela,
+    tabelas de texto seguintes pertencem a ela), so que percorrendo com
+    `finditer` para ter as posicoes absolutas.
     """
-    intervalos: list[tuple[int, int]] = []
+    intervalos: list[tuple[int, int, str]] = []
+    tela_atual = ""
 
     for tabela in _RE_TABELA.finditer(documento):
         corpo = tabela.group(0)
         base = tabela.start()
 
         linhas = list(_RE_LINHA.finditer(corpo))
-        if not linhas or not _e_cabecalho_de_textos(_celulas(linhas[0].group(0))):
+        if not linhas:
+            continue
+
+        primeira = _celulas(linhas[0].group(0))
+        rotulo = _so_letras(primeira[0]) if primeira else ""
+
+        # Tabela de cabecalho: troca a tela corrente e nao tem texto revisavel.
+        if rotulo in ("slideid", "layerid", "sceneid"):
+            nome = _RE_NOME_TELA.search(corpo)
+            bruto_nome = (
+                nome.group(1) if nome
+                else (primeira[1] if len(primeira) > 1 else rotulo)
+            )
+            # Quando nao ha titulo legivel, o recuo e o ID — que no Storyline e
+            # um UUID. "dcb998fa-2c28-4ab3-bed2-15abbd5f6787" na coluna "Tela"
+            # do relatorio nao ajuda ninguem a achar nada; vazio (que a tela
+            # mostra como tracinho) e mais honesto que um identificador que o
+            # revisor nao consegue procurar no editor.
+            tela_atual = "" if _RE_UUID.fullmatch(bruto_nome.strip()) else bruto_nome
+            continue
+
+        if not _e_cabecalho_de_textos(primeira):
             continue
 
         for linha in linhas[1:]:
@@ -291,7 +372,9 @@ def intervalos_da_coluna_traducao(documento: str) -> list[tuple[int, int]]:
             deslocamento = base + linha.start() + celula.start()
             for texto in _RE_TEXTO.finditer(celula.group(0)):
                 intervalos.append(
-                    (deslocamento + texto.start(1), deslocamento + texto.end(1))
+                    (deslocamento + texto.start(1),
+                     deslocamento + texto.end(1),
+                     tela_atual)
                 )
 
     return intervalos

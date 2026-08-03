@@ -354,18 +354,65 @@ def registrar_consumo(
     revisao: RevisaoSCORM, provedor: str, modelo: str, uso: Uso
 ) -> float | None:
     """
-    Grava o consumo na revisao e devolve o custo estimado (ou None).
+    SOMA o consumo desta etapa ao da revisao e devolve o custo DA ETAPA.
 
     O custo e CONGELADO aqui, e nao recalculado na leitura, pela mesma razao do
     `regras_snapshot` (RF-041): preco de tabela muda, e recalcular depois faria
     o historico de custo mudar sozinho — uma revisao de marco passaria a
     "custar" o preco de setembro. Nao comita: quem chama decide a transacao.
+
+    POR QUE SOMA, e nao atribui (corrigido em 2026-08-02)
+    -----------------------------------------------------
+    Ate aqui esta funcao fazia `revisao.ia_tokens_entrada = uso.entrada`. Isso
+    estava certo enquanto havia UMA chamada de IA por revisao. Hoje ha ate
+    tres — revisao de texto, analise visual e parecer andragogico — e cada uma
+    chama isto no seu proprio `finally`. Resultado: **o banco guardava so a
+    ultima**, que costuma ser a menor.
+
+    Medido na revisao #40 (2026-08-02), com as tres etapas ligadas:
+
+        texto   106.046 tokens  US$ 0,5149
+        visual   46.203 tokens  US$ 0,1730
+        parecer  17.518 tokens  US$ 0,0625   <- era so este que ficava gravado
+
+    A revisao custou **US$ 0,75** e o banco dizia **US$ 0,06**, doze vezes
+    menos. E o numero que o teto mensal (P0.12/OPS-1) soma para decidir se
+    bloqueia o proximo upload — ou seja, o mecanismo que existe para impedir
+    estouro de custo estava subestimando o gasto em uma ordem de grandeza,
+    **em silencio e sem nada quebrar**.
+
+    Somar tambem e o comportamento certo quando o Celery reentrega a tarefa
+    (achado W.1): as duas execucoes gastaram dinheiro de verdade.
+
+    Limite declarado: `ia_provedor` e `ia_modelo` guardam a PRIMEIRA etapa (a
+    revisao de texto, que e a maior e a que o historico de medicao compara).
+    Se um dia as etapas usarem provedores diferentes, o custo somado continua
+    correto — cada parcela e calculada com o preco do proprio modelo —, mas a
+    atribuicao por provedor no painel ficara toda no primeiro. Hoje isso nao
+    acontece: `IA_VISUAL_PROVEDOR` e `IA_GUIA_PROVEDOR` caem no provedor de
+    texto quando nao configurados.
     """
-    revisao.ia_provedor = provedor
-    revisao.ia_modelo = modelo
-    revisao.ia_tokens_entrada = uso.entrada
-    revisao.ia_tokens_saida = uso.saida
-    revisao.ia_tokens_cache_leitura = uso.cache_leitura
-    revisao.ia_tokens_cache_escrita = uso.cache_escrita
-    revisao.ia_custo_usd = calcular_custo(modelo, uso)
-    return revisao.ia_custo_usd
+    # Primeira etapa define o provedor/modelo de referencia da revisao.
+    if not revisao.ia_provedor:
+        revisao.ia_provedor = provedor
+        revisao.ia_modelo = modelo
+    elif revisao.ia_modelo != modelo:
+        logger.info(
+            "Revisao %s: etapa em modelo diferente (%s vs %s registrado). O "
+            "custo somado usa o preco de cada um; o painel atribui tudo ao "
+            "primeiro.", revisao.id, modelo, revisao.ia_modelo,
+        )
+
+    revisao.ia_tokens_entrada = (revisao.ia_tokens_entrada or 0) + uso.entrada
+    revisao.ia_tokens_saida = (revisao.ia_tokens_saida or 0) + uso.saida
+    revisao.ia_tokens_cache_leitura = (
+        revisao.ia_tokens_cache_leitura or 0
+    ) + uso.cache_leitura
+    revisao.ia_tokens_cache_escrita = (
+        revisao.ia_tokens_cache_escrita or 0
+    ) + uso.cache_escrita
+
+    custo_da_etapa = calcular_custo(modelo, uso)
+    if custo_da_etapa is not None:
+        revisao.ia_custo_usd = (revisao.ia_custo_usd or 0.0) + custo_da_etapa
+    return custo_da_etapa

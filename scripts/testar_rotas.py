@@ -30,6 +30,19 @@ toda rota: **ela executa sem estourar?**
 
 404 e 403 sao respostas VALIDAS aqui: significam "existe e decidiu recusar".
 Quem falha e o 500 — o unico codigo que sempre indica defeito nosso.
+
+Segunda pergunta, acrescentada com o SEG-4
+------------------------------------------
+Os cabecalhos de defesa (`Content-Security-Policy`, `nosniff`,
+`X-Frame-Options`, `Referrer-Policy`) vem de um middleware, e middleware e
+justamente o lugar onde "vale para tudo" pode virar "vale para quase tudo" sem
+ninguem notar: basta uma rota devolver a resposta por um caminho que o
+middleware nao cubra (arquivo estatico, `FileResponse` de download, resposta
+montada por handler de excecao). Aqui ja existe a varredura de TODA rota GET —
+entao conferir o cabecalho em cada uma custa zero e fecha essa lacuna.
+
+O detalhamento de cada diretiva fica no `testar_auth.py`; a pergunta desta
+suite continua sendo de COBERTURA, nao de conteudo: saiu em todas?
 """
 
 import os
@@ -60,6 +73,16 @@ from app.main import app  # noqa: E402
 
 _ok = 0
 _falhas: list[str] = []
+
+# Cabecalhos que o middleware do SEG-4 promete em TODA resposta. Guardados aqui
+# como (nome, valor esperado); `None` significa "basta existir e nao estar
+# vazio" — e o caso da CSP, cujo conteudo e verificado no `testar_auth.py`.
+_CABECALHOS_ESPERADOS: tuple[tuple[str, str | None], ...] = (
+    ("Content-Security-Policy", None),
+    ("X-Content-Type-Options", "nosniff"),
+    ("X-Frame-Options", "DENY"),
+    ("Referrer-Policy", "no-referrer"),
+)
 
 # Valores plausiveis para os parametros de caminho. Precisam existir no banco
 # de teste: com id inexistente toda rota devolveria 404 e o corpo da funcao
@@ -168,6 +191,13 @@ def main() -> int:
     print("=" * 70)
 
     db, cli, admin, comum = montar()
+    # Rotas em que cada cabecalho de defesa faltou (ou veio com valor errado).
+    # Acumular e reportar UMA vez por cabecalho, em vez de uma verificacao por
+    # rota, mantem a saida legivel: 34 linhas iguais dizendo "faltou CSP" nao
+    # informam mais que uma linha com a lista das 34.
+    ausentes: dict[str, list[str]] = {nome: [] for nome, _ in _CABECALHOS_ESPERADOS}
+    respostas_conferidas = 0
+
     try:
         rotas = rotas_get()
         print(f"\n{len(rotas)} rota(s) GET descoberta(s) no app.\n")
@@ -185,19 +215,37 @@ def main() -> int:
                 # 404/403/422 sao decisoes legitimas; 5xx e defeito nosso.
                 checar(codigo < 500, f"{caminho} -> {codigo}",
                        f"5xx indica defeito no corpo da funcao")
+
+                respostas_conferidas += 1
+                for nome, esperado in _CABECALHOS_ESPERADOS:
+                    veio = r.headers.get(nome)
+                    if not veio or (esperado is not None and veio != esperado):
+                        ausentes[nome].append(f"{caminho} ({papel}, {codigo})")
             print()
+
+        print("--- cabecalhos de defesa (SEG-4) " + "-" * 33)
+        for nome, esperado in _CABECALHOS_ESPERADOS:
+            faltando = ausentes[nome]
+            alvo = f"= {esperado}" if esperado else "presente"
+            checar(
+                not faltando,
+                f"{nome} {alvo} nas {respostas_conferidas} respostas",
+                f"faltou em {len(faltando)}: " + ", ".join(faltando[:5]),
+            )
+        print()
     finally:
         app.dependency_overrides.clear()
         db.close()
 
     print("=" * 70)
     if _falhas:
-        print(f"{len(_falhas)} ROTA(S) COM ERRO de {_ok + len(_falhas)}:")
+        print(f"{len(_falhas)} FALHA(S) de {_ok + len(_falhas)}:")
         for f in _falhas:
             print(f"  - {f}")
         print("=" * 70)
         return 1
-    print(f"TODAS AS {_ok} CHAMADAS RESPONDERAM SEM 5xx.")
+    print(f"TODAS AS {_ok} VERIFICACOES PASSARAM "
+          f"({respostas_conferidas} chamadas sem 5xx + cabecalhos de defesa).")
     print("=" * 70)
     return 0
 

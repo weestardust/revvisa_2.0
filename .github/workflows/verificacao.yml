@@ -59,7 +59,10 @@ jobs:
       - name: Nenhum nome usado sem import
         run: python -m scripts.verificar_nomes
 
-      - name: Toda rota GET executa sem 5xx — 34 chamadas
+      # Desde o SEG-4 este passo tambem varre os cabecalhos de defesa em cada
+      # uma das 34 respostas: middleware e onde "vale para tudo" vira "vale
+      # para quase tudo" em silencio, e aqui a varredura de toda rota ja existe.
+      - name: Toda rota GET executa sem 5xx + cabecalhos de defesa — 38 verificações
         run: python -m scripts.testar_rotas
 
       # Terceira rede da mesma família, e a que faltava: o JavaScript da tela.
@@ -70,6 +73,16 @@ jobs:
       # Usa só `node --check` (o runner já traz o Node; nada é instalado).
       - name: JavaScript das telas carrega
         run: python -m scripts.verificar_js
+
+      # XSS armazenado (SEG-2 / achado A.1). O `esc()` existia e era usado em
+      # dezenas de pontos — inclusive três linhas acima do defeito. Faltou em
+      # um lugar, e um cliente cadastrado como `<img src=x onerror=...>`
+      # executaria script no navegador de todo mundo que abrisse a tela de
+      # upload. Esquecimento não se corrige com atenção, se corrige com
+      # verificação. O script se autotesta antes de varrer: um lint que parou
+      # de enxergar o defeito é pior que lint nenhum, porque imprime verde.
+      - name: Nenhum dado sem escape em HTML montado por string (A.1)
+        run: python -m scripts.verificar_html_seguro
 
       # Pega erro de sintaxe e import quebrado antes de qualquer outra coisa:
       # se isto falha, os passos seguintes falhariam por motivo enganoso.
@@ -89,6 +102,19 @@ jobs:
             python -m alembic heads
             exit 1
           fi
+
+      # Integridade referencial (BD-1 / achado A.2). O SQLite nasce com
+      # `PRAGMA foreign_keys` DESLIGADO, por conexão — até 2026-08-02 TODAS as
+      # FOREIGN KEY deste esquema eram decorativas em desenvolvimento,
+      # inclusive os `ondelete=RESTRICT` que existem para a trilha de auditoria
+      # não virar órfã. Nada quebrava: o banco aceitava a linha órfã em
+      # silêncio e a diferença só apareceria em produção (Postgres).
+      #
+      # Também confere os índices do BD-2 e que o `alembic/env.py` continua
+      # desligando a FK durante a migração — sem isso o `render_as_batch`
+      # (que RECRIA tabela) morre no meio de um upgrade real.
+      - name: Integridade referencial e índices (BD-1/BD-2) — 30 verificações
+        run: python -m scripts.testar_banco
 
       # O CSS é gerado por script (P0.9 — não usamos a CDN do Tailwind).
       # Se alguém acrescenta uma classe no HTML e esquece de regerar, a tela
@@ -155,6 +181,20 @@ jobs:
       - name: Paleta de marca (RF-050) — 37 verificações
         run: python -m scripts.testar_marca
 
+      # Portão de entrada (SEG-3/TST-1, achado A.3). Vem ANTES do cadastro de
+      # propósito: primeiro quem entra, depois o que pode fazer. Era o módulo
+      # menos exercitado do projeto justamente porque toda a suíte roda com a
+      # autenticação SUBSTITUÍDA por `dependency_overrides` — quanto mais
+      # testes o projeto ganhava, menos alguém passava pelo login de verdade.
+      # O que trava aqui não faz barulho: recusa que revela QUAL credencial
+      # falhou (enumeração de contas), token de outra assinatura que continua
+      # valendo, usuário desativado que ainda entra, senha em log/auditoria.
+      # O rate limit é exercitado contra um Redis DUBLÊ: o de verdade existe na
+      # máquina de quem programa e não na CI, e um teste que dependesse disso
+      # ficaria vermelho só na mesa do responsável.
+      - name: Portão de entrada — login, token e cabeçalhos (A.3/S.3) — 96 verificações
+        run: python -m scripts.testar_auth
+
       # Cadastro administrativo (P1.6). Cobre o achado que a fatia 1 corrigiu:
       # desativar um CLIENTE não impedia nada — os projetos dele seguiam
       # aceitando upload e gastando IA, e o Admin acreditava tê-lo encerrado.
@@ -203,6 +243,33 @@ jobs:
       # seção de SSRF é a razão de esta suíte existir; roda sem rede.
       - name: Entrada por endereço web e SSRF (Fase 2) — 37 verificações
         run: python -m scripts.testar_baixador
+
+      # Captura de tela por navegador headless (P3, fatia 1). Na CI não há
+      # Edge, então as verificações que exigem navegador são PULADAS e o
+      # script diz isso em voz alta, com contagem separada — diferente do
+      # `verificar_js`, que FALHA sem Node. A diferença é deliberada e está
+      # explicada no cabeçalho do script: Node é ferramenta de build, o Edge
+      # é o navegador do usuário final.
+      - name: Captura de tela por navegador headless (P3) — 17 verificações
+        run: python -m scripts.testar_renderizador
+
+      # Escolha do que revisar (2026-08-02). O que se protege aqui é a
+      # distinção entre "não pedi" e "está desligado": mandar o revisor mexer
+      # no `.env` por causa de uma caixa que ele mesmo desmarcou é enviá-lo
+      # atrás de um problema que não existe. Também trava que `escopo_json`
+      # nulo continua significando "revisão antiga, não registrado".
+      - name: Escolha do que revisar — 18 verificações
+        run: python -m scripts.testar_escopo
+
+      # Cobertura declarada. Mesma família do "Concluído Parcial com zero
+      # apontamentos" da v2.1, e a mais cara: quando a ausência de achado não
+      # se distingue da ausência de verificação, aprova-se material que
+      # ninguém olhou. Os dois relatos de 2026-08-02 são disso — o DOCX que
+      # "voltou sem ajuste" (voltou com 35, na coluna Translation) e o link
+      # "sem achado visual" (não havia imagem nenhuma no pacote baixado).
+      # Trava também o rótulo de tela, que ficava NULO em 100% das linhas.
+      - name: O que foi e o que NÃO foi revisado — 38 verificações
+        run: python -m scripts.testar_cobertura
 
       # Links entre documentos. Link quebrado em markdown não falha em lugar
       # nenhum: o arquivo continua abrindo e só quem clica descobre. Entrou ao

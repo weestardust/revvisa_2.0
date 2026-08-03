@@ -183,6 +183,31 @@
           </div>
         </div>
 
+        <!-- ---------- Alvo do cadastro (2026-08-02) ----------
+             Antes, "Cliente" nos formulários abaixo significava "o cliente que
+             estiver selecionado na lista lá em cima" — vínculo invisível que o
+             responsável não tinha como adivinhar, e a primeira pergunta dele ao
+             usar a tela foi exatamente "como escolho o cliente da regra?".
+             Agora existe UM lugar que diz para quem o cadastro vale, e os
+             quatro formulários (regra, critério, guia, paleta) leem daqui.
+             Um seletor por formulário seria quatro respostas para a mesma
+             pergunta, e quatro chances de o revisor cadastrar no alvo errado. -->
+        <div class="rounded-lg border-2 border-marca-500 bg-marca-100 p-3">
+          <div class="flex flex-wrap items-center gap-3">
+            <p class="text-sm font-semibold text-marca-900">Cadastrando para:</p>
+            <label for="alvo-cliente" class="apenas-leitor">Cliente do cadastro</label>
+            <select id="alvo-cliente"
+                    class="rounded-lg border border-traco px-2 py-1.5 text-sm bg-white focus:border-marca-500 focus:ring-2 focus:ring-marca-100 outline-none"></select>
+            <label for="regras-projeto" class="apenas-leitor">Projeto do cadastro</label>
+            <select id="regras-projeto"
+                    class="rounded-lg border border-traco px-2 py-1.5 text-sm bg-white focus:border-marca-500 focus:ring-2 focus:ring-marca-100 outline-none"></select>
+            <!-- w-full num filho de flex-wrap: joga a frase para a linha de
+                 baixo, ocupando a largura toda. -->
+            <p id="alvo-resumo" role="status" aria-live="polite"
+               class="text-xs text-marca-900 w-full"></p>
+          </div>
+        </div>
+
         <!-- Regras de estilo: o cadastro que o P1.5 tirou do código e que até
              aqui só existia por SQL. Os três níveis do catálogo aparecem
              juntos, com quem vence marcado — a precedência resolvida é a MESMA
@@ -190,11 +215,6 @@
         <div class="rounded-lg border border-slate-200 p-3">
           <div class="flex flex-wrap items-baseline justify-between gap-2 mb-2">
             <h3 class="text-sm font-medium text-slate-900">Regras de estilo</h3>
-            <div class="flex items-center gap-2">
-              <label for="regras-projeto" class="text-xs text-slate-500">ver como no projeto</label>
-              <select id="regras-projeto"
-                      class="rounded-lg border border-traco px-2 py-1 text-xs bg-white focus:border-marca-500 focus:ring-2 focus:ring-marca-100 outline-none"></select>
-            </div>
           </div>
 
           <form id="form-regra" class="grid gap-2 sm:grid-cols-2 mb-3">
@@ -202,9 +222,9 @@
               <label for="regra-nivel" class="apenas-leitor">Nível da regra</label>
               <select id="regra-nivel"
                       class="rounded-lg border border-traco px-2 py-1.5 text-sm bg-white focus:border-marca-500 focus:ring-2 focus:ring-marca-100 outline-none">
-                <option value="casa">Padrão da casa</option>
-                <option value="cliente">Cliente</option>
-                <option value="projeto">Projeto</option>
+                <option value="casa">Padrão da casa (todos)</option>
+                <option value="cliente">Só o cliente acima</option>
+                <option value="projeto">Só o projeto acima</option>
               </select>
               <label for="regra-tipo" class="apenas-leitor">Tipo</label>
               <select id="regra-tipo"
@@ -254,9 +274,9 @@
               <label for="criterio-nivel" class="text-xs text-slate-500">editando o nível</label>
               <select id="criterio-nivel"
                       class="rounded-lg border border-traco px-2 py-1 text-xs bg-white focus:border-marca-500 focus:ring-2 focus:ring-marca-100 outline-none">
-                <option value="casa">Padrão da casa</option>
-                <option value="cliente">Cliente selecionado</option>
-                <option value="projeto">Projeto selecionado</option>
+                <option value="casa">Padrão da casa (todos)</option>
+                <option value="cliente">Só o cliente acima</option>
+                <option value="projeto">Só o projeto acima</option>
               </select>
             </div>
           </div>
@@ -306,9 +326,9 @@
             <label for="guia-nivel" class="apenas-leitor">Nível do guia</label>
             <select id="guia-nivel"
                     class="rounded-lg border border-traco px-2 py-1.5 text-sm bg-white focus:border-marca-500 focus:ring-2 focus:ring-marca-100 outline-none">
-              <option value="casa">Padrão da casa</option>
-              <option value="cliente">Cliente selecionado</option>
-              <option value="projeto">Projeto selecionado</option>
+              <option value="casa">Padrão da casa (todos)</option>
+              <option value="cliente">Só o cliente acima</option>
+              <option value="projeto">Só o projeto acima</option>
             </select>
             <button type="submit"
                     class="rounded-lg bg-marca-900 text-white text-sm px-3 py-1.5 hover:bg-marca-700 transition">Enviar</button>
@@ -332,9 +352,9 @@
               <label for="paleta-nivel" class="apenas-leitor">Nível da paleta</label>
               <select id="paleta-nivel"
                       class="rounded-lg border border-traco px-2 py-1.5 text-sm bg-white focus:border-marca-500 focus:ring-2 focus:ring-marca-100 outline-none">
-                <option value="casa">Padrão da casa</option>
-                <option value="cliente">Cliente selecionado</option>
-                <option value="projeto">Projeto selecionado</option>
+                <option value="casa">Padrão da casa (todos)</option>
+                <option value="cliente">Só o cliente acima</option>
+                <option value="projeto">Só o projeto acima</option>
               </select>
               <label for="paleta-lista" class="apenas-leitor">Tipo de lista</label>
               <select id="paleta-lista"
@@ -512,6 +532,70 @@
           </div>
         </div>
 
+        <!-- ---------- O que revisar (2026-08-02) ----------
+             Pedido do responsável: "podemos colocar opções do que o revisor
+             quer que o sistema revise?". Antes isso era decisão de AMBIENTE
+             (variáveis no .env lidas pelo worker no import): valia para todos
+             e mudar exigia reiniciar o worker. Agora quem envia escolhe.
+
+             As duas opções pagas mostram o custo AO LADO, não numa página de
+             ajuda: a decisão é tomada aqui, e é aqui que o número precisa
+             estar. Nenhum dos dois números é chute — são medições de
+             2026-08-02 num curso real de 173 telas. -->
+        <fieldset class="mt-5 rounded-xl border border-slate-200 p-4">
+          <legend class="px-2 text-sm font-medium text-slate-900">
+            O que revisar <span class="font-normal text-slate-500">· marque quantas quiser</span>
+          </legend>
+
+          <label class="flex items-start gap-2 cursor-pointer select-none">
+            <input id="esc-texto" type="checkbox" checked
+                   class="mt-0.5 rounded border-traco text-marca-700 focus:ring-marca-100">
+            <span>
+              <span class="text-sm font-medium text-slate-800">Texto</span>
+              <span class="block text-xs text-slate-500">
+                Ortografia, gramática, terminologia e as regras do cliente.
+                É a revisão que gera ajustes aplicáveis no arquivo.
+              </span>
+            </span>
+          </label>
+
+          <label class="flex items-start gap-2 cursor-pointer select-none mt-3">
+            <input id="esc-telas" type="checkbox"
+                   class="mt-0.5 rounded border-traco text-marca-700 focus:ring-marca-100">
+            <span>
+              <span class="text-sm font-medium text-slate-800">
+                Telas <span class="text-xs font-normal text-amber-700">· custo maior</span>
+              </span>
+              <span class="block text-xs text-slate-500">
+                Analisa a imagem de cada tela: texto cortado, elemento
+                sobreposto, desalinhamento. Funciona no <strong>Word de tradução
+                do Storyline</strong> (usa os prints que ele já traz) e em
+                <strong>curso publicado — SCORM, .zip de web ou link</strong>
+                (abre o curso num navegador e captura cada tela).
+                Medido: <strong>US$ 0,0077 por tela</strong> (173 telas ≈ US$ 1,33).
+              </span>
+            </span>
+          </label>
+
+          <label class="flex items-start gap-2 cursor-pointer select-none mt-3">
+            <input id="esc-parecer" type="checkbox"
+                   class="mt-0.5 rounded border-traco text-marca-700 focus:ring-marca-100">
+            <span>
+              <span class="text-sm font-medium text-slate-800">
+                Parecer andragógico <span class="text-xs font-normal text-amber-700">· custo maior</span>
+              </span>
+              <span class="block text-xs text-slate-500">
+                Avalia o material <strong>como um todo</strong> em 13 critérios de
+                educação de adultos. Não gera ajustes — gera uma avaliação.
+                Medido: ≈ US$ 0,06 por curso.
+              </span>
+            </span>
+          </label>
+
+          <p id="esc-aviso" role="status" aria-live="polite"
+             class="text-xs text-slate-600 mt-3"></p>
+        </fieldset>
+
         <button id="btn-enviar" disabled
                 class="mt-5 w-full rounded-lg bg-marca-900 text-white font-medium py-2.5 hover:bg-marca-700 disabled:opacity-40 disabled:cursor-not-allowed transition">
           Iniciar revisão
@@ -593,6 +677,42 @@
 
         <!-- Contadores -->
         <div id="cartoes" class="grid grid-cols-2 sm:grid-cols-4 gap-3 mt-6"></div>
+
+        <!-- ---------- O que foi e o que NÃO foi revisado (2026-08-02) ----------
+             Nasceu de dois relatos do mesmo dia, com a mesma causa: a ausência
+             de apontamento estava sendo lida como aprovação. Num caso o usuário
+             concluiu que o DOCX voltou sem ajuste (voltou com 35 — na coluna
+             Translation, que ele não estava olhando); no outro, perguntou se o
+             curso "não foi revisado visualmente ou está bom mesmo" (não foi:
+             a entrada por link não baixa imagem nenhuma).
+             Fica ACIMA da tabela de propósito: é o enquadramento de tudo que
+             vem abaixo, e no rodapé ninguém leria. -->
+        <section id="bloco-cobertura" hidden
+                 class="mt-6 rounded-xl border border-slate-200 bg-slate-50 p-4">
+          <div class="flex flex-wrap items-baseline justify-between gap-2 mb-1">
+            <h3 class="font-semibold text-slate-900 text-sm">
+              O que foi revisado <span id="cobertura-formato" class="font-normal text-slate-500"></span>
+            </h3>
+            <button id="btn-cobertura" type="button"
+                    class="text-sm text-marca-700 hover:underline">ocultar</button>
+          </div>
+          <div id="cobertura-corpo">
+            <p id="cobertura-onde" hidden
+               class="text-sm text-marca-900 bg-marca-100 border border-marca-500 rounded-lg px-3 py-2 mb-3"></p>
+            <p id="cobertura-aviso-visual" hidden
+               class="text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 mb-3"></p>
+            <div class="grid gap-4 sm:grid-cols-2">
+              <div>
+                <p class="text-xs font-semibold uppercase tracking-wide text-emerald-700 mb-1">Foi revisado</p>
+                <ul id="cobertura-sim" class="text-sm text-slate-700 space-y-1"></ul>
+              </div>
+              <div>
+                <p class="text-xs font-semibold uppercase tracking-wide text-slate-600 mb-1">Não foi revisado</p>
+                <ul id="cobertura-nao" class="text-sm text-slate-700 space-y-1"></ul>
+              </div>
+            </div>
+          </div>
+        </section>
 
         <!-- ---------- Parecer andragógico (2026-08-01) ----------
              Fica FORA da triagem de propósito: avalia o material como um todo,
@@ -737,9 +857,83 @@
         <p id="tabela-vazia" hidden role="status" class="p-8 text-center text-sm text-slate-500">
           Nenhum apontamento com os filtros selecionados.
         </p>
+
+        <!-- ---------- Rodapé de ação (2026-08-02) ----------
+             O MESMO par de botões do topo, repetido aqui. Motivo de uso real:
+             o revisor termina a triagem na ÚLTIMA linha da tabela, e a tabela
+             de um curso real tem centenas de linhas — rolar de volta ao topo
+             para gerar o pacote é o único caminho hoje, e no meio da rolagem
+             se perde o lugar em que estava.
+             São botões novos, não os mesmos movidos: quem tem poucos
+             apontamentos decide no topo sem rolar nada. Ambos disparam a mesma
+             função; o estado (texto, habilitado, visível) é espelhado por
+             `sincronizarRodapePacote` para os dois nunca discordarem. -->
+        <div id="rodape-pacote" hidden
+             class="border-t border-slate-200 bg-slate-50 px-4 py-4 flex flex-wrap items-center justify-between gap-3">
+          <p id="rodape-pacote-texto" class="text-sm text-slate-600"></p>
+          <div class="flex gap-2 shrink-0">
+            <button id="btn-topo"
+                    class="rounded-lg border border-traco px-3 py-2 text-sm font-medium text-slate-700 hover:bg-white transition">
+              Voltar ao topo
+            </button>
+            <button id="btn-gerar-pacote-rodape"
+                    class="rounded-lg bg-marca-900 text-white px-4 py-2 text-sm font-medium hover:bg-marca-700 disabled:opacity-40 disabled:cursor-not-allowed transition">
+              Gerar pacote revisado
+            </button>
+            <button id="btn-baixar-pacote-rodape" hidden
+                    class="rounded-lg bg-emerald-700 text-white px-4 py-2 text-sm font-medium hover:bg-emerald-800 transition inline-flex items-center gap-2">
+              <svg aria-hidden="true" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 0 0 5.25 21h13.5A2.25 2.25 0 0 0 21 18.75V16.5M16.5 12 12 16.5m0 0L7.5 12m4.5 4.5V3"/>
+              </svg>
+              Baixar pacote
+            </button>
+          </div>
+        </div>
       </div>
     </section>
   </main>
+</div>
+
+<!-- ---------- Print da tela do apontamento (2026-08-02) ----------
+     Pedido do responsável: "quero o print da tela para facilitar a
+     localização do revisor". A imagem vem do próprio material enviado — o
+     export de tradução do Storyline já traz um print de cada tela, em
+     1920×1080 — e é buscada só ao clicar: são 173 prints de ~887 KB num curso
+     real, e carregá-los junto com a tabela travaria o navegador. -->
+<div id="modal-tela" hidden
+     class="fixed inset-0 z-50 bg-slate-900/70 p-4 overflow-auto"
+     role="dialog" aria-modal="true" aria-labelledby="modal-tela-titulo">
+  <div class="mx-auto max-w-5xl bg-white rounded-2xl shadow-sm">
+    <div class="flex items-center justify-between gap-3 border-b border-slate-200 px-4 py-3">
+      <h3 id="modal-tela-titulo" class="font-semibold text-slate-900"></h3>
+      <button id="modal-tela-fechar"
+              class="rounded-lg border border-traco px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50 transition">
+        Fechar
+      </button>
+    </div>
+    <div class="p-4">
+      <p id="modal-tela-erro" hidden role="alert"
+         class="text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 mb-3"></p>
+      <img id="modal-tela-img" alt="Captura da tela do curso onde o apontamento foi encontrado"
+           class="w-full rounded-lg border border-slate-200">
+
+      <!-- ---------- Os apontamentos DAQUELA tela (2026-08-02) ----------
+           Pedido do responsável: "o revisor precisa poder ver os prints com
+           seus comentários". Print sozinho mostra onde, mas não o quê — e o
+           revisor teria de fechar, achar a linha na tabela e voltar. Aqui a
+           tela e as correções dela ficam na mesma vista, com os mesmos botões
+           de decisão da tabela: dá para triar sem sair do print. -->
+      <div class="mt-4">
+        <p class="text-xs font-semibold uppercase tracking-wide text-slate-600 mb-2">
+          Apontamentos desta tela <span id="modal-tela-contagem" class="font-normal"></span>
+        <span class="font-normal normal-case text-slate-500">
+          — dá para aceitar ou rejeitar aqui mesmo, sem voltar à lista
+        </span>
+        </p>
+        <ul id="modal-tela-itens" class="space-y-2"></ul>
+      </div>
+    </div>
+  </div>
 </div>
 
 <script>
@@ -936,7 +1130,7 @@ async function carregarCadastro() {
     await desenharClientes();
     await carregarPapeis();
     await desenharUsuarios();
-    await carregarSeletorRegras();
+    await carregarSeletorAlvo();
     await carregarTiposRegra();
     await desenharRegras();
     await desenharCriterios();
@@ -1045,6 +1239,12 @@ async function desenharClientes() {
 async function selecionarCliente(cliente) {
   clienteSelecionado = cliente;
   el('admin-cliente-atual').textContent = `· ${cliente.nome}`;
+  // A barra de alvo e a lista de Clientes são dois caminhos para a mesma
+  // escolha. Clicar na lista tem de mover a barra também, senão a tela passa a
+  // mostrar um cliente e cadastrar em outro.
+  if (el('alvo-cliente').value !== String(cliente.id)) {
+    el('alvo-cliente').value = String(cliente.id);
+  }
   const projetos = await apiAdmin('/api/v1/admin/projetos?cliente_id=' + cliente.id);
   const lista = el('lista-projetos');
   lista.innerHTML = '';
@@ -1056,6 +1256,7 @@ async function selecionarCliente(cliente) {
       p, `${p.revisoes} revisão(ões)`, renomearProjeto, alternarProjeto, null,
     ));
   });
+  await carregarSeletorRegras();
 }
 
 /* `botao` é opcional e existe por um motivo concreto: sem nenhum sinal na tela
@@ -1238,7 +1439,7 @@ async function selecionarUsuario(usuario) {
   const jaTem = new Set(vinculos.map((v) => v.projeto_id));
   el('vinculo-projeto').innerHTML = projetos
     .filter((p) => !jaTem.has(p.id))
-    .map((p) => `<option value="${p.id}">${esc(p.cliente_nome)} · ${esc(p.nome)}</option>`)
+    .map((p) => `<option value="${Number(p.id)}">${esc(p.cliente_nome)} · ${esc(p.nome)}</option>`)
     .join('') || '<option value="">Nenhum projeto disponível</option>';
 
   const lista = el('lista-vinculos');
@@ -1312,15 +1513,77 @@ const CORES_NIVEL = {
   revisao: 'bg-slate-100 text-slate-700'
 };
 
-/* O seletor de projeto não é filtro de cadastro: é "veja o catálogo como ele
-   chega NESTE projeto". Sem projeto escolhido, não existe resposta para "quem
-   vence" — a precedência depende do alvo. */
-async function carregarSeletorRegras() {
-  const projetos = await apiAdmin('/api/v1/admin/projetos');
-  el('regras-projeto').innerHTML =
-    '<option value="">catálogo completo</option>' +
-    projetos.map((p) => `<option value="${p.id}">${esc(p.cliente_nome)} · ${esc(p.nome)}</option>`).join('');
+/* ---------- Alvo do cadastro (2026-08-02) ----------
+   Os dois seletores respondem "para quem vale o que eu cadastrar aqui". Antes
+   o cliente vinha de ter clicado na lista de Clientes, o que não estava escrito
+   em lugar nenhum: o formulário só reclamava DEPOIS do envio, e a pergunta
+   "como escolho o cliente da regra?" não tinha resposta na tela.
+
+   O seletor de projeto acumula dois papéis de propósito — é o alvo do cadastro
+   E é o "veja o catálogo como ele chega neste projeto". São a mesma pergunta
+   ("em que contexto estou trabalhando?"), e separá-los criaria o caso absurdo
+   de cadastrar no projeto A enquanto se lê a precedência do projeto B. */
+async function carregarSeletorAlvo() {
+  const clientes = await apiAdmin('/api/v1/admin/clientes');
+  el('alvo-cliente').innerHTML =
+    '<option value="">nenhum cliente (só padrão da casa)</option>' +
+    clientes.map((c) => `<option value="${Number(c.id)}"${
+      clienteSelecionado && clienteSelecionado.id === c.id ? ' selected' : ''
+    }>${esc(c.nome)}${c.is_active ? '' : ' (inativo)'}</option>`).join('');
+  await carregarSeletorRegras();
 }
+
+/* Os projetos listados são só os do cliente escolhido. Listar todos deixaria
+   escolher um projeto de OUTRO cliente com o cliente atual selecionado — um
+   alvo contraditório que o servidor aceitaria sem reclamar. */
+async function carregarSeletorRegras() {
+  const projetos = clienteSelecionado
+    ? await apiAdmin('/api/v1/admin/projetos?cliente_id=' + clienteSelecionado.id)
+    : [];
+  const anterior = el('regras-projeto').value;
+  el('regras-projeto').innerHTML =
+    '<option value="">todos os projetos do cliente</option>' +
+    projetos.map((p) => `<option value="${Number(p.id)}">${esc(p.nome)}</option>`).join('');
+  // Manter a escolha quando ela continua existindo: redesenhar a lista a cada
+  // cadastro não pode jogar o revisor de volta para "todos os projetos".
+  if (anterior && projetos.some((p) => String(p.id) === anterior)) {
+    el('regras-projeto').value = anterior;
+  }
+  el('regras-projeto').disabled = !clienteSelecionado;
+  atualizarResumoAlvo();
+}
+
+/* A frase existe porque os três níveis do formulário ("padrão da casa", "só o
+   cliente acima", "só o projeto acima") são relativos: sem dizer QUAL cliente e
+   QUAL projeto estão acima, o rótulo não informa nada. */
+function atualizarResumoAlvo() {
+  const sel = el('regras-projeto');
+  const projeto = sel.value ? sel.options[sel.selectedIndex].textContent : '';
+  el('alvo-resumo').textContent = !clienteSelecionado
+    ? 'Sem cliente escolhido: só dá para cadastrar no padrão da casa, que vale para todos os clientes.'
+    : (projeto
+        ? `Cliente "${clienteSelecionado.nome}", projeto "${projeto}". A lista abaixo mostra o catálogo como ele chega neste projeto.`
+        : `Cliente "${clienteSelecionado.nome}". Escolha um projeto ao lado para cadastrar no nível de projeto.`);
+}
+
+el('alvo-cliente').addEventListener('change', () => acaoAdmin(async () => {
+  const id = el('alvo-cliente').value;
+  if (!id) {
+    clienteSelecionado = null;
+    el('admin-cliente-atual').textContent = '';
+    el('lista-projetos').innerHTML =
+      '<li class="text-slate-500">Escolha um cliente para ver os projetos.</li>';
+    await carregarSeletorRegras();
+  } else {
+    const clientes = await apiAdmin('/api/v1/admin/clientes');
+    const cliente = clientes.find((c) => c.id === Number(id));
+    if (cliente) await selecionarCliente(cliente);
+  }
+  await desenharRegras();
+  await desenharCriterios();
+  await desenharGuias();
+  await desenharPaletas();
+}));
 
 async function carregarTiposRegra() {
   /* Os tipos vêm do enum do servidor pela própria lista de regras? Não: se não
@@ -1351,9 +1614,14 @@ async function desenharRegras() {
     const li = document.createElement('li');
     li.className = 'flex flex-wrap items-center gap-2 rounded-lg px-2 py-1 hover:bg-slate-50';
 
+    /* O selo diz o nível E o nome de quem ele alcança. "cliente" sozinho não
+       responde a pergunta que quem cadastra faz depois de cadastrar — "ficou
+       no cliente certo?" — e numa casa com vários clientes a lista inteira
+       fica visualmente idêntica. */
     const nivel = document.createElement('span');
     nivel.className = `text-xs px-2 py-0.5 rounded-full ${CORES_NIVEL[r.nivel] || CORES_NIVEL.revisao}`;
-    nivel.textContent = r.nivel;
+    nivel.textContent = r.alvo_nome ? `${r.nivel}: ${r.alvo_nome}` : r.nivel;
+    if (r.alvo_nome) nivel.title = `Esta regra vale só para ${r.alvo_nome}.`;
 
     const texto = document.createElement('span');
     texto.className = r.is_active ? 'flex-1 text-slate-900' : 'flex-1 text-slate-500 line-through';
@@ -1433,19 +1701,20 @@ el('form-regra').addEventListener('submit', (ev) => {
     nao_negociavel: el('regra-inegociavel').checked
   };
 
-  /* Nível vira alvo: casa = sem cliente; cliente = o selecionado na lista de
-     clientes; projeto = o escolhido no seletor "ver como no projeto". Amarrar
-     ao que já está selecionado evita um terceiro seletor na tela. */
+  /* Nível vira alvo, lido da barra "Cadastrando para": casa = sem cliente;
+     cliente = o do seletor de cliente; projeto = o do seletor de projeto. */
   if (nivel === 'cliente') {
     if (!clienteSelecionado) {
-      erroAdmin('Selecione um cliente na lista acima para criar regra de cliente.');
+      erroAdmin('Escolha o cliente em "Cadastrando para" (no alto desta seção) '
+                + 'antes de criar uma regra de cliente.');
       return;
     }
     corpo.cliente_id = clienteSelecionado.id;
   } else if (nivel === 'projeto') {
     const projetoId = el('regras-projeto').value;
     if (!projetoId) {
-      erroAdmin('Escolha um projeto em "ver como no projeto" para criar regra de projeto.');
+      erroAdmin('Escolha o projeto em "Cadastrando para" (no alto desta seção) '
+                + 'antes de criar uma regra de projeto.');
       return;
     }
     corpo.projeto_id = Number(projetoId);
@@ -1472,12 +1741,16 @@ el('form-regra').addEventListener('submit', (ev) => {
 function alvoCriterio() {
   const nivel = el('criterio-nivel').value;
   if (nivel === 'cliente') {
-    if (!clienteSelecionado) return { erro: 'Selecione um cliente na lista acima.' };
+    if (!clienteSelecionado) {
+      return { erro: 'Escolha o cliente em "Cadastrando para", no alto desta seção.' };
+    }
     return { cliente_id: clienteSelecionado.id };
   }
   if (nivel === 'projeto') {
     const projetoId = el('regras-projeto').value;
-    if (!projetoId) return { erro: 'Escolha um projeto em "ver como no projeto".' };
+    if (!projetoId) {
+      return { erro: 'Escolha o projeto em "Cadastrando para", no alto desta seção.' };
+    }
     return { projeto_id: Number(projetoId) };
   }
   return {};   // casa
@@ -1593,7 +1866,12 @@ async function desenharGuias() {
 
     const nivel = document.createElement('span');
     nivel.className = `text-xs px-2 py-0.5 rounded-full ${CORES_NIVEL[g.nivel] || CORES_NIVEL.revisao}`;
-    nivel.textContent = g.nivel;
+    nivel.textContent = g.alvo_nome ? `${g.nivel}: ${g.alvo_nome}` : g.nivel;
+    if (g.alvo_nome) {
+      // As regras extraídas herdam o alvo do guia — quem aprova precisa saber
+      // disso ANTES de aprovar, não depois de a regra já estar valendo.
+      nivel.title = `As regras aprovadas deste guia valem só para ${g.alvo_nome}.`;
+    }
 
     const nome = document.createElement('span');
     nome.className = 'flex-1 text-slate-900';
@@ -1698,7 +1976,12 @@ async function desenharGuias() {
 
 async function verCandidatas(guia) {
   const candidatas = await apiAdmin(`/api/v1/admin/guias/${guia.id}/candidatas`);
-  el('candidatas-guia').textContent = `· ${guia.nome_arquivo}`;
+  // O alvo aparece no cabeçalho porque é o que a aprovação decide de fato:
+  // aprovar aqui cria uma regra no escopo do guia, e o revisor não tem outro
+  // lugar na tela para conferir para quem ela vai valer.
+  el('candidatas-guia').textContent = guia.alvo_nome
+    ? `· ${guia.nome_arquivo} · aprovar cria regra para ${guia.alvo_nome}`
+    : `· ${guia.nome_arquivo} · aprovar cria regra no padrão da casa (todos os clientes)`;
   const lista = el('lista-candidatas');
   lista.innerHTML = '';
 
@@ -1766,11 +2049,19 @@ el('form-guia').addEventListener('submit', (ev) => {
   const dados = new FormData();
   dados.append('arquivo', arquivo);
   if (nivel === 'cliente') {
-    if (!clienteSelecionado) { erroAdmin('Selecione um cliente na lista acima.'); return; }
+    if (!clienteSelecionado) {
+      erroAdmin('Escolha o cliente em "Cadastrando para", no alto desta seção, '
+              + 'antes de enviar um guia de cliente.');
+      return;
+    }
     dados.append('cliente_id', clienteSelecionado.id);
   } else if (nivel === 'projeto') {
     const projetoId = el('regras-projeto').value;
-    if (!projetoId) { erroAdmin('Escolha um projeto em "ver como no projeto".'); return; }
+    if (!projetoId) {
+      erroAdmin('Escolha o projeto em "Cadastrando para", no alto desta seção, '
+              + 'antes de enviar um guia de projeto.');
+      return;
+    }
     dados.append('projeto_id', projetoId);
   }
 
@@ -1911,9 +2202,9 @@ async function carregarPainelCustos() {
           <p class="text-sm text-slate-700">${teto}</p>
         </div>
         <p class="text-xs text-slate-500 mt-1">
-          ${p.revisoes} revisão(ões) com custo medido${
+          ${Number(p.revisoes)} revisão(ões) com custo medido${
             p.revisoes_sem_preco
-              ? ` · <strong>${p.revisoes_sem_preco} sem preço configurado</strong> (fora desta soma)`
+              ? ` · <strong>${Number(p.revisoes_sem_preco)} sem preço configurado</strong> (fora desta soma)`
               : ''}
         </p>
         ${barra}
@@ -1969,10 +2260,10 @@ async function carregarProjetos() {
       return;
     }
     seletor.innerHTML = '<option value="">Selecione…</option>' + projetos.map(
-      (p) => `<option value="${p.projeto_id}">${p.cliente_nome} — ${p.projeto_nome}</option>`
+      (p) => `<option value="${Number(p.projeto_id)}">${esc(p.cliente_nome)} — ${esc(p.projeto_nome)}</option>`
     ).join('');
   } catch (erro) {
-    seletor.innerHTML = `<option value="">Erro ao carregar: ${erro.message}</option>`;
+    seletor.innerHTML = `<option value="">Erro ao carregar: ${esc(erro.message)}</option>`;
   }
   seletor.addEventListener('change', avaliarBotaoEnviar);
 }
@@ -2179,7 +2470,13 @@ el('btn-enviar-url').addEventListener('click', async () => {
     const resposta = await (await api('/api/v1/upload/url', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ projeto_id: Number(el('projeto').value), url }),
+      body: JSON.stringify({
+        projeto_id: Number(el('projeto').value),
+        url,
+        revisar_texto: el('esc-texto').checked,
+        revisar_telas: el('esc-telas').checked,
+        revisar_parecer: el('esc-parecer').checked,
+      }),
     })).json();
     revisaoAtual = resposta.revisao_id;
     iniciarProcessamento(resposta.revisao_id, url);
@@ -2197,10 +2494,62 @@ el('btn-enviar-url').addEventListener('click', async () => {
 
 el('url-curso').addEventListener('input', avaliarBotaoEnviar);
 
+/* O escopo pedido, lido das caixas de "O que revisar". */
+function escopoEscolhido() {
+  return {
+    texto: el('esc-texto').checked,
+    telas: el('esc-telas').checked,
+    parecer: el('esc-parecer').checked,
+  };
+}
+
+/* Diz, em uma linha, o que vai acontecer com a escolha atual. Existe porque
+   três caixas independentes produzem oito combinações, e algumas surpreendem:
+   sem "Texto" não há ajuste para aplicar no arquivo, e "Telas" não faz nada
+   num material que não traz capturas. Melhor dizer antes do que explicar o
+   relatório vazio depois. */
+function atualizarAvisoEscopo() {
+  const e = escopoEscolhido();
+  const aviso = el('esc-aviso');
+
+  if (!e.texto && !e.telas && !e.parecer) {
+    aviso.textContent = 'Escolha ao menos um. Sem nenhum deles não há o que revisar.';
+    aviso.className = 'text-xs text-red-700 mt-3';
+    return;
+  }
+
+  const partes = [];
+  if (!e.texto) {
+    partes.push('Sem a revisão de texto não haverá ajuste para aplicar no '
+              + 'arquivo — o resultado será só um relatório.');
+  }
+  if (e.telas) {
+    partes.push('A análise de telas não se aplica a PowerPoint, Word comum e '
+              + 'legenda — não há tela para capturar, e nesses formatos ela é '
+              + 'ignorada sem custo. Em curso publicado, telas que só aparecem '
+              + 'depois de o aluno interagir não são capturadas.');
+  }
+  aviso.textContent = partes.join(' ');
+  aviso.className = 'text-xs text-slate-600 mt-3';
+}
+
+['esc-texto', 'esc-telas', 'esc-parecer'].forEach((id) => {
+  el(id).addEventListener('change', () => {
+    atualizarAvisoEscopo();
+    avaliarBotaoEnviar();
+  });
+});
+atualizarAvisoEscopo();
+
 function avaliarBotaoEnviar() {
   const temProjeto = !!el('projeto').value;
-  el('btn-enviar').disabled = !(arquivoEscolhido && temProjeto);
-  el('btn-enviar-url').disabled = !(el('url-curso').value.trim() && temProjeto);
+  const e = escopoEscolhido();
+  // O servidor recusa com 400; barrar aqui evita a viagem e, principalmente,
+  // evita subir 1 GB para receber a recusa no fim.
+  const temEscopo = e.texto || e.telas || e.parecer;
+  el('btn-enviar').disabled = !(arquivoEscolhido && temProjeto && temEscopo);
+  el('btn-enviar-url').disabled =
+    !(el('url-curso').value.trim() && temProjeto && temEscopo);
 }
 
 /* --- Envio com progresso ------------------------------------------------ */
@@ -2216,9 +2565,13 @@ el('btn-enviar').addEventListener('click', async () => {
   mostrar('bloco-envio', true);
   el('btn-enviar').disabled = true;
 
+  const escolha = escopoEscolhido();
   const dados = new FormData();
   dados.append('projeto_id', el('projeto').value);
   dados.append('arquivo', arquivoEscolhido);
+  dados.append('revisar_texto', escolha.texto);
+  dados.append('revisar_telas', escolha.telas);
+  dados.append('revisar_parecer', escolha.parecer);
 
   /* XMLHttpRequest em vez de fetch: e a unica forma de obter o progresso do
      UPLOAD no navegador (fetch nao expõe upload.onprogress). O RF-005 exige
@@ -2460,6 +2813,7 @@ async function carregarResultados(revisaoId, statusInfo) {
     esc(resumo.nome_arquivo_original) + ' · ' + resumo.total_apontamentos + ' apontamento(s)' +
     (parcial ? ' · <span class="text-amber-700 font-medium">' + esc(aviso) + '</span>' : '');
 
+  desenharCobertura(statusInfo && statusInfo.cobertura);
   desenharParecer(statusInfo && statusInfo.parecer);
 
   // Cartoes de contagem
@@ -2478,7 +2832,7 @@ async function carregarResultados(revisaoId, statusInfo) {
   // Filtro de categoria montado a partir do que realmente apareceu
   const categorias = Object.keys(resumo.por_categoria || {}).sort();
   el('f-categoria').innerHTML = '<option value="">Todas as categorias</option>' +
-    categorias.map((c) => `<option value="${c}">${c} (${resumo.por_categoria[c]})</option>`).join('');
+    categorias.map((c) => `<option value="${esc(c)}">${esc(c)} (${Number(resumo.por_categoria[c])})</option>`).join('');
 
   abaAtual = '';
   selecionados.clear();
@@ -2547,13 +2901,23 @@ function desenharTabela() {
   el('corpo-tabela').innerHTML = visiveis.map((a) => {
     const qtd = ocorrenciasPorGrupo ? ocorrenciasPorGrupo[a.grupo_ocorrencia] : 1;
     const marcaOcorrencias = qtd > 1
-      ? `<span class="ml-1 text-[10px] rounded bg-slate-800 text-white px-1.5 py-0.5">${qtd}×</span>`
+      ? `<span class="ml-1 text-[10px] rounded bg-slate-800 text-white px-1.5 py-0.5">${Number(qtd)}×</span>`
       : '';
     const marcaAuto = a.auto_aplicavel
       ? '<span class="ml-1 text-[10px] uppercase tracking-wide rounded bg-marca-100 text-marca-700 px-1.5 py-0.5">auto</span>'
       : '';
     const marcaEscopo = a.escopo !== 'Texto'
       ? `<span class="ml-1 text-[10px] uppercase tracking-wide rounded bg-purple-100 text-purple-700 px-1.5 py-0.5">${esc(a.escopo)}</span>`
+      : '';
+    /* Botão, não <img>: 800 apontamentos × um print de 887 KB derrubariam o
+       navegador antes de a tabela desenhar. A imagem é buscada só quando o
+       revisor pede, e some da memória ao fechar. Sem print, nada aparece —
+       PPTX, SRT e SCORM não trazem captura, e um ícone quebrado sugeriria
+       que a imagem falhou em vez de nunca ter existido. */
+    const botaoCaptura = a.captura_ref
+      ? `<button class="ver-tela mt-1 text-xs text-marca-700 hover:underline"
+                 data-ref="${esc(a.captura_ref)}"
+                 data-tela="${esc(a.tela_rotulo || a.tela_estimada || '')}">ver a tela</button>`
       : '';
     /* Agrupado, um clique decide TODAS as ocorrências daquele texto — então a
        caixa carrega os ids do grupo inteiro, não só o do representante. Sem
@@ -2566,13 +2930,14 @@ function desenharTabela() {
       <tr class="hover:bg-slate-50/70 align-top">
         <td class="px-4 py-3">
           <input type="checkbox" class="sel rounded border-traco text-marca-700 focus:ring-marca-100"
-                 data-ids="${ids.join(',')}"${marcado}
+                 data-ids="${ids.map(Number).join(',')}"${marcado}
                  aria-label="Selecionar apontamento em ${esc(a.arquivo)}">
         </td>
         <td class="px-4 py-3">
-          <p class="font-medium text-slate-800">${esc(a.tela_estimada || '—')}${marcaOcorrencias}</p>
+          <p class="font-medium text-slate-800">${esc(a.tela_rotulo || a.tela_estimada || '—')}${marcaOcorrencias}</p>
           <p class="text-xs text-slate-500">${esc(a.arquivo)}</p>
           <p class="text-xs text-slate-400">${esc(a.tipo_elemento || '')}</p>
+          ${botaoCaptura}
         </td>
         <td class="px-4 py-3 whitespace-nowrap">
           <span class="text-xs font-medium rounded-full px-2 py-0.5 ${CORES_SEVERIDADE[a.severidade] || ''}">${esc(a.severidade)}</span>
@@ -2589,11 +2954,11 @@ function desenharTabela() {
           <span class="text-xs font-medium rounded-full px-2 py-0.5 ${CORES_STATUS[a.status] || ''}">${esc(a.status)}</span>
         </td>
         <td class="px-4 py-3 text-right whitespace-nowrap">
-          <button data-id="${a.id}" data-acao="Aceito"
+          <button data-id="${Number(a.id)}" data-acao="Aceito"
                   class="acao text-xs rounded-md border border-emerald-300 text-emerald-700 px-2 py-1 hover:bg-emerald-50">Aceitar</button>
-          <button data-id="${a.id}" data-acao="Rejeitado"
+          <button data-id="${Number(a.id)}" data-acao="Rejeitado"
                   class="acao text-xs rounded-md border border-red-300 text-red-700 px-2 py-1 hover:bg-red-50 ml-1">Rejeitar</button>
-          <button data-id="${a.id}"
+          <button data-id="${Number(a.id)}"
                   class="editar text-xs rounded-md border border-traco text-slate-700 px-2 py-1 hover:bg-slate-50 ml-1">Editar</button>
         </td>
       </tr>`;
@@ -2604,6 +2969,9 @@ function desenharTabela() {
   });
   document.querySelectorAll('#corpo-tabela .editar').forEach((botao) => {
     botao.addEventListener('click', () => editarSugestao(Number(botao.dataset.id)));
+  });
+  document.querySelectorAll('#corpo-tabela .ver-tela').forEach((botao) => {
+    botao.addEventListener('click', () => verTela(botao.dataset.ref, botao.dataset.tela));
   });
   document.querySelectorAll('#corpo-tabela .sel').forEach((caixa) => {
     caixa.addEventListener('change', () => {
@@ -2641,7 +3009,7 @@ function desenharAbas(porAba) {
        resta. O total não muda conforme o revisor decide, e por isso não
        informa nada sobre progresso. */
     const selo = pendentes > 0
-      ? `<span class="ml-1 text-[10px] rounded-full bg-marca-900 text-white px-1.5 py-0.5">${pendentes}</span>`
+      ? `<span class="ml-1 text-[10px] rounded-full bg-marca-900 text-white px-1.5 py-0.5">${Number(pendentes)}</span>`
       : (total > 0
           ? '<span class="ml-1 text-[10px] rounded-full bg-emerald-100 text-emerald-700 px-1.5 py-0.5">ok</span>'
           : '');
@@ -2875,7 +3243,27 @@ function atualizarBlocoPacote(statusInfo) {
   if (statusInfo && statusInfo.resumo_aplicacao) {
     mostrarResumoAplicacao(statusInfo.resumo_aplicacao);
   }
+  sincronizarRodapePacote();
 }
+
+/* O rodapé é um espelho do bloco do topo, nunca uma segunda fonte de verdade.
+   Copiar o ESTADO (e não recalculá-lo) é o que garante que os dois não possam
+   divergir: um botão habilitado embaixo e desabilitado em cima seria pior que
+   não ter o botão embaixo. */
+function sincronizarRodapePacote() {
+  const visivel = !el('bloco-pacote').hidden;
+  mostrar('rodape-pacote', visivel);
+  if (!visivel) return;
+
+  el('btn-gerar-pacote-rodape').disabled = el('btn-gerar-pacote').disabled;
+  el('btn-gerar-pacote-rodape').textContent = el('btn-gerar-pacote').textContent;
+  el('rodape-pacote-texto').textContent = el('pacote-texto').textContent;
+  mostrar('btn-baixar-pacote-rodape', !el('btn-baixar-pacote').hidden);
+}
+
+el('btn-topo').addEventListener('click', () => {
+  el('tela-resultados').scrollIntoView({ behavior: 'smooth', block: 'start' });
+});
 
 /* Traduz o motivo TÉCNICO da recusa para algo que o revisor possa usar.
    O texto cru ("Conteudo divergente em 10170:10315: esperado 'Cada um…',
@@ -2929,6 +3317,195 @@ const ROTULO_SITUACAO = {
   'Nao se aplica': 'Não se aplica',
   'Nao avaliado': 'Não avaliado',
 };
+
+/* --- Print da tela do apontamento --------------------------------------
+   Uma imagem por vez, buscada sob demanda e liberada ao fechar. O endereço
+   `blob:` só existe enquanto o modal está aberto — deixá-lo vivo manteria
+   887 KB por tela na memória do navegador até a página recarregar. */
+let urlTelaAberta = null;
+
+function fecharTela() {
+  if (urlTelaAberta) { URL.revokeObjectURL(urlTelaAberta); urlTelaAberta = null; }
+  telaAberta = null;
+  mostrar('modal-tela', false);
+  // A tabela por trás pode ter ficado desatualizada: decisões tomadas dentro
+  // do print mudaram o status daqueles apontamentos.
+  desenharTabela();
+  atualizarBlocoPacote();
+}
+
+/* Guarda qual tela está aberta, para redesenhar a lista sem refazer a busca
+   da imagem quando o revisor decide um apontamento ali dentro. */
+let telaAberta = null;
+
+/* Os apontamentos daquela tela, com os mesmos botões da tabela.
+   O print diz ONDE; sem isto não diria O QUÊ, e o revisor teria de fechar,
+   procurar a linha na tabela e voltar — a cada apontamento. */
+function desenharItensDaTela() {
+  const lista = el('modal-tela-itens');
+  lista.innerHTML = '';
+  if (!telaAberta) return;
+
+  const daTela = apontamentosCache.filter((a) => a.captura_ref === telaAberta.ref);
+  el('modal-tela-contagem').textContent = `· ${daTela.length}`;
+
+  if (!daTela.length) {
+    lista.innerHTML =
+      '<li class="text-sm text-slate-500">Nenhum apontamento nesta tela.</li>';
+    return;
+  }
+
+  daTela.forEach((a) => {
+    const li = document.createElement('li');
+    li.className = 'rounded-lg border border-slate-200 px-3 py-2';
+
+    const corpo = document.createElement('div');
+    corpo.className = 'text-sm';
+    const orig = document.createElement('p');
+    orig.className = 'text-slate-500 line-through decoration-red-400';
+    orig.textContent = a.trecho_original;
+    const sug = document.createElement('p');
+    sug.className = 'text-emerald-700 font-medium';
+    sug.textContent = a.sugestao;
+    const just = document.createElement('p');
+    just.className = 'text-xs text-slate-500 mt-1';
+    just.textContent = a.justificativa;
+    corpo.append(orig, sug, just);
+
+    const rodape = document.createElement('div');
+    rodape.className = 'flex flex-wrap items-center gap-2 mt-2';
+    const estado = document.createElement('span');
+    estado.className =
+      `text-xs font-medium rounded-full px-2 py-0.5 ${CORES_STATUS[a.status] || ''}`;
+    estado.textContent = a.status;
+    rodape.appendChild(estado);
+
+    /* Classes escritas por extenso, não montadas com `border-${cor}-300`: o
+       gerador de CSS varre o HTML procurando nomes de classe literais, e uma
+       classe montada em tempo de execução não seria gerada — o botão sairia
+       sem estilo, em produção, sem nada acusar. */
+    [
+      ['Aceitar', 'Aceito',
+       'text-xs rounded-md border border-emerald-300 text-emerald-700 px-2 py-1 hover:bg-emerald-50'],
+      ['Rejeitar', 'Rejeitado',
+       'text-xs rounded-md border border-red-300 text-red-700 px-2 py-1 hover:bg-red-50'],
+    ].forEach(([rotulo, novo, classes]) => {
+      const b = document.createElement('button');
+      b.className = classes;
+      b.textContent = rotulo;
+      b.addEventListener('click', async () => {
+        await triar(a.id, novo);
+        desenharItensDaTela();   // reflete a decisão sem fechar o print
+      });
+      rodape.appendChild(b);
+    });
+
+    li.append(corpo, rodape);
+    lista.appendChild(li);
+  });
+}
+
+async function verTela(ref, rotulo) {
+  if (!ref) return;
+  telaAberta = { ref, rotulo };
+  el('modal-tela-titulo').textContent = rotulo || 'Tela do apontamento';
+  el('modal-tela-erro').hidden = true;
+  el('modal-tela-img').removeAttribute('src');
+  desenharItensDaTela();
+  mostrar('modal-tela', true);
+
+  try {
+    /* Mesmo motivo do XLSX e do pacote: `<img src>` é uma navegação do
+       navegador e NÃO envia o cabeçalho Authorization — o endpoint
+       responderia 401. Busca-se com o token e vira blob. */
+    const resposta = await api(
+      '/api/v1/revisoes/' + revisaoAtual + '/captura?ref=' + encodeURIComponent(ref)
+    );
+    if (!resposta.ok) {
+      /* 404 aqui quase sempre significa "o material original já foi apagado
+         pela retenção", não defeito. O apontamento continua válido. */
+      el('modal-tela-erro').textContent = resposta.status === 404
+        ? 'A imagem desta tela não está mais disponível — o material original '
+          + 'já passou do prazo de retenção. O apontamento continua válido.'
+        : 'Não foi possível carregar a tela (erro ' + resposta.status + ').';
+      el('modal-tela-erro').hidden = false;
+      return;
+    }
+    const blob = await resposta.blob();
+    urlTelaAberta = URL.createObjectURL(blob);
+    el('modal-tela-img').src = urlTelaAberta;
+  } catch (erro) {
+    el('modal-tela-erro').textContent = 'Não foi possível carregar a tela: ' + erro.message;
+    el('modal-tela-erro').hidden = false;
+  }
+}
+
+el('modal-tela-fechar').addEventListener('click', fecharTela);
+el('modal-tela').addEventListener('click', (ev) => {
+  // Clique no fundo escuro fecha; clique na imagem, não.
+  if (ev.target === el('modal-tela')) fecharTela();
+});
+document.addEventListener('keydown', (ev) => {
+  if (ev.key === 'Escape' && !el('modal-tela').hidden) fecharTela();
+});
+
+/* --- O que foi e o que não foi revisado --------------------------------- */
+function desenharCobertura(cobertura) {
+  /* Ausente = revisão antiga ou ainda em andamento. Some a seção: um quadro de
+     cobertura vazio afirmaria "nada foi revisado", que é pior que não dizer. */
+  if (!cobertura || !Array.isArray(cobertura.revisado)) {
+    mostrar('bloco-cobertura', false);
+    return;
+  }
+
+  el('cobertura-formato').textContent = cobertura.formato ? `· ${cobertura.formato}` : '';
+
+  const item = (texto) => {
+    const li = document.createElement('li');
+    li.className = 'flex gap-1.5';
+    const marca = document.createElement('span');
+    marca.setAttribute('aria-hidden', 'true');
+    marca.className = 'shrink-0';
+    marca.textContent = '·';
+    const corpo = document.createElement('span');
+    corpo.textContent = texto;
+    li.append(marca, corpo);
+    return li;
+  };
+
+  const preencher = (id, itens) => {
+    const ul = el(id);
+    ul.innerHTML = '';
+    (itens || []).forEach((t) => ul.appendChild(item(t)));
+    if (!itens || !itens.length) ul.appendChild(item('—'));
+  };
+  preencher('cobertura-sim', cobertura.revisado);
+  preencher('cobertura-nao', cobertura.nao_revisado);
+
+  if (cobertura.onde_o_ajuste_entra) {
+    el('cobertura-onde').textContent =
+      'Onde o ajuste entra: ' + cobertura.onde_o_ajuste_entra;
+    mostrar('cobertura-onde', true);
+  } else {
+    mostrar('cobertura-onde', false);
+  }
+
+  if (cobertura.aviso_visual) {
+    el('cobertura-aviso-visual').textContent = cobertura.aviso_visual;
+    mostrar('cobertura-aviso-visual', true);
+  } else {
+    mostrar('cobertura-aviso-visual', false);
+  }
+
+  mostrar('bloco-cobertura', true);
+}
+
+el('btn-cobertura').addEventListener('click', () => {
+  const corpo = el('cobertura-corpo');
+  const oculto = corpo.hasAttribute('hidden');
+  mostrar('cobertura-corpo', oculto);
+  el('btn-cobertura').textContent = oculto ? 'ocultar' : 'mostrar';
+});
 
 function desenharParecer(parecer) {
   /* Ausente = não gerado (revisão antiga ou parecer desligado). Some a seção
@@ -3016,7 +3593,14 @@ function mostrarResumoAplicacao(resumo) {
       .map((m) => `<li>· ${esc(m)}</li>`).join('');
     mostrar('pacote-recusas', true);
   }
+  sincronizarRodapePacote();
 }
+
+/* Os botões do rodapé não repetem a lógica: eles acionam os do topo. Duplicar
+   a chamada da API daria dois caminhos para gerar o mesmo pacote, e o dia em
+   que um deles mudasse o outro continuaria com o comportamento antigo. */
+el('btn-gerar-pacote-rodape').addEventListener('click', () => el('btn-gerar-pacote').click());
+el('btn-baixar-pacote-rodape').addEventListener('click', () => el('btn-baixar-pacote').click());
 
 el('btn-gerar-pacote').addEventListener('click', async () => {
   const botao = el('btn-gerar-pacote');
@@ -3025,6 +3609,7 @@ el('btn-gerar-pacote').addEventListener('click', async () => {
   mostrar('btn-baixar-pacote', false);
   mostrar('pacote-recusas', false);
   el('pacote-texto').textContent = 'Aplicando os ajustes aprovados…';
+  sincronizarRodapePacote();
 
   try {
     const r = await apiJson('/api/v1/revisoes/' + revisaoAtual + '/aplicar', { method: 'POST' });
@@ -3035,6 +3620,7 @@ el('btn-gerar-pacote').addEventListener('click', async () => {
     botao.disabled = false;
     botao.textContent = 'Gerar pacote revisado';
   }
+  sincronizarRodapePacote();
 });
 
 /* A geração roda no worker, então a tela consulta o status até o pacote
@@ -3069,6 +3655,7 @@ function acompanharPacote() {
       el('btn-gerar-pacote').disabled = false;
       el('btn-gerar-pacote').textContent = 'Gerar pacote revisado';
     }
+    sincronizarRodapePacote();
   }, 2000);
 }
 

@@ -64,6 +64,15 @@ class ApontamentoOut(BaseModel):
     id: int
     arquivo: str
     tela_estimada: Optional[str]
+    # Onde procurar, ja resolvido: `tela_estimada` quando existe, senao
+    # derivado do caminho ("Slide 10", "Pagina 2235"). Ver
+    # `Apontamento.tela_rotulo` — a coluna crua ficava nula em toda linha.
+    tela_rotulo: Optional[str] = None
+    # Referencia do print da tela onde este apontamento foi encontrado, quando
+    # o material trouxer um (hoje: export de traducao do Storyline). A tela usa
+    # em GET /revisoes/{id}/captura?ref=... — a imagem NAO viaja aqui, senao
+    # um relatorio de 800 linhas carregaria centenas de MB de base64.
+    captura_ref: Optional[str] = None
     tipo_elemento: Optional[str]
     trecho_original: str
     sugestao: str
@@ -618,7 +627,7 @@ def _gerar_xlsx(
     for linha, a in enumerate(apontamentos, start=2):
         valores = [
             a.arquivo,
-            a.tela_estimada or "",
+            a.tela_rotulo or "",
             a.tipo_elemento or "",
             a.categoria.value,
             a.severidade.value,

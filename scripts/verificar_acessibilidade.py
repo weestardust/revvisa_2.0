@@ -185,7 +185,7 @@ def verificar_html(html: str) -> None:
     # escondidos, a acao nao existe para NINGUEM, teclado incluso. O problema
     # que esta verificacao busca e outro — controle PERMANENTE escondido com
     # `hidden`, alcancavel por mouse mas fora da ordem de tabulacao.
-    permitidos = {"btn-voltar", "btn-baixar-pacote"}
+    permitidos = {"btn-voltar", "btn-baixar-pacote", "btn-baixar-pacote-rodape"}
     escondidos = [t for t in escondidos
                   if not any(f'id="{p}"' in t for p in permitidos)]
     checar(not escondidos,

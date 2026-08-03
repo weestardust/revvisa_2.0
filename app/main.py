@@ -21,6 +21,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.api.routers import admin, auth, relatorio, revisoes, upload
+from app.core.cabecalhos import CabecalhosDeSeguranca
 
 # Log em nivel INFO: e assim que as mensagens do worker e da auditoria
 # aparecem no terminal.
@@ -37,6 +38,12 @@ app = FastAPI(
     ),
     version="0.6.0",
 )
+
+# Cabecalhos de defesa do navegador (SEG-4) em TODA resposta — inclusive nos
+# 401/403/404 e na pagina estatica, que sao servidos por caminhos diferentes e
+# escapariam de qualquer solucao feita router a router. O porque de cada
+# diretiva (e a divida do `unsafe-inline`) esta em `app/core/cabecalhos.py`.
+app.add_middleware(CabecalhosDeSeguranca)
 
 # Ordem dos routers e irrelevante para o roteamento; agrupa a documentacao.
 app.include_router(auth.router)

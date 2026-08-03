@@ -21,6 +21,7 @@ Variavel de ambiente:
                       Ex. Linux: /tmp/scorms | Windows: %TEMP%\\scorms
 """
 
+import json
 import logging
 import os
 import re
@@ -147,6 +148,44 @@ class UploadUrlRequest(BaseModel):
 
     projeto_id: int
     url: str
+    # Escopo pedido (2026-08-02). Os padroes aqui repetem os do formulario:
+    # texto ligado, o resto desligado. Analise de telas nao roda em entrada por
+    # endereco (nao ha imagem no pacote baixado) — o campo existe para o
+    # contrato ser o mesmo nos dois caminhos, e o worker simplesmente nao
+    # encontra tela para analisar.
+    revisar_texto: bool = True
+    revisar_telas: bool = False
+    revisar_parecer: bool = False
+
+
+def _escopo_json(texto: bool, telas: bool, parecer: bool) -> str:
+    """
+    Serializa a escolha de quem enviou.
+
+    Gravar SEMPRE, inclusive quando a escolha e a padrao: `escopo_json` nulo
+    significa "revisao anterior a esta coluna, nao registrado", e confundir
+    isso com "escolheu o padrao" apagaria a diferenca entre uma decisao tomada
+    e uma decisao ausente — a mesma distincao que `parecer_json` e a coluna
+    `erro` protegem em outros pontos.
+
+    Texto desligado com nada mais ligado seria uma revisao que nao revisa
+    nada. Recusar isso e trabalho do endpoint (400), nao daqui.
+    """
+    return json.dumps(
+        {"texto": bool(texto), "telas": bool(telas), "parecer": bool(parecer)}
+    )
+
+
+def _validar_escopo(texto: bool, telas: bool, parecer: bool) -> None:
+    """Recusa o pedido que nao revisaria nada — antes de gravar o arquivo."""
+    if not (texto or telas or parecer):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                "Escolha ao menos um tipo de revisao: texto, telas ou parecer. "
+                "Sem nenhum deles nao ha o que revisar."
+            ),
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -202,6 +241,9 @@ def _salvar_zip_em_streaming(arquivo: UploadFile) -> str:
 def upload_scorm(
     projeto_id: int = Form(..., description="Projeto/curso de destino da revisao"),
     arquivo: UploadFile = File(..., description="Pacote SCORM (.zip, ate 1GB)"),
+    revisar_texto: bool = Form(True, description="Revisar o texto do material"),
+    revisar_telas: bool = Form(False, description="Analisar as telas (custa mais)"),
+    revisar_parecer: bool = Form(False, description="Gerar o parecer andragogico"),
     usuario: Usuario = Depends(get_current_active_user),  # rota protegida (JWT)
     db: Session = Depends(get_db),
 ) -> UploadResponse:
@@ -225,6 +267,8 @@ def upload_scorm(
                 + " sao aceitos."
             ),
         )
+
+    _validar_escopo(revisar_texto, revisar_telas, revisar_parecer)
 
     # ------------------------------------------------------------------ 2.
     # Autorizacao de projeto (RF-003), limite de simultaneas e teto de custo de
@@ -263,6 +307,7 @@ def upload_scorm(
         nome_arquivo_original=nome_original,
         caminho_arquivo_temp=caminho_temp,
         status=StatusRevisao.PENDENTE,
+        escopo_json=_escopo_json(revisar_texto, revisar_telas, revisar_parecer),
     )
     db.add(revisao)
     db.commit()      # commit ANTES do .delay(): o worker precisa enxergar a linha
@@ -290,7 +335,11 @@ def upload_scorm(
         usuario,
         AcaoAuditoria.UPLOAD,
         recurso=f"revisao:{revisao.id}",
-        detalhe=f"projeto={projeto_id} arquivo={nome_original!r}",
+        detalhe=(
+            f"projeto={projeto_id} arquivo={nome_original!r} "
+            f"escopo=texto:{revisar_texto},telas:{revisar_telas},"
+            f"parecer:{revisar_parecer}"
+        ),
     )
 
     return UploadResponse(
@@ -330,12 +379,18 @@ def upload_por_url(
     validar_acesso_projeto(db, usuario, corpo.projeto_id)
     _validar_limite_simultaneas(db, usuario)
     custos.garantir_dentro_do_teto(db, usuario)
+    _validar_escopo(corpo.revisar_texto, corpo.revisar_telas, corpo.revisar_parecer)
 
     os.makedirs(SCORM_TEMP_DIR, exist_ok=True)
     caminho_temp = os.path.join(SCORM_TEMP_DIR, f"{uuid.uuid4().hex}.zip")
 
     try:
-        resumo = baixador.baixar_curso(corpo.url.strip(), caminho_temp)
+        # Com analise de telas, o curso precisa vir com CSS e imagem — senao a
+        # tela renderiza sem layout e a IA analisa uma aparencia que o aluno
+        # nunca vera. Sem elas, o download continua enxuto como antes.
+        resumo = baixador.baixar_curso(
+            corpo.url.strip(), caminho_temp, com_midia=corpo.revisar_telas
+        )
     except baixador.ErroDownload as e:
         # A mensagem do baixador e escrita para o usuario ler (endereco
         # interno recusado, pagina fora do ar, nada utilizavel encontrado).
@@ -360,6 +415,9 @@ def upload_por_url(
         nome_arquivo_original=nome_original,
         caminho_arquivo_temp=caminho_temp,
         status=StatusRevisao.PENDENTE,
+        escopo_json=_escopo_json(
+            corpo.revisar_texto, corpo.revisar_telas, corpo.revisar_parecer
+        ),
     )
     db.add(revisao)
     db.commit()

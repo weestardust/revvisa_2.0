@@ -18,10 +18,11 @@ import json
 import logging
 import os
 import re
+import zipfile
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from sqlalchemy import func, select
@@ -41,6 +42,8 @@ from app.db.models import (
     Usuario,
     UsuarioProjeto,
 )
+from app.api.routers.relatorio import _garantir_nao_expirado
+from app.services import cobertura as svc_cobertura
 from app.services.auditoria import registrar as registrar_auditoria
 from app.services.permissoes import e_admin, validar_acesso_revisao
 
@@ -133,6 +136,12 @@ class StatusOut(BaseModel):
     # desligado) — a tela precisa distinguir isso de um parecer sem ressalvas,
     # ou mostraria "nada a apontar" para uma avaliacao que nunca rodou.
     parecer: Optional[dict] = None
+
+    # --- O que foi e o que NAO foi revisado (2026-08-02) -----------------
+    # Derivado, nao gravado: ver `app/services/cobertura.py`. Existe porque a
+    # ausencia de apontamento estava sendo lida como aprovacao — em duas
+    # ocasioes distintas, com usuarios diferentes, no mesmo dia.
+    cobertura: Optional[dict] = None
 
 
 def _pacote_disponivel(revisao: RevisaoSCORM) -> bool:
@@ -381,7 +390,29 @@ def status_revisao(
         pacote_pronto=_pacote_disponivel(revisao),
         resumo_aplicacao=_resumo_aplicacao(revisao),
         parecer=_parecer(revisao),
+        cobertura=_cobertura(db, revisao, terminal),
     )
+
+
+def _cobertura(db: Session, revisao: RevisaoSCORM, terminal: bool) -> Optional[dict]:
+    """
+    Quadro de cobertura, so quando a revisao terminou.
+
+    Antes do fim nao ha o que declarar: a revisao ainda pode gerar apontamento
+    visual no proximo bloco, e um "nao foi revisado" que muda de ideia sozinho
+    treina o leitor a nao acreditar no aviso.
+
+    Falha aqui NAO derruba o status: a cobertura e informacao adicional, e
+    perder a tela inteira de resultados para nao mostrar um paragrafo seria
+    trocar um problema pequeno por um grande.
+    """
+    if not terminal:
+        return None
+    try:
+        return svc_cobertura.descrever(db, revisao)
+    except Exception:
+        logger.exception("Revisao %s: falha ao montar a cobertura.", revisao.id)
+        return None
 
 
 # ---------------------------------------------------------------------------
@@ -624,6 +655,119 @@ def baixar_pacote(
         revisao.caminho_pacote_revisado,
         media_type=_MEDIA_TYPES_PACOTE_REVISADO.get(extensao_saida, "application/zip"),
         filename=nome_saida,
+    )
+
+
+# ---------------------------------------------------------------------------
+# GET /api/v1/revisoes/{revisao_id}/captura
+# ---------------------------------------------------------------------------
+# Assinaturas de imagem, para responder o Content-Type certo. Mesma tabela do
+# `traducao._ASSINATURAS`, e pelo mesmo motivo: o Storyline grava PNG com
+# extensao `.bin`, entao a extensao nao diz nada sobre o tipo.
+_ASSINATURAS_IMAGEM = (
+    (b"\x89PNG\r\n\x1a\n", "image/png"),
+    (b"\xff\xd8\xff", "image/jpeg"),
+    (b"GIF87a", "image/gif"),
+    (b"GIF89a", "image/gif"),
+    (b"RIFF", "image/webp"),
+)
+
+
+def _tipo_da_imagem(dados: bytes) -> str | None:
+    for assinatura, mime in _ASSINATURAS_IMAGEM:
+        if dados.startswith(assinatura):
+            return mime
+    return None
+
+
+@router.get(
+    "/revisoes/{revisao_id}/captura",
+    summary="Print da tela de um apontamento",
+    responses={
+        200: {"content": {"image/png": {}}, "description": "Imagem da tela"},
+        404: {"description": "Revisao, apontamento ou imagem indisponivel"},
+        410: {"description": "Relatorio expirado"},
+    },
+)
+def baixar_captura(
+    revisao_id: int,
+    ref: str = Query(..., description="Referencia gravada em apontamentos.captura_ref"),
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(get_current_active_user),
+):
+    """
+    Serve o print da tela onde um apontamento foi encontrado.
+
+    Por que a imagem NAO e copiada para lugar nenhum
+    ------------------------------------------------
+    Um curso real tem 173 prints de 1920x1080, ~887 KB cada: **150 MB**.
+    Copia-los criaria uma terceira copia dos mesmos bytes em disco (o arquivo
+    enviado e o pacote revisado ja sao duas), mais um tipo novo de arquivo
+    orfao que o `scripts/limpeza.py` nao conhece. Como o arquivo ENVIADO ja e
+    preservado exatamente pelo mesmo prazo do relatorio, basta guardar a
+    referencia do membro (`captura_ref`) e reabrir o container sob demanda —
+    ler um membro isolado de um zip e um seek, nao uma descompactacao.
+
+    Como a travessia de caminho e barrada
+    -------------------------------------
+    `ref` vem da URL, entao seria o candidato classico a `../../.env`. A
+    defesa aqui NAO e sanitizar a string (que erra em `..%2f`, link simbolico
+    e caminho relativo a unidade no Windows): e exigir que a referencia esteja
+    gravada em `captura_ref` de um apontamento **desta** revisao. Se ninguem
+    gravou, nao existe — e nenhuma string inventada passa.
+    """
+    revisao = validar_acesso_revisao(db, usuario, revisao_id)
+    _garantir_nao_expirado(revisao)
+
+    # A referencia tem de ter sido gravada por nos, nesta revisao.
+    conhecida = db.execute(
+        select(Apontamento.id).where(
+            Apontamento.revisao_id == revisao_id,
+            Apontamento.captura_ref == ref,
+        ).limit(1)
+    ).first()
+    if conhecida is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Nenhuma captura com essa referencia nesta revisao.",
+        )
+
+    caminho = revisao.caminho_arquivo_temp
+    if not caminho or not os.path.isfile(caminho):
+        # O material foi removido pela limpeza, mas os apontamentos seguem
+        # validos. 404 aqui e a resposta certa, e a tela trata como "sem
+        # print" em vez de erro — o relatorio continua util sem a miniatura.
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="O material original ja foi removido; a captura nao esta mais disponivel.",
+        )
+
+    try:
+        with zipfile.ZipFile(caminho) as zf:
+            dados = zf.read(ref)
+    except (KeyError, zipfile.BadZipFile, OSError):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Captura nao encontrada no material original.",
+        )
+
+    mime = _tipo_da_imagem(dados)
+    if mime is None:
+        # Nao devolve `application/octet-stream` com cara de imagem: se o
+        # membro nao e imagem, alguma coisa esta errada na gravacao da
+        # referencia, e servir bytes crus seria transformar isso num caminho
+        # para exfiltrar qualquer membro do pacote.
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="A referencia nao aponta para uma imagem.",
+        )
+
+    # `private`: e conteudo do cliente. Sem isso um proxy corporativo pode
+    # guardar o print do curso e servi-lo para outra pessoa.
+    return Response(
+        content=dados,
+        media_type=mime,
+        headers={"Cache-Control": "private, max-age=3600"},
     )
 
 

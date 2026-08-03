@@ -444,6 +444,51 @@ def teste_registro_consumo() -> None:
                "preco alterado depois NAO muda o custo ja gravado (congelado)")
         com_precos(PRECOS)
 
+        # --- ETAPAS SOMAM, nao se sobrescrevem ------------------------------
+        # Defeito encontrado em 2026-08-02 rodando a revisao #40 de verdade:
+        # com texto + visual + parecer ligados, cada etapa chamava esta funcao
+        # no seu proprio `finally` e a ULTIMA apagava as anteriores. A revisao
+        # custou US$ 0,75 e o banco registrou US$ 0,06 — e e esse numero que o
+        # teto mensal soma para decidir se bloqueia o proximo upload. Nada
+        # quebrava: o mecanismo anti-estouro so subestimava o gasto em 12x.
+        r3 = RevisaoSCORM(
+            usuario_id=admin.id, projeto_id=projeto.id,
+            nome_arquivo_original="tres-etapas.docx",
+            caminho_arquivo_temp="/tmp/e.zip",
+            status=StatusRevisao.REVISANDO_IA,
+        )
+        db.add(r3)
+        db.commit()
+
+        # Tres etapas, como numa revisao real de DOCX com visual e parecer.
+        etapa = custos.Uso(entrada=1_000_000, saida=100_000)   # US$ 20 cada
+        for _ in range(3):
+            custos.registrar_consumo(r3, "anthropic", "modelo-caro", etapa)
+        db.commit()
+
+        checar(r3.ia_custo_usd == 60.0,
+               "tres etapas somam o custo (20 + 20 + 20), nao sobrescrevem",
+               f"veio {r3.ia_custo_usd} — se vier 20, a ultima etapa apagou as "
+               "anteriores e o teto de custo esta subestimando o gasto")
+        checar(r3.ia_tokens_entrada == 3_000_000 and r3.ia_tokens_saida == 300_000,
+               "os tokens das tres etapas somam",
+               f"veio {r3.ia_tokens_entrada}/{r3.ia_tokens_saida}")
+        checar(r3.ia_provedor == "anthropic" and r3.ia_modelo == "modelo-caro",
+               "o provedor/modelo de referencia continua sendo o da 1a etapa")
+
+        # Etapa num modelo diferente: o custo de cada parcela usa o preco do
+        # PROPRIO modelo, senao a soma ficaria errada nos dois sentidos.
+        # Nome proprio: `antes` ja e usado nesta funcao para guardar o valor
+        # original de IA_PRECOS_USD, e reaproveita-lo quebrava o `restaurar`
+        # no fim (str esperado, int recebido).
+        custo_antes = r3.ia_custo_usd
+        custos.registrar_consumo(r3, "anthropic", "modelo-barato", etapa)
+        db.commit()
+        esperado = custo_antes + custos.calcular_custo("modelo-barato", etapa)
+        checar(abs(r3.ia_custo_usd - esperado) < 1e-9,
+               "etapa em modelo diferente soma pelo preco DELE",
+               f"veio {r3.ia_custo_usd}, esperado {esperado}")
+
         r2 = RevisaoSCORM(
             usuario_id=admin.id, projeto_id=projeto.id,
             nome_arquivo_original="d.zip", caminho_arquivo_temp="/tmp/d.zip",

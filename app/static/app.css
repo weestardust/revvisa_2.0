@@ -39,6 +39,7 @@ svg { display: block; }
 .bg-slate-300 { background-color:#cbd5e1; }
 .bg-slate-50 { background-color:#f8fafc; }
 .bg-slate-800 { background-color:#1e293b; }
+.bg-slate-900\/70 { background-color:rgba(15, 23, 42, 0.7); }
 .bg-white { background-color:#ffffff; }
 .bg-white\/15 { background-color:rgba(255, 255, 255, 0.15); }
 .block { display:block; }
@@ -49,6 +50,7 @@ svg { display: block; }
 .border-dashed { border-style:dashed; }
 .border-emerald-300 { border-color:#6ee7b7; }
 .border-l-2 { border-left-width:2px;border-left-style:solid; }
+.border-marca-500 { border-color:#2E5AAC; }
 .border-marca-500\/20 { border-color:rgba(46, 90, 172, 0.2); }
 .border-red-200 { border-color:#fecaca; }
 .border-red-300 { border-color:#fca5a5; }
@@ -60,6 +62,7 @@ svg { display: block; }
 .cursor-pointer { cursor:pointer; }
 .decoration-red-400 { text-decoration-color:#f87171; }
 .divide-slate-100 { --cor-divisor:#f1f5f9; }
+.fixed { position:fixed; }
 .flex { display:flex; }
 .flex-1 { flex:1 1 0%; }
 .flex-col { flex-direction:column; }
@@ -86,6 +89,7 @@ svg { display: block; }
 .h-9 { height:2.25rem; }
 .h-full { height:100%; }
 .inline-flex { display:inline-flex; }
+.inset-0 { top:0;right:0;bottom:0;left:0; }
 .italic { font-style:italic; }
 .items-baseline { align-items:baseline; }
 .items-center { align-items:center; }
@@ -94,6 +98,7 @@ svg { display: block; }
 .justify-center { justify-content:center; }
 .leading-tight { line-height:1.25; }
 .line-through { text-decoration-line:line-through; }
+.max-w-5xl { max-width:64rem; }
 .max-w-6xl { max-width:72rem; }
 .max-w-md { max-width:28rem; }
 .mb-1 { margin-bottom:0.25rem; }
@@ -115,8 +120,10 @@ svg { display: block; }
 .mt-5 { margin-top:1.25rem; }
 .mt-6 { margin-top:1.5rem; }
 .mx-auto { margin-left:auto;margin-right:auto; }
+.normal-case { text-transform:none; }
 .opacity-80 { opacity:0.8; }
 .outline-none { outline:2px solid transparent;outline-offset:2px; }
+.overflow-auto { overflow:auto; }
 .overflow-hidden { overflow:hidden; }
 .overflow-x-auto { overflow-x:auto; }
 .p-3 { padding:0.75rem; }
@@ -140,6 +147,7 @@ svg { display: block; }
 .py-2 { padding-top:0.5rem;padding-bottom:0.5rem; }
 .py-2\.5 { padding-top:0.625rem;padding-bottom:0.625rem; }
 .py-3 { padding-top:0.75rem;padding-bottom:0.75rem; }
+.py-4 { padding-top:1rem;padding-bottom:1rem; }
 .py-8 { padding-top:2rem;padding-bottom:2rem; }
 .rounded { border-radius:0.25rem; }
 .rounded-2xl { border-radius:1rem; }
@@ -189,6 +197,7 @@ svg { display: block; }
 .w-9 { width:2.25rem; }
 .w-full { width:100%; }
 .whitespace-nowrap { white-space:nowrap; }
+.z-50 { z-index:50; }
 
 /* --- hover: ------------------------------ */
 .hover\:bg-emerald-50:hover { background-color:#ecfdf5; }
@@ -198,6 +207,7 @@ svg { display: block; }
 .hover\:bg-red-50:hover { background-color:#fef2f2; }
 .hover\:bg-slate-50:hover { background-color:#f8fafc; }
 .hover\:bg-slate-50\/70:hover { background-color:rgba(248, 250, 252, 0.7); }
+.hover\:bg-white:hover { background-color:#ffffff; }
 .hover\:bg-white\/10:hover { background-color:rgba(255, 255, 255, 0.1); }
 .hover\:border-marca-500:hover { border-color:#2E5AAC; }
 .hover\:text-red-700:hover { color:#b91c1c; }

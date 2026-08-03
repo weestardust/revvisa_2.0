@@ -187,15 +187,27 @@ def regra(classe: str) -> str | None:
         "w-full": "width:100%",
         "w-1/4": "width:25%",
         "max-w-md": "max-width:28rem",
+        "max-w-5xl": "max-width:64rem",
         "max-w-6xl": "max-width:72rem",
         "overflow-hidden": "overflow:hidden",
         "overflow-x-auto": "overflow-x:auto",
+        "overflow-auto": "overflow:auto",
+        # --- Posicionamento (modal do print da tela, 2026-08-02) ---------
+        # `fixed` + `inset-0` cobrem a janela inteira; `z-50` poe o modal
+        # acima de tudo. Sao os unicos utilitarios de posicionamento do
+        # projeto — a tela nao tem nenhum outro elemento sobreposto.
+        "fixed": "position:fixed",
+        "inset-0": "top:0;right:0;bottom:0;left:0",
+        "z-50": "z-index:50",
         "align-top": "vertical-align:top",
         # --- Texto ------------------------------------------------------
         "text-left": "text-align:left",
         "text-center": "text-align:center",
         "text-right": "text-align:right",
         "uppercase": "text-transform:uppercase",
+        # Cancela o `uppercase` do rotulo pai: dentro de um cabecalho em caixa
+        # alta, uma frase inteira em maiuscula fica ilegivel.
+        "normal-case": "text-transform:none",
         "tracking-wide": "letter-spacing:0.025em",
         "leading-tight": "line-height:1.25",
         "truncate": "overflow:hidden;text-overflow:ellipsis;white-space:nowrap",
@@ -322,8 +334,10 @@ COMPOSTAS: dict[str, str] = {
 #   editar         -> gancho de JS do botao de edicao manual (RF-035b)
 #   acao, aba, sel -> ganchos de JS (`#corpo-tabela .acao`, `#abas .aba`,
 #                     `#corpo-tabela .sel`), sem estilo proprio
+#   ver-tela       -> gancho de JS do botao que abre o print da tela
+#                     (`#corpo-tabela .ver-tela`), sem estilo proprio
 IGNORAR = {"desliza", "apenas-leitor", "acao", "aba", "sel", "cat-check",
-           "editar"}
+           "editar", "ver-tela"}
 
 PREFIXOS_ESTADO = {
     "hover:": ":hover",

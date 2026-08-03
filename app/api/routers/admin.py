@@ -875,6 +875,11 @@ class RegraSaida(BaseModel):
     cliente_id: int | None
     projeto_id: int | None
     revisao_id: int | None
+    # Nome de quem a regra alcanca, ja pronto para a tela. Existe porque o selo
+    # "cliente" sozinho nao diz QUAL cliente: numa casa com varios clientes, a
+    # lista ficava com dezenas de linhas visualmente identicas e o revisor nao
+    # tinha como conferir se cadastrou no alvo certo. Nulo no nivel da casa.
+    alvo_nome: str | None = None
     # Preenchidos so quando a consulta informa um projeto: sem projeto, "quem
     # vence" nao tem resposta — a precedencia depende do alvo.
     vigente: bool | None = None
@@ -882,6 +887,15 @@ class RegraSaida(BaseModel):
 
 
 def _regra_saida(regra: RegraEstilo) -> RegraSaida:
+    # A relacao ja vem carregada pelo ORM; ler o nome aqui evita uma consulta
+    # por regra na tela, que e o caminho classico para o N+1.
+    if regra.projeto_id is not None and regra.projeto is not None:
+        alvo = f"{regra.projeto.cliente.nome} · {regra.projeto.nome}"
+    elif regra.cliente_id is not None and regra.cliente is not None:
+        alvo = regra.cliente.nome
+    else:
+        alvo = None
+
     return RegraSaida(
         id=regra.id,
         nivel=_NIVEIS[_nivel_regra(regra)],
@@ -895,6 +909,7 @@ def _regra_saida(regra: RegraEstilo) -> RegraSaida:
         cliente_id=regra.cliente_id,
         projeto_id=regra.projeto_id,
         revisao_id=regra.revisao_id,
+        alvo_nome=alvo,
     )
 
 
@@ -1438,6 +1453,9 @@ class GuiaSaida(BaseModel):
     cliente_id: int | None
     projeto_id: int | None
     nivel: str
+    # Mesma razao do `alvo_nome` da regra: o nivel sozinho nao diz para QUEM o
+    # guia vale, e as regras extraidas dele herdam esse alvo. Nulo = casa.
+    alvo_nome: str | None = None
     total_candidatas: int
     pendentes: int
     aprovadas: int
@@ -1468,6 +1486,15 @@ def _guia_saida(db: Session, guia: GuiaEstilo) -> GuiaSaida:
 
     nivel = "projeto" if guia.projeto_id else ("cliente" if guia.cliente_id else "casa")
 
+    if guia.projeto_id is not None:
+        projeto = db.get(ProjetoCurso, guia.projeto_id)
+        alvo_nome = f"{projeto.cliente.nome} · {projeto.nome}" if projeto else None
+    elif guia.cliente_id is not None:
+        cliente = db.get(Cliente, guia.cliente_id)
+        alvo_nome = cliente.nome if cliente else None
+    else:
+        alvo_nome = None
+
     # Leitura ilegivel e tratada como ausente: um JSON corrompido nao pode
     # virar meia secao renderizada na tela.
     leitura = None
@@ -1482,6 +1509,7 @@ def _guia_saida(db: Session, guia: GuiaEstilo) -> GuiaSaida:
         id=guia.id, nome_arquivo=guia.nome_arquivo, formato=guia.formato.value,
         status=guia.status.value, erro=guia.erro,
         cliente_id=guia.cliente_id, projeto_id=guia.projeto_id, nivel=nivel,
+        alvo_nome=alvo_nome,
         total_candidatas=guia.total_candidatas,
         pendentes=contar(StatusCandidata.PENDENTE),
         aprovadas=contar(StatusCandidata.APROVADA),

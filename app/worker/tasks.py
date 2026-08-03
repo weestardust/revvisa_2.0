@@ -94,6 +94,7 @@ from app.services import andragogia as svc_andragogia
 from app.services import ia as svc_ia
 from app.services import integridade as svc_integridade
 from app.services import marca as svc_marca
+from app.services import renderizador as svc_render
 from app.services import traducao as svc_traducao
 from app.services.criterios import _obter_criterios_ativos
 from app.services.custos import Uso, registrar_consumo
@@ -1267,7 +1268,7 @@ def _extrair_de_traducao_storyline(caminho_abs: str, caminho_rel: str) -> list[d
     bruto = _ler_para_ancora(caminho_abs)
 
     fragmentos: list[dict] = []
-    for ini_bruto, fim_bruto in svc_traducao.intervalos_da_coluna_traducao(bruto):
+    for ini_bruto, fim_bruto, tela in svc_traducao.intervalos_da_coluna_traducao(bruto):
         cru = bruto[ini_bruto:fim_bruto]
         texto = cru.strip()
         if not texto:
@@ -1280,7 +1281,10 @@ def _extrair_de_traducao_storyline(caminho_abs: str, caminho_rel: str) -> list[d
                 "texto": texto,
                 "tipo": "ooxml",
                 "elemento": "traducao",
-                "tela": None,
+                # Nome da tela do curso (2026-08-02). Antes era None, e por isso
+                # a coluna "Tela" do relatorio ficava vazia: num documento de
+                # 1.442 linhas, o apontamento nao dizia a que tela pertencia.
+                "tela": tela or None,
                 "ancora": ancora_span(ini, ini + len(texto), COD_TEXTO_HTML),
             }
         )
@@ -1505,6 +1509,87 @@ def _converter_achado_visual(achado: dict) -> dict:
     }
 
 
+def _montar_telas(
+    pasta_extracao: str, formato: str, revisao_id: int
+) -> "list[svc_ia.Tela]":
+    """
+    As telas deste material, venham de onde vierem.
+
+    Duas origens, nesta ordem de preferencia:
+
+    1. **Capturas que o material JA TRAZ.** O export de traducao do Storyline
+       inclui um print de cada tela, gerado pelo proprio Storyline, em
+       1920x1080 e no estado real montado pelo autor. Nenhuma renderizacao
+       nossa chega perto disso — e a origem preferencial sempre que existir.
+
+    2. **Renderizacao do pacote.** Para curso publicado (SCORM, `.zip` de web,
+       curso baixado por endereco), abre-se o pacote num navegador headless e
+       captura-se cada tela. Medido em curso real: 67 telas em 122 s.
+
+    Formatos sem tela nenhuma (PPTX, DOCX comum, `.srt`) devolvem lista vazia,
+    e o worker simplesmente nao chama a IA — a caixa "Telas" marcada nesses
+    casos nao custa nada e o relatorio declara que nao havia o que olhar.
+
+    Nunca derruba a revisao: falha aqui vira lista vazia com log.
+    """
+    # --- 1. Capturas que vieram no proprio material ----------------------
+    if formato == "docx":
+        try:
+            telas_doc = [
+                t for t in svc_traducao.ler_telas(pasta_extracao) if t.tem_imagem
+            ]
+        except Exception:  # pragma: no cover - extra nunca derruba
+            logger.exception("Revisao %s: falha ao ler as telas do DOCX.", revisao_id)
+            return []
+        if not telas_doc:
+            return []
+        telas: list[svc_ia.Tela] = []
+        for t in telas_doc:
+            # `with`: sem ele sao 173 descritores abertos ate o coletor passar.
+            with open(t.caminho_imagem, "rb") as fh:
+                dados = fh.read()
+            telas.append(svc_ia.Tela(
+                identificador=t.nome, imagem=dados, mime=t.mime,
+                textos=tuple(t.textos),
+            ))
+        logger.info("Revisao %s: %d tela(s) com print no proprio material.",
+                    revisao_id, len(telas))
+        return telas
+
+    # --- 2. Renderizacao do pacote ---------------------------------------
+    if formato not in ("zip", "html"):
+        # PPTX, DOCX comum e SRT nao tem tela para renderizar. Nao ha
+        # renderizador de PowerPoint no projeto, e legenda nao e tela.
+        logger.info(
+            "Revisao %s: formato %s nao tem tela para analisar; a analise "
+            "visual foi pedida e nao se aplica aqui.", revisao_id, formato,
+        )
+        return []
+
+    if not svc_render.disponivel():
+        logger.warning(
+            "Revisao %s: analise de telas pedida, mas nao ha navegador nesta "
+            "maquina para renderizar o curso. O relatorio segue sem ela.",
+            revisao_id,
+        )
+        return []
+
+    try:
+        capturas = svc_render.renderizar_pacote(pasta_extracao, _MAX_TELAS_VISUAL)
+    except Exception:  # pragma: no cover - extra nunca derruba
+        logger.exception(
+            "Revisao %s: falha ao renderizar as telas do pacote.", revisao_id
+        )
+        return []
+
+    logger.info("Revisao %s: %d tela(s) renderizada(s) do pacote.",
+                revisao_id, len(capturas))
+    return [
+        svc_ia.Tela(identificador=rotulo, imagem=jpeg, mime="image/jpeg")
+        for rotulo, jpeg in capturas
+    ]
+
+
 def _analisar_telas_por_ia(
     telas: "list[svc_ia.Tela]",
     revisao_id: int,
@@ -1543,9 +1628,32 @@ def _analisar_telas_por_ia(
             for numero, inicio in enumerate(range(0, len(telas), passo), start=1):
                 _abortar_se_cancelada(revisao_id, f"antes do lote visual {numero}")
                 lote = telas[inicio:inicio + passo]
-                achados = provedor.analisar_telas(
-                    _montar_system_prompt_visual(), lote, numero
-                )
+                try:
+                    achados = provedor.analisar_telas(
+                        _montar_system_prompt_visual(), lote, numero
+                    )
+                except RevisaoCancelada:
+                    raise
+                except Exception as e:
+                    # UM lote que falha nao pode levar junto os que ja foram
+                    # pagos. Medido na revisao #40 (2026-08-02): seis lotes
+                    # completaram, produziram 14 achados e custaram US$ 0,17;
+                    # o setimo levou um HTTP 503 transiente do fornecedor e a
+                    # excecao subiu ate o `except` do worker, que descartou a
+                    # analise visual INTEIRA. O dinheiro tinha sido gasto e o
+                    # resultado foi para o lixo.
+                    #
+                    # Perder um lote vira `parcial=True`, que a tela ja sabe
+                    # declarar — mesma regra do texto: relatorio parcial existe
+                    # e vale; relatorio nenhum, nao.
+                    parcial = True
+                    logger.warning(
+                        "Revisao %s: lote visual %d falhou (%s). Os %d achado(s) "
+                        "dos lotes anteriores sao mantidos e a revisao segue "
+                        "como parcial.",
+                        revisao_id, numero, e, len(apontamentos),
+                    )
+                    continue
                 apontamentos.extend(_converter_achado_visual(a) for a in achados)
         finally:
             # Mesmo tratamento do texto (P0.12): o que ja foi consumido conta,
@@ -2156,12 +2264,16 @@ def _persistir_apontamentos(
     apontamentos: list[dict],
     fragmentos: list[dict],
     regras: list[dict],
+    capturas: dict[str, str] | None = None,
 ) -> int:
     """
     Grava os apontamentos da IA na tabela `apontamentos`.
 
     Enriquecimento aplicado sobre o que a IA devolve:
         - `tela_estimada` / `tipo_elemento`: do fragmento de origem;
+        - `captura_ref`: o print daquela tela, quando o material trouxer um
+          (hoje, o export de traducao do Storyline). Guarda a REFERENCIA do
+          membro dentro do container, nao a imagem — ver `mapa_de_capturas`;
         - `escopo`: Interface quando a regra de origem for de interface
           (dominio do DG), senao Texto;
         - `objetivo`: rebaixado para False quando o trecho nao pode ser
@@ -2248,8 +2360,33 @@ def _persistir_apontamentos(
         ocorrencias = [origem] if origem is not None else []
         if origem is not None:
             grupo = grupos.get(_normalizar(origem["texto"]), [])
-            # dict garante uma linha por (arquivo, elemento) sem duplicar.
-            unicas = {(f["arquivo"], f.get("elemento")): f for f in grupo}
+            # A chave e a ANCORA — o lugar exato no arquivo —, nao (arquivo,
+            # elemento).
+            #
+            # Por que mudou (2026-08-02): num DOCX todo fragmento tem
+            # arquivo="word/document.xml" e elemento="paragrafo"/"traducao",
+            # os dois constantes. A chave antiga tinha entao UM unico valor
+            # possivel, e o dict descartava todas as ocorrencias menos a
+            # ultima. Um termo repetido em 30 telas virava 1 apontamento, o
+            # pacote corrigia 1 lugar e os outros 29 saiam intactos — sem log,
+            # sem aviso, e com a tela informando "1 de 1 aplicado". No PPTX o
+            # dano era menor (o `arquivo` varia por slide), mas existia dentro
+            # de um mesmo slide.
+            #
+            # Duas ocorrencias distintas do mesmo texto tem, por construcao,
+            # ancoras distintas (posicoes diferentes no arquivo); duas leituras
+            # do MESMO lugar tem ancora identica. Entao a ancora e exatamente a
+            # identidade que se queria aqui.
+            #
+            # Nao muda custo de IA: a deduplicacao que economiza tokens
+            # acontece antes, ao montar os lotes. Isto e reexpansao posterior.
+            unicas: dict[str, dict] = {}
+            for f in grupo:
+                chave = json.dumps(
+                    [f.get("arquivo"), f.get("elemento"), f.get("ancora")],
+                    sort_keys=True, default=str,
+                )
+                unicas.setdefault(chave, f)
             ocorrencias = list(unicas.values())
 
         if not ocorrencias:
@@ -2267,12 +2404,22 @@ def _persistir_apontamentos(
             ancora = estreitar_ancora(
                 frag.get("ancora"), frag.get("texto") or "", trecho
             )
+            # Print da tela deste apontamento, quando o material trouxer um.
+            # Guarda so a referencia (ex.: "media/image37.bin"): a imagem
+            # continua vivendo dentro do arquivo enviado, que ja e preservado
+            # pelo mesmo prazo do relatorio. Copiar os 173 prints de um curso
+            # real seria +150 MB por revisao, uma terceira copia dos mesmos
+            # bytes e um novo tipo de arquivo orfao para alguem limpar.
+            tela_do_frag = frag.get("tela")
+            captura = (capturas or {}).get(tela_do_frag or "")
+
             registros.append(
                 Apontamento(
                     revisao_id=revisao.id,
                     arquivo=frag["arquivo"],
-                    tela_estimada=frag.get("tela"),
+                    tela_estimada=tela_do_frag,
                     tipo_elemento=frag.get("elemento"),
+                    captura_ref=captura,
                     ancora=serializar_ancora(ancora),
                     trecho_original=trecho,
                     sugestao=ap["sugestao"],
@@ -2388,6 +2535,18 @@ def processar_scorm_task(self, tarefa_id: int) -> dict:
         _atualizar_status(db, revisao, StatusRevisao.EXTRAINDO)
         definir_detalhe(tarefa_id, "Descompactando o pacote")
 
+        # O que ESTA revisao pediu. A escolha de quem enviou vence; as
+        # variaveis de ambiente viraram apenas o PADRAO de quem nao escolheu
+        # (revisoes anteriores a 2026-08-02 e chamadas que nao informam nada).
+        escopo = revisao.escopo_pedido({
+            "telas": _IA_VISUAL_ATIVA,
+            "parecer": svc_andragogia.PARECER_ATIVO,
+        })
+        logger.info(
+            "Revisao %s: escopo pedido — texto=%s telas=%s parecer=%s.",
+            revisao.id, escopo["texto"], escopo["telas"], escopo["parecer"],
+        )
+
         # ---------------------------------- 2. Validacao + descompactacao
         formato = _validar_e_extrair_pacote(revisao.caminho_arquivo_temp, pasta_extracao)
         logger.info("Revisao %s: pacote reconhecido como %s.", revisao.id, formato.upper())
@@ -2448,10 +2607,22 @@ def processar_scorm_task(self, tarefa_id: int) -> dict:
                 f"US$ {custo:.4f}" if custo is not None else "sem preco configurado",
             )
 
-        apontamentos, parcial = _revisar_fragmentos(
-            fragmentos, regras, tarefa_id, criterios=criterios,
-            ao_consumir=_gravar_consumo,
-        )
+        if escopo["texto"]:
+            apontamentos, parcial = _revisar_fragmentos(
+                fragmentos, regras, tarefa_id, criterios=criterios,
+                ao_consumir=_gravar_consumo,
+            )
+        else:
+            # "Revisar so as telas": nenhuma chamada de texto, nenhum token
+            # gasto com texto. As verificacoes de custo zero (paleta,
+            # integridade) continuam rodando — elas nao sao "revisao de texto"
+            # e nao custam nada, entao suprimi-las so tiraria informacao de
+            # graca de quem pediu menos.
+            apontamentos, parcial = [], False
+            logger.info(
+                "Revisao %s: revisao de texto NAO pedida; nenhum lote de texto "
+                "sera enviado a IA.", revisao.id,
+            )
 
         # Descarta o que veio de categoria desativada (RF-042). O prompt ja
         # pede para nao reportar essas categorias, mas instrucao em prompt e
@@ -2530,23 +2701,15 @@ def processar_scorm_task(self, tarefa_id: int) -> dict:
         # Diferente da paleta e da integridade, esta verificacao CUSTA
         # DINHEIRO, e por isso vem desligada de fabrica: 173 telas valem
         # varias revisoes de texto, e ninguem deve descobrir isso pela fatura.
-        if _IA_VISUAL_ATIVA and formato == "docx":
+        #
+        # Desde 2026-08-02 quem decide e QUEM ENVIOU (`escopo_json`), com a
+        # variavel de ambiente servindo de padrao para quem nao escolheu.
+        if escopo["telas"]:
             try:
-                telas_doc = [
-                    t for t in svc_traducao.ler_telas(pasta_extracao) if t.tem_imagem
-                ]
-                if telas_doc:
+                telas_ia = _montar_telas(pasta_extracao, formato, revisao.id)
+                if telas_ia:
                     definir_detalhe(tarefa_id, "Analisando as telas")
                     _atualizar_status(db, revisao, StatusRevisao.REVISANDO_VISUAL)
-                    telas_ia = [
-                        svc_ia.Tela(
-                            identificador=t.nome,
-                            imagem=open(t.caminho_imagem, "rb").read(),
-                            mime=t.mime,
-                            textos=tuple(t.textos),
-                        )
-                        for t in telas_doc
-                    ]
                     achados_visuais, visual_parcial = _analisar_telas_por_ia(
                         telas_ia, revisao.id, ao_consumir=_gravar_consumo
                     )
@@ -2572,8 +2735,9 @@ def processar_scorm_task(self, tarefa_id: int) -> dict:
         # travado byte a byte por teste desde o P1.5.
         #
         # DESLIGADO de fabrica (`IA_PARECER_ATIVO`): e uma chamada de IA a mais,
-        # com o material inteiro no prompt.
-        if svc_andragogia.PARECER_ATIVO:
+        # com o material inteiro no prompt. Desde 2026-08-02 quem decide e quem
+        # enviou; a variavel de ambiente e o padrao de quem nao escolheu.
+        if escopo["parecer"]:
             try:
                 definir_detalhe(tarefa_id, "Avaliando o material")
                 textos_material = [f["texto"] for f in fragmentos]
@@ -2601,7 +2765,31 @@ def processar_scorm_task(self, tarefa_id: int) -> dict:
 
         # ---------------------------------- 6. Persistencia do relatorio
         definir_detalhe(tarefa_id, "Gravando o relatorio")
-        total = _persistir_apontamentos(db, revisao, apontamentos, fragmentos, regras)
+
+        # Prints por tela, quando o material trouxer (export de traducao do
+        # Storyline). Lido AQUI, antes do `finally` que apaga a pasta extraida:
+        # o que se guarda e a referencia dentro do container, e o container
+        # (o arquivo enviado) sobrevive pelo mesmo prazo do relatorio.
+        # Falha aqui nao derruba a revisao — o print e localizacao, nao
+        # conteudo: perder a miniatura e muito melhor que perder o relatorio.
+        capturas: dict[str, str] = {}
+        if formato == "docx":
+            try:
+                capturas = svc_traducao.mapa_de_capturas(pasta_extracao)
+                if capturas:
+                    logger.info(
+                        "Revisao %s: %d tela(s) com print disponivel para o "
+                        "relatorio.", revisao.id, len(capturas),
+                    )
+            except Exception:  # pragma: no cover - extra, nunca fatal
+                logger.exception(
+                    "Revisao %s: falha ao mapear os prints das telas; o "
+                    "relatorio segue sem miniatura.", revisao.id,
+                )
+
+        total = _persistir_apontamentos(
+            db, revisao, apontamentos, fragmentos, regras, capturas
+        )
         logger.info("Revisao %s: %d apontamento(s) gravado(s).", revisao.id, total)
 
         # ---------------------------------- 7. Conclusao

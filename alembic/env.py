@@ -29,7 +29,7 @@ import os
 import sys
 from logging.config import fileConfig
 
-from sqlalchemy import engine_from_config, pool
+from sqlalchemy import engine_from_config, event, pool
 
 from alembic import context
 
@@ -80,6 +80,39 @@ def run_migrations_online() -> None:
         prefix="sqlalchemy.",
         poolclass=pool.NullPool,
     )
+
+    if _E_SQLITE:
+        # Desliga a verificacao de FK SO nas conexoes DESTE engine, e so no
+        # SQLite.
+        #
+        # Desde o BD-1 (achado A.2) todo `connect` de SQLite liga
+        # `PRAGMA foreign_keys=ON` — ver `app/db/database.py`, importado acima.
+        # E o que queremos na APLICACAO, e e incompativel com o
+        # `render_as_batch`: o modo batch contorna o ALTER TABLE limitado do
+        # SQLite RECRIANDO a tabela (cria a nova, copia, dropa a antiga,
+        # renomeia). Com a FK ligada, o drop da tabela antiga bate nas linhas
+        # filhas que ainda a referenciam e a migracao morre no meio. E a mesma
+        # recomendacao da documentacao do proprio SQLite para alteracao de
+        # esquema.
+        #
+        # POR QUE NO EVENTO `connect`, e nao um `exec_driver_sql` depois de
+        # `connect()`: tentado assim primeiro, e o resultado foi uma
+        # MEIA-MIGRACAO. Executar qualquer statement pela conexao SQLAlchemy
+        # abre a transacao automaticamente ("autobegin"), e o
+        # `context.begin_transaction()` do Alembic, encontrando transacao ja
+        # aberta, deixa de ser quem comita. O DDL entrou (no SQLite ele nao e
+        # transacional) e o UPDATE de `alembic_version` foi desfeito no fechar
+        # da conexao: indice criado no banco, versao dizendo que a migracao nao
+        # rodou. O proximo `upgrade` falharia com "index already exists".
+        # No evento `connect` o PRAGMA vai pelo cursor do DRIVER, antes de a
+        # SQLAlchemy ter qualquer transacao para abrir.
+        @event.listens_for(connectable, "connect")
+        def _desligar_fk_durante_migracao(dbapi_connection, connection_record):
+            cursor = dbapi_connection.cursor()
+            try:
+                cursor.execute("PRAGMA foreign_keys=OFF")
+            finally:
+                cursor.close()
 
     with connectable.connect() as connection:
         context.configure(

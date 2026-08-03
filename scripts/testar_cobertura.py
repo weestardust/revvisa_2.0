@@ -1,0 +1,394 @@
+"""
+scripts/testar_cobertura.py
+===========================
+
+Testa que a AUSENCIA DE ACHADO nao pode ser lida como aprovacao — custo zero,
+sem chamar nenhuma API.
+
+    python -m scripts.testar_cobertura
+
+Por que este teste existe
+-------------------------
+Dois relatos de uso real em 2026-08-02, usuarios diferentes, mesma causa:
+
+1. "Subi um DOCX e revisei. Aceitei os ajustes e gerei o pacote ajustado. Mas
+   ao abrir o arquivo nao veio nenhum ajuste aplicado."
+
+   O sistema tinha aplicado tudo. Medicao no arquivo entregue (revisao #39):
+   **35 linhas com a coluna `Translation` alterada, 0 na `Source Text`** —
+   exatamente os "35 de 40" que a tela informou. Aquele `.docx` era um export
+   de traducao do Storyline: 1.442 linhas em que `Source Text` e `Translation`
+   comecam IDENTICAS. Corrigimos a segunda e preservamos a primeira DE
+   PROPOSITO (e a base de comparacao, e e por ela que o Storyline casa o texto
+   na reimportacao). Quem abre o Word le a coluna da esquerda, ve o texto
+   errado ainda la, e conclui que o sistema nao fez nada.
+
+2. "Na revisao do link nao veio nenhum ajuste visual. Nao foi revisado ou esta
+   bom mesmo?"
+
+   Nao foi revisado, e nao havia como ser: a entrada por endereco baixa so
+   `.html`, `.js` e `.json` — nenhuma imagem, nem o CSS. Mas a tela nao dizia
+   isso em lugar nenhum.
+
+E a mesma familia do defeito registrado na v2.1 ("Concluido Parcial com zero
+apontamentos"), e a leitura mais cara que este sistema pode induzir: **aprovar
+material que ninguem olhou.**
+
+O que este teste trava
+----------------------
+- O quadro de cobertura reconhece cada formato e diz o que NAO foi olhado.
+- Para o export de traducao, a explicacao de ONDE o ajuste entra existe e cita
+  as duas colunas — e o que responde o relato 1.
+- Para a entrada por link, a recusa da analise visual e declarada como
+  ESTRUTURAL ("nao ha imagem no pacote"), nao como configuracao — e o que
+  responde o relato 2.
+- `aviso_visual` aparece quando nao houve achado visual, e some quando houve.
+- O rotulo de tela sai preenchido (a coluna `tela_estimada` estava NULA em
+  100% dos 812 apontamentos do banco: existia e ninguem gravava).
+- A reexpansao de ocorrencias usa a ANCORA como identidade — sem isso, num
+  DOCX todas as ocorrencias colapsam numa so e o pacote corrige um lugar de N.
+"""
+
+import json
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from sqlalchemy import create_engine  # noqa: E402
+from sqlalchemy.orm import sessionmaker  # noqa: E402
+from sqlalchemy.pool import StaticPool  # noqa: E402
+
+from app.db.database import Base  # noqa: E402
+from app.db.models import (  # noqa: E402
+    AcaoAuditoria,
+    Apontamento,
+    CategoriaApontamento,
+    Cliente,
+    EscopoApontamento,
+    LogAuditoria,
+    PaletaMarca,
+    ProjetoCurso,
+    RevisaoSCORM,
+    RoleUsuario,
+    SeveridadeApontamento,
+    StatusApontamento,
+    StatusRevisao,
+    Usuario,
+)
+from app.services import cobertura  # noqa: E402
+
+_ok = 0
+_falhas: list[str] = []
+
+
+def checar(condicao: bool, descricao: str, detalhe: str = "") -> bool:
+    global _ok
+    if condicao:
+        _ok += 1
+        print(f"  [OK]    {descricao}")
+    else:
+        _falhas.append(descricao)
+        print(f"  [FALHA] {descricao}")
+        if detalhe:
+            print(f"          {detalhe}")
+    return condicao
+
+
+def montar_banco():
+    engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(engine)
+    db = sessionmaker(bind=engine)()
+
+    usuario = Usuario(
+        email="admin@revvo.com.br", senha_hash="x",
+        role=RoleUsuario.ADMIN_GLOBAL, is_active=True,
+    )
+    db.add(usuario)
+    cliente = Cliente(nome="Cliente Teste")
+    db.add(cliente)
+    db.flush()
+    projeto = ProjetoCurso(nome="Projeto Teste", cliente_id=cliente.id)
+    db.add(projeto)
+    db.commit()
+    return db, usuario, projeto
+
+
+def nova_revisao(db, usuario, projeto, nome):
+    r = RevisaoSCORM(
+        usuario_id=usuario.id, projeto_id=projeto.id,
+        nome_arquivo_original=nome, caminho_arquivo_temp="/tmp/x",
+        status=StatusRevisao.CONCLUIDO,
+    )
+    db.add(r)
+    db.commit()
+    return r
+
+
+def novo_apontamento(db, revisao, **kw):
+    dados = dict(
+        revisao_id=revisao.id,
+        arquivo=kw.pop("arquivo", "word/document.xml"),
+        trecho_original="original", sugestao="sugerido",
+        justificativa="porque sim",
+        categoria=CategoriaApontamento.ORTOGRAFIA,
+        severidade=SeveridadeApontamento.MEDIA,
+        escopo=kw.pop("escopo", EscopoApontamento.TEXTO),
+        objetivo=True, grupo_ocorrencia="g1",
+        status=StatusApontamento.PENDENTE,
+    )
+    dados.update(kw)
+    a = Apontamento(**dados)
+    db.add(a)
+    db.commit()
+    return a
+
+
+def texto_de(quadro: dict) -> str:
+    """Tudo que o quadro diz, junto — para procurar uma ideia, nao uma frase."""
+    partes = [quadro.get("formato") or "", quadro.get("onde_o_ajuste_entra") or "",
+              quadro.get("aviso_visual") or ""]
+    partes += quadro.get("revisado") or []
+    partes += quadro.get("nao_revisado") or []
+    return " ".join(partes).lower()
+
+
+def main() -> int:
+    print("=" * 70)
+    print("COBERTURA: AUSENCIA DE ACHADO NAO E APROVACAO")
+    print("=" * 70)
+
+    db, usuario, projeto = montar_banco()
+
+    # --- 1. Export de traducao do Storyline (o relato do DOCX) ------------
+    print("\n1. Export de traducao do Storyline (relato: 'nao veio ajuste')")
+    rev = nova_revisao(db, usuario, projeto, "Textos.docx")
+    novo_apontamento(db, rev, tipo_elemento="traducao")
+    q = cobertura.descrever(db, rev)
+    t = texto_de(q)
+
+    checar("tradu" in (q["formato"] or "").lower() and "storyline" in (q["formato"] or "").lower(),
+           "o formato e reconhecido como export de traducao do Storyline",
+           f"formato={q['formato']!r}")
+    checar(bool(q["onde_o_ajuste_entra"]),
+           "existe a explicacao de ONDE o ajuste entra")
+    onde = (q["onde_o_ajuste_entra"] or "").lower()
+    checar("translation" in onde,
+           "a explicacao nomeia a coluna que MUDA (Translation)")
+    checar("source text" in onde,
+           "a explicacao nomeia a coluna que NAO muda (Source Text)")
+    checar("compare" in onde or "diferem" in onde,
+           "a explicacao diz COMO achar as mudancas ao abrir o Word",
+           "sem isso o revisor procura em 1.442 linhas sem saber o que procurar")
+    checar(any("source text" in x.lower() for x in q["nao_revisado"]),
+           "a coluna Source Text consta como NAO revisada, com o motivo")
+    checar(any("id" in x.lower() for x in q["nao_revisado"]),
+           "a coluna ID consta como nao revisada (e o que casa o texto na volta)")
+
+    # --- 2. Entrada por link (o relato do visual) -------------------------
+    print("\n2. Entrada por endereco web (relato: 'nao veio ajuste visual')")
+    rev_link = nova_revisao(db, usuario, projeto, "curso-public.zip")
+    db.add(LogAuditoria(
+        usuario_id=usuario.id, usuario_email=usuario.email,
+        acao=AcaoAuditoria.UPLOAD, recurso=f"revisao:{rev_link.id}",
+        detalhe="projeto=1 url='https://exemplo/curso' arquivos=5",
+    ))
+    db.commit()
+    novo_apontamento(db, rev_link, arquivo="pagina/2235.html", tipo_elemento="html")
+    q2 = cobertura.descrever(db, rev_link)
+    t2 = texto_de(q2)
+
+    # "endere" casa com "endereco" e "endereço": o texto da tela e acentuado,
+    # e travar a acentuacao aqui so criaria falha falsa na proxima revisao de
+    # redacao.
+    checar("endere" in (q2["formato"] or "").lower(),
+           "a revisao por link e reconhecida como tal (pela trilha de auditoria)",
+           f"formato={q2['formato']!r}")
+    checar("imagens" in t2 and ("css" in t2 or "video" in t2),
+           "declara que imagem/video/CSS nao foram baixados")
+    # Desde 2026-08-02 a analise de telas RODA na entrada por link — o curso e
+    # baixado com CSS e imagem e cada tela e renderizada. Sem pedir, o quadro
+    # diz que nao foi pedida (e nao mais "nao roda aqui", que virou falso).
+    visual = " ".join(x.lower() for x in q2["nao_revisado"])
+    checar("não foi pedida" in visual or "nao foi pedida" in visual,
+           "sem pedir telas, o quadro diz que NAO FOI PEDIDA")
+    checar("marcar" in visual and "telas" in visual,
+           "e diz COMO pedir: marcar \"Telas\" no envio",
+           "declarar uma ausencia sem dizer como resolve-la e meia informacao")
+
+    # Pedindo telas, o quadro para de listar imagem/CSS como ausentes — eles
+    # passam a ser baixados — e declara que as telas foram renderizadas.
+    rev_link_telas = nova_revisao(db, usuario, projeto, "curso2-public.zip")
+    rev_link_telas.escopo_json = json.dumps(
+        {"texto": True, "telas": True, "parecer": False}
+    )
+    db.add(LogAuditoria(
+        usuario_id=usuario.id, usuario_email=usuario.email,
+        acao=AcaoAuditoria.UPLOAD, recurso=f"revisao:{rev_link_telas.id}",
+        detalhe="projeto=1 url='https://exemplo/curso2' arquivos=9",
+    ))
+    db.commit()
+    q2t = cobertura.descrever(db, rev_link_telas)
+    sim = " ".join(x.lower() for x in q2t["revisado"])
+    checar("renderizada" in sim or "telas" in sim,
+           "pedindo telas, o quadro declara que elas foram renderizadas",
+           f"revisado={q2t['revisado']}")
+    nao = " ".join(x.lower() for x in q2t["nao_revisado"])
+    checar("não foram baixados" not in nao and "nao foram baixados" not in nao,
+           "pedindo telas, imagem e CSS deixam de constar como ausentes",
+           "eles passam a ser baixados justamente para a renderizacao")
+    checar(any("paleta" in x.lower() for x in q2["nao_revisado"]),
+           "sem paleta cadastrada, declara que a conferencia de cor nao rodou")
+
+    # Com paleta cadastrada, o aviso de paleta sai de cena.
+    db.add(PaletaMarca(cliente_id=None, projeto_id=None,
+                       cores_proibidas='["#FF0000"]', cores_permitidas="[]"))
+    db.commit()
+    q2b = cobertura.descrever(db, rev_link)
+    checar(not any("nao ha paleta" in x.lower() or "não há paleta" in x.lower()
+                   for x in q2b["nao_revisado"]),
+           "com paleta cadastrada, o aviso de paleta ausente desaparece")
+
+    # --- 3. O aviso visual aparece e some na hora certa -------------------
+    print("\n3. O aviso visual aparece so quando nao houve achado visual")
+    checar(bool(q2["aviso_visual"]),
+           "sem apontamento visual, o aviso existe")
+    checar("nao significa" in (q2["aviso_visual"] or "").lower()
+           or "não significa" in (q2["aviso_visual"] or "").lower(),
+           "o aviso diz explicitamente que isso NAO e aprovacao")
+
+    novo_apontamento(db, rev_link, arquivo="pagina/2235.html",
+                     escopo=EscopoApontamento.VISUAL)
+    q2c = cobertura.descrever(db, rev_link)
+    checar(q2c["aviso_visual"] is None,
+           "havendo achado visual, o aviso some (a lista ja fala por si)")
+
+    # --- 4. Demais formatos -----------------------------------------------
+    print("\n4. Os outros formatos tambem declaram o que ficou de fora")
+    for nome, esperado in (
+        ("aula.pptx", "powerpoint"),
+        ("legenda.srt", "legenda"),
+        ("curso.zip", "pacote"),
+    ):
+        r = nova_revisao(db, usuario, projeto, nome)
+        novo_apontamento(db, r, arquivo="x.xml")
+        qq = cobertura.descrever(db, r)
+        checar(esperado in (qq["formato"] or "").lower(),
+               f"{nome} e reconhecido ({qq['formato']!r})")
+        checar(len(qq["nao_revisado"]) > 0,
+               f"{nome} declara ao menos um item nao revisado")
+
+    # Um .docx comum NAO pode cair no caminho de traducao.
+    r = nova_revisao(db, usuario, projeto, "roteiro.docx")
+    novo_apontamento(db, r, tipo_elemento="paragrafo")
+    qd = cobertura.descrever(db, r)
+    checar("storyline" not in (qd["formato"] or "").lower(),
+           "um .docx comum NAO e confundido com export de traducao",
+           f"formato={qd['formato']!r}")
+    checar(any("rodape" in x.lower() or "rodapé" in x.lower()
+               for x in qd["nao_revisado"]),
+           "o .docx comum avisa que cabecalho/rodape nao sao lidos")
+
+    # --- 5. Rotulo de tela -------------------------------------------------
+    print("\n5. Rotulo de tela (a coluna estava NULA em 100% dos apontamentos)")
+    rv = nova_revisao(db, usuario, projeto, "aula.pptx")
+
+    a_slide = novo_apontamento(db, rv, arquivo="ppt/slides/slide10.xml")
+    checar(a_slide.tela_rotulo == "Slide 10",
+           "PPTX: 'ppt/slides/slide10.xml' vira 'Slide 10'",
+           f"veio {a_slide.tela_rotulo!r}")
+
+    a_pag = novo_apontamento(db, rv, arquivo="preview/get_page_content/pt-BR/2235.html")
+    checar(a_pag.tela_rotulo == "Pagina 2235",
+           "link: '.../2235.html' vira 'Pagina 2235'",
+           f"veio {a_pag.tela_rotulo!r}")
+
+    a_nome = novo_apontamento(db, rv, arquivo="word/document.xml",
+                              tela_estimada="1.5 Missao")
+    checar(a_nome.tela_rotulo == "1.5 Missao",
+           "o nome gravado pelo extrator vence a derivacao pelo caminho")
+
+    a_sem = novo_apontamento(db, rv, arquivo="word/document.xml")
+    checar(a_sem.tela_rotulo is None,
+           "sem como saber, devolve None (a tela mostra tracinho)",
+           "inventar um numero seria pior que admitir que nao se sabe")
+
+    # --- 6. Reexpansao por ancora ------------------------------------------
+    print("\n6. Reexpansao de ocorrencias usa a ANCORA como identidade")
+    # Reproduz a estrutura de um DOCX: arquivo e elemento CONSTANTES, so a
+    # ancora distingue as ocorrencias. Com a chave antiga (arquivo, elemento)
+    # as tres viravam uma so — e o pacote corrigia 1 de 3, sem avisar.
+    grupo = [
+        {"arquivo": "word/document.xml", "elemento": "traducao",
+         "ancora": {"t": "span", "ini": 100, "fim": 110}},
+        {"arquivo": "word/document.xml", "elemento": "traducao",
+         "ancora": {"t": "span", "ini": 500, "fim": 510}},
+        {"arquivo": "word/document.xml", "elemento": "traducao",
+         "ancora": {"t": "span", "ini": 900, "fim": 910}},
+    ]
+
+    def chave_antiga(f):
+        return (f["arquivo"], f.get("elemento"))
+
+    def chave_nova(f):
+        return json.dumps([f.get("arquivo"), f.get("elemento"), f.get("ancora")],
+                          sort_keys=True, default=str)
+
+    antigas = {chave_antiga(f): f for f in grupo}
+    novas = {}
+    for f in grupo:
+        novas.setdefault(chave_nova(f), f)
+
+    checar(len(antigas) == 1,
+           "a chave antiga colapsava as 3 ocorrencias do DOCX em 1 (o defeito)")
+    checar(len(novas) == 3,
+           "a chave por ancora preserva as 3 ocorrencias",
+           f"vieram {len(novas)}")
+
+    # Mesma ancora lida duas vezes continua sendo UMA ocorrencia.
+    repetido = grupo + [dict(grupo[0])]
+    dedup = {}
+    for f in repetido:
+        dedup.setdefault(chave_nova(f), f)
+    checar(len(dedup) == 3,
+           "a mesma ancora repetida nao vira ocorrencia extra")
+
+    # --- 7. Robustez -------------------------------------------------------
+    print("\n7. Robustez")
+    r_vazia = nova_revisao(db, usuario, projeto, "sem-apontamento.pptx")
+    q_vazia = cobertura.descrever(db, r_vazia)
+    checar(isinstance(q_vazia, dict) and q_vazia.get("formato"),
+           "revisao sem nenhum apontamento ainda produz quadro de cobertura")
+
+    r_sem_nome = nova_revisao(db, usuario, projeto, "")
+    q_sem_nome = cobertura.descrever(db, r_sem_nome)
+    checar(isinstance(q_sem_nome, dict),
+           "nome de arquivo vazio nao derruba a cobertura")
+
+    for chave in ("formato", "revisado", "nao_revisado", "onde_o_ajuste_entra",
+                  "aviso_visual"):
+        checar(chave in q, f"o quadro sempre traz a chave '{chave}'")
+
+    db.close()
+
+    print("\n" + "=" * 70)
+    total = _ok + len(_falhas)
+    if _falhas:
+        print(f"{_ok} de {total} OK, {len(_falhas)} FALHA(S):")
+        for f in _falhas:
+            print(f"   - {f}")
+        print("=" * 70)
+        return 1
+    print(f"{_ok} verificacoes OK.")
+    print("Lembrete: isto prova que a tela DECLARA o que nao foi revisado.")
+    print("Nao prova que o que foi revisado esta correto — e outra pergunta.")
+    print("=" * 70)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

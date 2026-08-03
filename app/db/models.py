@@ -28,6 +28,8 @@ Diagrama simplificado:
 """
 
 import enum
+import json
+import re
 from datetime import datetime
 from typing import List, Optional
 
@@ -498,6 +500,20 @@ class UsuarioProjeto(Base):
     """
 
     __tablename__ = "usuarios_projetos"
+
+    # Indice por `projeto_id` (BD-2 / achado D.4). A chave primaria composta ja
+    # gera um indice, mas com `usuario_id` na FRENTE: ele serve "quais projetos
+    # este usuario acessa" e nao serve "quem acessa este projeto", que e a
+    # pergunta feita ao revogar acesso e ao desativar um projeto.
+    #
+    # Vale duplamente desde o BD-1: com `PRAGMA foreign_keys=ON`, apagar um
+    # `projetos_cursos` obriga o SQLite a procurar as linhas filhas para
+    # executar o `ondelete="CASCADE"` — sem indice na coluna filha, isso e uma
+    # varredura completa desta tabela a cada exclusao. E recomendacao explicita
+    # da documentacao do SQLite indexar a coluna filha de toda FK.
+    __table_args__ = (
+        Index("ix_usuarios_projetos_projeto_id", "projeto_id"),
+    )
 
     # Chave primaria composta: impede vinculos duplicados por construcao.
     usuario_id: Mapped[int] = mapped_column(
@@ -1024,6 +1040,22 @@ class RevisaoSCORM(Base):
 
     __tablename__ = "revisoes_scorm"
 
+    # Indice composto (usuario_id, status) — BD-2 / achado D.3.
+    #
+    # A consulta que ele serve e a do teto de revisoes simultaneas
+    # (`app/api/routers/upload.py`): conta as revisoes do usuario cujo status
+    # esta "em andamento", e roda ANTES de gravar o arquivo em TODO upload. Com
+    # so `ix_revisoes_scorm_usuario_id`, o SQLite acha as linhas do usuario pelo
+    # indice e depois abre CADA UMA na tabela para ler o status. Com as duas
+    # colunas juntas, a contagem sai do proprio indice.
+    #
+    # A ordem das colunas nao e arbitraria: `usuario_id` primeiro porque a
+    # consulta e sempre por igualdade nele; `status` depois, porque entra como
+    # `IN (...)`. O inverso serviria menos consulta.
+    __table_args__ = (
+        Index("ix_revisoes_usuario_status", "usuario_id", "status"),
+    )
+
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
 
     # Quem enviou. `RESTRICT` preserva a trilha de auditoria: um usuario com
@@ -1151,6 +1183,46 @@ class RevisaoSCORM(Base):
     # tela nao pode mostrar "nada a apontar" para um parecer que nunca rodou.
     parecer_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 
+    # --- O que o revisor pediu que fosse revisado (2026-08-02) -----------
+    # `{"texto": true, "telas": false, "parecer": true}`.
+    #
+    # Ate aqui isso era decisao de AMBIENTE (`IA_VISUAL_ATIVA`,
+    # `IA_PARECER_ATIVO` no `.env`, lidas no import do worker): valia para
+    # todos, e mudar exigia editar arquivo e reiniciar o worker. Quem enviava
+    # o material nao conseguia pedir "so o texto desta vez" nem ligar a
+    # analise de telas num caso especifico.
+    #
+    # NULO = revisao anterior a esta coluna. Nao ha preenchimento retroativo:
+    # nulo diz "nao registrado", que e a verdade para as 40 revisoes que ja
+    # existiam — elas rodaram com o que o ambiente mandava, e inventar um
+    # valor faria o historico afirmar uma escolha que ninguem fez.
+    escopo_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+
+    # Padrao de leitura. Existe aqui, e nao espalhado por worker e API, para
+    # que "o que esta revisao pediu" tenha UMA resposta — a divergencia entre
+    # dois lugares que respondem a mesma pergunta e o defeito que o P1.6
+    # fatia 3 corrigiu na precedencia de regras.
+    def escopo_pedido(self, padrao: dict | None = None) -> dict:
+        """
+        O que revisar nesta revisao. `padrao` cobre revisao sem escolha gravada.
+
+        Texto vem ligado por omissao: e o produto original, e uma revisao que
+        nao revisa texto nenhum nao e uma revisao — e um pedido enganado.
+        """
+        base = {"texto": True, "telas": False, "parecer": False}
+        if padrao:
+            base.update({k: bool(v) for k, v in padrao.items() if k in base})
+        if not self.escopo_json:
+            return base
+        try:
+            gravado = json.loads(self.escopo_json)
+        except (ValueError, TypeError):
+            return base
+        if not isinstance(gravado, dict):
+            return base
+        base.update({k: bool(v) for k, v in gravado.items() if k in base})
+        return base
+
     # --- Por que a revisao falhou (2026-08-01) ---------------------------
     # Ate esta data o motivo da falha existia SO no terminal do worker — e a
     # tela dizia isso com todas as letras: "Verifique o terminal do worker
@@ -1209,6 +1281,21 @@ class Apontamento(Base):
     """
 
     __tablename__ = "apontamentos"
+
+    # Indice composto (revisao_id, status) — BD-2 / achado D.3.
+    #
+    # E a tabela que mais cresce (5.000 apontamentos por revisao no pior caso do
+    # RNF de desempenho) e a consulta mais repetida da triagem e "os
+    # apontamentos DESTA revisao com ESTE status" — a tela filtra por status a
+    # cada clique de aba, e a aplicacao de ajustes (RF-035) busca exatamente os
+    # `Aceito` de uma revisao.
+    #
+    # `ix_apontamentos_revisao_id` e `ix_apontamentos_status` ja existiam
+    # separados; o SQLite usa UM indice por tabela na maioria dos planos, entao
+    # ter os dois nao equivale a ter o composto.
+    __table_args__ = (
+        Index("ix_apontamentos_revisao_status", "revisao_id", "status"),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
 
@@ -1316,6 +1403,43 @@ class Apontamento(Base):
     # `js` (sem sufixo) e a marcacao antiga, mantida para nao reabilitar
     # registros gravados antes da classificacao por contexto.
     _JS_BLOQUEADOS = ("js", "js:codigo", "js:chave")
+
+    # Caminhos que carregam o numero da tela no proprio nome. Medido nos
+    # pacotes reais do projeto:
+    #   ppt/slides/slide10.xml                      -> Slide 10
+    #   preview/get_page_content/pt-BR/2235.html    -> Pagina 2235
+    _RE_SLIDE = re.compile(r"slide(\d+)\.xml$", re.I)
+    _RE_PAGINA_NUM = re.compile(r"/(\d+)\.html?$", re.I)
+
+    @property
+    def tela_rotulo(self) -> Optional[str]:
+        """
+        Onde procurar este apontamento, em linguagem de quem abre o material.
+
+        Existe porque `tela_estimada` estava NULO em 100% dos apontamentos do
+        banco (812 linhas, 39 revisoes, conferido em 2026-08-02): a coluna
+        existia desde o inicio e nenhum extrator a preenchia. O efeito na tela
+        era uma coluna "Tela" com um traco em toda linha — e, num material de
+        centenas de telas, o revisor recebia a correcao sem saber onde ela fica.
+
+        Agora o extrator de traducao do Storyline grava o nome da tela; para os
+        demais formatos o numero JA ESTAVA no caminho do arquivo e so nao era
+        lido. Derivar aqui faz o rotulo aparecer tambem nas revisoes ANTIGAS,
+        que e onde o problema foi relatado.
+
+        Devolve None quando nao ha como saber — melhor um traco honesto que um
+        numero inventado.
+        """
+        if self.tela_estimada:
+            return self.tela_estimada
+        caminho = self.arquivo or ""
+        achado = self._RE_SLIDE.search(caminho)
+        if achado:
+            return f"Slide {int(achado.group(1))}"
+        achado = self._RE_PAGINA_NUM.search(caminho)
+        if achado:
+            return f"Pagina {achado.group(1)}"
+        return None
 
     @property
     def auto_aplicavel(self) -> bool:

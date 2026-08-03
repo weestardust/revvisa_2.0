@@ -1,0 +1,284 @@
+"""
+core/cabecalhos.py
+==================
+
+Cabecalhos de defesa do navegador em TODA resposta HTTP (SEG-4 do
+PLANO-EVOLUCAO — contencao do achado A.1 da auditoria tecnica).
+
+Por que este modulo existe
+--------------------------
+O A.1 e um XSS armazenado: nome de cliente indo para `innerHTML` sem passar
+pelo `esc()`. A correcao de verdade e escapar (SEG-1) e travar o padrao na CI
+(SEG-2); isto aqui NAO substitui nenhuma das duas e nao deve ser lido como se
+substituisse. O que estes cabecalhos fazem e reduzir o ESTRAGO de um XSS que
+escape das duas primeiras redes — e reduzir o estrago de um XSS e uma pergunta
+diferente de impedi-lo.
+
+Concretamente, com a politica abaixo um payload injetado ainda executa (ver a
+secao "A divida do 'unsafe-inline'"), mas deixa de conseguir:
+
+    - carregar `<script src="https://servidor-do-atacante/...">`  (script-src)
+    - mandar o token do `localStorage` para fora por fetch/XHR   (connect-src)
+    - postar credencial num formulario apontado para fora        (form-action)
+    - reescrever a base das URLs relativas com um `<base>`       (base-uri)
+    - embutir a tela num iframe de outro site (clickjacking)     (frame-ancestors)
+
+Ou seja: o token de sessao, que hoje mora no `localStorage` e e o alvo obvio
+de um XSS neste sistema, deixa de ter para onde ir.
+
+A divida do 'unsafe-inline' (e o que custa quitar)
+--------------------------------------------------
+`app/static/index.html` e uma SPA de arquivo unico: todo o JavaScript da tela
+vive num unico bloco `<script>` INLINE (hoje ~2.400 linhas), e ha tambem um
+bloco `<style>` inline com a animacao da barra de progresso. Uma politica sem
+`'unsafe-inline'` em `script-src` faria o navegador descartar esse bloco
+inteiro — exatamente o mesmo efeito da crase perdida de 2026-08-01, quando
+ninguem conseguiu logar. Por isso o `'unsafe-inline'` esta aqui: nao e
+descuido, e o preco de a tela ser um arquivo so.
+
+O preco dele: `'unsafe-inline'` tambem autoriza atributos de evento inline
+(`<img src=x onerror=...>`), que e justamente a forma do payload do A.1. Logo,
+esta CSP **nao bloqueia a execucao** do XSS do A.1 — bloqueia o que ele
+conseguiria fazer depois. Escrever o contrario seria vender protecao que nao
+existe.
+
+Como quitar (nao e feito aqui de proposito — mexeria no `index.html`, que e o
+arquivo mais movimentado do projeto):
+
+    1. Extrair o bloco `<script>` para `app/static/app.js` e o `<style>` para
+       o CSS gerado; a pagina passa a carregar `<script src="/static/app.js">`.
+    2. Trocar `script-src 'self' 'unsafe-inline'` por `script-src 'self'`.
+    3. `scripts/verificar_js.py` passa a checar o arquivo, nao o bloco inline.
+
+Um `nonce` resolveria o item 2 sem o item 1, mas exigiria gerar a pagina por
+template a cada requisicao — hoje o `index.html` sai como arquivo estatico
+(`FileResponse`), e um nonce fixo em arquivo estatico nao vale nada. Extrair o
+JS e o caminho mais curto e o mais barato de manter.
+
+Por que a documentacao interativa tem politica propria
+------------------------------------------------------
+`/docs` e `/redoc` sao geradas pelo FastAPI e carregam Swagger UI / ReDoc do
+`cdn.jsdelivr.net`, mais favicon de `fastapi.tiangolo.com` e fontes do Google
+(ReDoc). Uma politica `default-src 'self'` unica quebraria as duas telas em
+silencio — e o `main.py` manda o desenvolvedor abrir `/docs`. A saida foi
+relaxar SO nesses caminhos, em vez de furar a politica do sistema inteiro para
+atender a uma tela de desenvolvimento. Os caminhos ficam em `CAMINHOS_DOCS` e
+ha verificacao na CI conferindo que eles continuam batendo com o que o FastAPI
+publica — mudar `docs_url` sem mudar aqui quebraria a tela sem avisar.
+
+O que NAO esta aqui, e por que
+------------------------------
+- `Strict-Transport-Security`: so e emitido quando a requisicao chegou por
+  HTTPS. Hoje nao ha TLS (SEG-6/OPS-4), entao na pratica nunca sai. Emitir
+  HSTS por HTTP e inutil (o navegador ignora) e, pior, se um dia o sistema
+  responder por HTTP num dominio real, um HSTS emitido por engano trancaria o
+  dominio inteiro em HTTPS por `max-age` — dificil de desfazer.
+- `X-XSS-Protection`: deliberadamente ausente. O filtro legado foi removido dos
+  navegadores atuais e, enquanto existiu, ele proprio abriu vulnerabilidades.
+  Recomendacao corrente e nao usar; a CSP e a substituta.
+- `upgrade-insecure-requests`: quebraria o desenvolvimento local em HTTP.
+  Entra junto com o HTTPS do SEG-6.
+
+Limite conhecido e declarado
+----------------------------
+Registrado por `app.add_middleware`, este middleware fica DENTRO do
+`ServerErrorMiddleware` do Starlette. Consequencia: a resposta 500 gerada por
+uma excecao NAO tratada sai sem estes cabecalhos. Todo o resto passa por aqui —
+inclusive 401/403/404/422, a pagina estatica e os downloads. A alternativa
+seria embrulhar o objeto `app` por fora, mas ai ele deixaria de ser uma
+instancia de FastAPI e os scripts que usam `app.openapi()` e
+`app.dependency_overrides` (a suite inteira) parariam. O 500 nu, cujo corpo e
+o texto fixo "Internal Server Error", foi julgado o menor dos dois problemas.
+"""
+
+from typing import Iterable
+
+from starlette.datastructures import MutableHeaders
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
+
+# ---------------------------------------------------------------------------
+# Caminhos da documentacao interativa (politica relaxada)
+# ---------------------------------------------------------------------------
+# Precisam bater com `docs_url` / `redoc_url` / `swagger_ui_oauth2_redirect_url`
+# do FastAPI. Ha verificacao na CI comparando os dois lados: divergir seria
+# silencioso: a tela de docs abriria em branco e ninguem ligaria a causa a este
+# arquivo.
+CAMINHOS_DOCS: frozenset[str] = frozenset(
+    {"/docs", "/redoc", "/docs/oauth2-redirect"}
+)
+
+# Hosts de onde o Swagger UI e o ReDoc carregam seus proprios arquivos.
+_CDN_DOCS = "https://cdn.jsdelivr.net"
+_FAVICON_DOCS = "https://fastapi.tiangolo.com"
+_FONTES_CSS_DOCS = "https://fonts.googleapis.com"
+_FONTES_ARQUIVO_DOCS = "https://fonts.gstatic.com"
+# So o logotipo "Powered by Redoc" do rodape. Nada quebra sem ele — entra
+# porque um aviso de CSP que aparece SEMPRE e por um logo decorativo ensina a
+# ignorar o console, e ai o aviso que importar passa junto.
+_LOGO_REDOC = "https://cdn.redoc.ly"
+
+
+# ---------------------------------------------------------------------------
+# Politica de conteudo
+# ---------------------------------------------------------------------------
+# Uma diretiva por linha, com o motivo ao lado. A ordem nao importa para o
+# navegador; importa para quem le.
+_CSP_APLICACAO: tuple[tuple[str, str], ...] = (
+    # Tudo que nao tiver diretiva propria cai aqui: mesma origem, e so.
+    ("default-src", "'self'"),
+    # Impede um `<base href="https://atacante/">` injetado de sequestrar TODAS
+    # as URLs relativas da pagina — inclusive as chamadas de API, que usam
+    # caminho relativo (`const API = ''`).
+    ("base-uri", "'self'"),
+    # Nenhum plugin/objeto embutido: o sistema nao usa nenhum, e `<object>` e
+    # um vetor classico de execucao.
+    ("object-src", "'none'"),
+    # Clickjacking: ninguem embute esta tela num iframe. Substituto moderno do
+    # `X-Frame-Options`, que continua sendo enviado para navegadores antigos.
+    ("frame-ancestors", "'none'"),
+    # Formulario nao posta para fora. Os `<form>` da tela sao interceptados por
+    # JS, mas se o JS cair (foi o que aconteceu em 2026-08-01) eles voltam ao
+    # envio nativo — e ai o destino tem de continuar sendo a propria origem.
+    ("form-action", "'self'"),
+    # `data:` cobre icone/SVG embutido sem exigir arquivo. Imagem `data:` nao
+    # executa script, entao o risco e de conteudo, nao de codigo.
+    #
+    # `blob:` (2026-08-02) e o print da tela do apontamento. A imagem NAO pode
+    # ir num `<img src="/api/...">` direto: navegacao do navegador nao envia o
+    # cabecalho Authorization e o endpoint responderia 401 — o mesmo motivo
+    # pelo qual o XLSX e o pacote sao baixados por fetch. Entao o caminho e
+    # fetch autenticado -> blob -> createObjectURL, e sem `blob:` aqui o
+    # navegador recusa a imagem SEM erro visivel na tela (so um aviso no
+    # console), que e a falha mais cara de diagnosticar que existe.
+    #
+    # `blob:` so referencia bytes que ESTA pagina ja buscou: nao e uma origem
+    # remota, e nao amplia o que pode entrar. A alternativa (`data:` base64)
+    # ja passaria pela politica atual, mas infla um PNG de 887 KB para ~1,2 MB
+    # de string no DOM.
+    ("img-src", "'self' data: blob:"),
+    # 'unsafe-inline': o JS da tela e um bloco inline. Ver a secao "A divida do
+    # 'unsafe-inline'" no topo deste arquivo antes de mexer.
+    ("script-src", "'self' 'unsafe-inline'"),
+    # Mesma razao: ha um bloco `<style>` inline (animacao da barra) e dois
+    # atributos `style=` no HTML.
+    ("style-src", "'self' 'unsafe-inline'"),
+    # fetch/XHR so para a propria origem. E esta diretiva que impede o token do
+    # `localStorage` de ser enviado para o servidor de um atacante.
+    ("connect-src", "'self'"),
+    # A tela nao usa Web Worker; negar fecha um caminho de execucao.
+    ("worker-src", "'none'"),
+)
+
+_CSP_DOCS: tuple[tuple[str, str], ...] = (
+    ("default-src", "'self'"),
+    ("base-uri", "'self'"),
+    ("object-src", "'none'"),
+    ("frame-ancestors", "'none'"),
+    ("form-action", "'self'"),
+    ("img-src", f"'self' data: {_FAVICON_DOCS} {_CDN_DOCS} {_LOGO_REDOC}"),
+    ("script-src", f"'self' 'unsafe-inline' {_CDN_DOCS}"),
+    ("style-src", f"'self' 'unsafe-inline' {_CDN_DOCS} {_FONTES_CSS_DOCS}"),
+    ("font-src", f"'self' data: {_FONTES_ARQUIVO_DOCS}"),
+    # O `/openapi.json` e buscado da propria origem.
+    ("connect-src", "'self'"),
+    # O ReDoc roda o parser num Web Worker criado a partir de um blob.
+    ("worker-src", "'self' blob:"),
+)
+
+
+def _montar(diretivas: Iterable[tuple[str, str]]) -> str:
+    """Junta as diretivas no formato do cabecalho: `nome valor; nome valor`."""
+    return "; ".join(f"{nome} {valor}" for nome, valor in diretivas)
+
+
+def politica_csp(caminho: str) -> str:
+    """
+    Politica de CSP que vale para um caminho.
+
+    Recebe o caminho (e nao a requisicao inteira) para poder ser exercitada por
+    teste sem subir servidor nem montar ASGI.
+    """
+    if caminho in CAMINHOS_DOCS:
+        return _montar(_CSP_DOCS)
+    return _montar(_CSP_APLICACAO)
+
+
+def cabecalhos_de_seguranca(caminho: str, esquema: str = "http") -> dict[str, str]:
+    """
+    Cabecalhos que devem sair em qualquer resposta para `caminho`.
+
+    Args:
+        caminho: `scope["path"]` da requisicao.
+        esquema: `http` ou `https`. So muda uma coisa — o HSTS, que nao faz
+                 sentido (e nao e emitido) fora de TLS.
+    """
+    cabecalhos = {
+        "Content-Security-Policy": politica_csp(caminho),
+        # Impede o navegador de "adivinhar" o tipo do conteudo. Sem isso, um
+        # arquivo enviado por um usuario e devolvido para download pode ser
+        # interpretado como HTML e executar script na NOSSA origem — e este
+        # sistema existe justamente para receber arquivo de terceiro.
+        "X-Content-Type-Options": "nosniff",
+        # Legado, para navegador que nao entende `frame-ancestors`. Os dois
+        # dizem a mesma coisa de proposito: quem entende o novo ignora o velho.
+        "X-Frame-Options": "DENY",
+        # A URL da tela nao carrega segredo, mas tambem nao ha nada que precise
+        # do Referer. Nao mandar e o unico ajuste que realmente acrescenta algo
+        # (o padrao dos navegadores ja e `strict-origin-when-cross-origin`).
+        "Referrer-Policy": "no-referrer",
+        # Nenhuma dessas capacidades e usada. Negar explicitamente evita que um
+        # script injetado peca camera/microfone/localizacao ao usuario — o
+        # dialogo do navegador nem chega a aparecer.
+        "Permissions-Policy": (
+            "accelerometer=(), camera=(), geolocation=(), gyroscope=(), "
+            "magnetometer=(), microphone=(), payment=(), usb=()"
+        ),
+    }
+
+    if esquema == "https":
+        # 1 ano, subdominios inclusos. Ver a secao "O que NAO esta aqui": por
+        # HTTP este cabecalho nao sai, porque seria ignorado hoje e perigoso
+        # depois.
+        cabecalhos["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+
+    return cabecalhos
+
+
+class CabecalhosDeSeguranca:
+    """
+    Middleware ASGI puro que acrescenta os cabecalhos a toda resposta.
+
+    Por que ASGI puro e nao `BaseHTTPMiddleware`: o `BaseHTTPMiddleware` do
+    Starlette embrulha a resposta inteira num objeto proprio para poder mexer
+    nela. Aqui nao ha nada a fazer com o CORPO — so com os cabecalhos — e o
+    sistema devolve arquivos grandes (`FileResponse` do pacote SCORM revisado,
+    XLSX, ZIP de ate dezenas de MB). Interceptar so o `http.response.start`
+    mantem o streaming e a `BackgroundTask` intactos, e nao ha caminho pelo qual
+    este middleware possa segurar bytes na memoria.
+
+    Os cabecalhos sao SOBRESCRITOS, nao acrescentados: se um endpoint devolvesse
+    uma CSP mais fraca, deixar a dele valer seria uma brecha silenciosa. Hoje
+    nenhum endpoint define qualquer um deles.
+    """
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        # WebSocket e lifespan nao tem cabecalho de resposta HTTP; passam reto.
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        calculados = cabecalhos_de_seguranca(
+            scope.get("path", ""), scope.get("scheme", "http")
+        )
+
+        async def enviar(mensagem: Message) -> None:
+            if mensagem["type"] == "http.response.start":
+                cabecalhos = MutableHeaders(scope=mensagem)
+                for nome, valor in calculados.items():
+                    cabecalhos[nome] = valor
+            await send(mensagem)
+
+        await self.app(scope, receive, enviar)

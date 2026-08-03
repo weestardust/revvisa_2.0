@@ -19,9 +19,11 @@ Exemplos de DATABASE_URL:
 """
 
 import os
+import sqlite3
 from typing import Generator
 
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
+from sqlalchemy.engine import Engine
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 # ---------------------------------------------------------------------------
@@ -47,6 +49,38 @@ if DATABASE_URL.startswith("sqlite"):
     _engine_kwargs["connect_args"] = {"check_same_thread": False}
 
 engine = create_engine(DATABASE_URL, **_engine_kwargs)
+
+
+# ---------------------------------------------------------------------------
+# 2b. Integridade referencial no SQLite (BD-1 / achado A.2)
+# ---------------------------------------------------------------------------
+# O SQLite nasce com `PRAGMA foreign_keys` DESLIGADO, por conexao, por
+# compatibilidade com bancos antigos. Consequencia: todas as FOREIGN KEY deste
+# esquema — inclusive os `ondelete="RESTRICT"` que existem justamente para
+# proteger a trilha de auditoria — eram DECORATIVAS em desenvolvimento. O banco
+# aceitaria um apontamento apontando para uma revisao inexistente sem reclamar,
+# e o defeito so apareceria em producao (Postgres), onde a FK vale de verdade.
+#
+# Por que ouvir a CLASSE `Engine` e nao so o `engine` deste modulo: os scripts
+# de verificacao criam engines proprios (`sqlite://` em memoria) e, se ficassem
+# de fora, testariam um banco com regra diferente da que o app usa — que e
+# exatamente o tipo de divergencia que este item veio fechar.
+#
+# O `isinstance` e a checagem de dialeto: para Postgres/psycopg2 o listener nao
+# faz nada (la a FK ja e aplicada), entao migrar de banco nao exige tocar aqui.
+@event.listens_for(Engine, "connect")
+def _ligar_foreign_keys_sqlite(dbapi_connection, connection_record) -> None:
+    """Liga a verificacao de chave estrangeira em toda conexao SQLite."""
+    if not isinstance(dbapi_connection, sqlite3.Connection):
+        return
+    cursor = dbapi_connection.cursor()
+    try:
+        # PRAGMA sem efeito dentro de transacao — por isso e feito no evento
+        # `connect`, antes de qualquer statement da aplicacao.
+        cursor.execute("PRAGMA foreign_keys=ON")
+    finally:
+        cursor.close()
+
 
 # ---------------------------------------------------------------------------
 # 3. Fabrica de sessoes

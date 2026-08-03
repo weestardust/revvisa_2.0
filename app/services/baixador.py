@@ -61,6 +61,23 @@ class ErroDownload(Exception):
 # ninguem vai revisar.
 EXTENSOES_BAIXADAS = (".html", ".htm", ".js", ".json")
 
+# Acrescentadas SO quando a revisao pede analise de telas (2026-08-02).
+#
+# Sem CSS a pagina renderiza sem layout e com fonte serifada de recuo — medido
+# no Builder da Revvo: o conteudo aparece, a APARENCIA nao. Mandar isso para a
+# IA de visao produziria achado sobre uma tela que o aluno nunca vera, que e o
+# oposto do que a analise visual existe para fazer.
+#
+# Sem imagem, metade dos defeitos visuais some: texto sobre imagem, icone
+# quebrado, contraste. Nao ha analise visual util sem elas.
+#
+# Fica fora do download padrao porque, para revisao de TEXTO, nenhum byte
+# disso seria lido — a decisao original (v2.0) continua certa para aquele caso.
+EXTENSOES_PARA_TELAS = (
+    ".css", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".ico",
+    ".woff", ".woff2", ".ttf", ".otf",
+)
+
 # Tetos. Generosos para curso real, apertados o bastante para um site grande
 # nao virar um download infinito dentro do worker.
 MAX_ARQUIVOS: int = int(os.getenv("BAIXADOR_MAX_ARQUIVOS", "300"))
@@ -129,13 +146,16 @@ def _normalizar(url: str) -> str:
     return urlunparse((p.scheme, p.netloc, p.path or "/", p.params, p.query, ""))
 
 
-def _e_baixavel(url: str, base: str) -> bool:
+def _e_baixavel(url: str, base: str, com_midia: bool = False) -> bool:
     """
     Decide se vale baixar: mesma origem, dentro do curso, extensao conhecida.
 
     Restringir ao PREFIXO da URL inicial — e nao so ao host — importa: um
     curso em `/CAIXA/proficiencia/gov/v02/` nao deve arrastar o site inteiro
     do dominio junto.
+
+    `com_midia` acrescenta CSS, imagem e fonte. Ligado apenas quando a revisao
+    pede analise de telas — ver `EXTENSOES_PARA_TELAS`.
     """
     p, b = urlparse(url), urlparse(base)
     if (p.scheme, p.netloc) != (b.scheme, b.netloc):
@@ -143,8 +163,9 @@ def _e_baixavel(url: str, base: str) -> bool:
     if not p.path.startswith(b.path.rsplit("/", 1)[0]):
         return False
     caminho = p.path.lower()
+    aceitas = EXTENSOES_BAIXADAS + (EXTENSOES_PARA_TELAS if com_midia else ())
     # Caminho sem extensao e tratado como pagina (diretorio com index).
-    return caminho.endswith(EXTENSOES_BAIXADAS) or "." not in caminho.rsplit("/", 1)[-1]
+    return caminho.endswith(aceitas) or "." not in caminho.rsplit("/", 1)[-1]
 
 
 def _nome_interno(url: str, base: str) -> str:
@@ -255,9 +276,14 @@ def _resolver_base(url: str) -> str:
     return atual
 
 
-def baixar_curso(url: str, destino_zip: str) -> dict:
+def baixar_curso(url: str, destino_zip: str, com_midia: bool = False) -> dict:
     """
     Baixa o curso publicado em `url` e grava um `.zip` em `destino_zip`.
+
+    `com_midia=True` traz tambem CSS, imagem e fonte, para que as telas possam
+    ser RENDERIZADAS depois. Pedido so quando a revisao inclui analise de
+    telas: para revisao de texto nenhum byte disso seria lido, e o pacote
+    passaria de ~200 KB para alguns MB sem nada em troca.
 
     Returns:
         Resumo com o que foi baixado — vai para o log e para a resposta da API.
@@ -356,7 +382,7 @@ def baixar_curso(url: str, destino_zip: str) -> dict:
                 if not referencia or referencia.startswith(("data:", "#", "mailto:", "javascript:")):
                     continue
                 alvo = _normalizar(urljoin(atual, referencia))
-                if alvo in vistos or not _e_baixavel(alvo, base):
+                if alvo in vistos or not _e_baixavel(alvo, base, com_midia):
                     continue
                 vistos.add(alvo)
                 fila.append((alvo, profundidade + 1))
