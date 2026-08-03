@@ -99,19 +99,50 @@ em massa por aba → gera e baixa o pacote corrigido.
 | **v1.3** | 2026-07-26 | Decisões tomadas **durante** a construção, validadas em 4 SCORMs reais | Fluxo inverte para aprovar-antes-de-aplicar (RF-048); classificação de JS em 3 níveis; TAR aceito além de ZIP; leitura de JSON solto e embutido; filtro de bibliotecas de terceiros |
 | **v1.4** | 2026-07-27 | RF-035 implementado e medido | Âncora exata por trecho (3 formatos); 7 barreiras de validação antes de entregar o pacote; abas de triagem com ação em massa (45% da triagem virou 1 clique); diff no XLSX |
 | **Auditoria técnica** | 2026-07-27 | Leitura integral do código-fonte por auditoria externa | 1 achado crítico (W.1, duplicação/cobrança dupla de IA em redelivery), corrigido no mesmo dia; nota geral 6,4/10 |
-| **v1.5** | 2026-07-28 | Nove perguntas de capacidade da área de negócio (imagem, vídeo, UX, funcionamento) | Registra a **fronteira do que o sistema enxerga**: só texto extraído de arquivo. Achado central: cinco das nove perguntas dependem do **mesmo** pré-requisito (renderizar em navegador headless, o P3.1) — não são cinco pedidos, são cinco usos de uma capacidade. Confirma que a API dá conta do volume (limite é a trava de custo, não a API) |
+| **v1.5** | 2026-07-28 | Nove perguntas de capacidade da área de negócio (imagem, vídeo, UX, funcionamento) | Registra a **fronteira do que o sistema enxerga**: só texto extraído de arquivo. Achado central da época: cinco das nove perguntas dependeriam do **mesmo** pré-requisito (renderizar em navegador headless, o P3.1). **⚠️ Corrigido em 2026-08-03 — ver a nota abaixo desta tabela: renderizar destrava UMA das cinco, não as cinco.** Confirma que a API dá conta do volume (limite é a trava de custo, não a API) |
 | **v1.6** | 2026-07-28 | P1.5 construído — regras e critérios saem do código para o banco | Cinco fatias: `regras_estilo` + `criterios_qualidade`, **quatro níveis de precedência no banco** (casa → cliente → projeto → revisão), categorias ativáveis, snapshot por revisão e upload de guia com aprovação humana obrigatória. Corrige as referências de requisito do P1.5, que apontavam para RF-028–030 (que são outra coisa). **System prompt mantido byte a byte idêntico**, travado por teste |
 | **v1.7** | 2026-07-28 | Três pedidos de registro: cadastro de requisitos pelo Admin, parâmetros de revisão da própria Revvo e APIs por tipo de revisão | Regra de marca verificável **sem** o P3 (RF-050); **padrão da casa** como nível de precedência que não existia (RF-051); provedor/modelo por tipo de revisão (RF-052). Achado central: `cliente_id` NOT NULL torna impossível cadastrar regra da Revvo — o padrão da casa está no system prompt |
 | **Este caderno** | 2026-07-27, atualizado em 2026-07-28 | Consolidação pedida por Igor Magalhães | Junta as **sete** versões de requisitos + relatório executivo + auditoria + backlog num documento único. A tabela de RFs da seção 4 é mantida em dia a cada entrega; a seção 14 é retrato datado, não fonte viva |
+
+> **⚠️ Correção de 2026-08-03 — o que "renderizar a tela" destrava de verdade**
+>
+> A v1.5 registrou que cinco perguntas de negócio dependiam do mesmo pré-requisito
+> (renderizar o curso em navegador headless): **texto × imagem**, **validação de UX**,
+> **"o botão funciona"**, **"o vídeo dá play"** e **"o modal abre"**. Isso foi repetido
+> aqui e no [BACKLOG.md](BACKLOG.md), e está errado — a capacidade foi construída em
+> 2026-08-02 e a diferença apareceu na prática:
+>
+> | Pergunta | Captura de tela resolve? |
+> |---|---|
+> | O texto combina com a imagem da tela? | ✅ **Sim** — é exatamente o que a análise visual faz hoje |
+> | A UX está adequada? | 🟡 **Em parte** — dá para julgar hierarquia, contraste e poluição da tela parada; não dá para julgar fluxo, resposta ao clique ou tempo de carregamento |
+> | O botão funciona? | ❌ **Não** — é interação |
+> | O vídeo dá play? | ❌ **Não** — é interação |
+> | O modal abre? | ❌ **Não** — é interação |
+>
+> **Fotografar uma tela não é usar o curso.** As três últimas são QA funcional
+> automatizado — a decisão de produto registrada como **P6.4**, que muda a proposta de
+> valor do sistema e ainda não foi tomada. Aceitá-las por engano numa apresentação cria
+> uma promessa que nem o P3 completo cumpre.
+>
+> Vale a mesma ressalva do outro lado, para a correção não virar pessimismo: a captura
+> **não clica**, então tela que só existe depois de o aluno responder algo não é analisada
+> em nenhum formato. O que existe hoje está medido no
+> [RELATORIO-EXECUTIVO.md](RELATORIO-EXECUTIVO.md) §3.0 e §5.1.
 
 ---
 
 ## 4. Requisitos funcionais — catálogo único e status atual
 
 Cada linha traz o texto resumido do requisito, a versão que o originou ou alterou, e o
-estado real de implementação — **atualizado em 2026-07-28**, após o P1.5 completo (cinco
-fatias: RF-011, RF-012, RF-013, RF-041/042 e RF-051). IDs preservados exatamente como no
-v1.0/adendos para rastreabilidade.
+estado real de implementação — **status revisado em 2026-08-03**; a redação dos requisitos
+segue como em 2026-07-28, após o P1.5 completo (cinco fatias: RF-011, RF-012, RF-013,
+RF-041/042 e RF-051). IDs preservados exatamente como no v1.0/adendos para rastreabilidade.
+
+> **O que mudou no status em 2026-08-03:** as linhas **RF-044 a RF-047** diziam "não
+> iniciado", e as quatro estão pelo menos parcialmente construídas — **RF-045 rodou contra
+> IA real** em 2026-08-02, com custo medido e achados que a revisão de texto não encontra.
+> O bloco visual foi o que mais andou desde 27/07 e era o mais desatualizado aqui.
 
 | ID | Requisito (resumo) | Origem/alteração | Status |
 |---|---|---|---|
@@ -158,13 +189,13 @@ v1.0/adendos para rastreabilidade.
 | RF-041 | Critérios de qualidade configuráveis por projeto **[NOVO v1.1]** | v1.1 | ✅ — tabela `criterios_qualidade` (2026-07-28): instruções livres, tom, público-alvo e exemplos bom/ruim, com precedência **campo a campo** projeto → cliente. Auditável por `regras_snapshot` + `criterios_snapshot`. Falta só a UI de cadastro (P1.6) |
 | RF-042 | Categorias de qualidade + conteúdo não finalizado **[NOVO v1.1; AMPLIADO v1.3: Lorem Ipsum, `TODO`, `[DEFINIR]` etc., sempre severidade Alta]** | v1.1 → v1.3 | ✅ — validado com 52 apontamentos Alta reais num único pacote |
 | RF-043 | Diff dos ajustes aplicados no relatório/XLSX **[NOVO v1.1]** | v1.1 | ✅ — aba "Ajustes no pacote", implementada v1.4 |
-| RF-044 | Renderização das telas em navegador headless **[NOVO v1.2]** | v1.2 | Não iniciado — backlog P3.1, fase dedicada pós-texto |
-| RF-045 | Revisão visual automatizada por modelo de visão **[NOVO v1.2]** | v1.2 | Não iniciado — backlog P3.4 |
-| RF-046 | Guia visual de referência por cliente/projeto **[NOVO v1.2]** | v1.2 | Não iniciado — backlog P3.5 |
-| RF-047 | Ancoragem visual do apontamento (captura + coordenadas) **[NOVO v1.2]** | v1.2 | Campos já existem nulos no modelo (`Apontamento`), sem migração pendente quando a fase iniciar — backlog P3.6 |
+| RF-044 | Renderização das telas em navegador headless **[NOVO v1.2]** | v1.2 | 🟡 **Construído em 2026-08-02** (Edge por CDP, sem dependência nova) e ligado ao pipeline para SCORM, `.zip` de web e link. **Limite estrutural, não de esforço: a captura não clica** — tela que só existe depois de o aluno responder algo não é capturada. Para Storyline não se usa: o export de tradução já traz prints melhores |
+| RF-045 | Revisão visual automatizada por modelo de visão **[NOVO v1.2]** | v1.2 | ✅ **Rodou com IA real em 2026-08-02**: **US$ 0,0077 por tela**, curso de 173 telas por US$ 1,33. Encontrou o que texto não encontra (um "ç" solto flutuando sob o título em 3 telas, bordas verdes nos ícones). Desligada de fábrica e escolhida por quem envia. Achado visual **nunca** é auto-aplicável |
+| RF-046 | Guia visual de referência por cliente/projeto **[NOVO v1.2]** | v1.2 | 🟡 **Parcial**: a paleta de marca por cliente/projeto existe e é conferida no fonte (RF-050, 2026-07-30). O guia visual com **tolerâncias e exemplos** para o modelo de visão continua não construído — é o que falta para reduzir falso positivo visual |
+| RF-047 | Ancoragem visual do apontamento (captura + coordenadas) **[NOVO v1.2]** | v1.2 | 🟡 **`captura_ref` passou a ser preenchida em 2026-08-02** — estava nula em 812 de 812 linhas desde julho. Medido: **98% dos apontamentos** com print disponível, aberto na própria tela junto dos comentários daquela tela. **`coordenadas` continua nula**: o achado visual descreve *onde* em texto, e coordenada exigiria o modelo devolver caixa delimitadora |
 | RF-048 | Tela de aprovação por abas com ação em massa **[NOVO v1.3, fluxo invertido]** | v1.3 | ✅ — implementado v1.4; medido: 45,3% dos apontamentos reais caem em aba de ação em massa |
 | RF-049 | Lista de arquivos de conteúdo configurável por projeto **[NOVO v1.3]** | v1.3 | 🟡 — hoje é variável de ambiente global, não por projeto (backlog P2.5) |
-| RF-050 | Regra de marca verificável estaticamente — paleta proibida/permitida por cliente/projeto **[NOVO v1.7]** | v1.7 | Não iniciado — backlog P6.5. Cor no fonte (`#RRGGBB`, `<a:srgbClr>`) é achável sem navegador nem IA; cor em imagem raster ou calculada em JS continua dependendo do RF-046/P3. Apontamento **Visual**, nunca auto-aplicável |
+| RF-050 | Regra de marca verificável estaticamente — paleta proibida/permitida por cliente/projeto **[NOVO v1.7]** | v1.7 | ✅ **Feito em 2026-07-30** (P6.5): tabela `paletas_marca`, cadastro no Admin e varredura do fonte com **normalização** de cor (`#RGB`, `#RRGGBB`, `rgb()`, `val="RRGGBB"`). Cobertura parcial declarada em três lugares: **não** pega cor em imagem, cor calculada em JS nem a aparência final. Apontamento **Visual**, nunca auto-aplicável |
 | RF-051 | Padrão de revisão da casa (nível global, acima do cliente na herança) **[NOVO v1.7]** | v1.7 | ✅ — `cliente_id` anulável nas duas tabelas (2026-07-28): nulo = padrão da casa, válido para todos os clientes. Precedência resultante **casa → cliente → projeto → revisão** (a casa é a menos específica, por decisão). Marca **não-negociável** implementada com registro do conflito no `regras_snapshot`, não decisão silenciosa. Cadastro restrito ao Admin. Falta só a UI (P1.6). **Não incluído de propósito:** mover o texto do system prompt para a tabela — ver [v1.6](../requisitos/REQUISITOS-v1.6.md) §27 |
 | RF-052 | Configuração de provedor e modelo **por tipo de revisão** (texto/visual/transcrição) **[NOVO v1.7]** | v1.7 | Não iniciado — backlog P7.1–P7.3. Hoje é um provedor global no `.env`. Por **ambiente**, não por cliente. O *qual fornecedor* já está decidido em `SEGURANCA-DADOS-E-IA-MULTIPROVEDOR.md`; falta o mecanismo |
 | **P5.1** | Upload de PPTX como pacote de entrada **[NOVO 2026-07-27]** | pedido do cliente | Não iniciado — estratégia definida na seção 15.1 |
@@ -189,14 +220,14 @@ v1.0/adendos para rastreabilidade.
 | RNF-011 | Retenção de logs de auditoria por 180 dias | v1.0 | ✅ — tabela existe; rotina de expurgo aos 180 dias não confirmada |
 | RNF-012 | Chrome, Edge, Firefox (duas últimas versões) | v1.0 | 🟡 — testado formalmente só em um navegador (backlog P0.10) |
 | RNF-013 | Safari não obrigatório | v1.0 | **Won't** (mantido) |
-| RNF-014 | WCAG 2.1 AA nos fluxos principais | v1.0 | 🟡 — auditoria estática feita (15 verificações, 8 defeitos reais corrigidos); teclado ponta a ponta, NVDA, reflow 320px e zoom 200% pendentes (backlog P0.8) |
+| RNF-014 | WCAG 2.1 AA nos fluxos principais | v1.0 | 🟡 — auditoria estática feita em 2026-07-26 (contraste calculado de 27 pares, 8 defeitos reais corrigidos); teclado ponta a ponta, NVDA, reflow 320px e zoom 200% pendentes (backlog P0.8) |
 | RNF-015 | Máx. 3 revisões simultâneas por usuário | v1.0 | ✅ — **achado da auditoria (S.2)**: corrida TOCTOU pode furar o limite sob upload paralelo |
 | RNF-016 | Controle de acesso por cliente/projeto | v1.0 | ✅ — auditoria confirma sólido, sem IDOR |
 | RNF-017 | E-mails sem conteúdo sensível | v1.0 | Não aplicável ainda — SMTP não implementado (backlog P1.8) |
 | RNF-018 | LGPD (minimização, acesso, retenção, rastreabilidade) | v1.0 | 🟡 — retenção/auditoria ok; **achados da auditoria**: segredos reais em `.env` de texto puro numa pasta de nuvem (I.2), conteúdo de curso sem criptografia em repouso (D.5) |
 | RNF-019 | Logs técnicos com código de erro, etapa, sem conteúdo sensível | v1.0 | ✅ |
 | RNF-020 | 100% dos pacotes revisados funcionam como o original **[NOVO v1.1]** | v1.1 | ✅ — validado: 9 barreiras de checagem, 100% de sucesso no pacote real de 43 MB (v1.4 §11) |
-| RNF-021 | Meta de cobertura de captura para revisão visual **[NOVO v1.2, valor a definir]** | v1.2 | N/A — depende de RF-044 a RF-047 (não iniciado) |
+| RNF-021 | Meta de cobertura de captura para revisão visual **[NOVO v1.2, valor a definir]** | v1.2 | 🟡 **Passou a ser mensurável em 2026-08-02, e o valor continua a definir.** Primeira medição num pacote SCORM real: **17 de 20 telas pedidas** capturadas em 45 s; as 3 descartadas tinham 76%, 100% e 100% do texto fora da imagem (rolagem interna) e o texto delas foi revisado pelo caminho normal. Definir a meta exige decidir o que conta como "tela coberta" quando parte dela não cabe na captura |
 
 ---
 
@@ -222,8 +253,10 @@ aceite Gherkin está no PDF original, páginas 35–45. Resumo por dono:
 **Dentro do escopo** (une v1.0 + todos os adendos): tudo da seção 4 marcado ✅, 🟡 ou "não
 iniciado" (ou seja, tudo que não é Won't have explícito). Destaques que mudaram de lado desde
 o v1.0: correção automática + novo pacote (RF-035, era Won't, hoje ✅), revisão visual
-renderizada (RF-044–047, era fase 2, hoje dentro do MVP mas não construída), quality checks
-Should (RF-031–034, hoje Must e ✅).
+renderizada (RF-044–047, era fase 2, **hoje construída e rodando com custo medido** — com o
+limite da nota da seção 3), quality checks Should (RF-031–034, hoje Must e ✅). Entraram
+depois desta consolidação: **legenda `.srt`** (Fase 1) e **entrada por endereço web**
+(Fase 2), ambas ✅ em 2026-08-01.
 
 **Fora do escopo (mantido em todas as versões):** integração com LMS; OCR de texto em
 imagem; revisão de idiomas além de PT-BR; workflow avançado de aprovação; Safari obrigatório;
@@ -453,12 +486,14 @@ Análise completa das três demandas, com mais detalhe técnico, está em
 |---|---|---|
 | Ajuste automático incorreto | v1.1 | Política conservadora + aprovação humana antes de aplicar (v1.3) + diff rastreável + original preservado |
 | Quebra funcional do SCORM | v1.1 | Só altera nós de texto/atributo; nunca código; 7–9 barreiras de validação antes de entregar |
-| Custo de API foge do controle | v1.1 | Medido e mostrado não ser o fator limitante (seção 10); teto por revisão existe, teto por período pendente (P0.12) |
-| Pacote não renderiza (revisão visual) | v1.2 | Stub de runtime SCORM testado nos SCORMs de validação — pendente construir (P3) |
+| Custo de API foge do controle | v1.1 | ✅ Medido e mostrado não ser o fator limitante (seção 10); **teto por período ligado em 2026-08-02** — US$ 50/mês por fornecedor, aviso em 80% e recusa de upload em 100% |
+| Pacote não renderiza (revisão visual) | v1.2 | 🟡 **Mudou de natureza em 2026-08-02.** O renderizador existe e funciona; o que não se renderiza é **curso de autoria que exige interação para avançar** — e nesse caso a saída não é o stub de LMS, é usar as capturas que o próprio material traz (export de tradução do Storyline). O stub de runtime SCORM (P3.2) segue não construído e deixou de ser o caminho principal |
 | Dependência de ferramenta de autoria | v1.2/v1.3 | Perfilamento de múltiplas ferramentas antes de assumir cobertura (seção 12) |
-| Falso positivo visual | v1.2 | Guia visual com tolerâncias e exemplos — pendente construir (P3) |
+| Falso positivo visual | v1.2 | ⏳ **Aberto e agora concreto** — a análise visual roda desde 2026-08-02, e o guia visual com tolerâncias e exemplos (RF-046) é justamente o que ainda não existe para calibrá-la |
 | **Redelivery de worker duplica trabalho e cobrança** | Descoberto em uso (revisão #4) | ✅ Corrigido 2026-07-27 (seção 9, W.1) |
-| Sem controle de versão / sem CI | Auditoria 2026-07-27 | Decisão de time pendente (I.1, T.2) |
+| Sem controle de versão / sem CI | Auditoria 2026-07-27 | ✅ **Resolvido**: Git com remoto privado (2026-07-27) e CI a cada push desde 2026-07-28 — hoje **1.020 verificações de custo zero**. Um verde ali significa "não quebrei o que dá para verificar de graça", não "está tudo certo" |
+| **Ausência de achado lida como aprovação** | Uso real, 2026-08-01/02 | ✅ Contido em 2026-08-02: falha total deixou de terminar como "Concluído Parcial", a causa da falha chega à tela, e o relatório declara o que **não** foi revisado com o motivo |
+| **Documento afirma estado que envelheceu** | Encontrado 3× entre 07-29 e 08-03 | 🟡 Em tratamento (DOC-1/DOC-2): o caso mais caro foi o relatório executivo declarar como "principal risco de escopo" uma capacidade já construída havia sete dias |
 
 ---
 

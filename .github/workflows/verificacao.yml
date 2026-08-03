@@ -23,6 +23,17 @@
 #
 # Logo: um verde aqui significa "não quebrei o que dá para verificar de
 # graça", não "está tudo certo". A diferença importa.
+#
+# Por que os nomes dos passos não trazem mais a contagem (2026-08-03)
+# -------------------------------------------------------------------
+# Traziam, e em 2026-08-03 quatro estavam errados ao mesmo tempo: rotas dizia
+# 38 quando eram 40, custos 54 quando eram 58, cobertura 38 quando eram 40,
+# renderizador 17 quando eram 29. Nada falha quando um rótulo envelhece — ele
+# só passa a mentir com aparência de precisão, e cada script já imprime a
+# própria contagem no fim da execução, que é sempre a verdadeira. Mesma
+# decisão do quadro de cobertura da tela: derivar em vez de gravar. A contagem
+# somada fica no CLAUDE.md, com data, e o `verificar_docs` recusa número de
+# verificação sem data nos documentos vivos (DOC-2).
 
 name: Verificação
 
@@ -62,7 +73,7 @@ jobs:
       # Desde o SEG-4 este passo tambem varre os cabecalhos de defesa em cada
       # uma das 34 respostas: middleware e onde "vale para tudo" vira "vale
       # para quase tudo" em silencio, e aqui a varredura de toda rota ja existe.
-      - name: Toda rota GET executa sem 5xx + cabecalhos de defesa — 38 verificações
+      - name: Toda rota GET executa sem 5xx + cabecalhos de defesa
         run: python -m scripts.testar_rotas
 
       # Terceira rede da mesma família, e a que faltava: o JavaScript da tela.
@@ -113,7 +124,7 @@ jobs:
       # Também confere os índices do BD-2 e que o `alembic/env.py` continua
       # desligando a FK durante a migração — sem isso o `render_as_batch`
       # (que RECRIA tabela) morre no meio de um upgrade real.
-      - name: Integridade referencial e índices (BD-1/BD-2) — 30 verificações
+      - name: Integridade referencial e índices (BD-1/BD-2)
         run: python -m scripts.testar_banco
 
       # O CSS é gerado por script (P0.9 — não usamos a CDN do Tailwind).
@@ -122,25 +133,25 @@ jobs:
       - name: CSS em dia
         run: python -m scripts.gerar_css --conferir
 
-      - name: Acessibilidade (15 verificações estáticas)
+      - name: Acessibilidade (análise estática)
         run: python -m scripts.verificar_acessibilidade
 
       # A verificação mais importante do lote: exercita o RF-035 de verdade
       # (aplica ajuste real no pacote e confere byte a byte), incluindo os
       # casos que DEVEM ser recusados. Custo zero — não chama IA.
-      - name: Aplicação de ajustes (RF-035) — 18 verificações
+      - name: Aplicação de ajustes (RF-035)
         run: python -m scripts.testar_aplicacao
 
       # Precedência de regras (RF-014) é regra de negócio SILENCIOSA: quando
       # quebra, não há exception nem log vermelho — a IA só passa a receber a
       # recomendação errada. Inclui a trava de regressão do system prompt.
-      - name: Regras, critérios, precedência, perfil e padrão da casa (RF-013/014/041/042/051) — 59 verificações
+      - name: Regras, critérios, precedência, perfil e padrão da casa (RF-013/014/041/042/051)
         run: python -m scripts.testar_regras
 
       # Guia de estilo (RF-011). Roda a extração inteira com um DUBLÊ da API
       # da Anthropic — o caminho todo é exercitado, só a cobrança não acontece.
       # Cobre o ponto mais perigoso do RF-011: candidata não vira regra sozinha.
-      - name: Guia de estilo e regras candidatas (RF-011) — 56 verificações
+      - name: Guia de estilo e regras candidatas (RF-011)
         run: python -m scripts.testar_guias
 
       # Camada de provedor de IA (RF-052). Trava a requisição enviada à
@@ -149,28 +160,28 @@ jobs:
       # alterado em silêncio invalidaria a comparabilidade do histórico.
       # Também verifica o adaptador do Gemini contra o contrato documentado —
       # com dublê, sem chave e sem chamada paga de nenhum provedor.
-      - name: Camada de provedor de IA (RF-052) — 99 verificações
+      - name: Camada de provedor de IA (RF-052)
         run: python -m scripts.testar_ia
 
       # Teto e alerta de custo (P0.12). É o único mecanismo que RECUSA trabalho
       # do usuário, e decide isso por uma conta de dinheiro: somar errado para
       # mais trava a equipe, somar errado para menos deixa o fornecedor cortar
       # no meio de uma revisão paga. Nenhum dos dois falha ruidosamente.
-      - name: Teto e alerta de custo de IA (P0.12) — 54 verificações
+      - name: Teto e alerta de custo de IA (P0.12)
         run: python -m scripts.testar_custos
 
       # Edição manual do ajuste (RF-035b). Este caminho ESCREVE no curso do
       # cliente e mexe na regra mais delicada do sistema — o que pode ser
       # gravado automaticamente no pacote. Destravar demais reescreve o lugar
       # errado; destravar de menos faz o texto do revisor sumir sem aviso.
-      - name: Edição manual do ajuste (RF-035b) — 24 verificações
+      - name: Edição manual do ajuste (RF-035b)
         run: python -m scripts.testar_edicao
 
       # Integridade estática (P6.2). O risco aqui é achar DEMAIS: uma
       # verificação barulhenta ensina o revisor a ignorar a seção inteira, e
       # seção ignorada é pior que ausente — dá a impressão de que alguém
       # conferiu. Metade das verificações confere o que NÃO deve ser apontado.
-      - name: Integridade estática do pacote (P6.2) — 23 verificações
+      - name: Integridade estática do pacote (P6.2)
         run: python -m scripts.testar_integridade
 
       # Paleta de marca (RF-050): verificação ESTÁTICA de cor no fonte. O
@@ -178,7 +189,7 @@ jobs:
       # encontrada" não pode virar "identidade visual aprovada", e a
       # normalização é o que impede a mesma cor escrita de outro jeito de
       # escapar em silêncio.
-      - name: Paleta de marca (RF-050) — 37 verificações
+      - name: Paleta de marca (RF-050)
         run: python -m scripts.testar_marca
 
       # Portão de entrada (SEG-3/TST-1, achado A.3). Vem ANTES do cadastro de
@@ -192,13 +203,13 @@ jobs:
       # O rate limit é exercitado contra um Redis DUBLÊ: o de verdade existe na
       # máquina de quem programa e não na CI, e um teste que dependesse disso
       # ficaria vermelho só na mesa do responsável.
-      - name: Portão de entrada — login, token e cabeçalhos (A.3/S.3) — 96 verificações
+      - name: Portão de entrada — login, token e cabeçalhos (A.3/S.3)
         run: python -m scripts.testar_auth
 
       # Cadastro administrativo (P1.6). Cobre o achado que a fatia 1 corrigiu:
       # desativar um CLIENTE não impedia nada — os projetos dele seguiam
       # aceitando upload e gastando IA, e o Admin acreditava tê-lo encerrado.
-      - name: Cadastro administrativo (RF-002) — 172 verificações
+      - name: Cadastro administrativo (RF-002)
         run: python -m scripts.testar_admin
 
       # Legendas .srt (Fase 1). Único formato aceito que NÃO é container:
@@ -206,7 +217,7 @@ jobs:
       # O que ele protege é a sincronia com o vídeo — uma linha em branco
       # gravada no meio de uma fala parte o bloco e desalinha a numeração
       # dali em diante, estragando o vídeo inteiro em silêncio.
-      - name: Revisão de legendas .srt (Fase 1) — 26 verificações
+      - name: Revisão de legendas .srt (Fase 1)
         run: python -m scripts.testar_legendas
 
       # Adaptador de análise visual (Fase 2). Até aqui o sistema só sabia
@@ -214,7 +225,7 @@ jobs:
       # montagem da requisição nos DOIS dialetos (bloco `image` na Anthropic,
       # `inline_data` no Gemini) e, principalmente, que o caminho de texto
       # continua intacto: ele roda em toda revisão e está travado campo a campo.
-      - name: Análise visual e export de tradução (Fase 2) — 53 verificações
+      - name: Análise visual e export de tradução (Fase 2)
         run: python -m scripts.testar_visual
 
       # Parecer andragógico. O risco aqui é de LEITURA: um critério que a IA
@@ -226,7 +237,7 @@ jobs:
       # A seção 3 trava o que separa parecer de ensaio: `evidencia` é campo
       # OBRIGATÓRIO do schema. Sem ela a IA produz frases que serviriam para
       # qualquer curso — verdadeiras, inúteis e caras.
-      - name: Parecer andragógico — 54 verificações
+      - name: Parecer andragógico
         run: python -m scripts.testar_parecer
 
       # Falha que chega a quem clicou. Encontrado em 2026-08-01: um guia de
@@ -234,14 +245,14 @@ jobs:
       # tela de revisão mandava o usuário "verificar o terminal do worker".
       # Ficar sem crédito, chave recusada e limite de taxa não são defeito
       # nosso — mas responder "erro interno" a eles é.
-      - name: Falha que chega a quem clicou — 36 verificações
+      - name: Falha que chega a quem clicou
         run: python -m scripts.testar_falhas
 
       # Entrada por endereço web (Fase 2). É o primeiro ponto em que o
       # SERVIDOR busca um endereço que o USUÁRIO forneceu — sem trava, seria
       # um proxy para a rede interna (metadados de nuvem, Redis local). A
       # seção de SSRF é a razão de esta suíte existir; roda sem rede.
-      - name: Entrada por endereço web e SSRF (Fase 2) — 37 verificações
+      - name: Entrada por endereço web e SSRF (Fase 2)
         run: python -m scripts.testar_baixador
 
       # Captura de tela por navegador headless (P3, fatia 1). Na CI não há
@@ -250,7 +261,7 @@ jobs:
       # `verificar_js`, que FALHA sem Node. A diferença é deliberada e está
       # explicada no cabeçalho do script: Node é ferramenta de build, o Edge
       # é o navegador do usuário final.
-      - name: Captura de tela por navegador headless (P3) — 17 verificações
+      - name: Captura de tela por navegador headless (P3)
         run: python -m scripts.testar_renderizador
 
       # Escolha do que revisar (2026-08-02). O que se protege aqui é a
@@ -258,7 +269,7 @@ jobs:
       # no `.env` por causa de uma caixa que ele mesmo desmarcou é enviá-lo
       # atrás de um problema que não existe. Também trava que `escopo_json`
       # nulo continua significando "revisão antiga, não registrado".
-      - name: Escolha do que revisar — 18 verificações
+      - name: Escolha do que revisar
         run: python -m scripts.testar_escopo
 
       # Cobertura declarada. Mesma família do "Concluído Parcial com zero
@@ -268,7 +279,7 @@ jobs:
       # "voltou sem ajuste" (voltou com 35, na coluna Translation) e o link
       # "sem achado visual" (não havia imagem nenhuma no pacote baixado).
       # Trava também o rótulo de tela, que ficava NULO em 100% das linhas.
-      - name: O que foi e o que NÃO foi revisado — 38 verificações
+      - name: O que foi e o que NÃO foi revisado
         run: python -m scripts.testar_cobertura
 
       # Links entre documentos. Link quebrado em markdown não falha em lugar

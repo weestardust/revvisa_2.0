@@ -27,10 +27,14 @@ da CAIXA no FTP ([v2.0 §4.9](../requisitos/REQUISITOS-v2.0.md)). O **Builder** 
 pendente de integração própria — decisão registrada: endpoint com contrato, não engenharia
 reversa de sistema da própria casa.
 
-**Efeito no P3 (revisão visual):** o P3.1 (renderização headless) e o P3.3 (navegação
-automática) existem para **produzir** as capturas — e no DOCX de tradução do Storyline elas
-**já vêm prontas**, um print por slide. Para esse formato, sobra só o P3.4. Para SCORM e
-link, o P3 caro continua valendo. Ver [v2.0 §4.2](../requisitos/REQUISITOS-v2.0.md).
+**Efeito no P3 (revisão visual) — atualizado em 2026-08-03:** o P3.1 (renderização headless)
+e o P3.3 (navegação automática) existem para **produzir** as capturas — e no DOCX de tradução
+do Storyline elas **já vêm prontas**, um print por slide. Para esse formato, sobra só o P3.4,
+que está feito. Para SCORM, `.zip` de web e link, o P3.1 foi construído em 2026-08-02 e
+**saiu por M, não pelo G estimado** (o navegador já estava na máquina). O que continua caro é
+o P3.3 em curso de autoria, e a recomendação registrada é **não** construí-lo: pedir à
+ferramenta um modo de listagem de telas. Ver [v2.0 §4.2](../requisitos/REQUISITOS-v2.0.md) e
+[v2.3 §4](../requisitos/REQUISITOS-v2.3.md).
 > Legenda de esforço: **P** = pequeno (horas) · **M** = médio (dias) · **G** = grande (semanas)
 > Legenda de estado: ✅ concluído · 🟡 parcial (o que falta está dito no item) · sem marca = não iniciado
 
@@ -50,29 +54,44 @@ Ver [v1.4](../requisitos/REQUISITOS-v1.4.md).
 
 ### Verificações automatizadas disponíveis
 
+> **A contagem de cada suíte mora na seção "CI (GitHub Actions)" do `CLAUDE.md`, e só
+> lá.** Esta tabela diz *o que* cada script cobre; o *quanto* muda a cada entrega e as
+> contagens já divergiram quatro vezes entre documentos. `scripts/verificar_docs.py`
+> agora recusa número de verificação sem data nos documentos vivos (DOC-2). Tudo abaixo é
+> **custo zero**, exceto onde estiver dito o contrário.
+
 | Comando | O que cobre |
 |---|---|
-| `python -m scripts.verificar` | Ambiente: Redis, API, worker, chave da IA, banco, **migrações**, CSS |
-| `python -m scripts.testar_fluxo` | Fluxo ponta a ponta pela API, **49 asserções**. Gasta centavos de IA |
-| `python -m scripts.testar_edicao` | Edição manual do ajuste (RF-035b): o que destrava e o que continua bloqueado, **24 verificações, custo zero** |
-| `python -m scripts.testar_aplicacao` | Geração do pacote revisado, **custo zero** (não chama a IA) |
-| `python -m scripts.testar_guias` | Guia de estilo, leitura do documento e regras candidatas (RF-011), **56 verificações, custo zero** (dublê da camada de provedor) |
-| `python -m scripts.testar_regras` | Regras, critérios, precedência, perfil e padrão da casa (RF-013/014/041/042/051), **59 verificações, custo zero** |
-| `python -m scripts.testar_ia` | Camada de provedor de IA (RF-052): requisição da Anthropic campo a campo, adaptador do Gemini, retentativa, PDF nos dois dialetos, **99 verificações, custo zero** |
-| `python -m scripts.testar_custos` | Teto e alerta de custo (P0.12): aritmética, limiares, recusa no upload e painel do Admin, **54 verificações, custo zero** |
-| `python -m scripts.testar_integridade` | Integridade do pacote (P6.2): links, mídia vazia, âncora órfã, handler órfão, **23 verificações, custo zero** |
-| `python -m scripts.testar_marca` | Paleta de marca (RF-050): normalização de cor, varredura do fonte e precedência, **37 verificações, custo zero** |
-| `python -m scripts.testar_admin` | Cadastro administrativo (RF-002): clientes, projetos, usuários, papéis, vínculos, regras, critérios e guias, **172 verificações, custo zero** |
-| `python -m scripts.testar_legendas` | Legendas .srt (Fase 1): detecção por linha de tempo, extração que ignora número e timestamp, recusas que protegem a sincronia, **26 verificações, custo zero** |
-| `python -m scripts.testar_parecer` | Parecer andragógico: os 13 critérios, "Não avaliado" para o que a IA não respondeu, corte declarado, `evidencia` obrigatória, **54 verificações, custo zero** |
-| `python -m scripts.testar_falhas` | A causa da falha chega a quem clicou: recusa de fornecedor **nunca vira 500**, motivo gravado com o status, todos os lotes perdidos = Falha (não "Parcial"), **36 verificações, custo zero** |
-| `python -m scripts.testar_baixador` | Entrada por endereço web (Fase 2): SSRF, escopo do download, caminho no zip, reconhecedor do Builder, **37 verificações, custo zero e sem rede** |
-| `python -m scripts.testar_visual` | Adaptador de análise visual (Fase 2): requisição com imagem nos dois dialetos, recusas antes de gastar, leitura do export de tradução, caminho de texto intacto, **53 verificações, custo zero** (dublê dos dois provedores) |
-| `python -m scripts.verificar_nomes` | Nome usado sem import em `app/` (o defeito que deu 500 em 2026-07-31), **custo zero** |
-| `python -m scripts.testar_rotas` | Toda rota GET executa sem 5xx, como Admin e como usuário comum, **34 chamadas, custo zero** |
-| `python -m scripts.verificar_acessibilidade` | WCAG 2.1 AA por análise estática, 15 verificações |
+| `python -m scripts.verificar` | Ambiente: Redis, API, worker, chave da IA, banco, **migrações**, CSS. Diagnóstico local, não CI |
+| `python -m scripts.testar_fluxo` | Fluxo ponta a ponta pela API. **⚠️ Gasta centavos de IA real** — nunca entra na CI, e por isso o caminho completo segue sem rede automatizada (item ROB-1 do plano) |
+| `python -m scripts.testar_aplicacao` | Geração do pacote revisado: aplica ajuste real e confere byte a byte |
+| `python -m scripts.testar_edicao` | Edição manual do ajuste (RF-035b): o que destrava e o que continua bloqueado |
+| `python -m scripts.testar_guias` | Guia de estilo, leitura do documento e regras candidatas (RF-011), com dublê da camada de provedor |
+| `python -m scripts.testar_regras` | Regras, critérios, precedência, perfil e padrão da casa (RF-013/014/041/042/051) |
+| `python -m scripts.testar_ia` | Camada de provedor de IA (RF-052): requisição da Anthropic campo a campo, adaptador do Gemini, retentativa, PDF nos dois dialetos |
+| `python -m scripts.testar_custos` | Teto e alerta de custo (P0.12): aritmética, limiares, recusa no upload, painel do Admin e **as três etapas somando** |
+| `python -m scripts.testar_integridade` | Integridade do pacote (P6.2): links, mídia vazia, âncora órfã, handler órfão |
+| `python -m scripts.testar_marca` | Paleta de marca (RF-050): normalização de cor, varredura do fonte e precedência |
+| `python -m scripts.testar_auth` | Portão de entrada (A.3/S.3): login, hash, JWT, sessão, rate limit com dublê de Redis e cabeçalhos de defesa |
+| `python -m scripts.testar_admin` | Cadastro administrativo (RF-002): clientes, projetos, usuários, papéis, vínculos, regras, critérios e guias |
+| `python -m scripts.testar_banco` | Integridade referencial e índices (BD-1/BD-2): `PRAGMA foreign_keys`, FK órfã recusada, plano de consulta |
+| `python -m scripts.testar_legendas` | Legendas .srt (Fase 1): detecção por linha de tempo, extração que ignora número e timestamp, recusas que protegem a sincronia |
+| `python -m scripts.testar_parecer` | Parecer andragógico: os 13 critérios, "Não avaliado" para o que a IA não respondeu, corte declarado, `evidencia` obrigatória |
+| `python -m scripts.testar_falhas` | A causa da falha chega a quem clicou: recusa de fornecedor **nunca vira 500**, motivo gravado com o status, todos os lotes perdidos = Falha (não "Parcial") |
+| `python -m scripts.testar_baixador` | Entrada por endereço web (Fase 2): SSRF, escopo do download, caminho no zip, reconhecedor do Builder. Sem rede |
+| `python -m scripts.testar_visual` | Análise visual (Fase 2): requisição com imagem nos dois dialetos, recusas antes de gastar, leitura do export de tradução, caminho de texto intacto |
+| `python -m scripts.testar_renderizador` | Captura por navegador headless (P3): pacote extraído, sondagem por `#N`, tela com rolagem descartada. Na CI as que exigem Edge são **puladas dizendo que foram** |
+| `python -m scripts.testar_escopo` | Quem envia escolhe o que revisar: "não pedi" ≠ "está desligado" |
+| `python -m scripts.testar_cobertura` | A tela declara o que **não** foi revisado; rótulo de tela; reexpansão de ocorrências por âncora |
+| `python -m scripts.testar_rotas` | Toda rota GET executa sem 5xx, como Admin e como usuário comum, **e os 4 cabeçalhos de defesa em cada resposta** |
+| `python -m scripts.verificar_nomes` | Nome usado sem import em `app/` (o defeito que deu 500 em 2026-07-31) |
+| `python -m scripts.verificar_js` | O `<script>` inline da tela **carrega** (`node --check`). Sem Node ele **falha**, não pula |
+| `python -m scripts.verificar_html_seguro` | Dado interpolado em HTML sem `esc()` (A.1). Autotesta-se antes de varrer |
+| `python -m scripts.verificar_docs` | Link quebrado entre `.md` e contagem de verificação sem data nos documentos vivos |
+| `python -m scripts.verificar_acessibilidade` | WCAG 2.1 AA por análise estática: contraste calculado, rótulo, foco |
 | `python -m scripts.gerar_css` | Regera o CSS; **falha** se houver classe sem regra |
-| `python -m scripts.perfilar <pacote>` | Radiografa um SCORM sem chamar a IA — custo zero |
+| `python -m scripts.perfilar <pacote>` | Radiografa um pacote sem chamar a IA |
+| `python -m scripts.capturar <url\|pasta>` | Grava os prints do renderizador em `capturas/`, **sem gastar IA** |
 
 ---
 
@@ -140,7 +159,7 @@ funciona com os cursos dos clientes ou só com os nossos.**
 | P2.4 | **Ler `.xml` (Captivate) e `.vtt`/`.srt` (legendas)** — *estratégia de vídeo detalhada abaixo* | Legendas estão fora de escopo hoje (Won't have "revisão de áudio e vídeo"), mas **texto de legenda é texto** | **M** (Captivate + legenda) | Requer decisão de escopo antes de codificar — decisão proposta na análise de vídeo, abaixo |
 | P2.5 | **Classificação conteúdo × código por projeto** | Hoje `JS_ARQUIVOS_CONTEUDO` é lista global por variável de ambiente | **P** | Deveria ser configuração de projeto (RF-041). Cada ferramenta nomeia diferente |
 | P2.6 | **Calibrar `IA_EFFORT` / `IA_THINKING`** | Medido: 91% da saída do `claude.zip` foi raciocínio, não resposta | **P** | Os controles já existem no `.env`. Falta a medição comparativa (teste B) |
-| P2.7 | **Gabarito com 5 SCORMs reais** | v1.1, pendência #3 | **M** | **Ação da Revvo, não de código.** Sem ele, as metas de 80% de detecção e 95% de extração são incalculáveis. Ordem correta: entregar os `.zip` sem o gabarito → sistema produz sua análise → comparar às cegas |
+| 🔵 P2.7 | **Gabarito com 5 SCORMs reais** | v1.1, pendência #3 | **M** | **Ação da Revvo, não de código — e desde 2026-08-03 tem responsável: o Igor assumiu.** Sem ele, as metas de 80% de detecção e 95% de extração são incalculáveis, e a decisão de execução dupla não tem base. Ordem correta: entregar os `.zip` sem o gabarito → sistema produz sua análise → comparar às cegas. O passo a passo detalhado do que precisa ser entregue será tratado em sessão própria |
 
 ---
 
@@ -150,15 +169,20 @@ Escopo de MVP por decisão de 2026-07-26, a ser construído **após** o pipeline
 Campos de ancoragem visual (`escopo`, `captura_ref`, `coordenadas`) já existem nulos em
 `Apontamento`, para entrar sem migração.
 
-| # | Item | Origem | Esforço |
-|---|------|--------|---------|
-| P3.1 | Renderização das telas em navegador headless | RF-044 | **G** |
-| P3.2 | Stub de runtime SCORM (LMS falso) | RF-044(a) | **M** |
-| P3.3 | Navegação automática entre telas | RF-044(b,c) | **G** |
-| P3.4 | Análise visual por modelo de visão | RF-045 | **M** |
-| P3.5 | Guia visual de referência por projeto | RF-046 | **M** |
-| P3.6 | Entidades `CapturaTela` e `GuiaVisual` | v1.2 §6 | **P** |
-| P3.7 | Meta de cobertura de captura | RNF-021 (valor a definir) | **P** |
+> **Estado revisado em 2026-08-03.** Esta seção dizia "a ser construído **após** o pipeline
+> de texto" e listava os 7 itens como não iniciados. Quatro andaram em 2026-08-01/02, e o
+> P3.4 **rodou contra IA real**. O que sobrou não é o P3 original: é o que ficou de pé
+> depois de medir onde a captura funciona — ver [v2.3 §4](../requisitos/REQUISITOS-v2.3.md).
+
+| # | Item | Origem | Esforço | Estado |
+|---|------|--------|---------|---|
+| ✅ P3.1 | ~~Renderização das telas em navegador headless~~ **FEITO (2026-08-02)** | RF-044 | ~~G~~ **M** | `app/services/renderizador.py` — Edge por CDP, **sem dependência nova** (`httpx` e `websockets` já existiam; nada de `playwright install`). Saiu por M, não G, porque o navegador já estava na máquina desde o `gerar-pdf.bat`. Ligado ao pipeline para SCORM, `.zip` de web e link; para o export de tradução **não se usa**, porque os prints do Storyline são melhores. Tela com **rolagem interna acima de 25%** é descartada da análise visual, com o número no log, e o revisor recebe o nome da tela para conferir à mão. `testar_renderizador.py` (29 verificações; na CI as que exigem Edge são puladas **dizendo que foram**) |
+| P3.2 | Stub de runtime SCORM (LMS falso) | RF-044(a) | **M** | **Deixou de ser o caminho principal** (2026-08-02): o que impede capturar curso de autoria não é a falta de API de LMS, é a navegação exigir interação do aluno. Só volta a importar se o P6.4 (QA funcional) for aprovado |
+| 🟡 P3.3 | Navegação automática entre telas | RF-044(b,c) | **G** | **Medido, não construído como produto.** No curso do motor da própria Revvo: **67 de 67 telas capturadas em 122 s** — mas o atalho são 3 linhas escritas pela Revvo, não padrão de nada. Recomendação registrada: pedir `?telas=todas` ao motor em vez de engenharia reversa (USO-18). Para curso de página única, o pipeline sonda `#1`, `#2`… e **para depois de duas telas repetidas** |
+| ✅ P3.4 | ~~Análise visual por modelo de visão~~ **FEITO (2026-08-02)** | RF-045 | **M** | Rodou com IA real: **US$ 0,0077/tela**, 173 telas por US$ 1,33. Achou um "ç" solto sob o título em 3 telas e bordas verdes nos ícones — nenhum dos dois existe no texto. Desligada de fábrica, escolhida por quem envia, teto próprio, consumo gravado no `finally`, e **lote que falha vira parcial** em vez de descartar o que já foi pago |
+| P3.5 | Guia visual de referência por projeto | RF-046 | **M** | 🟡 A **paleta de marca** (RF-050/P6.5) cobre cor no fonte. O que falta é o guia com **tolerâncias e exemplos** para calibrar o modelo de visão — hoje o risco de falso positivo visual não tem contrapeso cadastrável |
+| 🟡 P3.6 | Entidades `CapturaTela` e `GuiaVisual` | v1.2 §6 | **P** | **`CapturaTela` não foi criada, de propósito:** guardar a imagem custaria +150 MB por revisão (terceira cópia dos mesmos bytes) e criaria um tipo de órfão que o `limpeza.py` não conhece. Em vez disso, `Apontamento.captura_ref` guarda o **membro dentro do container** e a rota reabre sob demanda. `GuiaVisual` segue pendente, junto do P3.5 |
+| P3.7 | Meta de cobertura de captura | RNF-021 (valor a definir) | **P** | Ficou **mensurável**: 17 de 20 telas num SCORM real, 3 descartadas por rolagem interna. Definir a meta exige decidir o que conta como "tela coberta" quando parte dela não cabe na imagem (USO-19) |
 
 ---
 
@@ -315,10 +339,18 @@ Nove perguntas de capacidade trazidas pela área de negócio. A análise complet
 custo estimado de cada caminho e as decisões registradas — está em
 [REQUISITOS-v1.5.md](../requisitos/REQUISITOS-v1.5.md). Aqui ficam só os itens novos que ela gerou.
 
-**O achado que organiza o resto:** cinco das nove perguntas (texto × imagem, UX, botão,
-vídeo rodando, modal abrindo) dependem do **mesmo** pré-requisito — renderizar o curso em
-navegador headless, que já é o **P3.1**. Não são cinco pedidos, são cinco usos de uma
-capacidade só. As demais estão respondidas abaixo ou já cobertas por P3/P5.3.
+**O achado que organizava o resto, e a correção de 2026-08-03:** cinco das nove perguntas
+(texto × imagem, UX, botão, vídeo rodando, modal abrindo) foram registradas como dependentes
+do **mesmo** pré-requisito — renderizar o curso em navegador headless, o **P3.1**. O P3.1 foi
+construído em 2026-08-02 e **destrava uma dessas cinco** (texto × imagem), mais parte da
+segunda (UX da tela parada: hierarquia, contraste, poluição).
+
+> **Botão, vídeo e modal são interação, não fotografia.** Captura de tela não clica — e
+> mesmo o P3 completo não responde essas três. Elas são o **P6.4** (decisão de produto
+> sobre entrar em QA funcional), que segue não tomada. Corrigido também no
+> [CADERNO-DEFINITIVO.md](CADERNO-DEFINITIVO.md), onde a promessa aparecia sem ressalva.
+
+As demais estão respondidas abaixo ou já cobertas por P3/P5.3.
 
 | # | Item | Origem | Esforço | Nota |
 |---|------|--------|---------|------|

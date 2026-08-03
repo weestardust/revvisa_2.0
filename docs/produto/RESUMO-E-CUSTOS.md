@@ -80,12 +80,26 @@ o catálogo tenha mudado.
 | Leitura de guia de estilo por IA, com aprovação humana | ✅ |
 | Paleta de marca (cor proibida) por verificação estática | ✅ concluído em 30/07 |
 | Integridade do pacote (link quebrado, mídia vazia) | ✅ concluído em 30/07 |
-| Teto e alerta de custo de IA | ✅ desligado até alguém configurar o limite |
-| Troca de fornecedor de IA sem mexer no código | ✅ Anthropic (em uso) e Google Gemini (não testado com dado real) |
+| Teto e alerta de custo de IA | ✅ **ligado em 02/08**: US$ 50/mês por fornecedor, aviso em 80% e recusa de upload em 100% |
+| Troca de fornecedor de IA sem mexer no código | ✅ **em uso desde 01/08 no Google Gemini**, com dado real; Anthropic segue disponível na mesma configuração |
 
-**Rede de segurança:** 484 verificações automáticas rodam a cada alteração do código, todas
-de custo zero. Elas não provam que "está tudo certo" — provam que nada do que dá para
+**Rede de segurança:** as verificações automáticas rodam a cada alteração do código, todas
+de custo zero (em 03/08/2026 eram 1.020 — a contagem por suíte fica no `CLAUDE.md`, que é a
+fonte única). Elas não provam que "está tudo certo" — provam que nada do que dá para
 conferir de graça quebrou.
+
+### Acrescentado depois desta emissão (03/08/2026)
+
+| Área | Estado |
+|---|---|
+| **Roteiros: legenda `.srt`** | ✅ 01/08 — entra como texto, sai como `.srt`, com travas que protegem a sincronia com o vídeo |
+| **Storyline pelo Word de tradução** | ✅ 01/08 — texto **e** um print de cada tela; é hoje o material melhor coberto |
+| **Curso publicado na web (`.zip` ou endereço)** | ✅ 01/08 — gera relatório; o ajuste não volta para o curso |
+| **Revisão de tela (análise visual por IA)** | ✅ medida em 02/08: **US$ 0,0077 por tela**. Achou defeito que a revisão de texto não vê (um "ç" solto sob o título, bordas verdes nos ícones) |
+| **Print da tela em cada apontamento** | ✅ 02/08 — 98% dos apontamentos com a imagem, aberta na própria tela junto dos comentários daquela tela |
+| **Parecer andragógico do material** | ✅ 13 critérios de educação de adultos, com evidência obrigatória do próprio curso |
+| **Quem envia escolhe o que revisar** | ✅ 02/08 — texto, telas e parecer marcáveis por revisão, com o custo de cada um ao lado da caixa |
+| **O relatório declara o que NÃO foi revisado** | ✅ 02/08 — e por quê. Nasceu de dois relatos reais em que "nenhum achado" foi lido como "aprovado" |
 
 ## 4. Custos de IA — o que foi medido de verdade
 

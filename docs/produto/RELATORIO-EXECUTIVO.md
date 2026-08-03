@@ -45,6 +45,11 @@ apontamentos na tela, aceita ou rejeita cada um e exporta o relatório em Excel.
 Os dois primeiros são bons e melhoraram 4× nesta sessão. **O terceiro é o principal
 achado deste relatório e exige decisão de produto** — está detalhado na seção 4.
 
+> **Nota de 2026-08-03 sobre os números acima:** eles são a medição de 26/07 com
+> `claude-sonnet-5`. Desde 2026-08-01 o sistema roda no **`gemini-3.5-flash`**, e a mesma
+> revisão de texto custa **US$ 0,13 a US$ 0,52**. Os valores originais ficam porque são a
+> base de comparação de tudo que veio depois; o custo atual está na seção 3.0.
+
 ---
 
 ## 2. Desempenho: tempo de execução
@@ -518,29 +523,54 @@ documentos precisam ser corrigidos antes de virarem material de apresentação.
 
 ### 5.2 Cobertura de extração de texto
 
-Quatro pacotes reais analisados sem custo de IA, por ferramenta de diagnóstico criada para
-isso (`perfilar.bat`):
+> **⚠️ Esta seção foi corrigida em 2026-08-03. A medição de 26/07 abaixo continua válida
+> como registro histórico, mas a conclusão que ela sustentava — "o sistema não atende
+> clientes que usam Storyline" — deixou de ser verdade em 26/07 (mesmo dia) e hoje é o
+> oposto do estado real: Storyline é a ferramenta MELHOR coberta do conjunto.** O texto
+> antigo permaneceu no documento por sete dias e chegou a ser o "principal risco de escopo
+> do projeto" de um material de apresentação. A correção está em **5.2b**, logo abaixo.
 
-| Pacote | Origem | Textos extraídos | Elegíveis a correção automática | Situação |
+Quatro pacotes reais analisados sem custo de IA, por ferramenta de diagnóstico criada para
+isso (`perfilar.bat`) — **medição de 2026-07-26, antes da leitura de JSON**:
+
+| Pacote | Origem | Textos extraídos | Elegíveis a correção automática | Situação **naquela data** |
 |---|---|---|---|---|
 | CAIXA | Gerado por IA | 868 | **77%** | ✅ Coberto |
 | builder | Ferramenta própria | 235 | **72%** | ✅ Coberto |
 | gomo | Gomo | 2.004 | 17% | ⚠️ Conteúdo provável em arquivos `.json` não lidos |
 | storyline | Articulate Storyline | 25 | 28% | 🔴 Conteúdo é um JSON dentro de string JavaScript |
 
-**Este é o principal risco de escopo do projeto.** O caderno de requisitos assume
-implicitamente que ler HTML e JavaScript basta. Não basta:
+O diagnóstico da época: o caderno de requisitos assumia implicitamente que ler HTML e
+JavaScript bastava, e não bastava — o **Articulate Storyline** guarda o curso inteiro como
+um JSON gigante dentro de uma variável JavaScript (extraído como *um único* fragmento
+inutilizável), e o **Gomo** guarda conteúdo em 21 arquivos `.json` que o sistema não lia.
 
-- O **Articulate Storyline** — a ferramenta de autoria mais usada do mercado — guarda o
-  curso inteiro como um JSON gigante dentro de uma variável JavaScript. Hoje extraímos
-  esse bloco como *um único* fragmento, inutilizável.
-- O **Gomo** guarda conteúdo em 21 arquivos `.json` que o sistema não lê.
+### 5.2b Estado real da cobertura (2026-08-03)
 
-Ambos se resolvem com o mesmo trabalho: interpretar JSON, tanto em arquivo próprio quanto
-embutido em string. Está registrado como P2.1 e P2.2 no backlog, com esforço médio.
+Os dois itens acima (P2.1 e P2.2 do backlog) foram **construídos em 2026-07-26**, no mesmo
+dia da medição, e o Storyline ganhou um **segundo** caminho de entrada em 2026-08-01
+(Fase 2). Medições depois de cada mudança:
 
-**Enquanto isso não for feito, o sistema atende cursos feitos sob medida e ferramentas
-próprias, mas não atende clientes que usam Storyline.**
+| Pacote | Origem | Antes → depois | Elegíveis | Situação hoje |
+|---|---|---|---|---|
+| storyline (pacote publicado) | Articulate Storyline | 25 → **222** | **92%** | ✅ Coberto (P2.1) |
+| builder | Ferramenta própria | 235 → **420** | 85% | ✅ Coberto (P2.2) |
+| CAIXA | Gerado por IA | 868 → 868 | 77% | ✅ Coberto (não dependia de JSON) |
+| gomo | Gomo | 2.004 → **2.737** | 39% | ⚠️ Extração resolvida; **o conteúdo é inglês do player** — é export de *template*, não curso finalizado. Filtro por idioma segue em aberto (P2.3b) |
+| **Storyline via export de tradução** | Articulate Storyline | — → **864** fragmentos | — | ✅ **Melhor caminho do sistema**: texto **e** 173 prints de tela em 1920×1080 |
+
+**A conclusão correta hoje é a inversa da anterior:** o Storyline é a origem melhor
+atendida do conjunto, e é a única com **revisão de tela** (seção 3.0) — porque o export de
+tradução entrega o texto e as capturas no mesmo arquivo. O único caso ainda parcial é o
+Gomo, e o que falta ali **não é extração**: é decidir se vale pagar IA para revisar as
+strings em inglês do próprio player (P2.3b).
+
+**O que ficou de lição, e não é sobre Storyline:** este documento afirmou por sete dias um
+risco que já havia sido resolvido, porque a frase era fixa e o estado, não. É exatamente o
+achado DOC-1 do plano de evolução — *"documentação boa que afirma o passado sem consultá-lo
+apodrece em silêncio"* —, agora com um caso de dano concreto: se a apresentação à diretoria
+tivesse acontecido nesta semana, ela teria declarado como principal risco justamente a
+capacidade que virou o produto da Fase 2.
 
 ---
 
@@ -554,10 +584,12 @@ próprias, mas não atende clientes que usam Storyline.**
 | **Um lote instável derruba a revisão inteira** | Uma conexão caiu no meio da resposta (`incomplete chunked read`) e descartou o resultado dos outros 8 lotes já pagos | ✅ **Resolvido**: 3 tentativas por lote com espera progressiva; se ainda falhar, a revisão conclui como **parcial** em vez de perder tudo |
 | **Um usuário pode monopolizar a fila** | Processamento é sequencial | ✅ **Resolvido**: máximo de 3 revisões em andamento por usuário (429 com mensagem clara) |
 | **Sem trilha de auditoria** | RNF-012 exige 180 dias | ✅ **Resolvido**: tabela `logs_auditoria` registrando upload, triagem, exportação e cancelamento |
-| **Reprocessamento cobra novamente** | Uma interrupção acidental gerou US$ 1,25 de trabalho duplicado | ⏳ Retomada por lote (backlog P0.6) |
-| **Sem versionamento de esquema** | Qualquer alteração de coluna exige apagar o banco | ⏳ Adotar Alembic (backlog P0.2) |
-| **Acessibilidade não verificada** | WCAG 2.1 AA é requisito Must e ninguém auditou | ⏳ Auditoria (backlog P0.8) |
-| **Custo sem teto por período** | Existe teto por revisão, não por mês | ⏳ Alerta e limite (backlog P0.12) |
+| **Reprocessamento cobra novamente** | Uma interrupção acidental gerou US$ 1,25 de trabalho duplicado | 🟡 **Contido, não resolvido**: uma queda do worker não duplica mais apontamento nem trilha, e revisão já concluída não é reprocessada (achado W.1, 27/07). Continua sem **retomada por lote** — cair no lote 7 de 12 recomeça do 1 (P0.6) |
+| **Sem versionamento de esquema** | Qualquer alteração de coluna exige apagar o banco | ✅ **Resolvido em 2026-07-27**: Alembic adotado (P0.2). São 18 migrações com cabeça única, cada uma aplicada com contagem conferida antes e depois; a CI recusa duas cabeças |
+| **Acessibilidade não verificada** | WCAG 2.1 AA é requisito Must e ninguém auditou | 🟡 **Parcial desde 2026-07-26**: 15 verificações estáticas na CI, com razão de contraste calculada de 27 pares e **8 defeitos reais corrigidos**. Falta a parte com navegador — teclado ponta a ponta, leitor de tela, reflow em 320 px e zoom 200% (P0.8) |
+| **Custo sem teto por período** | Existe teto por revisão, não por mês | ✅ **Resolvido**: mecanismo em 2026-07-29 (P0.12), **ligado de fato em 2026-08-02** — avisa em 80% e recusa upload em 100%, com teto de US$ 50/mês por fornecedor. Entre as duas datas o mecanismo existia e estava desligado por falta da tabela de preços |
+| **Ausência de achado lida como aprovação** | Dois relatos de uso real em 2026-08-02: um DOCX que "voltou sem ajuste" (voltou com 35) e um link "sem achado visual" (não havia imagem no material) | ✅ **Resolvido em 2026-08-02**: o relatório declara, acima da tabela, o que foi revisado, o que **não** foi *com o motivo* e onde o ajuste entra. Derivado do que já estava gravado, então **vale para as revisões antigas** |
+| **Revisar de novo e unir os achados não existe** | Uma execução encontra ~55% do que três encontram (§4.2), e a mitigação recomendada é rodar duas vezes | ⏳ **Aberto**: não há função de reprocessar — hoje "revisar de novo" é subir o arquivo outra vez e receber **dois relatórios separados, sem união**. É a pendência de negócio nº 1 da seção 7 |
 
 ### 6.2 A ação mais importante e que não depende de código
 
@@ -574,28 +606,47 @@ cegas evita que a referência contamine o resultado.
 
 ### 6.3 Recomendações priorizadas
 
-| # | Recomendação | Prazo | Justificativa |
+*Situação de cada recomendação revisada em 2026-08-03.*
+
+| # | Recomendação | Prazo | Situação |
 |---|---|---|---|
-| 1 | Construir o gabarito (5 pacotes de ferramentas diferentes) | Imediato | Desbloqueia todas as decisões de qualidade |
-| 2 | Rodar 3 a 5 revisões por configuração e comparar uniões | Semana | Resolve a seção 4.2 e 4.3 com dados; custo ~US$ 8 |
-| 3 | Decidir a política de execução dupla | Após #2 | Trade-off custo × cobertura |
-| 4 | Implementar leitura de JSON | Sprint | Abre Storyline e Gomo |
-| 5 | Endurecimento operacional (P0.2 a P0.12) | Antes de produção | Requisitos e robustez |
-| 6 | Revisar RNF-001 de 12 h para 10 min | Documental | Meta atual é obsoleta |
+| 1 | Construir o gabarito (5 pacotes de ferramentas diferentes) | Imediato | ⏳ **Ainda a ação mais importante do projeto, e a mais antiga em aberto.** Assumida pelo responsável técnico em 2026-08-03 |
+| 2 | Rodar 3 a 5 revisões por configuração e comparar uniões | Semana | ⏳ Aberta. **Ficou mais barata**: o provedor em uso passou a ser o Gemini, e uma revisão de texto custa US$ 0,13–0,52 em vez de US$ 0,74–1,11 |
+| 3 | Decidir a política de execução dupla | Após #2 | ⏳ Aberta — e depende de duas coisas que não existem: o gabarito (#1) e a função de reprocessar com união (§6.1) |
+| 4 | Implementar leitura de JSON | Sprint | ✅ **Feita em 2026-07-26** (P2.1/P2.2). Storyline foi de 25 para 222 fragmentos, Gomo de 2.004 para 2.737 — ver 5.2b |
+| 5 | Endurecimento operacional (P0.2 a P0.12) | Antes de produção | 🟡 Em curso: Alembic, cancelamento, limite de simultâneas, auditoria, WCAG estático e teto de custo fechados; **HTTPS e segredos em cofre (P0.3 + I.2) seguem abertos** por dependerem de decisão de infraestrutura |
+| 6 | Revisar RNF-001 de 12 h para 10 min | Documental | ⏳ Aberta. A medição sustenta a meta de 10 min: o curso médio leva 2 min 37 s |
 
 ---
 
 ## 7. Decisões pendentes de negócio
 
+*Lista revisada em 2026-08-03: três das seis foram decididas e saem daqui com o registro
+de como foram resolvidas — decisão tomada que continua na lista de pendências faz a lista
+inteira parecer parada.*
+
+**Ainda pendentes:**
+
 1. **Execução dupla para maior cobertura** (seção 4.2): dobrar o custo em troca de
-   encontrar cerca de 70% mais problemas?
-2. **Suporte a Storyline**: é requisito de atendimento a clientes ou pode aguardar?
-3. **Legendas** (`.vtt`, `.srt`): estão no escopo? O caderno exclui "revisão de áudio e
-   vídeo", mas legenda é texto.
-4. **Meta de tempo**: confirmar 10 minutos para 95% das revisões.
-5. **Teto de custo mensal** e política de alerta.
-6. **Modelo padrão**: manter Sonnet 5 ou testar Opus 5 contra o gabarito antes de decidir?
-   Lembrando que o preço do Sonnet sobe ~50% em 01/09/2026.
+   encontrar cerca de 70% mais problemas? Hoje isso significa ~US$ 0,26 em vez de ~US$ 0,13
+   por revisão de texto, e **não há mecanismo** — reprocessar com união dos achados não
+   existe (§6.1).
+2. **Meta de tempo**: confirmar 10 minutos para 95% das revisões (o RNF-001 vigente diz
+   12 horas, herdado de quando o limite de upload era 10 GB).
+3. **Modelo padrão**: o sistema roda hoje no **`gemini-3.5-flash`**, não no Sonnet 5.
+   Escolher com base em qualidade exige o gabarito. Lembrando que o Sonnet sobe ~50% em
+   01/09/2026, o que muda a conta se houver volta à Anthropic.
+4. **Onde o sistema vai morar** (novo, 2026-08-03): hoje é o notebook do responsável, com
+   os segredos num `.env` local. Sem uma máquina de homologação com HTTPS não há como
+   fechar os dois "Altos" de infraestrutura (P0.3 e I.2) nem abrir o sistema a mais gente.
+
+**Decididas:**
+
+| Decisão | Resolução |
+|---|---|
+| **Suporte a Storyline** | ✅ **É requisito, e foi atendido.** Dois caminhos: pacote publicado (2026-07-26) e export de tradução com texto + prints (2026-08-01, Fase 2). Hoje é a origem melhor coberta — ver 5.2b |
+| **Legendas `.srt`** | ✅ **Estão no escopo.** O "Won't have" do caderno é sobre analisar áudio e vídeo, não o texto que o cliente já escreveu. Fase 1, concluída em 2026-08-01, com as travas que protegem a sincronia com o vídeo. `.vtt` continua fora |
+| **Teto de custo mensal e política de alerta** | ✅ **US$ 50/mês por fornecedor**, avisando em 80% e recusando upload em 100%. É rede de segurança contra engano (análise visual ligada sem querer, laço de reprocessamento), não cota de trabalho — se o uso crescer, o certo é subir o número |
 
 ---
 

@@ -19,15 +19,18 @@
 
 ## A régua da semana
 
-| Dimensão | Hoje | Meta da semana | Alavanca principal |
-|---|---|---|---|
-| Segurança | 6,5 | 7,5+ | SEG-1 a SEG-4 (todos P) |
-| Arquitetura | 8,0 | 8,0 (manter) | ARQ-1 se sobrar tempo |
-| Robustez | 7,0 | 7,5+ | ROB-1 (E2E com dublê) |
-| Banco | 7,0 | 7,5+ | BD-1 e BD-2 (ambos P) |
-| Testes/CI | 6,5 | 7,5+ | TST-1 a TST-3 |
-| Operacional | 6,0 | 7,0 | OPS-1 (teto de custo!) |
-| Documentação | 8,5 | 8,5 (manter) | DOC-1 |
+Notas de 2026-08-01 (auditoria §13). A coluna "feito até 03/08" registra a alavanca que já
+foi acionada — **não** uma nota nova: nota nova sai só da auditoria de sexta.
+
+| Dimensão | Nota de 01/08 | Meta da semana | Alavanca principal | Feito até 03/08 |
+|---|---|---|---|---|
+| Segurança | 6,5 | 7,5+ | SEG-1 a SEG-4 (todos P) | ✅ os quatro; falta SEG-5 (rotação é P e não depende de infra) |
+| Arquitetura | 8,0 | 8,0 (manter) | ARQ-1 se sobrar tempo | ARQ-2 pela metade; `tasks.py` **cresceu** para 3.024 linhas |
+| Robustez | 7,0 | 7,5+ | ROB-1 (E2E com dublê) | ⬜ **é o item da terça** |
+| Banco | 7,0 | 7,5+ | BD-1 e BD-2 (ambos P) | ✅ os dois; faltam BD-3 e BD-4 |
+| Testes/CI | 6,5 | 7,5+ | TST-1 a TST-3 | ✅ TST-1; TST-2 e TST-3 na quarta e terça |
+| Operacional | 6,0 | 7,0 | OPS-1 (teto de custo!) | ✅ OPS-1; OPS-2/3/6 na quinta |
+| Documentação | 8,5 | 8,5 (manter) | DOC-1 | ✅ DOC-2 (com lint); DOC-1 parcial — **e a caça achou uma afirmação falsa no documento de diretoria** |
 
 A nota só vale se **outra rodada de auditoria** (fim da semana, método da §13) a
 confirmar — quem implementa não se auto-avalia.
@@ -42,20 +45,31 @@ confirmar — quem implementa não se auto-avalia.
 | ~~**SEG-2**~~ ✅ | **Lint de `innerHTML` na CI**: script custo-zero que varre `index.html` e acusa interpolação `${...}` em `innerHTML`/`insertAdjacentHTML` sem `esc(`, com lista explícita de exceções seguras (ids numéricos, ternários de literal) | A.1 (a causa raiz: `esc()` existia e não foi usada) | P | ✅ **2026-08-02.** `scripts/verificar_html_seguro.py`, na CI. Varre os **template literals que contêm tag HTML** (literal sem tag é mensagem de texto e não interessa) e exige que todo `${...}` seja comprovadamente seguro: `esc()`, `Number()`/formatador numérico, literal escrito por nós, ternário só de literais, consulta em mapa de constantes, ou **literal aninhado cujas interpolações também passem** (recursivo). 44 interpolações conferidas, 3 exceções declaradas com motivo. **O padrão do A.1 reintroduzido de propósito falha** — provado de duas formas: nos 12 casos do autoteste embutido e reescrevendo o trecho no arquivo real (o lint saiu com código 1). O autoteste roda **antes** da varredura: lint que parou de enxergar o defeito imprime verde, que é pior que não existir |
 | ~~**SEG-3**~~ ✅ | **`testar_auth.py` na CI**: login certo/errado, usuário inativo, token expirado, token de assinatura errada, rate limit de login excedido (S.3), senha nunca em resposta | A.3 (`auth.py` 0%, `security.py` 5%) | P–M | ✅ **2026-08-02.** `scripts/testar_auth.py`, **96 verificações** (pedido: ≥25), custo zero: TestClient + SQLite em memória, sem Redis e sem rede. Cobre hash, JWT (expirado, outra chave, `alg: none`, malformado), teto de sessão, as **três recusas indistinguíveis** (senha errada = inexistente = inativo, comparadas byte a byte), senha ausente de resposta/log/auditoria, 429 do rate limit **antes** do bcrypt e 9 formas de header inválido dando 401 — nunca 500. O limitador real é trocado por **dublê** durante o login: o Redis existe na máquina do responsável e não na CI, e um teste que dependesse disso ficaria vermelho só numa das duas |
 | ~~**SEG-4**~~ ✅ | **Cabeçalhos de defesa**: `Content-Security-Policy` (sem `unsafe-inline` de script de terceiros — o JS é inline hoje, então começar com `default-src 'self'` + inline permitido e documentar o porquê), `X-Content-Type-Options`, `X-Frame-Options` | contenção do A.1 | P | ✅ **2026-08-02.** `app/core/cabecalhos.py` (middleware ASGI puro, para não bufferizar os downloads) + CSP, `nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Permissions-Policy`; HSTS só sobre TLS. `testar_rotas` confere os 4 nas **34** respostas. **Provado no navegador** (Edge headless por CDP): tela real com **0 violações**, script inline executou, login submetido sem navegação nativa e `fetch` passando pelo `connect-src`; e um servidor de controle com `script-src 'self'` foi usado para provar que a detecção pega a violação quando ela existe. `/docs` e `/redoc` têm política própria (Swagger vem de CDN) |
-| SEG-5 | **Rotação das chaves expostas no OneDrive** + mover segredos para cofre no deploy | I.2 (único "Alto" aberto desde julho) | M (decisão de infra) | Chave antiga da Anthropic revogada; `.env` de produção fora de pasta sincronizada; registrado onde o segredo mora |
+| **SEG-5** | **Rotação das chaves expostas no OneDrive** + mover segredos para cofre no deploy | I.2 (único "Alto" aberto desde julho) | **P para a rotação**, M para o cofre | Chave antiga da Anthropic revogada; a **cópia do `.env` na pasta antiga do OneDrive removida**; `.env` de produção fora de pasta sincronizada; registrado onde o segredo mora |
 | SEG-6 | HTTPS em deploy real | P0.3 | M–G (junto com OPS-4) | Tela servida só por TLS; cookie/token nunca em claro |
 
-**Ordem:** SEG-1 é a primeira coisa da semana (é 1 linha por ponto e é o achado que
-segura a nota). SEG-2 no mesmo dia, para o defeito não voltar. SEG-5/6 dependem de
-decisão de infraestrutura — levantar com a diretoria **esta semana**, implementar
-quando houver onde.
+**Ordem:** SEG-1 e SEG-2 fecharam em 2026-08-02, junto de SEG-3 e SEG-4.
+
+**Sobre o SEG-5, e por que a janela é AGORA (registrado em 2026-08-03):** a parte que
+depende de decisão de infraestrutura é o **cofre**; a **rotação** não depende de nada. E
+neste momento ela é gratuita em risco operacional, por uma coincidência que não vai durar:
+o sistema roda no Gemini desde 2026-08-01 e a conta da Anthropic está sem crédito — ou
+seja, **a chave da Anthropic não está no caminho crítico de nada**. Revogá-la e emitir
+outra hoje não interrompe uma revisão em andamento nem trava ninguém. Quando houver
+crédito de novo, o mesmo ato passa a ter custo de coordenação.
+
+O outro lado do I.2 é mais concreto do que "sem cofre": **a pasta antiga no OneDrive
+continua existindo**, com uma cópia do `.env` de quando o projeto morava lá. Enquanto ela
+existir, os dois segredos (chave de IA e `SECRET_KEY` do JWT) seguem replicados por um
+serviço de nuvem, em texto puro, com rotação nunca testada. Apagar aquela pasta é **P**, e
+é a metade do achado que não precisa de servidor nenhum.
 
 ## 2. Arquitetura (8,0 → manter)
 
 | ID | Item | Origem | Esforço | Critério de aceite |
 |---|---|---|---|---|
-| ARQ-1 | **Fatiar `tasks.py` (2.836 linhas)**: extração por formato sai para `app/services/extracao/` (um módulo por formato: html, pptx, docx, srt, traducao), worker fica só com orquestração | §13.3 | M–G | As 763+ verificações passam sem alterar NENHUMA; nenhum teste travado por byte muda; `tasks.py` < 1.500 linhas |
-| ARQ-2 | Unificar a regra de autorização duplicada | V.3 (aberto desde julho) | P | Uma função única; teste exige que tela e API respondam igual |
+| ARQ-1 | **Fatiar `tasks.py`**: extração por formato sai para `app/services/extracao/` (um módulo por formato: html, pptx, docx, srt, traducao), worker fica só com orquestração. **Em 2026-08-03 são 3.024 linhas** — eram 2.836 na auditoria: este item piora sozinho a cada formato novo | §13.3 | M–G | Toda a suíte passa **sem alterar nenhuma verificação**; nenhum teste travado por byte muda; `tasks.py` < 1.500 linhas |
+| 🟡 ARQ-2 | Unificar a regra de autorização duplicada | V.3 (aberto desde julho) | P | **Metade feita:** `e_admin()` centralizou a *pergunta* e é importada nos dois endpoints. O **filtro de projetos visíveis** segue duplicado inline em `revisoes.py` (dois `stmt.join(UsuarioProjeto...)`). Fecha quando o filtro for uma função só e um teste exigir que tela e API respondam igual |
 | ARQ-3 | `mypy` (ou pyright) em modo gradual na CI — começar por `app/services/ia.py` e `app/core/` | dívida nova | M | CI roda type-check nos módulos anotados; lista de módulos cresce por PR |
 
 **Não fazer esta semana:** ARQ-1 inteiro. É o item mais arriscado do plano (mexe no
@@ -104,8 +118,9 @@ ressalva. Contagens idênticas antes e depois da migração (39 revisões, 812 a
 | ~~**OPS-1**~~ ✅ | **Religar o teto de custo**: preencher `IA_PRECOS_USD` com preço de tabela do `gemini-3.5-flash` (conferido na página oficial do Google na data, como foi feito para a Anthropic em 30/07) e definir `IA_TETO_USD_*` | O.6 — **hoje NÃO há teto nem estimativa: o sistema aceita upload ilimitado sem somar um centavo** | **P** | ✅ **2026-08-02.** Preços conferidos nas páginas oficiais na data: `gemini-3.5-flash` **US$ 1,50/9,00** por milhão (entrada/saída, cache 0,15), `gemini-3.5-flash-lite` 0,30/2,50, `claude-sonnet-5` 2/10, `claude-opus-5` 5/25. Teto de **US$ 50/mês por provedor**, verificado em execução (`teto_do_provedor` devolve 50,0; `calcular_custo` recalcula as 4 revisões do Gemini em **US$ 0,5071**, ~US$ 0,13 cada — US$ 50 comporta ~380 revisões de texto). É rede de segurança contra engano, não cota de trabalho. **Prazo com data:** `claude-sonnet-5` está em preço promocional **até 31/08/2026**; em 01/09 vai a US$ 3/15 e o `.env` precisa ser atualizado, senão a estimativa fica 33% abaixo da real. Backup do `.env` criado antes da edição |
 | OPS-2 | `verificar.bat` ganha checagem de worker DUPLICADO (dois workers na fila = a pegadinha das revisões #34/#36) | v2.1 §4.1 | P | Diagnóstico acusa >1 worker com PID e comando de cada um |
 | OPS-3 | Rotação de log do worker + API (hoje o log cresce sem limite no terminal) | higiene | P | Log em arquivo com rotação; instrução no CLAUDE.md |
-| OPS-4 | **Deploy de homologação**: uma máquina (ou container) fora do notebook, com HTTPS (SEG-6) e segredos fora de pasta sincronizada (SEG-5) | P0.3 + I.2 — os dois "Altos" de infra abertos desde julho | G (e decisão de negócio) | Sistema acessível por URL interna da Revvo; `.env` do notebook deixa de ser o de produção |
+| OPS-4 | **Deploy de homologação**: uma máquina (ou container) fora do notebook, com HTTPS (SEG-6) e segredos fora de pasta sincronizada (SEG-5) | P0.3 + I.2 — os dois "Altos" de infra abertos desde julho | G (e decisão de negócio) | Sistema acessível por URL interna da Revvo; `.env` do notebook deixa de ser o de produção. **Ver o roteiro em duas etapas na §6c** |
 | OPS-5 | Migrar a chave do Gemini da conta pessoal para conta da empresa | dívida registrada no P7 do BACKLOG | P (quando a conta existir) | Chave nova em projeto da empresa, Tier 1 confirmado; pessoal revogada |
+| **OPS-6** | **`.env` reproduzível** (achado de 2026-08-03): 12 variáveis do `.env.example` faltam no `.env` (o sistema roda nos defaults do código) **e 3 existem só no `.env`, documentadas em lugar nenhum** — `IA_VISUAL_ATIVA`, `IA_PARECER_ATIVO` e `IA_VISUAL_MAX_TELAS=200` | I.3, ampliado | P | `.env.example` lista **todas** as variáveis lidas por `os.getenv` em `app/`, com o valor efetivo comentado; verificação de custo zero acusa divergência nos dois sentidos |
 
 ~~**OPS-1 é o item mais urgente do plano inteiro** depois do SEG-1: o sistema está
 rodando com IA paga e **nenhum freio de custo ativo**.~~ — resolvido em 2026-08-02.
@@ -138,12 +153,74 @@ ninguém sabia que existiam; ver [v2.2](../requisitos/REQUISITOS-v2.2.md).
 | USO-19 | **Texto que não cabe na captura**: decidir se vale rolar em tiras (67 → ~86 imagens, `report` vira 12 tiras) e o que fazer com achado repetido na mesma tela | ⬜ design de produto |
 | USO-13 | **Corrigir a promessa do P3 no `CADERNO-DEFINITIVO.md` e no `BACKLOG.md`**: os dois dizem que renderizar destrava "botão funciona", "vídeo dá play" e "modal abre". Captura de tela destrava **texto×imagem** e mais nada — o resto é interação | ⬜ antes de virar material de apresentação |
 
+## 6c. Onde o sistema vai morar — roteiro em duas etapas (2026-08-03)
+
+Escrito porque a pergunta foi feita e a resposta não pode viver só numa conversa. A
+decisão registrada do responsável: **por ora a máquina dele; servidor e banco depois, se
+for necessário.** Isso é uma decisão legítima e barata — e muda o plano de um jeito útil:
+**a Etapa 0 abaixo não depende de servidor nenhum e fecha metade dos dois achados de
+infraestrutura.**
+
+### Etapa 0 — endurecer o que já existe (agora, sem comprar nada)
+
+| # | O que fazer | Por que | Esforço |
+|---|---|---|---|
+| 0.1 | **Apagar a pasta antiga no OneDrive** (`OneDrive\Desktop\...`), depois de conferir que nada de único vive lá | É onde o `.env` com a chave de IA e o `SECRET_KEY` seguem replicados pela nuvem. É a metade do I.2 que não precisa de infraestrutura | P |
+| 0.2 | **Rotacionar as duas chaves de IA e o `SECRET_KEY`** | Rotação nunca foi testada — e "não sei rotacionar" é pior que "a chave vazou". Janela barata: a Anthropic está fora do caminho crítico hoje (§1, SEG-5). Trocar o `SECRET_KEY` **desloga todo mundo**, então é para fazer num momento escolhido, não de surpresa | P |
+| 0.3 | **Sair do `.env` em texto puro para o cofre do próprio Windows** (variável de ambiente do usuário ou DPAPI), mantendo o `.env` só para valores não secretos | Cofre "de verdade" (Key Vault, Vault) é decisão de nuvem; isto não é, e já tira o segredo de um arquivo que qualquer script, backup ou sincronização copia inteiro | P–M |
+| 0.4 | **OPS-6** (`.env` reproduzível) | Hoje a máquina onde a Fase 2 foi medida **não é reproduzível a partir do repositório**: três variáveis existem só ali. Sem isso, o dia do servidor começa com um sistema que se comporta diferente e ninguém sabe por quê | P |
+| 0.5 | **BD-3** (backup automatizado com `integrity_check`) | Um único arquivo `.db` num notebook é o retrato mais fiel do risco atual. Hoje o backup é manual, feito antes de migração | P |
+| 0.6 | **OPS-3** (rotação de log) | Log só existe no terminal aberto; fechou a janela, perdeu o histórico da falha | P |
+
+**HTTPS (SEG-6) fica fora da Etapa 0 de propósito.** Em `127.0.0.1` o tráfego não sai da
+máquina, e certificado autoassinado em `localhost` treina as pessoas a clicar em "avançar
+mesmo assim" — que é o hábito exato que o HTTPS existe para não criar. **A regra a
+registrar:** no minuto em que a URL deixar de ser `127.0.0.1`, TLS passa a ser obrigatório,
+sem exceção de "é só interno".
+
+### Etapa 1 — quando houver servidor (o que perguntar antes de escolher)
+
+Não é decisão técnica pura; são quatro perguntas de negócio, e cada resposta muda o
+tamanho do trabalho:
+
+| Pergunta | Por que ela decide | Impacto se a resposta for "sim" |
+|---|---|---|
+| **Vai ficar dentro da rede da Revvo ou na internet?** | Interno permite adiar login corporativo e WAF; exposto na internet não | Exposto: HTTPS obrigatório, SSO (FEAT-11) sobe de prioridade, rate limit em mais rotas |
+| **Quantas pessoas usam ao mesmo tempo?** | O SQLite aguenta uso de uma pessoa por vez com folga; **escritor concorrente é o limite dele**, não o volume de dados | Mais de ~2 pessoas revisando junto: migrar para **Postgres** — o caminho já está no `.env.example` e as migrações rodam nos dois. Some de brinde a divergência de enum/FK entre dev e prod |
+| **Conteúdo de cliente fica no servidor por quanto tempo?** | Hoje a retenção é de 30 dias por configuração, num disco não criptografado | Contrato exigindo criptografia em repouso: disco criptografado no servidor (RNF-006), que é configuração de máquina, não de código |
+| **Quem opera quando falhar?** | Hoje é o responsável técnico, e o manual está na cabeça dele | Outra pessoa: **DOC-3** (guia de operação de 1 página) passa de "bom ter" a pré-requisito |
+
+**Ordem recomendada quando a etapa 1 começar:** Postgres → HTTPS → segredos no cofre da
+plataforma → deploy → DOC-3. E o `.env` do notebook **deixa de ser o de produção** no
+primeiro dia, não no último: dois ambientes lendo o mesmo arquivo de segredo é o jeito
+mais rápido de um deles apagar o outro.
+
+## 6d. Execução dupla — o que exatamente precisa ser definido (2026-08-03)
+
+A pendência existe desde 2026-07-26 e está travada por não ter sido enunciada como
+decisão. São **quatro** definições, e as duas primeiras dependem do gabarito:
+
+| # | O que definir | Por que não dá para chutar |
+|---|---|---|
+| 1 | **A segunda passada acha erro ou acha ruído?** | Está medido que uma execução encontra ~55% do que três encontram, e que os achados **graves** aparecem nas três. Ou seja: a variação está na margem. Sem o gabarito não se sabe se os 45% restantes são erro verdadeiro que escapou ou apontamento marginal que o revisor rejeitaria |
+| 2 | **Quantas passadas** — 2 ou 3 | A terceira custa o mesmo que a segunda e rende menos (medido: +47% na segunda, +80% acumulado na terceira). A resposta depende de #1 |
+| 3 | **Quem decide, e quando** — política fixa da casa, escolha por projeto, ou caixa no upload ao lado das que já existem | Hoje já existe o lugar natural: as caixas de escopo por revisão (texto/telas/parecer). Uma quarta caixa "revisar duas vezes" cabe ali sem migração — `escopo_json` foi feito para isso |
+| 4 | **O que a tela mostra quando o mesmo trecho vem das duas passadas** | A união é automática por conteúdo, mas o revisor precisa saber se "achado que apareceu nas duas" vale mais que "achado que apareceu numa". É informação de confiança, e hoje o relatório não tem esse campo |
+
+**E há um pré-requisito de código que não é decisão:** *revisar de novo* não existe.
+`AcaoAuditoria.REVISAO_REPROCESSAR` está no enum desde julho **sem um único chamador**, e
+hoje o jeito de rodar outra vez é subir o arquivo de novo — o que produz duas revisões
+separadas, sem união. Está registrado como **FEAT-13**.
+
+**Recomendação:** não decidir agora. Definir #3 e #4 sai de graça junto do FEAT-13; #1 e #2
+esperam o gabarito, que é a única fonte que responde "os achados a mais são bons?".
+
 ## 7. Documentação (8,5 → manter)
 
 | ID | Item | Origem | Esforço | Critério de aceite |
 |---|---|---|---|---|
-| DOC-1 | **Caça a afirmações que envelhecem**: varrer os `.md` por afirmações fixas sobre estado ("nunca rodou", "não existe", "X verificações") e trocar por consulta ou por afirmação datada ("em 2026-08-01 ainda não havia...") | §13.3 (duas afirmações viraram falsas em silêncio) | P | Toda afirmação de estado nos docs correntes tem data ou fonte consultável |
-| DOC-2 | Contagem de verificações em UM lugar só (CLAUDE.md), demais documentos apontam para lá | as contagens divergiram 3 vezes nesta semana | P | `grep` por "verificações" fora do CLAUDE.md/CI só encontra referências, não números |
+| ~~**DOC-1**~~ 🟡 | **Caça a afirmações que envelhecem**: varrer os `.md` por afirmações fixas sobre estado ("nunca rodou", "não existe", "X verificações") e trocar por consulta ou por afirmação datada | §13.3 (duas afirmações viraram falsas em silêncio) | P | 🟡 **2026-08-03, os documentos de negócio.** Sete correções, e **a mais grave era a mais visível**: o `RELATORIO-EXECUTIVO.md` §5.2 — intitulada "principal risco de escopo do projeto" — dizia *"o sistema não atende clientes que usam Storyline"* e tratava P2.1/P2.2 como pendentes. Os dois fecharam em **2026-07-26**, e Storyline é hoje a origem **melhor coberta**. A frase sobreviveu sete dias num documento de apresentação à diretoria. Também: §6.1 dava três pendências já fechadas (Alembic, WCAG, teto), §6.3 e §7 listavam decisões já tomadas, o `CADERNO-DEFINITIVO.md` dava RF-044 a RF-047 como "não iniciado" (os quatro andaram, e o RF-045 **rodou com IA real**) e o `RESUMO-E-CUSTOS` dizia "teto desligado" e "Gemini não testado com dado real". **Falta:** varrer os `.md` de `docs/tecnico/` com o mesmo critério |
+| ~~**DOC-2**~~ ✅ | Contagem de verificações em UM lugar só (CLAUDE.md), demais documentos apontam para lá | as contagens divergiram 3 vezes nesta semana | P | ✅ **2026-08-03, e virou verificação em vez de acordo.** `verificar_docs.py` passou a **recusar contagem de verificação sem data** nos 7 documentos vivos (o `CLAUDE.md` é a fonte e fica de fora; os adendos datados de `docs/requisitos/` também, porque o número deles já é datado pelo cabeçalho e reescrever histórico para satisfazer um lint seria o inverso do que ele quer). **A regra se autotesta com 7 casos antes de varrer** — e foi o autoteste que encontrou a segunda forma de afirmar contagem: as tabelas escrevem `` `testar_rotas.py` (38) ``, número **sem** a palavra "verificação" ao lado. Um lint que só procurasse "N verificações" passaria verde exatamente sobre a tabela que mais divergiu. Achou 19 pontos; os **rótulos dos passos da CI perderam o número** (quatro estavam errados ao mesmo tempo, e cada script já imprime a própria contagem) |
 | DOC-3 | Guia de operação de 1 página para quem não é o responsável técnico: como subir, como ler a tela de falha, o que fazer em cada mensagem de erro nova | O.1–O.3 (as mensagens agora existem; falta o manual de resposta) | P | Uma pessoa de conteúdo resolve "sem crédito" e "worker parado" sem chamar o responsável |
 
 ## 8. Melhorias e novas features
@@ -155,8 +232,8 @@ o código existe) e **construir valor novo**.
 
 | ID | Item | O que destrava | Esforço | Observação |
 |---|---|---|---|---|
-| **FEAT-1** 💰 | **Ligar a análise visual num curso real** (`IA_VISUAL_ATIVA=1`, teto de 60 telas) e medir custo/qualidade no DOCX de 173 telas | A Fase 2 inteira — o código está pronto e **nunca rodou com IA real** | P (rodar) | Decisão de custo do responsável; medir US$/tela antes de liberar geral |
-| **FEAT-2** 💰 | **Parecer andragógico em material real** e calibrar: as evidências citam ESTE curso ou saíram genéricas? | O prompt apertado de ontem nunca foi exercitado pago | P (rodar) | Se sair genérico, apertar critério a critério — o schema já obriga `evidencia` |
+| ~~**FEAT-1**~~ ✅ 💰 | **Ligar a análise visual num curso real** e medir custo/qualidade no DOCX de 173 telas | A Fase 2 inteira — o código estava pronto e nunca havia rodado com IA real | P (rodar) | ✅ **2026-08-02: US$ 0,0077 por tela**, US$ 1,33 no curso de 173. Achou um "ç" solto sob o título em 3 telas e bordas verdes nos ícones — defeitos que não existem no texto |
+| **FEAT-2** 💰 | **Parecer andragógico em material real** e calibrar: as evidências citam ESTE curso ou saíram genéricas? | O prompt apertado nunca foi exercitado pago | P (rodar) | 🟡 O parecer **rodou** (US$ 0,062 na revisão #40), mas **ninguém leu critério a critério** para julgar se a `evidencia` é do curso ou genérica. É leitura humana, não código |
 | FEAT-3 | **Parecer no XLSX**: hoje o parecer só existe na tela; anexar como aba no relatório exportado | Revisor manda o parecer para o cliente sem print de tela | P | Aba "Parecer" com critério, situação, evidência e recomendação |
 | FEAT-4 | **Builder da Revvo — endpoint próprio**: levar à equipe do Builder o contrato registrado na v2.0 §4.9 (inventário JSON + conteúdo por página) | Aposenta as ~40 linhas de engenharia reversa marcadas como TEMPORÁRIAS | conversa + P | Quando existir, o reconhecedor atual sai |
 | FEAT-5 | Guia de estilo >23 MB via Files API da Anthropic (500 MB) — **só quando houver crédito Anthropic de novo** | Guias grandes hoje são recusados com explicação | M | Limite de 600 páginas continua; declarar na tela |
@@ -172,32 +249,72 @@ o código existe) e **construir valor novo**.
 | FEAT-10 | **Fase 4 do roadmap** (vídeo + transcrição): revisar SRT junto do vídeo, com IA visual amostrando frames | Já é o próximo marco do roadmap oficial | G (planejar antes) |
 | FEAT-11 | **Login corporativo (Microsoft/SSO)**: a Revvo usa Microsoft 365; senha própria é atrito e risco | Elimina gestão de senha local; pré-requisito prático para abrir a mais usuários | M–G |
 | FEAT-12 | **Taxa de aceite por regra**: quantas sugestões de cada regra o revisor aceita/rejeita — regra com aceite baixo é regra ruim ou mal escrita | Fecha o ciclo do P1.5: hoje regras entram, mas nada mede se ajudam | M |
+| **FEAT-13** | **Revisar de novo e unir os achados** (achado de 2026-08-03): não existe reprocessar. `AcaoAuditoria.REVISAO_REPROCESSAR` está no enum desde julho **sem um único chamador**, e hoje rodar outra vez é subir o arquivo de novo — o que produz **duas revisões separadas, sem união** | É o mecanismo que falta para a pendência de negócio mais antiga (§6d): uma execução acha ~55% do que três acham, e a união já é automática por conteúdo. Sem isto, a decisão de "execução dupla" não tem como ser executada mesmo depois de tomada | M |
 
 ---
 
-## Proposta de semana (2026-08-03 → 08-07)
+## Cronograma
 
-O critério da ordem: **primeiro o que sangra** (XSS, teto de custo), depois o que
-**impede regressão** (redes de teste), depois o que **destrava valor** (features).
+### O que a proposta original previa para segunda e terça — e por que ela venceu
+
+A primeira versão deste plano propunha a semana de **2026-08-03 a 08-07** começando por
+SEG-1, SEG-2, OPS-1, BD-1, OPS-2 na segunda e SEG-3/4, BD-2, BD-3 na terça. **Nove desses
+dez itens foram executados no domingo, 2026-08-02**, junto de doze achados de uso real que
+não estavam no plano. Sobraram OPS-2 e BD-3.
+
+Fica registrado em vez de apagado por dois motivos: é a prova de que a semana começou
+adiantada, e porque **plano que descreve trabalho já feito como "a fazer" é a mesma classe
+de defeito que o DOC-1 persegue** — a diferença é que aqui o documento envelheceu para o
+lado otimista, não para o pessimista.
+
+### Semana revisada (2026-08-03 → 08-07)
+
+Critério da ordem, atualizado agora que os sangramentos fecharam: **primeiro o que a
+próxima entrega vai afirmar em público** (documento de diretoria com afirmação falsa é
+caro e barato de consertar), **depois o que ainda não é verificado**, depois **o que
+ninguém mediu** — e o que depende de outras pessoas entra na fila delas **hoje**, não na
+sexta.
 
 | Dia | Bloco | Itens |
 |---|---|---|
-| **Seg** | Sangramentos + redes rápidas | SEG-1, SEG-2, OPS-1, BD-1, OPS-2 (todos P; dá para fechar o dia com a CI já protegendo tudo) |
-| **Ter** | Portão de entrada + banco | SEG-3/TST-1, SEG-4, BD-2, BD-3 |
-| **Qua** | O caminho inteiro sob teste | ROB-1/TST-3 (E2E com dublê — o item M mais valioso da semana), TST-2 (piso de cobertura) |
-| **Qui** | Robustez fina + destravar Fase 2 | ROB-2, BD-4, FEAT-3; **com sua autorização de custo**: FEAT-1 e FEAT-2 💰 |
-| **Sex** | Fechamento | DOC-1, DOC-2, DOC-3, ROB-4; **nova rodada de auditoria** (método da §13) para medir a semana; levar SEG-5/OPS-4 (infra) e FEAT-4 (Builder) para decisão da diretoria |
+| **Seg (03/08)** | ✅ **Documentos + o pedido com prazo de terceiros** | DOC-1 (parcial: negócio), **DOC-2 fechado com lint**, USO-13, este cronograma. E o **gabarito (P2.7) assumido pelo responsável** — o item com maior tempo de espera do projeto entrou na fila dele no primeiro dia |
+| **Ter (04/08)** | O caminho inteiro sob teste | **ROB-1/TST-3** (E2E com dublê de IA: upload → worker → apontamentos → triagem → aplicação → pacote, para PPTX **e** SRT). É o item mais valioso em aberto e o último elo grande sem rede |
+| **Qua (05/08)** | Fechar o que o ROB-1 revelar + piso de cobertura | **TST-2** (`medir_cobertura.py` na CI, piso inicial 40%), **ROB-2** (ancoragem 30% → 70%) |
+| **Qui (06/08)** | Endurecimento que não depende de ninguém | **Etapa 0 da §6c**: SEG-5 (rotação + apagar a pasta do OneDrive), OPS-6 (`.env` reproduzível), BD-3 (backup), OPS-2 (worker duplicado), OPS-3 (log com rotação), BD-4 |
+| **Sex (07/08)** | Valor + medição da semana | FEAT-3 (parecer no XLSX), USO-17 (teto de telas no **código**, não só no `.env` desta máquina), ARQ-2 (fechar a metade que falta); **nova rodada de auditoria** pelo método da §13; levar OPS-4 (§6c) e FEAT-4 (Builder) para decisão |
 
-O que **não** cabe na semana e fica agendado: ARQ-1 (fatiar `tasks.py`), ROB-3
-(checkpoint), OPS-4 (deploy), FEAT-9/10/11 (features G). Entram na régua da semana
-seguinte conforme a decisão de infra.
+O que **não** cabe na semana e fica agendado: ARQ-1 inteiro (fatiar `tasks.py` — se sobrar
+tempo, extrair **só o SRT** como prova), ROB-3 (checkpoint por lote), FEAT-13 (reprocessar
+com união — depende da decisão da §6d), Fase 4 do roadmap (vídeo: exige decisão de
+fornecedor de transcrição antes de qualquer linha), FEAT-9/10/11.
+
+### Itens com data no calendário
+
+| Data | O que |
+|---|---|
+| **2026-08-07** | Nova rodada de auditoria — a nota 7,1 não vale sem ela, e quem implementou não se auto-avalia |
+| **2026-08-31** | Último dia do preço promocional do `claude-sonnet-5` (US$ 2/10 por milhão) |
+| **2026-09-01** | Trocar o preço no `IA_PRECOS_USD` para **US$ 3/15**. Sem isso a estimativa fica 33% abaixo da conta real. Hoje o impacto é só na estimativa — rodamos no Gemini —, e volta a ser dinheiro no dia em que houver crédito Anthropic |
+
+## Quem é responsável por quê
+
+| Item | Responsável | Registrado em |
+|---|---|---|
+| **P2.7 — gabarito de 5 pacotes** (lista de erros verdadeiros, para medir recall e precisão) | **Igor** — assumido explicitamente. O passo a passo detalhado do que ele precisa entregar será pedido em sessão própria | 2026-08-03 |
+| Decisão sobre **onde o sistema vai morar** (§6c) | Igor, com a diretoria quando virar servidor. Decisão vigente: **a máquina dele por ora**, e a Etapa 0 vale desde já | 2026-08-03 |
+| Decisão sobre **execução dupla** (§6d) | Igor, depois do gabarito. As definições #3 e #4 saem de graça junto do FEAT-13 | 2026-08-03 |
+| Tudo o mais deste plano | sessão de desenvolvimento | — |
 
 ## Regras que continuam valendo durante o plano
 
 1. **Nenhuma chamada paga sem pedido explícito** — os itens 💰 são executados por você
    ou com seu "pode rodar" na conversa.
-2. **Nada de commit/push sem pedido.**
+2. **Commit e push fazem parte do processo desde 2026-08-02** — ao terminar uma unidade de
+   trabalho coerente, com a verificação verde. A regra anterior ("nada de commit sem
+   pedido") custou um dia inteiro de trabalho em árvore suja e 19 commits nunca enviados.
+   Continuam exigindo pedido explícito: reescrever histórico já enviado, apagar branch no
+   remoto e pular hook ou assinatura.
 3. Todo item fecha **com verificação na CI**, não com "testei na mão e funcionou" —
-   a lição da semana foi exatamente essa, três vezes.
+   a lição da semana foi exatamente essa, quatro vezes.
 4. A nota nova só existe depois de **auditoria que não seja de quem implementou** ou,
    no mínimo, com o método medido e declarado da §13.

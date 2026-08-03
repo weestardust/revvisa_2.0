@@ -29,7 +29,7 @@ link chegou a ser escrita**.
 
 Decisões e medições de cada fase em `docs/requisitos/REQUISITOS-v2.0.md`.
 
-## Estado atual (última atualização: 2026-08-01)
+## Estado atual (última atualização: 2026-08-03)
 
 - **Pasta do projeto foi movida** de `OneDrive\Desktop\...` para
   `C:\Users\igor_\Documents\Dev\sistema-revisao-ia` — de propósito, para sair da
@@ -684,18 +684,81 @@ rolar centenas de linhas de volta ao topo era o único caminho. Os botões do ro
 **acionam os do topo** em vez de repetir a lógica, e o estado é espelhado — um habilitado
 embaixo e desabilitado em cima seria pior que não ter o de baixo.
 
+## O documento de diretoria afirmava o contrário do sistema (2026-08-03)
+
+Rodada de documentação (DOC-1/DOC-2 do plano de evolução), depois de reler tudo para montar
+a estratégia da semana. **O achado mais caro não estava no código:**
+
+`docs/produto/RELATORIO-EXECUTIVO.md` §5.2 — seção intitulada *"principal risco de escopo do
+projeto"*, num documento cujo propósito declarado é apresentar à diretoria — dizia **"o
+sistema atende cursos feitos sob medida, mas não atende clientes que usam Storyline"** e
+tratava P2.1/P2.2 como pendentes. Os dois fecharam em **2026-07-26**, no mesmo dia da
+medição que gerou a frase. E hoje **Storyline é a origem melhor coberta**: é a única com
+revisão de tela, porque o export de tradução traz texto e prints no mesmo arquivo.
+
+A frase sobreviveu **sete dias**. Se a apresentação tivesse acontecido nesta semana, ela
+teria declarado como maior risco justamente a capacidade que virou o produto da Fase 2.
+
+Outras seis correções da mesma família: §6.1 dava Alembic, WCAG e teto de custo como
+pendentes (os três fecharam); §6.3 e §7 listavam decisões já tomadas; o
+`CADERNO-DEFINITIVO.md` dava **RF-044 a RF-047 como "não iniciado"** quando os quatro
+andaram e o RF-045 **rodou com IA real**; e o `RESUMO-E-CUSTOS` (com `.html` e `.pdf`
+regerados) dizia "teto desligado" e "Gemini não testado com dado real".
+
+**A promessa do P3 foi corrigida nos dois documentos (USO-13):** renderizar a tela destrava
+**uma** das cinco perguntas de negócio (texto × imagem), mais parte da segunda (UX da tela
+parada). "O botão funciona", "o vídeo dá play" e "o modal abre" são **interação** — nem o P3
+completo responde; é o P6.4, decisão de produto ainda não tomada.
+
+**A contagem virou verificação, não acordo (DOC-2).** `verificar_docs.py` passou a recusar
+contagem de verificação **sem data** nos documentos vivos, e a regra **se autotesta antes de
+varrer** — foi o autoteste que revelou a segunda forma de afirmar contagem: as tabelas
+escrevem `` `testar_rotas.py` (38) ``, número **sem** a palavra "verificação" ao lado. Um
+lint que só procurasse "N verificações" passaria verde exatamente sobre a tabela que mais
+divergiu. Os rótulos dos passos da CI **perderam o número** (quatro estavam errados ao mesmo
+tempo) — cada script já imprime a própria contagem, que é sempre a verdadeira.
+
+**Três achados novos, registrados no plano:**
+
+- **`.env` não é reproduzível a partir do repositório** (OPS-6): 12 variáveis do
+  `.env.example` faltam no `.env` **e 3 existem só no `.env`** — `IA_VISUAL_ATIVA`,
+  `IA_PARECER_ATIVO` e `IA_VISUAL_MAX_TELAS=200`. Um deploy feito do `.env.example` nasce com
+  teto de **60 telas** (padrão do código), abaixo das 67 do curso medido, e sem saber que
+  essas chaves existem.
+- **Reprocessar não existe** (FEAT-13): `AcaoAuditoria.REVISAO_REPROCESSAR` está no enum
+  desde julho **sem um único chamador**. Sem ele, a mitigação que o próprio relatório
+  recomenda — rodar duas vezes e unir — não tem como ser executada nem depois de decidida.
+- **A janela barata do SEG-5 é agora**: a chave da Anthropic está fora do caminho crítico
+  (rodamos no Gemini, conta sem crédito), então rotacionar hoje não interrompe nada. E a
+  **pasta antiga no OneDrive continua existindo** com uma cópia do `.env` — essa metade do
+  I.2 não depende de servidor nenhum.
+
+**Responsabilidade registrada:** o **gabarito (P2.7)** é do Igor, assumido em 2026-08-03 —
+o item de maior tempo de espera do projeto. O roteiro do que ele precisa entregar será
+tratado em sessão própria. Onde o sistema vai morar tem roteiro em duas etapas na §6c do
+plano; a Etapa 0 (endurecer a máquina atual) não depende de servidor.
+
 ## CI (GitHub Actions)
 
 `.github/workflows/verificacao.yml` roda a cada push/PR em `master`, tudo a custo zero e
-sem API/worker/Redis. **1.018 verificações** (somadas rodando o workflow inteiro em
-2026-08-02; 34 delas são chamadas HTTP reais de rota. O número anterior, 763, é de antes
-do `testar_banco`, do `testar_auth`, do `testar_cobertura` e do `testar_renderizador`),
-nesta ordem:
+sem API/worker/Redis.
+
+**Este arquivo é a fonte única da contagem** (DOC-2, desde 2026-08-03). Os rótulos dos
+passos da CI **deixaram de trazer número**: quatro estavam errados ao mesmo tempo em
+2026-08-03, e cada script já imprime a própria contagem, que é sempre a verdadeira.
+`verificar_docs.py` passou a **recusar contagem sem data** nos documentos vivos — número de
+verificação envelhece mais rápido que qualquer outra afirmação deste projeto.
+
+**Medição de 2026-08-03: 1.020 verificações numeradas**, rodando os 25 scripts na ordem do
+workflow (36 delas são chamadas HTTP reais de rota). Mais quatro passos que travam sem
+contar: `verificar_nomes`, `verificar_js`, `verificar_html_seguro` (88 interpolações
+conferidas) e `verificar_docs`. Números anteriores: 1.018 em 2026-08-02, 763 antes do
+`testar_banco`/`testar_auth`/`testar_cobertura`/`testar_renderizador`.
 
 | Passo | O que trava |
 | --- | --- |
 | `verificar_nomes.py` | nome usado sem import, **em toda a árvore de `app/`** |
-| `testar_rotas.py` (38) | toda rota GET responde sem 5xx, como Admin e como comum — **e os 4 cabeçalhos de defesa saem nas 34 respostas** (SEG-4) |
+| `testar_rotas.py` (40) | toda rota GET responde sem 5xx, como Admin e como comum — **e os 4 cabeçalhos de defesa saem nas 36 respostas** (SEG-4) |
 | `verificar_js.py` | o `<script>` inline da tela **carrega** (`node --check`) |
 | `verificar_html_seguro.py` | **A.1** — dado interpolado em HTML sem `esc()`. Autotesta-se com 12 casos antes de varrer: lint que parou de enxergar o defeito imprime verde, que é pior que não existir |
 | imports + `alembic heads` + `gerar_css --conferir` | sintaxe, cabeça única de migração, CSS em dia |
@@ -719,7 +782,7 @@ nesta ordem:
 | `testar_renderizador.py` (29) | P3 — captura por navegador, pacote extraído, sondagem por `#N`; tela com rolagem é descartada; **na CI as que exigem Edge são puladas, e ele diz que foram** |
 | `testar_escopo.py` (18) | quem envia escolhe o que revisar; "não pedi" ≠ "está desligado" |
 | `testar_cobertura.py` (40) | a tela **declara o que NÃO foi revisado**; rótulo de tela preenchido; reexpansão de ocorrências por âncora |
-| `verificar_docs.py` | link quebrado entre os `.md` (não falha em lugar nenhum sozinho) |
+| `verificar_docs.py` | link quebrado entre os `.md` (não falha em lugar nenhum sozinho) **e contagem de verificação sem data em documento vivo** (DOC-2) — autotesta a regra antes de varrer |
 
 **Teste não pode afirmar o estado do ambiente de quem roda.** O `testar_parecer` nasceu
 com `PARECER_ATIVO is False` e ficou vermelho no dia em que o responsável ligou o parecer
