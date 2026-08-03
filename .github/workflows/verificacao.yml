@@ -312,6 +312,24 @@ jobs:
       - name: Arnês de medição do gabarito (MED-1)
         run: python -m scripts.testar_gabarito
 
+      # PISO DE COBERTURA (TST-2). Roda os scripts de novo, um processo por
+      # script, com `sys.monitoring` ligado — ou seja, este passo custa mais ou
+      # menos o dobro do tempo dos anteriores somados. O que se compra com isso é
+      # a única coisa que a suíte verde não mostra: código novo que entrou em
+      # `app/` sem nenhuma verificação passar por ele.
+      #
+      # `sys.monitoring` e não `sys.settrace` por dois motivos. Velocidade (dá
+      # para responder DISABLE e o interpretador para de notificar a linha já
+      # vista) e, principalmente, thread: `settrace` é POR THREAD, e a auditoria
+      # de 2026-08-01 precisou descartar uma medição inteira porque as threads do
+      # TestClient não eram instrumentadas e os routers apareciam com 0%.
+      #
+      # O piso previsto no plano era 40%, herdado dos 41% daquela auditoria. A
+      # primeira execução real deu 81,1% — a suíte tinha crescido de 15 para 26
+      # scripts. Piso de 40% nunca acusaria nada, então ele está em 75%.
+      - name: Piso de cobertura de linha (TST-2)
+        run: python -m scripts.medir_cobertura
+
       # Links entre documentos + duas afirmações que envelhecem em silêncio.
       # Link quebrado em markdown não falha em lugar nenhum: o arquivo continua
       # abrindo e só quem clica descobre. Entrou ao mover os requisitos para

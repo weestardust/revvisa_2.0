@@ -1,0 +1,280 @@
+"""
+scripts/medir_cobertura.py
+==========================
+
+Mede a cobertura de linha de `app/` executando as verificacoes de custo zero, e
+**falha se ela cair abaixo do piso**. TST-2 do plano de evolucao.
+
+    python -m scripts.medir_cobertura                # mede, compara com o piso
+    python -m scripts.medir_cobertura --detalhe      # + tabela por modulo
+    python -m scripts.medir_cobertura --so testar_ia,testar_auth   # subconjunto
+
+Por que existe
+--------------
+A auditoria de 2026-08-01 mediu **41%** de cobertura e o numero nunca voltou a ser
+medido — apareceu num documento e ficou. Numero de cobertura que ninguem recalcula
+tem o mesmo destino das outras afirmacoes deste projeto: envelhece para o lado
+otimista, porque `app/` cresce mais rapido que as verificacoes. E o pior caso nao e
+o numero errado; e a **regressao invisivel**: um modulo novo entra sem nenhum teste,
+a suite continua verde, e nada acusa que a rede tem um buraco novo.
+
+O piso, e por que ele e este numero
+-----------------------------------
+    PISO = 75%   (definido em 2026-08-03, com 81,1% medidos no mesmo dia)
+
+**O plano previa piso de 40%, a partir dos 41% que a auditoria de 2026-08-01
+mediu. A primeira execucao desta ferramenta deu 81,1%** — e um piso de 40% nunca
+acusaria nada, o que e a mesma coisa que nao ter piso.
+
+Os 41% da auditoria nao eram mentira: eram `settrace` sobre **15** scripts, e a
+suite tem **26** hoje, entre eles justamente os que faltavam (`testar_auth`, que
+tirou `auth.py` de 0% para 92%, e `testar_e2e`, que atravessa o pipeline). Parte da
+diferenca tambem e de metodo — `settrace` nao ve thread nova, e era ali que os
+routers viviam.
+
+75% deixa ~6 pontos de folga: um modulo novo de 200 linhas sem nenhuma verificacao
+derruba ~2,5 pontos, entao o alarme dispara antes de o buraco ficar grande, sem
+soar a cada mexida. Piso serve para acusar **queda**, nao para premiar altura —
+apertar demais ensinaria a escrever verificacao que passa por muita linha sem
+afirmar nada, e este projeto tem a licao registrada quatro vezes: verificacao que
+nao prova nada imprime verde, o que e pior que nao existir.
+
+Duas armadilhas que a auditoria pisou, e que estao resolvidas aqui
+------------------------------------------------------------------
+1. **Rodar o script sem executar o `main()`** — deu 25%, numero sem sentido. Aqui
+   cada script roda com `runpy` e `run_name="__main__"`, ou seja, como se chamado
+   pela linha de comando.
+2. **Nao instrumentar as threads do `TestClient`** — deixou os routers em 0%. Aqui
+   a instrumentacao e `sys.monitoring`, que e do interpretador e nao da thread. Ver
+   `_cobertura_wrapper.py`.
+
+O que este numero NAO diz
+-------------------------
+Cobertura mede **linha executada**, nunca **comportamento verificado**. Uma linha
+conta como coberta mesmo que nenhum `checar()` olhe o resultado dela. A auditoria
+de 2026-08-01 mediu o outro lado disso — 98% das verificacoes testam comportamento,
+nao presenca de texto no fonte — e e essa medida, nao esta, que diz se a suite vale
+algo. As duas juntas dizem: "passa por muito codigo" (aqui) "e afirma coisas de
+verdade" (la).
+"""
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+
+RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+PASTA_APP = os.path.join(RAIZ, "app")
+
+# --------------------------------------------------------------------------
+# O PISO. Mexer aqui e decisao, e a data faz parte do valor.
+# --------------------------------------------------------------------------
+PISO_PERCENTUAL = 75.0
+PISO_DEFINIDO_EM = "2026-08-03"
+PISO_ORIGEM = "81,1% medidos em 2026-08-03; ~6 pontos de folga"
+
+# Pisos por modulo (TST-5). A lista e curta de proposito: sao os modulos que
+# ESCREVEM no arquivo do cliente, onde uma linha nao exercitada custa o material
+# de alguem. Cada valor esta abaixo do medido em 2026-08-03, e subir e ato
+# deliberado — a mesma regra do piso geral.
+#
+#   ancoragem.py  medido 47,7%  -> piso 45%   (achado A.4 da auditoria; ROB-2 sobe)
+#   pacote.py     medido 80,6%  -> piso 75%
+PISOS_POR_MODULO = {
+    "app/services/ancoragem.py": 45.0,
+    "app/services/pacote.py": 75.0,
+}
+
+# Os mesmos scripts da CI, na mesma ordem. `testar_fluxo` NUNCA entra: cobra da
+# conta real de IA a cada execucao.
+SCRIPTS = (
+    "verificar_nomes", "testar_rotas", "testar_banco", "testar_aplicacao",
+    "testar_regras", "testar_guias", "testar_ia", "testar_custos",
+    "testar_edicao", "testar_integridade", "testar_marca", "testar_auth",
+    "testar_admin", "testar_legendas", "testar_visual", "testar_parecer",
+    "testar_falhas", "testar_baixador", "testar_renderizador", "testar_escopo",
+    "testar_cobertura", "testar_e2e", "testar_gabarito",
+)
+
+# Arquivos de `app/` que nao sao codigo de aplicacao a medir.
+_IGNORAR_ARQUIVO = ("__init__.py",)
+
+
+def linhas_executaveis(caminho: str) -> set[int]:
+    """
+    As linhas que PODEM ser executadas neste arquivo — o denominador.
+
+    Sai da compilacao, nao de heuristica de texto: compila-se o fonte e caminha-se
+    a arvore de objetos de codigo (funcao, classe, compreensao, lambda) colhendo os
+    numeros de linha que o interpretador reconhece como executaveis. E o mesmo
+    conjunto que o monitor pode notificar, e por isso e o unico denominador que nao
+    mente nos dois sentidos: contar `def`/docstring/comentario como executavel
+    afundaria o percentual; ignorar corpo de funcao aninhada o inflaria.
+
+    Compilar NAO importa o modulo: nenhum efeito colateral, nenhuma conexao aberta.
+    """
+    with open(caminho, encoding="utf-8") as f:
+        fonte = f.read()
+    try:
+        codigo = compile(fonte, caminho, "exec")
+    except SyntaxError:
+        return set()
+
+    linhas: set[int] = set()
+    pilha = [codigo]
+    while pilha:
+        atual = pilha.pop()
+        for _inicio, _fim, numero in atual.co_lines():
+            if numero:
+                linhas.add(numero)
+        for constante in atual.co_consts:
+            if hasattr(constante, "co_lines"):
+                pilha.append(constante)
+    return linhas
+
+
+def modulos_de_app() -> dict[str, set[int]]:
+    """Todo `.py` de `app/` -> linhas executaveis. O denominador completo."""
+    mapa: dict[str, set[int]] = {}
+    for raiz, pastas, arquivos in os.walk(PASTA_APP):
+        pastas[:] = [p for p in pastas if p != "__pycache__"]
+        for nome in arquivos:
+            if not nome.endswith(".py") or nome in _IGNORAR_ARQUIVO:
+                continue
+            caminho = os.path.join(raiz, nome)
+            linhas = linhas_executaveis(caminho)
+            if linhas:
+                mapa[caminho] = linhas
+    return mapa
+
+
+def rodar(scripts: tuple[str, ...]) -> tuple[dict[str, set[int]], list[str]]:
+    """Roda cada script num processo proprio e junta as linhas vistas."""
+    vistas: dict[str, set[int]] = {}
+    quebrados: list[str] = []
+    pasta = tempfile.mkdtemp(prefix="cobertura_")
+
+    for i, modulo in enumerate(scripts, 1):
+        saida = os.path.join(pasta, f"{modulo}.json")
+        inicio = time.monotonic()
+        proc = subprocess.run(
+            [sys.executable, "-m", "scripts._cobertura_wrapper", modulo, saida],
+            cwd=RAIZ, capture_output=True, text=True,
+            encoding="utf-8", errors="replace",
+        )
+        decorrido = time.monotonic() - inicio
+        marca = "ok " if proc.returncode == 0 else "RUIM"
+        print(f"  [{i:2d}/{len(scripts)}] {marca} {modulo:24s} {decorrido:5.1f}s")
+        if proc.returncode != 0:
+            quebrados.append(modulo)
+
+        if os.path.exists(saida):
+            with open(saida, encoding="utf-8") as f:
+                for arquivo, linhas in json.load(f).items():
+                    vistas.setdefault(arquivo, set()).update(linhas)
+
+    import shutil
+    shutil.rmtree(pasta, ignore_errors=True)
+    return vistas, quebrados
+
+
+def main(argv=None) -> int:
+    p = argparse.ArgumentParser(
+        prog="python -m scripts.medir_cobertura",
+        description="Cobertura de linha de app/, com piso que falha na CI.",
+    )
+    p.add_argument("--detalhe", action="store_true",
+                   help="tabela por modulo, do menos coberto para o mais")
+    p.add_argument("--so", default=None,
+                   help="lista de scripts separada por virgula (para depurar)")
+    args = p.parse_args(argv)
+
+    scripts = tuple(s.strip() for s in args.so.split(",")) if args.so else SCRIPTS
+
+    print("=" * 74)
+    print("COBERTURA DE LINHA DE app/ — CUSTO ZERO")
+    print("=" * 74)
+    print(f"\n  piso: {PISO_PERCENTUAL:.0f}% (definido em {PISO_DEFINIDO_EM};")
+    print(f"        origem: {PISO_ORIGEM})")
+    print(f"\n  rodando {len(scripts)} script(s), um processo por script:\n")
+
+    denominador = modulos_de_app()
+    vistas, quebrados = rodar(scripts)
+
+    total_linhas = sum(len(v) for v in denominador.values())
+    por_modulo: list[tuple[float, str, int, int]] = []
+    total_cobertas = 0
+    for caminho, executaveis in denominador.items():
+        cobertas = executaveis & vistas.get(caminho, set())
+        total_cobertas += len(cobertas)
+        rel = os.path.relpath(caminho, RAIZ).replace(os.sep, "/")
+        pct = 100.0 * len(cobertas) / len(executaveis)
+        por_modulo.append((pct, rel, len(cobertas), len(executaveis)))
+
+    percentual = 100.0 * total_cobertas / total_linhas if total_linhas else 0.0
+
+    if args.detalhe:
+        print("\n  por modulo (menos coberto primeiro):\n")
+        for pct, rel, cob, exe in sorted(por_modulo):
+            print(f"    {pct:5.1f}%  {cob:5d}/{exe:<5d}  {rel}")
+
+    print("\n" + "-" * 74)
+    print(f"  {len(denominador)} modulo(s) de app/")
+    print(f"  {total_cobertas} de {total_linhas} linhas executaveis")
+    print(f"  COBERTURA: {percentual:.1f}%   (piso {PISO_PERCENTUAL:.0f}%)")
+
+    descobertos = [m for m in sorted(por_modulo) if m[0] == 0.0]
+    if descobertos:
+        print(f"\n  {len(descobertos)} modulo(s) com ZERO linha coberta:")
+        for _pct, rel, _c, exe in descobertos:
+            print(f"    - {rel} ({exe} linhas)")
+        print("  Zero nao e sempre defeito (modulo so usado em producao), mas e")
+        print("  sempre uma escolha — e vale ser deliberada.")
+
+    if quebrados:
+        print(f"\n  {len(quebrados)} script(s) sairam com erro: {', '.join(quebrados)}")
+        print("  A cobertura acima foi medida com eles quebrados, entao esta")
+        print("  SUBESTIMADA. Conserte-os antes de acreditar no numero.")
+        print("=" * 74)
+        return 1
+
+    # Pisos por modulo (TST-5): o total pode estar folgado e um modulo critico
+    # ter caido. Media esconde exatamente isso.
+    abaixo: list[str] = []
+    medidos = {rel: pct for pct, rel, _c, _e in por_modulo}
+    for rel, piso in sorted(PISOS_POR_MODULO.items()):
+        pct = medidos.get(rel)
+        if pct is None:
+            abaixo.append(f"{rel}: nao encontrado em app/ (renomeado? o piso ficou orfao)")
+        elif pct < piso:
+            abaixo.append(f"{rel}: {pct:.1f}% < piso de {piso:.0f}%")
+        else:
+            print(f"  piso de modulo ok: {rel} {pct:.1f}% (>= {piso:.0f}%)")
+    if abaixo:
+        print("\n  PISO DE MODULO ESTOURADO:")
+        for linha in abaixo:
+            print(f"    - {linha}")
+        print("\n  Estes modulos escrevem no arquivo do cliente. O total pode")
+        print("  continuar folgado e a rede ter aberto justo aqui.")
+        print("=" * 74)
+        return 1
+
+    if percentual < PISO_PERCENTUAL:
+        print(f"\n  ABAIXO DO PISO: {percentual:.1f}% < {PISO_PERCENTUAL:.0f}%")
+        print("\n  Alguma coisa entrou em app/ sem verificacao, ou uma verificacao")
+        print("  parou de passar por onde passava. Duas saidas honestas: cobrir o")
+        print("  que entrou, ou baixar o piso com data e motivo escritos ao lado.")
+        print("  Baixar sem motivo escrito e desligar o alarme.")
+        print("=" * 74)
+        return 1
+
+    print("\n  Acima do piso.")
+    print("=" * 74)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
