@@ -25,8 +25,8 @@ Comece por ele se a pergunta for *"como está isso hoje?"*.
 | [CADERNO-DEFINITIVO.md](produto/CADERNO-DEFINITIVO.md) | Caderno de requisitos original consolidado |
 
 `RELATORIO-EXECUTIVO` e `RESUMO-E-CUSTOS` se sobrepõem em custo e riscos, mas **não são
-redundantes**: o primeiro é o único com medição de *qualidade da revisão* e de *cobertura
-por ferramenta*; o segundo é o único com preços conferidos na fonte e modelo de cobrança.
+redundantes**: a medição de *qualidade da revisão* e de *cobertura por ferramenta* mora no
+primeiro; os preços conferidos na fonte e o modelo de cobrança, no segundo.
 
 ## tecnico/
 

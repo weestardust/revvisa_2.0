@@ -263,8 +263,8 @@ que já foi resolvido.
 **Decisão pendente, não técnica:** hoje `RevisaoSCORM`/`imsmanifest.xml` são nomes que
 assumem SCORM em toda a modelagem (banco, UI, textos de tela). Aceitar PPTX/DOCX levanta a
 pergunta de produto "isto ainda se chama 'revisão de SCORM'?" — vale decidir o nome/proposta
-de valor antes de fazer o cliente escolher entre "SCORM" e "PPTX/DOCX" numa tela que hoje só
-conhece SCORM.
+de valor antes de fazer o cliente escolher entre "SCORM" e "PPTX/DOCX" numa tela cujo
+vocabulário, em 2026-07-27, conhecia apenas SCORM.
 
 ### Análise — P5.3: vídeo (fundida com P2.4)
 
@@ -457,8 +457,8 @@ O P1.5 fechou (5 fatias) e o **P7.1 fechou**, puxado para a frente porque ganhou
 real — a chave do Gemini criada em 2026-07-29 para o experimento de comparação. Ordem
 vigente:
 
-1. **P2.7** (gabarito) — depende de agenda de pessoas, não de código, e é o único item
-   que desbloqueia toda decisão de qualidade: metas de aceite, comparação entre modelos
+1. **P2.7** (gabarito) — depende de agenda de pessoas, não de código, e desbloqueia sozinho
+   toda decisão de qualidade: metas de aceite, comparação entre modelos
    e quantificação da variabilidade. **É o maior item em aberto do projeto** — e agora
    também é o que falta para o experimento Claude × Gemini significar algo: sem gabarito,
    "o Gemini achou menos apontamentos" não distingue "é pior" de "é mais conservador"

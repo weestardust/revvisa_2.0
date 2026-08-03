@@ -175,8 +175,9 @@ Exemplos reais da primeira execução:
   três telas diferentes;
 - **bordas quadradas verdes** em volta dos ícones da barra superior.
 
-Nenhum dos dois aparece no texto do curso. São defeitos de montagem visual, do
-tipo que hoje só é encontrado por alguém abrindo o curso tela a tela.
+Nenhum dos dois aparece no texto do curso. São defeitos de montagem visual — o
+tipo de defeito que, antes desta medição de 2026-08-02, saía do sistema sem
+apontamento e dependia de alguém abrir o curso tela a tela.
 
 #### Limites que precisam ser ditos
 
@@ -470,30 +471,49 @@ O sistema já classifica esses casos como **não aplicáveis automaticamente**.
 *Seção acrescentada em 2026-08-02. É a que evita uma promessa que o produto não
 cumpre.*
 
+> **⚠️ Corrigida em 2026-08-03.** A versão anterior desta tabela dizia que SCORM e
+> curso publicado por link **não** têm revisão de tela, e a 5.2b dizia que o
+> Storyline era "a única" origem com ela. As duas afirmações deixaram de ser
+> verdade em **2026-08-02**, quando o renderizador foi ligado ao pipeline
+> (`_montar_telas`, no worker). Ficaram erradas por um dia — e o erro era **para
+> menos**: negavam uma capacidade que existe. É a mesma classe do achado DOC-1 que
+> a 5.2b registra, na direção oposta.
+
 | Origem do material | Revisão de tela | Por quê |
 |---|---|---|
-| **Storyline**, via exportação de tradução | ✅ **funciona hoje** | O Storyline já exporta um print de cada tela, em 1920×1080, no estado real montado pelo autor |
-| Curso publicado na web (link) | ❌ não | O sistema baixa só o texto do curso, sem imagem e sem folha de estilo — não há tela para olhar |
-| PPTX, DOCX comum, legenda | ❌ não | Não existe captura de tela nesses formatos |
-| SCORM empacotado | ❌ não | Ver abaixo |
+| **Storyline**, via exportação de tradução | ✅ **melhor caso** | O Storyline já exporta um print de cada tela, em 1920×1080, no estado real montado pelo autor. Nenhuma renderização nossa chega perto — é a origem preferencial sempre que existir |
+| **SCORM empacotado** | ✅ **com ressalva de navegação** | O pacote é servido num navegador automático e cada tela é capturada. Medido em SCORM real: **17 telas em 45 s**. A ressalva é a de sempre — telas que só existem depois de o aluno interagir não são alcançadas |
+| **Curso publicado na web (link)** | ✅ **com ressalva de navegação** | Desde 2026-08-02 o download traz folha de estilo e imagem **quando as telas são pedidas** — sem isso a captura sairia sem layout, e a IA analisaria uma aparência que o aluno nunca vê |
+| PPTX, DOCX comum, legenda | ❌ não | Não existe tela nesses formatos. A caixa "Telas" marcada aqui é **ignorada sem custo**, e o relatório declara que não havia o que olhar |
 
-**Sobre "por que o sistema não abre o curso e tira a foto":** a capacidade
-técnica foi construída e testada (Edge em modo automático, sem instalar nada
-novo). Ela funciona para páginas comuns. **Não funciona para curso de
-autoria**, e a razão é estrutural, não de esforço:
+**A ressalva de navegação, que é a que importa numa reunião comercial:** o
+sistema captura as telas que consegue **alcançar sem responder o curso**. A
+captura não clica, não digita e não preenche.
 
-> Um curso Storyline é **uma aplicação**, não um conjunto de páginas. Medido no
-> curso real da CAIXA: **68 telas dentro de um único arquivo**, e o botão
+> Um curso Storyline publicado é **uma aplicação**, não um conjunto de páginas.
+> Medido no curso real da CAIXA: **68 telas dentro de um único arquivo**, e o botão
 > "próximo" só libera depois que o aluno digitou o nome, escolheu avatar, cargo,
 > certificações e completou a autoavaliação. Um robô que apenas clica em
 > "próximo" **para na 7ª tela**. Chegar às outras 61 significa simular um aluno
 > respondendo o curso inteiro — isso é automação de teste, que é outro projeto,
 > com outro orçamento.
 
-**O que isso significa na prática comercial:** a revisão de tela é uma
-capacidade real e barata **para material Storyline**, que é a ferramenta
-principal da Revvo. Para as demais origens, a entrega continua sendo revisão de
-texto — que é o produto original e permanece intacto.
+Duas consequências medidas, e nenhuma delas aparece na tabela acima:
+
+1. **Quantas telas saem depende do curso, não da ferramenta.** Pacote com um
+   `.html` por tela entrega uma captura por página; pacote com tudo num arquivo só
+   depende de o curso aceitar um atalho de navegação (`#1`, `#2`…). Quando não
+   aceita, a captura para onde o aluno pararia.
+2. **Tela com rolagem interna é descartada da análise visual** acima de 25% de
+   texto fora da imagem, por decisão registrada. O texto dela **continua sendo
+   revisado** pelo caminho de texto, e o revisor recebe o nome da tela para
+   conferir o visual à mão.
+
+**O que isso significa na prática comercial:** a revisão de tela funciona hoje
+para **Storyline via tradução** (o melhor caso, e a ferramenta principal da
+Revvo), e para **SCORM e curso publicado** na medida em que as telas sejam
+alcançáveis sem interação. Para PPTX, DOCX comum e legenda a entrega continua
+sendo revisão de texto — que é o produto original e permanece intacto.
 
 #### Uma exceção medida: o curso feito no motor da própria Revvo
 
@@ -504,8 +524,11 @@ navegação que a própria Revvo escreveu.
 
 Duas ressalvas que impedem transformar isso em promessa:
 
-1. **Não se repete em outro curso.** O atalho são três linhas específicas deste
-   motor. Qualquer curso de outra ferramenta volta ao problema descrito acima.
+1. **A cobertura de 100% não se repete em outro curso.** O atalho são três linhas
+   específicas deste motor; qualquer curso de outra ferramenta volta ao problema
+   de navegação descrito acima. O que se repete é a captura em si: num SCORM real
+   saíram **17 telas em 45 s** sem atalho nenhum — menos que o total do curso, e
+   muito mais que zero.
 2. **20,5% do texto do curso não cabe na captura.** As telas têm rolagem
    interna: a tela de relatório final esconde **83%** do próprio conteúdo abaixo
    da área visível. Uma análise visual dessa tela olharia menos de um quinto
@@ -560,8 +583,10 @@ dia da medição, e o Storyline ganhou um **segundo** caminho de entrada em 2026
 | **Storyline via export de tradução** | Articulate Storyline | — → **864** fragmentos | — | ✅ **Melhor caminho do sistema**: texto **e** 173 prints de tela em 1920×1080 |
 
 **A conclusão correta hoje é a inversa da anterior:** o Storyline é a origem melhor
-atendida do conjunto, e é a única com **revisão de tela** (seção 3.0) — porque o export de
-tradução entrega o texto e as capturas no mesmo arquivo. O único caso ainda parcial é o
+atendida do conjunto, e o **melhor caso** da revisão de tela (seção 3.0) — porque o export
+de tradução entrega o texto e as capturas no mesmo arquivo, prontas e no estado que o autor
+montou. Desde 2026-08-02 ele deixou de ser o **único** caso: SCORM e curso publicado também
+têm revisão de tela, por captura em navegador, com a ressalva de navegação da seção 5.1. O único caso ainda parcial é o
 Gomo, e o que falta ali **não é extração**: é decidir se vale pagar IA para revisar as
 strings em inglês do próprio player (P2.3b).
 

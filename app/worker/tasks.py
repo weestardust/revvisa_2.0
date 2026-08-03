@@ -2693,10 +2693,14 @@ def processar_scorm_task(self, tarefa_id: int) -> dict:
             )
 
         # ------------------- 5d. Analise visual das telas (Fase 2)
-        # So roda com IA_VISUAL_ATIVA ligada E quando o pacote TRAZ as
-        # capturas prontas — hoje, o export de traducao do Storyline. Nao ha
-        # renderizacao aqui: se o arquivo nao traz print, nao ha o que
-        # analisar (isso e o P3, e continua nao existindo).
+        # De onde vem a tela e decisao de `_montar_telas`, e sao DUAS origens
+        # desde 2026-08-02: o print que o material JA TRAZ (export de traducao
+        # do Storyline) ou a renderizacao do pacote num navegador headless
+        # (SCORM, `.zip` de web, curso baixado por endereco). Formato sem tela
+        # nenhuma (PPTX, DOCX comum, `.srt`) devolve lista vazia e nao custa
+        # nada. O comentario anterior aqui dizia "nao ha renderizacao aqui...
+        # isso e o P3, e continua nao existindo" — ficou falso no dia em que o
+        # renderizador foi ligado, uma linha abaixo de onde ele e chamado.
         #
         # Diferente da paleta e da integridade, esta verificacao CUSTA
         # DINHEIRO, e por isso vem desligada de fabrica: 173 telas valem

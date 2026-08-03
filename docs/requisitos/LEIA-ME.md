@@ -41,6 +41,6 @@ documentos dizem o que foi decidido em cada marco, não o que existe hoje.
 | [SEGURANCA-DADOS-E-IA-MULTIPROVEDOR.md](../tecnico/SEGURANCA-DADOS-E-IA-MULTIPROVEDOR.md) | Retenção de dados por fornecedor e estratégia multi-provedor |
 
 `RELATORIO-EXECUTIVO` e `RESUMO-E-CUSTOS` se sobrepõem em custo e riscos, mas **não são
-redundantes**: o primeiro é o único que traz medição de *qualidade da revisão* e de
-*cobertura por ferramenta de autoria*, e o segundo é o único com preços conferidos na
-fonte e modelo de cobrança. Nenhum dos dois substitui o outro.
+redundantes**: a medição de *qualidade da revisão* e de *cobertura por ferramenta de
+autoria* mora no primeiro; os preços conferidos na fonte e o modelo de cobrança, no
+segundo. Nenhum dos dois substitui o outro.

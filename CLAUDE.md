@@ -560,13 +560,17 @@ por `#numero` e a captura pegou a mesma tela N vezes.
   (≈ R$ 10). Achou o que texto não acha: um **"ç" solto** flutuando abaixo do título em
   três telas, **bordas verdes** em volta dos ícones. Números no
   `docs/produto/RELATORIO-EXECUTIVO.md` §3.0.
-- **Renderizador headless (`app/services/renderizador.py`, ✅ construído, ⬜ não ligado)**:
+- **Renderizador headless (`app/services/renderizador.py`, ✅ construído, ✅ ligado)**:
   Edge por CDP, **sem dependência nova** (`httpx` e `websockets` já existiam). Funciona
   para página comum, com perfil descartável, JPEG q80, e **endereço inválido é pulado** —
   a primeira versão capturava a *página de erro do navegador* e a entregava como tela do
-  curso. **Não está ligado ao pipeline**, de propósito: o único formato com telas hoje é o
-  export de tradução, que **já traz prints melhores**. Provado que **não** serve para curso
-  de autoria: o curso real da CAIXA tem **68 telas num único HTML** e o "próximo" só libera
+  curso. **Está ligado ao pipeline desde 2026-08-02** (`tasks._montar_telas`, para SCORM /
+  `.zip` de web / link) — a frase que estava aqui até 2026-08-03, *"não está ligado, de
+  propósito"*, era verdade quando a fatia foi escrita e ficou falsa no mesmo dia; corrigida em
+  2026-08-03, junto de mais três lugares que afirmavam o mesmo (§5.1 do relatório
+  executivo, USO-9 do plano e um comentário **em cima da própria chamada**). Provado que a
+  captura **não** cobre curso de autoria por inteiro: o curso real da CAIXA tem **68 telas
+  num único HTML** e o "próximo" só libera
   depois de o aluno preencher tudo — um robô para na 7ª tela. E o Builder devolve
   **fragmento** sem CSS global; renderizar a casca dá a barra de título com a área do curso
   **em branco**. `testar_renderizador.py` (17 verificações; as que exigem navegador são
@@ -727,8 +731,10 @@ a estratégia da semana. **O achado mais caro não estava no código:**
 projeto"*, num documento cujo propósito declarado é apresentar à diretoria — dizia **"o
 sistema atende cursos feitos sob medida, mas não atende clientes que usam Storyline"** e
 tratava P2.1/P2.2 como pendentes. Os dois fecharam em **2026-07-26**, no mesmo dia da
-medição que gerou a frase. E hoje **Storyline é a origem melhor coberta**: é a única com
-revisão de tela, porque o export de tradução traz texto e prints no mesmo arquivo.
+medição que gerou a frase. E hoje **Storyline é a origem melhor coberta**: é o melhor caso
+da revisão de tela, porque o export de tradução traz texto e prints no mesmo arquivo.
+(Esta linha dizia *"é a única com revisão de tela"* até 2026-08-03 — também falso, desde
+que o renderizador foi ligado em 2026-08-02.)
 
 A frase sobreviveu **sete dias**. Se a apresentação tivesse acontecido nesta semana, ela
 teria declarado como maior risco justamente a capacidade que virou o produto da Fase 2.
@@ -818,7 +824,7 @@ conferidas) e `verificar_docs`. Números anteriores: 1.020 no mesmo dia (antes d
 | `testar_escopo.py` (18) | quem envia escolhe o que revisar; "não pedi" ≠ "está desligado" |
 | `testar_cobertura.py` (40) | a tela **declara o que NÃO foi revisado**; rótulo de tela preenchido; reexpansão de ocorrências por âncora |
 | `testar_e2e.py` (68) | **ROB-1 — o caminho inteiro**: upload → worker em processo → apontamentos → triagem → aplicação → download, conferindo o arquivo entregue byte a byte, em PPTX, DOCX e SRT. Dublê de IA, sem Celery e sem Redis. **Validado por mutação** (4 mutações no cabeçalho do script) |
-| `verificar_docs.py` | link quebrado entre os `.md` (não falha em lugar nenhum sozinho) **e contagem de verificação sem data em documento vivo** (DOC-2) — autotesta a regra antes de varrer |
+| `verificar_docs.py` | link quebrado entre os `.md` (não falha em lugar nenhum sozinho), **contagem de verificação sem data** (DOC-2) e, desde 2026-08-03, **afirmação de capacidade sem data** (DOC-4: "não está ligado", "é a única", "hoje só") — autotesta as duas regras antes de varrer |
 
 **Teste não pode afirmar o estado do ambiente de quem roda.** O `testar_parecer` nasceu
 com `PARECER_ATIVO is False` e ficou vermelho no dia em que o responsável ligou o parecer

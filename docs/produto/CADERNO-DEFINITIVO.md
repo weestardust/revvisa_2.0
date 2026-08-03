@@ -147,7 +147,7 @@ RF-041/042 e RF-051). IDs preservados exatamente como no v1.0/adendos para rastr
 | ID | Requisito (resumo) | Origem/alteração | Status |
 |---|---|---|---|
 | RF-001 | Aplicação web autenticada (e-mail/senha) | v1.0 | ✅ |
-| RF-002 | CRUD administrativo de usuários, clientes, projetos | v1.0 | Não iniciado — hoje só via `scripts/inicializar.py` (backlog P1.6) |
+| RF-002 | CRUD administrativo de usuários, clientes, projetos | v1.0 | ✅ **desde 2026-07-30** (P1.6, 5 fatias): `/api/v1/admin/clientes`, `/projetos`, `/usuarios` + vínculos, e a seção **Cadastro** na tela, só para AdminGlobal. **Não há DELETE** — desativar preserva histórico. *Esta linha dizia "Não iniciado — hoje só via `scripts/inicializar.py`" até 2026-08-03, quatro dias depois de deixar de ser verdade* |
 | RF-003 | Permissões por cliente/projeto | v1.0 | ✅ — centralizado e consistente (auditoria confirma) |
 | RF-004 | Seleção obrigatória de cliente/projeto antes do upload | v1.0 | ✅ |
 | RF-005 | Upload `.zip` **[ALTERADO v1.1: 10 GB → 1 GB]** | v1.0 → v1.1 | ✅ |

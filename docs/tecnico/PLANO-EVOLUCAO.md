@@ -92,7 +92,7 @@ dimensões. Se sobrar tempo, extrair **um** formato (SRT, o mais isolado) como p
 | ~~**BD-1**~~ ✅ | **Ligar `PRAGMA foreign_keys` em toda conexão SQLite** (event listener no engine) | A.2 (FKs decorativas em dev) | **P** | ✅ **2026-08-02.** `foreign_key_check` numa cópia **antes** de ligar: **zero órfãos** — nenhum dado precisou de correção. Listener na classe `Engine`, só SQLite. `scripts/testar_banco.py` (30 verificações, na CI) prova o pragma =1, a recusa da FK órfã, o RESTRICT e o CASCADE. **Efeito colateral tratado:** `alembic/env.py` desliga a FK durante a migração (o `render_as_batch` recria tabela) |
 | ~~BD-2~~ ✅ | Índices: composto `(usuario_id, status)` em revisões, `(revisao_id, status)` em apontamentos, e índice por `projeto_id` em `usuarios_projetos` | D.3, D.4 | P | ✅ **2026-08-02**, migração única `4961ce7f09c5`. `EXPLAIN QUERY PLAN`: teto de simultâneas virou `COVERING INDEX ix_revisoes_usuario_status (usuario_id=? AND status=?)`; triagem virou `ix_apontamentos_revisao_status (revisao_id=? AND status=?)`. O de `projeto_id` **não muda o plano com 1 vínculo** (tabela pequena demais) — com volume, troca o *skip-scan* por busca direta |
 | BD-3 | Backup automatizado do banco: cópia diária com `PRAGMA integrity_check` + retenção de 7 dias (hoje o backup é manual, antes de migração) | I.6 | P | Script agendável + verificação; backup corrompido falha alto |
-| BD-4 | Guia grava consumo de IA no banco (hoje só loga) | O.8 | P | Colunas de consumo no guia; painel de custos soma guias |
+| BD-4 | Guia grava consumo de IA no banco (em 2026-08-03 o consumo ia apenas para o log) | O.8 | P | Colunas de consumo no guia; painel de custos soma guias |
 
 **Atenção no BD-1:** ligar FK num banco que viveu sem enforcement pode revelar órfãos
 históricos. Rodar `PRAGMA foreign_key_check` ANTES, na cópia, e tratar o que aparecer.
@@ -141,7 +141,7 @@ ninguém sabia que existiam; ver [v2.2](../requisitos/REQUISITOS-v2.2.md).
 | ~~USO-6~~ ✅ | **Reprocessar** para que os apontamentos ganhem o nome da tela | ✅ 2026-08-02, revisão **#40**: 103 de 105 (98%) com nome de tela |
 | ~~USO-7~~ ✅ | **Análise visual no Word de tradução** (`IA_VISUAL_ATIVA=1`) | ✅ 2026-08-02: **US$ 0,0077/tela**, achou "ç" solto e bordas verdes que a revisão de texto não vê |
 | ~~USO-8~~ ✅ | **Print da tela em cada apontamento**, servido por rota autenticada a partir do material original | ✅ 2026-08-02: 98% dos apontamentos; travessia de caminho barrada por lista branca de referências gravadas |
-| ~~USO-9~~ ✅ | **Renderizador headless (P3, fatia 1)** — construído e testado, **não ligado ao pipeline** | ✅ 2026-08-02; escopo e limites em [v2.3 §4](../requisitos/REQUISITOS-v2.3.md) |
+| ~~USO-9~~ ✅ | **Renderizador headless (P3, fatia 1)** — construído, testado **e ligado ao pipeline** (`_montar_telas`, para SCORM / `.zip` de web / link) | ✅ 2026-08-02; escopo e limites em [v2.3 §4](../requisitos/REQUISITOS-v2.3.md). **O texto "não ligado ao pipeline" ficou nesta linha até 2026-08-03** — era verdade quando a fatia foi escrita, deixou de ser horas depois, no mesmo dia |
 | ~~USO-10~~ ✅ | **Consumo de IA somava errado**: 3 etapas, só a última ficava gravada — o teto do OPS-1 subestimava o gasto em 12× | ✅ 2026-08-02, `testar_custos` (58) |
 | ~~USO-11~~ ✅ | **Um 503 transitório descartava a análise visual inteira**, já paga | ✅ 2026-08-02: lote que falha vira parcial, os anteriores ficam |
 | ~~USO-12~~ ✅ | **O lint de XSS varria só 68% do JavaScript** e imprimia verde | ✅ 2026-08-02: 44 → 88 interpolações, 7 achados que estavam invisíveis |
@@ -213,7 +213,8 @@ hoje o jeito de rodar outra vez é subir o arquivo de novo — o que produz duas
 separadas, sem união. Está registrado como **FEAT-13**.
 
 **Recomendação:** não decidir agora. Definir #3 e #4 sai de graça junto do FEAT-13; #1 e #2
-esperam o gabarito, que é a única fonte que responde "os achados a mais são bons?".
+esperam o gabarito — a fonte que responde "os achados a mais são bons?", e não há
+substituto para ela.
 
 ## 7. Documentação (8,5 → manter)
 

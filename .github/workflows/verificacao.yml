@@ -300,8 +300,12 @@ jobs:
       - name: O caminho inteiro com dublê de IA (ROB-1)
         run: python -m scripts.testar_e2e
 
-      # Links entre documentos. Link quebrado em markdown não falha em lugar
-      # nenhum: o arquivo continua abrindo e só quem clica descobre. Entrou ao
-      # mover os requisitos para docs/requisitos/ — 43 referências de uma vez.
-      - name: Links entre documentos
+      # Links entre documentos + duas afirmações que envelhecem em silêncio.
+      # Link quebrado em markdown não falha em lugar nenhum: o arquivo continua
+      # abrindo e só quem clica descobre. Entrou ao mover os requisitos para
+      # docs/requisitos/ — 43 referências de uma vez. Depois vieram a contagem
+      # de verificações sem data (DOC-2) e a afirmação de capacidade sem data
+      # (DOC-4): "não está ligado ao pipeline" sobreviveu em QUATRO lugares,
+      # inclusive num comentário em cima da chamada que renderiza.
+      - name: Links, contagem sem data e afirmação de capacidade sem data
         run: python -m scripts.verificar_docs
