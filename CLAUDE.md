@@ -957,7 +957,16 @@ documento dizendo para que serve e para quem.
   igual na raiz); **não foram consolidados num só de propósito** — o valor deles é serem
   imutáveis e datados, e juntar tudo daria 3.000 linhas sem a cronologia, que é a parte
   útil quando alguém pergunta "por que isso é assim?".
-  A **v2.2 é a vigente**: registra os dois relatos de uso real de 2026-08-02 (o DOCX que
+  A **v2.4 é a vigente** (2026-08-03): registra o **ROB-1** (o caminho inteiro sob teste,
+  validado por mutação — e a mutação que passou verde, revelando que faltava o fixture de
+  DOCX), a **afirmação falsa no documento de apresentação à diretoria** (§5.2 dizia que
+  Storyline não era atendido), o lint de contagem sem data, e três achados novos: `.env`
+  não reproduzível, reprocessar que não existe e a janela barata do SEG-5. Também as
+  respostas escritas para "onde o sistema vai morar" e "o que falta definir na execução
+  dupla".
+  A v2.3 registra a revisão de tela medida (US$ 0,0077/tela), o print em cada apontamento,
+  o renderizador headless com os limites declarados e o consumo de IA que somava errado.
+  A v2.2 registra os dois relatos de uso real de 2026-08-02 (o DOCX que
   "voltou sem ajuste" e o link "sem achado visual"), os dois defeitos silenciosos achados
   ao investigá-los e os primeiros itens do plano de evolução.
   A v2.1 registra os três defeitos de observabilidade encontrados em uso
@@ -966,8 +975,10 @@ documento dizendo para que serve e para quem.
   A v2.0 registra o roadmap por fases definido pelo usuário, as decisões do SRT (Fase 1),
   a calibração do ruído de Storyline e tudo que se descobriu sobre o DOCX de tradução e o
   link do Review 360 antes de construir a Fase 2.
-  A v1.8 registra as decisões do P7.1 (camada de provedor de IA, RF-052), incluindo o que
-  **não** está provado: o adaptador do Gemini nunca falou com a API real.
+  A v1.8 registra as decisões do P7.1 (camada de provedor de IA, RF-052). **Atenção ao ler:
+  ela afirma que o adaptador do Gemini nunca falou com a API real — isso era verdade em
+  2026-07-29 e deixou de ser em 2026-08-01** (revisão #33, 64.467 tokens de entrada). O
+  adendo é imutável por desenho; a correção está aqui e na v2.1.
   A v1.5 responde às perguntas de escopo sobre imagem, vídeo, UX e teste funcional;
   a v1.6 registra as decisões do P1.5 (regras e critérios reais), fatia por fatia;
   a v1.7 registra três pedidos ainda **não implementados** — cadastro de requisitos pelo

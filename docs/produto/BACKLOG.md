@@ -1,9 +1,12 @@
 # Backlog Técnico — Revisão de SCORM por IA
 
-> Atualizado: 2026-08-01
-> Base: Caderno v1.0 + adendos [v1.1](../requisitos/REQUISITOS-v1.1.md), [v1.2](../requisitos/REQUISITOS-v1.2.md), [v1.3](../requisitos/REQUISITOS-v1.3.md), [v1.4](../requisitos/REQUISITOS-v1.4.md), [v1.5](../requisitos/REQUISITOS-v1.5.md), [v1.6](../requisitos/REQUISITOS-v1.6.md), [v1.7](../requisitos/REQUISITOS-v1.7.md), [v1.8](../requisitos/REQUISITOS-v1.8.md), [v1.9](../requisitos/REQUISITOS-v1.9.md) e [v2.0](../requisitos/REQUISITOS-v2.0.md) e [v2.1](../requisitos/REQUISITOS-v2.1.md)
+> Atualizado: 2026-08-03
+> Base: Caderno v1.0 + os adendos datados de [`docs/requisitos/`](../requisitos/LEIA-ME.md) —
+> **vigente: [v2.4](../requisitos/REQUISITOS-v2.4.md)** (2026-08-03). O índice de lá tem uma
+> linha por versão; repetir a lista aqui criou dois lugares para envelhecer, e um deles
+> parou em v2.1.
 
-**Plano de ataque vigente (2026-08-02): [PLANO-EVOLUCAO.md](../tecnico/PLANO-EVOLUCAO.md)** — por
+**Plano de ataque vigente (cronograma reescrito em 2026-08-03): [PLANO-EVOLUCAO.md](../tecnico/PLANO-EVOLUCAO.md)** — por
 dimensão da auditoria, com critério de aceite por item. Este backlog segue sendo o
 registro histórico; o plano diz o que atacar agora.
 

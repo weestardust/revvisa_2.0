@@ -1,6 +1,6 @@
 # Plano de Evolução — da nota 7,1 para um produto de produção
 
-> Criado: 2026-08-02
+> Criado: 2026-08-02 · Cronograma e situação revisados: 2026-08-03
 > Origem: auditoria de 2026-08-01 (`AUDITORIA-TECNICA.md` §13, nota **7,1/10**) e pedido
 > do responsável: *"quero evoluir muito essa semana"*.
 > Relação com o `BACKLOG.md`: o backlog é o registro histórico por prioridade (P0–P7);
