@@ -47,6 +47,23 @@ __pycache__/
 scorms/
 extract_*/
 
+# --- Pastas criadas na arrumacao de 2026-08-02 -----------------------------
+# `backups/` guarda copia do banco e do .env; `dados-cliente/` guarda material
+# real que estava solto na raiz (achado I.4). As regras acima ja pegariam os
+# arquivos pelo nome, mas as pastas entram explicitamente: basta alguem salvar
+# ali um `.png` de print de curso, ou um `.csv` exportado, para o conteudo de
+# cliente escapar por uma extensao que ninguem listou.
+backups/
+dados-cliente/
+
+# Capturas de tela geradas pela renderizacao (P3) e prints extraidos do DOCX
+# de traducao. Sao pedacos do curso do cliente em forma de imagem — mesma
+# proibicao do pacote que os originou.
+capturas/
+*.png
+*.jpg
+*.jpeg
+
 # --- Editor / sistema operacional -----------------------------------------
 .vscode/
 .idea/

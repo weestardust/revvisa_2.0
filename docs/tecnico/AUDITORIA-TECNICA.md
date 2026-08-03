@@ -1,7 +1,7 @@
 # Auditoria Técnica — Sistema de Revisão de SCORM por IA
 
 > Realizada em: 2026-07-27
-> Escopo: infraestrutura do projeto, segurança, pipeline do worker, camada de serviços, banco de dados/migrações, ferramentas operacionais e verificação cruzada do [BACKLOG.md](BACKLOG.md).
+> Escopo: infraestrutura do projeto, segurança, pipeline do worker, camada de serviços, banco de dados/migrações, ferramentas operacionais e verificação cruzada do [BACKLOG.md](../produto/BACKLOG.md).
 > Método: leitura integral do código-fonte (`app/`, `alembic/`, `scripts/`) por múltiplos agentes especializados, com verificação de cada achado no arquivo real (`arquivo:linha`).
 
 ## Resumo executivo
@@ -164,7 +164,7 @@ revisado: **12 corrigidos, 1 parcial, 15 abertos.** Único "Alto" inteiramente e
 aberto agora é o **I.2** (cofre de segredos).
 
 **Atualização 2026-07-29: W.4 corrigido** como efeito colateral do P7.1 (camada
-de provedor de IA — ver [REQUISITOS-v1.8.md](docs/requisitos/REQUISITOS-v1.8.md) §2.9). O
+de provedor de IA — ver [REQUISITOS-v1.8.md](../requisitos/REQUISITOS-v1.8.md) §2.9). O
 cliente da Anthropic não é mais criado no worker; o provedor tem `fechar()`,
 chamado num `finally`. Placar revisado: **13 corrigidos, 1 parcial, 14
 abertos.** Médios/Baixos ainda abertos: I.3, I.4, V.2, V.3, D.3, D.4, T.3, T.4,
@@ -174,7 +174,7 @@ T.5.
 Google Gemini foi criada para o experimento de comparação de provedor, então
 agora são **duas** credenciais de fornecedor de IA no mesmo `.env` sem cofre —
 e a do Gemini está numa conta Google pessoal, não corporativa (dívida
-registrada de propósito na seção P7 do [BACKLOG.md](BACKLOG.md)). A
+registrada de propósito na seção P7 do [BACKLOG.md](../produto/BACKLOG.md)). A
 recomendação não muda: atacar junto com o P0.3, no marco de deploy real.
 
 ---
@@ -244,7 +244,7 @@ dados — ver seção 9, item 1), para quem for reauditar decidir a nota com inf
 
 ## 11. PPTX e DOCX como pacote de entrada (P5.1/P5.2, construído em 2026-07-27)
 
-Pedido do cliente, analisado e estrategizado em [BACKLOG.md](BACKLOG.md) §"P5", e implementado
+Pedido do cliente, analisado e estrategizado em [BACKLOG.md](../produto/BACKLOG.md) §"P5", e implementado
 nesta sessão. Registro rápido do que foi feito, para a próxima auditoria não precisar
 redescobrir:
 
@@ -387,11 +387,11 @@ para isso, com métodos reproduzíveis.
 
 | # | Achado | Severidade | Local |
 |---|---|---|---|
-| **A.1** | **XSS armazenado via nome de cliente/projeto** | **Médio-Alto** | `app/static/index.html:1971` |
+| ~~**A.1**~~ ✅ | **XSS armazenado via nome de cliente/projeto** — corrigido em 2026-08-02 (SEG-1), com lint na CI (SEG-2) | **Médio-Alto** | `app/static/index.html:1971` |
 | A.2 | FKs declaradas **não são aplicadas** — `PRAGMA foreign_keys` nunca é ligado | Médio | toda conexão SQLite |
 | A.3 | **Login, JWT e rate limit sem nenhuma verificação automatizada** | Médio-Alto | `auth.py` 0%, `security.py` 5%, `rate_limit.py` 0% |
 | A.4 | `ancoragem.py` a **30%** — é o módulo que decide onde escrever no pacote do cliente | Médio | `app/services/ancoragem.py` |
-| A.5 | `erro.message` interpolado em `innerHTML` sem escape | Baixo | `app/static/index.html:1975` |
+| ~~A.5~~ ✅ | `erro.message` interpolado em `innerHTML` sem escape — corrigido em 2026-08-02 (SEG-1) | Baixo | `app/static/index.html:1975` |
 
 #### A.1 — XSS armazenado (o mais grave desta rodada)
 
@@ -416,6 +416,21 @@ Correção: uma linha (`${esc(p.cliente_nome)}`). **Não aplicada nesta rodada d
 propósito** — corrigir e reavaliar no mesmo ato é exatamente a mistura de papéis que a
 §13.0 tenta conter.
 
+> **✅ Corrigido em 2026-08-02 (SEG-1/SEG-2).** `esc()` nos dois nomes, `Number()` no
+> `value`, `esc()` no `erro.message` do A.5. A parte que importa não é a correção — é a
+> rede: `scripts/verificar_html_seguro.py` entrou na CI e **acusou 7 pontos, não os 3 que
+> a auditoria nomeara**. O script se autotesta com 12 casos antes de varrer (incluindo o
+> padrão exato deste achado), porque um lint que parou de enxergar o defeito imprime
+> verde. Isto atende ao diagnóstico registrado acima: *"o problema é ausência de
+> verificação, não desconhecimento"*.
+>
+> **Ressalva do SEG-4:** a CSP adotada usa `script-src 'unsafe-inline'` (o JS da tela é
+> inline), e `unsafe-inline` autoriza `<img onerror=...>` — a forma exata deste payload.
+> Logo a CSP **não bloqueia a execução** deste XSS; ela contém o que ele faria depois
+> (exfiltrar o token via `connect-src 'self'`, carregar script externo, sequestrar URLs
+> relativas via `base-uri`). Quitar de vez exige extrair o `<script>` para arquivo
+> próprio e trocar para `script-src 'self'`.
+
 #### A.2 — as chaves estrangeiras são decorativas em dev
 
 `PRAGMA foreign_keys` volta **0** no banco real, e o pragma não é ligado em lugar nenhum
@@ -426,6 +441,31 @@ do código. Todos os `ondelete` declarados nos modelos (`RESTRICT` em
 É a mesma classe do D.2 — divergência dev/prod que esconde bug até o pior momento —
 corrigida para enums em julho e não estendida às FKs. O cascade de apontamentos funciona
 hoje só porque o SQLAlchemy o faz em ORM; qualquer operação fora do ORM não tem rede.
+
+> **✅ Corrigido em 2026-08-02 (BD-1 do `PLANO-EVOLUCAO.md`).** Listener de `connect` na
+> classe `Engine`, em `app/db/database.py`, ligando `PRAGMA foreign_keys=ON` em toda
+> conexão SQLite — classe e não instância, para que os scripts de verificação (que criam
+> engines próprios) não rodem com regra diferente da do app. Só SQLite, por
+> `isinstance(..., sqlite3.Connection)`.
+>
+> **`PRAGMA foreign_key_check` foi rodado numa cópia ANTES de ligar: nenhum órfão** nas 14
+> tabelas, e `integrity_check` = `ok`. Nenhum dado histórico precisou de correção, e a
+> suíte inteira continuou verde — ou seja, a violação latente que se temia não existia.
+>
+> Efeito colateral que quase passou: o `render_as_batch` do Alembic **recria tabela**, e
+> com a FK ligada isso morre no meio de um `upgrade`. O `alembic/env.py` agora desliga o
+> pragma no evento `connect` do engine de migração. A primeira tentativa fez isso com
+> `exec_driver_sql` depois de `connect()` e produziu uma **meia-migração** — statement pela
+> conexão SQLAlchemy abre a transação ("autobegin"), o Alembic deixa de ser quem comita, o
+> DDL entra (no SQLite não é transacional) e o `UPDATE alembic_version` volta atrás.
+> Travado por `scripts/testar_banco.py` (30 verificações, na CI).
+>
+> **✅ D.3 e D.4 também corrigidos em 2026-08-02 (BD-2)**, migração `4961ce7f09c5`:
+> `(usuario_id, status)` em `revisoes_scorm`, `(revisao_id, status)` em `apontamentos` e
+> `projeto_id` em `usuarios_projetos`. `EXPLAIN QUERY PLAN` medido antes e depois — ver o
+> item BD-2 no `PLANO-EVOLUCAO.md`. Ressalva honesta: o índice de `projeto_id` **não muda
+> o plano com o volume atual** (1 vínculo; o planejador varre porque a tabela é minúscula);
+> com 9.001 vínculos ele é escolhido e substitui o *skip-scan* pelo índice da PK.
 
 #### A.3 — o portão de entrada não tem teste
 

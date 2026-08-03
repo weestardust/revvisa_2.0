@@ -1,8 +1,30 @@
 # Relatório Executivo — Sistema de Revisão de SCORM por IA
 
-> Emissão: 2026-07-26 · Autor: sessão de desenvolvimento assistido
-> Base de medição: 8 revisões executadas, 4 pacotes SCORM reais de origens distintas
-> Modelo utilizado nas medições: `claude-sonnet-5`
+> Emissão: 2026-07-26 · **Adendo de custo da revisão de tela: 2026-08-02**
+> Autor: sessão de desenvolvimento assistido
+> Base de medição original: 8 revisões, 4 pacotes SCORM reais de origens distintas,
+> modelo `claude-sonnet-5`
+> Base do adendo: revisão #40, curso Storyline de 173 telas, modelo `gemini-3.5-flash`
+
+---
+
+## 0. Adendo de 2026-08-02 — a revisão de tela existe e está medida
+
+**O que mudou desde a emissão original:** o sistema passou a analisar as
+**telas** do curso, não só o texto. E o relatório passou a mostrar, em cada
+apontamento, **o print da tela** onde o problema está — o revisor clica e vê.
+
+| Indicador novo | Valor medido |
+|---|---|
+| Custo por tela analisada | **US$ 0,0077** |
+| Revisão completa de um curso de 173 telas (texto + telas + parecer) | **≈ US$ 1,90** (≈ R$ 10) |
+| Apontamentos com o print da tela disponível | **98%** (103 de 105) |
+| Apontamentos com o nome da tela identificado | **98%** (103 de 105) |
+
+Detalhamento na [seção 3.0](#30-revisão-de-tela--medição-de-2026-08-02).
+Os limites honestos do que a revisão de tela alcança estão na
+[seção 5.1](#51-o-que-a-revisão-de-tela-alcança-e-o-que-não-alcança) — **leia
+essa seção antes de prometer a capacidade em reunião comercial.**
 
 ---
 
@@ -92,7 +114,83 @@ vigente no caderno é 12 horas, herdada da época em que o limite de upload era 
 
 ## 3. Custo
 
-### 3.1 Medições reais
+> **Adendo de 2026-08-02 — revisão de tela (análise visual).** As seções 3.1 a
+> 3.6 abaixo são da medição original de 2026-07-26, com `claude-sonnet-5`, e
+> cobrem apenas a **revisão de texto**. A partir de 2026-08-02 o sistema
+> também analisa as **telas do curso**, e o custo disso está medido na
+> **[seção 3.0](#30-revisão-de-tela-medição-de-2026-08-02)**, logo abaixo.
+> Desde 2026-08-01 o provedor em uso é o **Google Gemini**, não a Anthropic.
+
+### 3.0 Revisão de tela — medição de 2026-08-02
+
+A revisão de tela responde a uma pergunta que a revisão de texto não alcança:
+**o material está certo do jeito que o aluno o vê?** Erro de layout, texto
+cortado, elemento sobreposto e desalinhamento não existem no texto — existem no
+desenho da tela.
+
+#### O que foi medido
+
+Curso real de e-learning, **173 telas**, feito em Articulate Storyline. As
+capturas vêm do próprio Storyline (exportação de tradução), em 1920×1080 — não
+há renderização nossa envolvida.
+
+| Medida | Valor |
+|---|---|
+| Custo por tela analisada | **US$ 0,0077** |
+| Curso de 173 telas | **US$ 1,33** |
+| Curso de 60 telas (porte comum) | **US$ 0,46** |
+| Tempo por lote de 4 telas | ~15 a 30 s |
+
+Modelo `gemini-3.5-flash`, 4 telas por chamada.
+
+#### Custo total de uma revisão completa (medido, revisão #40)
+
+| Etapa | Tokens | Custo |
+|---|---|---|
+| Revisão de texto (864 fragmentos) | 106.046 | US$ 0,515 |
+| Revisão de tela (24 telas analisadas¹) | 31.756 | US$ 0,122 |
+| Parecer andragógico | 17.518 | US$ 0,062 |
+| **Total da revisão** | **155.320** | **US$ 0,64** |
+
+¹ A execução parou no 7º lote por uma indisponibilidade momentânea do
+fornecedor (HTTP 503). Extrapolando para as 173 telas, a revisão completa sairia
+por **≈ US$ 1,90**.
+
+#### Em reais, para dimensionar
+
+A **US$ 1 ≈ R$ 5,50**, uma revisão completa de um curso grande (texto + 173
+telas + parecer) custa **cerca de R$ 10**. Uma hora de revisor custa múltiplos
+disso.
+
+#### O que a revisão de tela encontrou que a de texto não encontraria
+
+Exemplos reais da primeira execução:
+
+- um **caractere "ç" solto**, flutuando abaixo da linha do título — repetido em
+  três telas diferentes;
+- **bordas quadradas verdes** em volta dos ícones da barra superior.
+
+Nenhum dos dois aparece no texto do curso. São defeitos de montagem visual, do
+tipo que hoje só é encontrado por alguém abrindo o curso tela a tela.
+
+#### Limites que precisam ser ditos
+
+1. **A revisão de tela depende de o material trazer as capturas.** Hoje isso
+   vale para cursos feitos em **Storyline** (via exportação de tradução). PPTX,
+   legendas e pacotes SCORM comuns **não trazem captura** e, portanto, não têm
+   revisão de tela.
+2. **O sistema não "abre" o curso para fotografá-lo.** Foi construída a
+   capacidade técnica de capturar tela por navegador (seção 5.1), mas ela não
+   funciona para cursos de autoria: um curso Storyline é uma aplicação que
+   avança por interação, e chegar da tela 7 à tela 68 exigiria simular o aluno
+   respondendo tudo — isso é automação de teste, um projeto próprio.
+3. **O achado visual nunca é corrigido automaticamente.** Corrigir layout é
+   mexer em código de estilo; o sistema aponta e o profissional decide.
+4. **A revisão de tela vem desligada de fábrica** e é ligada por configuração.
+   173 telas equivalem a várias revisões de texto em custo — ninguém deve
+   descobrir isso pela fatura.
+
+### 3.1 Medições reais (revisão de texto)
 
 | Revisão | Pacote | Textos | Entrada | Cache lido | Saída | Custo¹ |
 |---|---|---|---|---|---|---|
@@ -362,6 +460,64 @@ O sistema já classifica esses casos como **não aplicáveis automaticamente**.
 
 ## 5. Cobertura por ferramenta de autoria
 
+### 5.1 O que a revisão de tela alcança — e o que não alcança
+
+*Seção acrescentada em 2026-08-02. É a que evita uma promessa que o produto não
+cumpre.*
+
+| Origem do material | Revisão de tela | Por quê |
+|---|---|---|
+| **Storyline**, via exportação de tradução | ✅ **funciona hoje** | O Storyline já exporta um print de cada tela, em 1920×1080, no estado real montado pelo autor |
+| Curso publicado na web (link) | ❌ não | O sistema baixa só o texto do curso, sem imagem e sem folha de estilo — não há tela para olhar |
+| PPTX, DOCX comum, legenda | ❌ não | Não existe captura de tela nesses formatos |
+| SCORM empacotado | ❌ não | Ver abaixo |
+
+**Sobre "por que o sistema não abre o curso e tira a foto":** a capacidade
+técnica foi construída e testada (Edge em modo automático, sem instalar nada
+novo). Ela funciona para páginas comuns. **Não funciona para curso de
+autoria**, e a razão é estrutural, não de esforço:
+
+> Um curso Storyline é **uma aplicação**, não um conjunto de páginas. Medido no
+> curso real da CAIXA: **68 telas dentro de um único arquivo**, e o botão
+> "próximo" só libera depois que o aluno digitou o nome, escolheu avatar, cargo,
+> certificações e completou a autoavaliação. Um robô que apenas clica em
+> "próximo" **para na 7ª tela**. Chegar às outras 61 significa simular um aluno
+> respondendo o curso inteiro — isso é automação de teste, que é outro projeto,
+> com outro orçamento.
+
+**O que isso significa na prática comercial:** a revisão de tela é uma
+capacidade real e barata **para material Storyline**, que é a ferramenta
+principal da Revvo. Para as demais origens, a entrega continua sendo revisão de
+texto — que é o produto original e permanece intacto.
+
+#### Uma exceção medida: o curso feito no motor da própria Revvo
+
+Em 2026-08-02 o curso da CAIXA (motor próprio da Revvo) foi varrido tela a tela
+para testar a hipótese. Resultado: **as 67 telas foram capturadas com conteúdo
+real, em 2 minutos**. Funciona porque o motor é da casa e traz um atalho de
+navegação que a própria Revvo escreveu.
+
+Duas ressalvas que impedem transformar isso em promessa:
+
+1. **Não se repete em outro curso.** O atalho são três linhas específicas deste
+   motor. Qualquer curso de outra ferramenta volta ao problema descrito acima.
+2. **20,5% do texto do curso não cabe na captura.** As telas têm rolagem
+   interna: a tela de relatório final esconde **83%** do próprio conteúdo abaixo
+   da área visível. Uma análise visual dessa tela olharia menos de um quinto
+   dela — e não teria como saber disso.
+
+O caminho recomendado não é engenharia reversa: é **pedir à equipe do motor um
+modo de listagem de telas**, do mesmo jeito que já está acordado para o Builder.
+Custa menos e não quebra na próxima versão do curso.
+
+**Correção de material anterior:** o caderno de requisitos e o backlog afirmam
+que "renderizar a tela" destrava cinco perguntas — texto×imagem, UX, "o botão
+funciona", "o vídeo dá play" e "o modal abre". **Capturar tela destrava, no
+máximo, a primeira.** As outras três são interação, não fotografia. Esses
+documentos precisam ser corrigidos antes de virarem material de apresentação.
+
+### 5.2 Cobertura de extração de texto
+
 Quatro pacotes reais analisados sem custo de IA, por ferramenta de diagnóstico criada para
 isso (`perfilar.bat`):
 
@@ -443,4 +599,4 @@ cegas evita que a referência contamine o resultado.
 
 ---
 
-*Documentos relacionados: [BACKLOG.md](BACKLOG.md) · [REQUISITOS-v1.3.md](docs/requisitos/REQUISITOS-v1.3.md) · [REQUISITOS-v1.2.md](docs/requisitos/REQUISITOS-v1.2.md) · [REQUISITOS-v1.1.md](docs/requisitos/REQUISITOS-v1.1.md)*
+*Documentos relacionados: [BACKLOG.md](BACKLOG.md) · [REQUISITOS-v1.3.md](../requisitos/REQUISITOS-v1.3.md) · [REQUISITOS-v1.2.md](../requisitos/REQUISITOS-v1.2.md) · [REQUISITOS-v1.1.md](../requisitos/REQUISITOS-v1.1.md)*

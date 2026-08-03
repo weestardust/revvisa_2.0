@@ -21,12 +21,13 @@ set "EDGE=%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe"
 if not exist "%EDGE%" set "EDGE=%ProgramFiles%\Microsoft\Edge\Application\msedge.exe"
 if not exist "%EDGE%" (
   echo ERRO: Microsoft Edge nao encontrado.
-  echo Alternativa: abra RESUMO-E-CUSTOS.html no navegador e use Ctrl+P, Salvar como PDF.
+  echo Alternativa: abra docs\produto\RESUMO-E-CUSTOS.html no navegador e use Ctrl+P.
   exit /b 1
 )
 
-set "ORIGEM=%~dp0RESUMO-E-CUSTOS.html"
-set "DESTINO=%~dp0RESUMO-E-CUSTOS.pdf"
+REM Documentacao toda em docs/ desde 2026-08-02 (antes era a raiz).
+set "ORIGEM=%~dp0docs\produto\RESUMO-E-CUSTOS.html"
+set "DESTINO=%~dp0docs\produto\RESUMO-E-CUSTOS.pdf"
 
 REM O Edge nao sobrescreve arquivo aberto em outro programa. Apagar antes
 REM transforma "PDF aberto no leitor" num erro claro, em vez de um PDF velho

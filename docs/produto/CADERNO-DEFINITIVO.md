@@ -3,7 +3,7 @@
 > Versão deste documento: **2.0 (consolidada)** · Emitido em: **2026-07-27**
 > Autor: sessão de desenvolvimento assistido, a pedido de Igor Magalhães (Revvo)
 > Substitui, para fins de leitura corrente, a leitura fragmentada de:
-> `01-caderno-de-requisitos_IA.pdf` (v1.0, 2026-05-27, 443 páginas) + `02-caderno-de-requisitos_IA-v1.1.pdf` (v1.1, 2026-07-25) + [REQUISITOS-v1.1.md](docs/requisitos/REQUISITOS-v1.1.md) + [REQUISITOS-v1.2.md](docs/requisitos/REQUISITOS-v1.2.md) + [REQUISITOS-v1.3.md](docs/requisitos/REQUISITOS-v1.3.md) + [REQUISITOS-v1.4.md](docs/requisitos/REQUISITOS-v1.4.md) + [v1.5](docs/requisitos/REQUISITOS-v1.5.md) + [v1.6](docs/requisitos/REQUISITOS-v1.6.md) + [v1.7](docs/requisitos/REQUISITOS-v1.7.md) + [RELATORIO-EXECUTIVO.md](RELATORIO-EXECUTIVO.md) + [AUDITORIA-TECNICA.md](AUDITORIA-TECNICA.md) + [BACKLOG.md](BACKLOG.md)
+> `01-caderno-de-requisitos_IA.pdf` (v1.0, 2026-05-27, 443 páginas) + `02-caderno-de-requisitos_IA-v1.1.pdf` (v1.1, 2026-07-25) + [REQUISITOS-v1.1.md](../requisitos/REQUISITOS-v1.1.md) + [REQUISITOS-v1.2.md](../requisitos/REQUISITOS-v1.2.md) + [REQUISITOS-v1.3.md](../requisitos/REQUISITOS-v1.3.md) + [REQUISITOS-v1.4.md](../requisitos/REQUISITOS-v1.4.md) + [v1.5](../requisitos/REQUISITOS-v1.5.md) + [v1.6](../requisitos/REQUISITOS-v1.6.md) + [v1.7](../requisitos/REQUISITOS-v1.7.md) + [RELATORIO-EXECUTIVO.md](RELATORIO-EXECUTIVO.md) + [AUDITORIA-TECNICA.md](../tecnico/AUDITORIA-TECNICA.md) + [BACKLOG.md](BACKLOG.md)
 > Classificação: Confidencial
 
 ---
@@ -165,7 +165,7 @@ v1.0/adendos para rastreabilidade.
 | RF-048 | Tela de aprovação por abas com ação em massa **[NOVO v1.3, fluxo invertido]** | v1.3 | ✅ — implementado v1.4; medido: 45,3% dos apontamentos reais caem em aba de ação em massa |
 | RF-049 | Lista de arquivos de conteúdo configurável por projeto **[NOVO v1.3]** | v1.3 | 🟡 — hoje é variável de ambiente global, não por projeto (backlog P2.5) |
 | RF-050 | Regra de marca verificável estaticamente — paleta proibida/permitida por cliente/projeto **[NOVO v1.7]** | v1.7 | Não iniciado — backlog P6.5. Cor no fonte (`#RRGGBB`, `<a:srgbClr>`) é achável sem navegador nem IA; cor em imagem raster ou calculada em JS continua dependendo do RF-046/P3. Apontamento **Visual**, nunca auto-aplicável |
-| RF-051 | Padrão de revisão da casa (nível global, acima do cliente na herança) **[NOVO v1.7]** | v1.7 | ✅ — `cliente_id` anulável nas duas tabelas (2026-07-28): nulo = padrão da casa, válido para todos os clientes. Precedência resultante **casa → cliente → projeto → revisão** (a casa é a menos específica, por decisão). Marca **não-negociável** implementada com registro do conflito no `regras_snapshot`, não decisão silenciosa. Cadastro restrito ao Admin. Falta só a UI (P1.6). **Não incluído de propósito:** mover o texto do system prompt para a tabela — ver [v1.6](docs/requisitos/REQUISITOS-v1.6.md) §27 |
+| RF-051 | Padrão de revisão da casa (nível global, acima do cliente na herança) **[NOVO v1.7]** | v1.7 | ✅ — `cliente_id` anulável nas duas tabelas (2026-07-28): nulo = padrão da casa, válido para todos os clientes. Precedência resultante **casa → cliente → projeto → revisão** (a casa é a menos específica, por decisão). Marca **não-negociável** implementada com registro do conflito no `regras_snapshot`, não decisão silenciosa. Cadastro restrito ao Admin. Falta só a UI (P1.6). **Não incluído de propósito:** mover o texto do system prompt para a tabela — ver [v1.6](../requisitos/REQUISITOS-v1.6.md) §27 |
 | RF-052 | Configuração de provedor e modelo **por tipo de revisão** (texto/visual/transcrição) **[NOVO v1.7]** | v1.7 | Não iniciado — backlog P7.1–P7.3. Hoje é um provedor global no `.env`. Por **ambiente**, não por cliente. O *qual fornecedor* já está decidido em `SEGURANCA-DADOS-E-IA-MULTIPROVEDOR.md`; falta o mecanismo |
 | **P5.1** | Upload de PPTX como pacote de entrada **[NOVO 2026-07-27]** | pedido do cliente | Não iniciado — estratégia definida na seção 15.1 |
 | **P5.2** | Upload de DOCX como pacote de entrada **[NOVO 2026-07-27]** | pedido do cliente | Não iniciado — estratégia definida na seção 15.1 |
@@ -265,7 +265,7 @@ de camadas como sólida (nota 8,0/10 em arquitetura — seção 10).
 
 ## 9. Segurança e robustez — síntese da auditoria técnica (2026-07-27)
 
-Auditoria completa em [AUDITORIA-TECNICA.md](AUDITORIA-TECNICA.md). Nenhum achado clássico
+Auditoria completa em [AUDITORIA-TECNICA.md](../tecnico/AUDITORIA-TECNICA.md). Nenhum achado clássico
 de segurança (SQLi, XSS, IDOR, zip-slip) foi confirmado — essas defesas existem e funcionam.
 Os problemas reais são de disponibilidade/custo e integridade sob falha/concorrência.
 
@@ -523,9 +523,9 @@ posterior, mais as que a auditoria e este caderno acrescentam:
 |---|---|
 | Texto literal/Gherkin completo de qualquer RF-/RNF-/US- do v1.0 | `01-caderno-de-requisitos_IA.pdf`, páginas 9–45 (documento canônico `PRD — Produto`, audiência `po`) |
 | Versão formal emitida do v1.1 | `02-caderno-de-requisitos_IA-v1.1.pdf` |
-| Justificativa detalhada de cada decisão v1.1 a v1.4 | [REQUISITOS-v1.1.md](docs/requisitos/REQUISITOS-v1.1.md) · [v1.2](docs/requisitos/REQUISITOS-v1.2.md) · [v1.3](docs/requisitos/REQUISITOS-v1.3.md) · [v1.4](docs/requisitos/REQUISITOS-v1.4.md) |
+| Justificativa detalhada de cada decisão v1.1 a v1.4 | [REQUISITOS-v1.1.md](../requisitos/REQUISITOS-v1.1.md) · [v1.2](../requisitos/REQUISITOS-v1.2.md) · [v1.3](../requisitos/REQUISITOS-v1.3.md) · [v1.4](../requisitos/REQUISITOS-v1.4.md) |
 | Medições de tempo/custo/qualidade com evidência bruta | [RELATORIO-EXECUTIVO.md](RELATORIO-EXECUTIVO.md) |
-| Achados de segurança/robustez com `arquivo:linha` | [AUDITORIA-TECNICA.md](AUDITORIA-TECNICA.md) |
+| Achados de segurança/robustez com `arquivo:linha` | [AUDITORIA-TECNICA.md](../tecnico/AUDITORIA-TECNICA.md) |
 | Prioridade e progresso técnico atualizado dia a dia | [BACKLOG.md](BACKLOG.md) |
 
 ---

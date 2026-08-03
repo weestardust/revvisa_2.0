@@ -43,13 +43,71 @@ Decisões e medições de cada fase em `docs/requisitos/REQUISITOS-v2.0.md`.
   local antigo — venvs do Windows não sobrevivem bem a mudança de caminho). Instalado a
   partir de `requirements.txt`, que inclui `alembic` (faltava antes, foi corrigido).
 - **Banco de dados**: `scorm_review.db` (SQLite), migrações Alembic na cabeça
-  (`47fd63d265f9`). Dados históricos preservados (36 revisões, 558 apontamentos, 122 logs
-  de auditoria, conferidos antes e depois de cada uma das 5 migrações do P1.5, da do P0.12 e da do P1.6).
+  (`4961ce7f09c5`). Dados históricos preservados (em 2026-08-02: 39 revisões, 812
+  apontamentos, 158 logs de auditoria, conferidos antes e depois de cada migração).
+- **Integridade referencial ligada (BD-1 / achado A.2 — ✅ 2026-08-02)**: o SQLite nasce
+  com `PRAGMA foreign_keys` **desligado, por conexão** — até esta data **todas** as
+  FOREIGN KEY do esquema eram decorativas em desenvolvimento, inclusive os
+  `ondelete="RESTRICT"` que existem para a trilha de auditoria não virar órfã. Agora um
+  listener de `connect` na **classe** `Engine` (`app/db/database.py`) liga o pragma em toda
+  conexão SQLite — classe e não instância de propósito: os scripts de verificação criam
+  engines próprios e ficariam testando um banco com regra diferente da do app. Só SQLite
+  (`isinstance(..., sqlite3.Connection)`), então migrar para Postgres não exige tocar no
+  arquivo. **`PRAGMA foreign_key_check` rodado numa cópia antes de ligar: zero órfãos** nas
+  14 tabelas — nada de dado precisou ser corrigido. **Efeito colateral que quase passou:**
+  o `alembic/env.py` usa `render_as_batch`, que **recria a tabela** para contornar o
+  `ALTER TABLE` limitado do SQLite; com a FK ligada isso morre no meio. Ele agora desliga o
+  pragma **no evento `connect` do engine de migração**. A primeira tentativa fez isso com
+  `exec_driver_sql` depois de `connect()` e produziu uma **meia-migração**: statement pela
+  conexão SQLAlchemy abre a transação ("autobegin"), o Alembic deixa de ser quem comita, o
+  DDL entra (no SQLite não é transacional) e o `UPDATE alembic_version` volta atrás —
+  índice criado no banco e versão dizendo que a migração não rodou. Travado por teste.
+- **Índices do dashboard (BD-2 / achados D.3, D.4 — ✅ 2026-08-02)**: migração
+  `4961ce7f09c5`, três índices, nenhuma coluna nova. `(usuario_id, status)` em
+  `revisoes_scorm` e `(revisao_id, status)` em `apontamentos` — os de coluna única que já
+  existiam resolviam metade de cada consulta (achavam as linhas pelo índice e abriam cada
+  uma na tabela só para ler o status). Medido com `EXPLAIN QUERY PLAN`: o teto de revisões
+  simultâneas passou de `SEARCH ... USING INDEX ix_revisoes_scorm_usuario_id (usuario_id=?)`
+  para `SEARCH ... USING COVERING INDEX ix_revisoes_usuario_status (usuario_id=? AND
+  status=?)`. O terceiro (`projeto_id` em `usuarios_projetos`) não é sobre dashboard: é a
+  **coluna filha de uma FK**, e passou a importar junto com o BD-1 — com a FK ligada,
+  apagar um projeto obriga o SQLite a varrer a tabela filha para o CASCADE. **Com o volume
+  atual (1 vínculo) o plano não muda** — o planejador varre porque a tabela é minúscula;
+  com 9.001 vínculos o índice é escolhido e substitui o *skip-scan* pelo índice da PK.
+- **Portão de entrada sob teste (SEG-3/TST-1 / achado A.3 — ✅ 2026-08-02)**:
+  `scripts/testar_auth.py`, **96 verificações** de custo zero (TestClient + SQLite em
+  memória, sem Redis e sem rede). Era o módulo **menos** exercitado do projeto, e por um
+  motivo que se retroalimentava: toda a suíte roda com a autenticação **substituída** por
+  `dependency_overrides`, então quanto mais testes o projeto ganhava, menos alguém passava
+  pelo login de verdade. O que ele trava não faz barulho: as **três recusas têm de ser
+  indistinguíveis** (senha errada = usuário inexistente = conta inativa — comparadas corpo
+  a corpo, senão dá para enumerar quem tem conta na Revvo), token de outra assinatura /
+  `alg: none` / expirado / `sub` não numérico, usuário desativado perdendo acesso na hora
+  (403, porque o estado é relido do banco), senha ausente de resposta, log **e** auditoria,
+  e nove formas de header inválido devolvendo **401, nunca 500**. O rate limit (S.3) é
+  exercitado com **dublê de Redis**: o Redis real existe na máquina do responsável e não
+  na CI, e um teste que dependesse disso ficaria vermelho só num dos dois lugares — a
+  mesma armadilha do `testar_parecer`.
+- **Cabeçalhos de defesa (SEG-4 — ✅ 2026-08-02)**: `app/core/cabecalhos.py`, middleware
+  **ASGI puro** (não `BaseHTTPMiddleware`: só o `http.response.start` é tocado, então o
+  streaming do ZIP/XLSX e as `BackgroundTask` seguem intactos). CSP + `nosniff` +
+  `X-Frame-Options: DENY` + `Referrer-Policy: no-referrer` + `Permissions-Policy`; HSTS
+  **só** quando a requisição chega por HTTPS. **O `'unsafe-inline'` de `script-src` é
+  dívida declarada, não descuido:** o JS da tela é um bloco `<script>` inline único, e uma
+  CSP sem ele derrubaria a tela inteira — exatamente o efeito da crase perdida de
+  2026-08-01. Consequência escrita no módulo: essa CSP **não impede** a execução do payload
+  do A.1; impede o que ele faria depois (mandar o token do `localStorage` para fora,
+  carregar script externo, postar formulário para outro host, sequestrar as URLs relativas
+  com `<base>`). Quitar = extrair o JS para `/static/app.js` e trocar por `script-src
+  'self'`. `/docs` e `/redoc` têm política própria (Swagger/ReDoc vêm de CDN) — furar a
+  política do sistema inteiro por uma tela de desenvolvimento seria o troco errado.
+  `testar_rotas` confere os 4 cabeçalhos nas 34 respostas; a prova de que a tela não
+  quebrou foi feita **no navegador** (Edge headless por CDP), com servidor de controle de
+  CSP estrita para provar que a detecção pega a violação quando ela existe.
 - **Auditoria técnica** (`AUDITORIA-TECNICA.md`): **nota 7,1/10** na rodada de 2026-08-01
   (era 6,4 em 2026-07-27) — a §13 traz o método, a medição e a **declaração de conflito
   de interesse** (quem auditou escreveu o código; a nota precisa de confirmação externa).
-  **Achado aberto mais grave: A.1, XSS armazenado** em `index.html:1971` — nome de cliente
-  em `innerHTML` sem `esc()`; correção de uma linha, deixada para decisão do usuário.
+  **A.1 (XSS armazenado) foi CORRIGIDO em 2026-08-02** — ver o item SEG-1/SEG-2 abaixo.
   Antes disso: 12 corrigidos, 1 parcial, 15 abertos
   (todo o Crítico, a maior parte do Alto, 3 do Médio) — ver seção 8 do arquivo para a
   tabela completa. Situação atual:
@@ -63,7 +121,35 @@ Decisões e medições de cada fase em `docs/requisitos/REQUISITOS-v2.0.md`.
     real, e ele segue fora da CI de propósito. **Um verde na CI significa "não quebrei o
     que dá para verificar de graça", não "está tudo certo".**
   - **W.4** (Médio) — ✅ corrigido em 2026-07-29, efeito colateral do P7.1.
-  - Médios/Baixos ainda abertos: I.3, I.4, V.2, V.3, D.3, D.4, T.3, T.4, T.5.
+  - Médios/Baixos ainda abertos: I.3, I.4, V.2, V.3, T.3, T.4, T.5. (D.3 e D.4 fecharam
+    no BD-2; A.2 fechou no BD-1; A.3 fechou no SEG-3.)
+- **XSS armazenado corrigido, e o defeito travado (SEG-1/SEG-2 — ✅ 2026-08-02)**: o
+  achado **A.1** era o seletor de projeto montando `<option>` com `cliente_nome` e
+  `projeto_nome` crus, mais `erro.message` cru no ramo de falha. Um cliente cadastrado
+  como `<img src=x onerror=...>` executaria script no navegador de todo mundo que abrisse
+  a tela de upload. **A causa não foi desconhecimento:** `esc()` já existia e era usada em
+  dezenas de pontos — inclusive três linhas acima. Foi esquecimento num lugar, e
+  esquecimento não se corrige com atenção. Daí `scripts/verificar_html_seguro.py`, na CI:
+  varre os template literals que contêm HTML e exige que todo `${...}` seja
+  comprovadamente seguro (`esc()`, `Number()`, literal nosso, consulta em mapa de
+  constantes, ou literal aninhado cujas interpolações também passem). Os pontos que ele
+  acusou viraram `esc()`/`Number()` de verdade — só três nomes entraram na lista de
+  exceções declarada, cada um com o motivo ao lado. **O script se autotesta com 12 casos
+  antes de varrer**, incluindo o padrão exato do A.1: lint que parou de reconhecer o
+  defeito imprime verde, que é pior que não existir.
+- **Teto de custo religado (OPS-1 — ✅ 2026-08-02)**: até aqui o sistema rodava com IA
+  paga e **nenhum freio** — `IA_PRECOS_USD` e `IA_TETO_USD_*` estavam vazios, então as 4
+  revisões já feitas no Gemini aparecem no painel como "sem preço" (`ia_custo_usd` é
+  congelado no momento da revisão e não é recalculado — nulo ali significa "não havia
+  preço configurado então", que é a verdade). Preços **conferidos em 2026-08-02 nas
+  páginas oficiais**: `gemini-3.5-flash` US$ 1,50/9,00 por milhão (entrada/saída),
+  `claude-sonnet-5` US$ 2/10 **em preço promocional até 31/08/2026** — a partir de
+  01/09 vira US$ 3/15, e o número no `.env` precisa ser trocado na virada, senão a
+  estimativa fica 33% abaixo da conta real. Teto de **US$ 50/mês por provedor**: as 4
+  revisões medidas custaram US$ 0,51 no total (~US$ 0,13 cada), então US$ 50 comporta
+  ~380 revisões de texto. É **rede de segurança contra engano** (análise visual ligada
+  sem querer, laço de reprocessamento), não cota de trabalho — se o uso crescer, suba o
+  número em vez de apagar a linha.
 - **PPTX/DOCX (P5.1/P5.2)**: suporte completo — extração, aplicação de ajustes,
   validação, download com extensão/MIME corretos. Testado ponta a ponta com upload real
   via API/worker.
@@ -338,37 +424,299 @@ Decisões e medições de cada fase em `docs/requisitos/REQUISITOS-v2.0.md`.
   `SEGURANCA-DADOS-E-IA-MULTIPROVEDOR.md`); confirmar "Tier 1" antes de qualquer teste com
   conteúdo real de cliente. **Dívida consciente:** a conta é o Gmail **pessoal** do
   responsável, não `@revvo.com.br` — decisão registrada no P7 do `BACKLOG.md`, a troca
-  fica para quando/se o Gemini deixar de ser experimento. O sistema **ainda não usa
-  Gemini**: a chamada de IA segue fincada no SDK da Anthropic (`app/worker/tasks.py`,
-  `app/services/guias.py`) até alguém trocar `IA_TEXTO_PROVEDOR` — ver o item do P7.1 acima.
+  fica para quando/se o Gemini deixar de ser experimento. **Desde 2026-08-01 o sistema
+  ESTÁ no Gemini** (`IA_TEXTO_PROVEDOR=gemini`, `IA_TEXTO_MODELO=gemini-3.5-flash` no
+  `.env`) — a frase anterior, "o sistema ainda não usa Gemini", envelheceu e foi
+  corrigida em 2026-08-02.
+
+## Quem envia escolhe o que revisar (2026-08-02)
+
+Até aqui, **o que** seria revisado era decisão de **ambiente** — `IA_VISUAL_ATIVA` e
+`IA_PARECER_ATIVO` no `.env`, lidas pelo worker no import. Valia para todos, e mudar
+exigia editar arquivo e reiniciar o worker. Agora há três caixas na tela de upload
+(**Texto**, **Telas**, **Parecer**), gravadas em `revisoes_scorm.escopo_json`
+(migração `b7e4c91d20a5`).
+
+- **A escolha de quem envia vence a variável de ambiente**; a variável virou o *padrão*
+  de quem não escolheu.
+- **`escopo_json` nulo = revisão anterior a esta coluna**, não "escolheu o padrão". Sem
+  preenchimento retroativo: inventar valor faria o histórico afirmar uma escolha que
+  ninguém fez. As 40 revisões antigas continuam se comportando como antes.
+- **Texto vem ligado por omissão.** Desligar exige ser explícito — uma revisão que não
+  revisa texto nenhum não é uma revisão, é um pedido enganado.
+- **Pedir nada é recusado com 400**, e o botão nem habilita — evita subir 1 GB para
+  receber a recusa no fim.
+- **O custo aparece ao lado da caixa**, não numa página de ajuda: a decisão é tomada ali.
+  Os números são medidos, não estimados.
+- **O quadro de cobertura distingue "não pedi" de "está desligado"** — mandar o revisor
+  mexer no `.env` por causa de uma caixa que ele mesmo desmarcou é enviá-lo atrás de um
+  problema que não existe.
+- Provado de ponta a ponta na revisão **#41** (`texto=False, telas=True`): o log registra
+  *"revisao de texto NAO pedida; nenhum lote de texto sera enviado a IA"* e **zero tokens
+  de texto** foram gastos. `testar_escopo.py` (18 verificações).
+
+**Lacuna conhecida:** a cobertura deduz o subtipo do DOCX (export de tradução × Word
+comum) a partir dos apontamentos. Numa revisão que não gerou nenhum, não há do que
+deduzir — e ela **diz isso** em vez de afirmar "Word comum".
+
+## Análise de telas em TODOS os formatos que têm tela (2026-08-02)
+
+Pedido do responsável: *"eu pedi exatamente para analisar e trazer as telas em todos os
+formatos de revisão caso o revisor marque"*. Estava certo — o experimento já havia
+renderizado 67 telas de um pacote SCORM, e eu não tinha ligado isso ao sistema.
+
+`tasks._montar_telas()` resolve as telas por **duas origens, nesta ordem**:
+
+| Formato | Origem das telas |
+|---|---|
+| **DOCX de tradução** | os prints que o **Storyline já gera**, 1920×1080, no estado real montado pelo autor. Melhor que qualquer render nosso — é a origem preferencial sempre que existir |
+| **SCORM / `.zip` de web / link** | `renderizador.renderizar_pacote()`: serve a pasta extraída por HTTP local e captura cada tela |
+| PPTX, DOCX comum, `.srt` | não há tela. A caixa marcada é **ignorada sem custo**, e o relatório declara isso |
+
+**Duas estratégias de captura, escolhidas pelo pacote:** vários `.html` → uma tela por
+página; um `.html` só → sonda `#1`, `#2`… e **para depois de duas telas repetidas**.
+A identidade da tela é o **hash do texto**, não dos bytes da imagem: medido, 27 de 67
+capturas diferem byte a byte entre duas rodadas idênticas, por animação e timing.
+
+**Medido no pacote SCORM real:** 17 telas em 45 s, todas distintas, com layout, imagens e
+tipografia corretos.
+
+**Link agora baixa CSS e imagem** (`baixador.EXTENSOES_PARA_TELAS`) **só quando as telas
+são pedidas** — sem elas a tela renderiza sem layout, e a IA analisaria uma aparência que
+o aluno nunca vê. Para revisão de texto o download continua enxuto, como a v2.0 decidiu.
+
+**Tela com rolagem interna é descartada da análise visual** (`RENDER_CORTE_MAXIMO`, 25%),
+com o número no log — decisão do responsável. O texto dela é revisado pelo caminho normal
+e o revisor recebe o nome da tela para conferir à mão.
+
+**Limite honesto que fica:** a captura **não clica**. Tela que só existe depois de o aluno
+responder algo não é capturada, em nenhum formato. Isso é QA funcional (P6.4), outro
+produto.
+
+## O print abre NO SISTEMA, com os comentários junto (2026-08-02)
+
+Clicar em **"ver a tela"** abre a captura **e os apontamentos daquela tela**, com os
+mesmos botões de Aceitar/Rejeitar da tabela — dá para triar sem sair do print e sem
+procurar a linha de volta na lista. Pedido do responsável: *"o revisor precisa poder ver
+os prints com seus comentários; ir para a pasta capturas não acho que o revisor
+conseguirá"*.
+
+Por que vale: medido na revisão #40, **27 telas têm mais de um apontamento**, somando
+**95 dos 105** — e uma delas tem **25**. Sem isso, o revisor abriria o print, fecharia,
+acharia a linha, decidiria, e repetiria 25 vezes para a mesma tela.
+
+Detalhe que evitaria um defeito silencioso: as classes dos botões são escritas **por
+extenso**, não montadas com `border-${cor}-300`. O gerador de CSS varre o HTML procurando
+nomes literais — classe montada em tempo de execução não seria gerada, e o botão sairia
+sem estilo em produção, sem nada acusar.
+
+## Tela com rolagem interna: não se insiste no visual (2026-08-02)
+
+Decisão do responsável, depois de ver a medição: *"são duas telas que têm barra de
+rolagem. Nesse caso não precisa se preocupar com a parte visual, só veja o texto e traga
+a informação de qual é a tela para o revisor verificar manualmente."*
+
+`renderizador.renderizar_detalhado` mede quanto do texto ficou **fora** da captura e
+**descarta** a imagem acima de `RENDER_CORTE_MAXIMO` (padrão 25%), com o número no log.
+O texto dessas telas continua sendo revisado pelo caminho de texto, que não tem esse
+limite, e o revisor recebe o nome da tela para conferir o visual à mão.
+
+**Defeito encontrado ao medir, e ele importa:** a primeira versão dividia o texto oculto
+pelo texto de *toda a página* e devolvia **8%** onde a verdade era **96%**. A causa é que
+aquele curso mantém as 67 telas no DOM ao mesmo tempo (57.161 caracteres), mas só 4.855
+são da tela visível. Sem o filtro `offsetParent !== null`, a medida errava **para menos**
+— exatamente o lado que deixaria passar as telas que ela existe para barrar.
+
+## Ver os prints sem gastar IA: `scripts/capturar.py`
+
+    python -m scripts.capturar https://exemplo.com/curso
+    python -m scripts.capturar C:\pasta\do\curso --pasta
+    python -m scripts.capturar https://exemplo.com/curso --telas 1-20
+
+Grava em `capturas/` (ignorada pelo Git — é o curso do cliente em forma de imagem).
+Avisa quando as capturas saem **idênticas**, que é o sinal de que aquele curso não navega
+por `#numero` e a captura pegou a mesma tela N vezes.
+
+## Revisão de tela: existe, está medida e tem limite declarado (2026-08-02)
+
+- **Print da tela no relatório (✅)**: cada apontamento mostra a tela onde o problema
+  está. A imagem vem do **próprio material** — o export de tradução do Storyline já traz
+  um print de cada tela em 1920×1080 —, e o que se guarda é a **referência do membro**
+  (`Apontamento.captura_ref`, coluna que existia desde 2026-07-25 e estava **nula em
+  812 de 812 linhas**). Copiar as imagens seria **+150 MB por revisão**, uma terceira
+  cópia dos mesmos bytes e um tipo novo de órfão que o `limpeza.py` não conhece; o
+  material enviado já sobrevive pelo mesmo prazo do relatório, então
+  `GET /revisoes/{id}/captura?ref=...` reabre o container sob demanda. **A travessia de
+  caminho é barrada exigindo que a referência esteja gravada em `captura_ref` daquela
+  revisão** — sanitizar string erraria em `..%2f`, link simbólico e caminho relativo a
+  unidade no Windows. Medido na revisão #40: **103 de 105 apontamentos (98%) com print**,
+  incluindo os de texto. Na tela é **botão, não `<img>`**: 800 apontamentos × 887 KB
+  travariam o navegador. `blob:` entrou no `img-src` da CSP — sem ele a imagem seria
+  recusada **sem erro visível**, só aviso no console.
+- **Análise visual rodou de verdade (✅)**: `IA_VISUAL_ATIVA=1`, curso real de 173 telas.
+  **US$ 0,0077 por tela**; revisão completa (texto + telas + parecer) ≈ **US$ 1,90**
+  (≈ R$ 10). Achou o que texto não acha: um **"ç" solto** flutuando abaixo do título em
+  três telas, **bordas verdes** em volta dos ícones. Números no
+  `docs/produto/RELATORIO-EXECUTIVO.md` §3.0.
+- **Renderizador headless (`app/services/renderizador.py`, ✅ construído, ⬜ não ligado)**:
+  Edge por CDP, **sem dependência nova** (`httpx` e `websockets` já existiam). Funciona
+  para página comum, com perfil descartável, JPEG q80, e **endereço inválido é pulado** —
+  a primeira versão capturava a *página de erro do navegador* e a entregava como tela do
+  curso. **Não está ligado ao pipeline**, de propósito: o único formato com telas hoje é o
+  export de tradução, que **já traz prints melhores**. Provado que **não** serve para curso
+  de autoria: o curso real da CAIXA tem **68 telas num único HTML** e o "próximo" só libera
+  depois de o aluno preencher tudo — um robô para na 7ª tela. E o Builder devolve
+  **fragmento** sem CSS global; renderizar a casca dá a barra de título com a área do curso
+  **em branco**. `testar_renderizador.py` (17 verificações; as que exigem navegador são
+  puladas na CI **dizendo que foram**).
+- **Experimento de navegação (2026-08-02, medido, ⬜ não implementado)**: o curso real da
+  CAIXA foi varrido tela a tela pelo renderizador, sem IA. **67 telas, 67 capturadas com
+  conteúdo, 122 s** — o deep link `#N` funciona porque as 67 telas estão no DOM desde o
+  boot e `show(i)` só troca classe CSS. **Não é generalizável**: são três linhas escritas
+  pela própria Revvo no `engine.js`; Storyline não tem equivalente. **O achado maior não
+  foi a navegação: 20,5% do texto do curso não cabe em captura nenhuma** — o palco é
+  1920×1080 escalado, com rolagem interna, e a tela de relatório esconde **83%** do próprio
+  conteúdo. Descolar genericamente (`overflow:visible`) **destrói a tela**; rolar em tiras
+  funciona mas leva o curso de 67 para ~86 imagens. **Alerta:** `IA_VISUAL_MAX_TELAS` tem
+  padrão **60 no código**, abaixo das 67, e as cortadas seriam `report`/`panorama`/`end` —
+  as de mais conteúdo. Recomendação registrada: **não construir como produto**; o motor é
+  da casa, e pedir um `?telas=todas` custa menos que engenharia reversa. Detalhes na
+  [v2.3 §4.2b](docs/requisitos/REQUISITOS-v2.3.md).
+- **Consumo de IA somava errado (✅ corrigido)**: `registrar_consumo` **atribuía** em vez de
+  somar. Inofensivo com uma chamada por revisão; com três (texto, visual, parecer) o banco
+  guardava só a última. Medido na #40: custou **US$ 0,75** e o banco dizia **US$ 0,06** —
+  e é esse número que o teto mensal do OPS-1 soma para decidir se bloqueia o upload. O
+  freio anti-estouro subestimava o gasto em **12×**, em silêncio.
+- **Um 503 transitório jogava fora trabalho pago (✅ corrigido)**: seis lotes visuais
+  completaram, produziram 14 achados e custaram US$ 0,17; o sétimo levou um HTTP 503 e a
+  exceção subiu, descartando a análise visual inteira. Agora lote que falha vira
+  `parcial=True` e os anteriores ficam — mesma regra do texto.
+
+## Lição de 2026-08-02 (segunda): verificador sem verificação de si mesmo
+
+O lint de XSS criado no mesmo dia (`verificar_html_seguro.py`) **varria só 68% do
+JavaScript** e imprimia verde. A causa está no `esc()` da própria tela:
+
+```js
+.replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+```
+
+A aspa **dentro da expressão regular** era lida como abertura de string; a varredura saía
+procurando o fechamento, engolia 1.875 caracteres e dessincronizava. O trecho não varrido
+incluía **a tabela de apontamentos** — exatamente onde conteúdo de cliente vira HTML.
+
+Corrigido pela **regra da quebra de linha** (string JS não contém `\n` cru; se o fechamento
+só aparece na linha seguinte, não era string) e travado por uma **conferência
+independente**: toda crase-com-tag tem de estar dentro de algo que a varredura enxergou,
+senão o script falha dizendo que não cobriu. Efeito: **44 → 88 interpolações**, e **7
+achados reais** que estavam invisíveis.
+
+É a quarta vez que este projeto encontra a mesma família — `NameError` sem teste, rota 500
+sem chamada, JavaScript sem parser, agora verificador sem autoverificação. A regra:
+**toda verificação precisa provar que verificou, não só que passou.**
+
+## Lição de 2026-08-02: ausência de achado não é aprovação
+
+Dois relatos do responsável, no mesmo dia, usuários diferentes, **mesma causa**:
+
+1. *"Subi um DOCX e revisei. Aceitei os ajustes e gerei o pacote. Mas ao abrir o arquivo
+   não veio nenhum ajuste aplicado."*
+2. *"Na revisão do link não veio nenhum ajuste visual. Acabo achando suspeito: não foi
+   revisado ou está bom mesmo?"*
+
+**O primeiro não era defeito de aplicação.** Medição no arquivo entregue (revisão #39):
+**35 linhas com a coluna `Translation` alterada, 0 na `Source Text`** — exatamente os
+"35 de 40" que a tela informou. Aquele `Textos.docx` era um **export de tradução do
+Storyline**: 1.442 linhas em que `Source Text` e `Translation` nascem IDÊNTICAS.
+Corrigimos a segunda e preservamos a primeira **de propósito** (é a base de comparação, e
+é por ela que o Storyline casa o texto na reimportação). Quem abre o Word lê a coluna da
+esquerda, vê o texto errado ainda lá, e conclui que o sistema não fez nada.
+
+**O segundo era verdade, e pior do que parecia.** A entrada por endereço baixa só
+`.html`, `.js` e `.json` — nenhuma imagem, nem o CSS. Não havia o que olhar. E a análise
+visual só sabe rodar sobre material que **traz as capturas prontas** (hoje, o Word de
+tradução do Storyline): não existe renderização de curso neste sistema.
+
+É a mesma família do *"Concluído Parcial com zero apontamentos"* da v2.1, e a leitura mais
+cara que este sistema pode induzir: **aprova-se material que ninguém olhou.** A correção
+não foi mexer no pipeline — foi fazer a tela declarar a cobertura:
+
+- `app/services/cobertura.py` + bloco novo **acima da tabela** de apontamentos: o que foi
+  revisado, o que **não** foi (com o motivo em cada linha) e **onde o ajuste entra**. Para
+  o export de tradução, a frase diz para comparar as duas colunas ao abrir o Word — que é
+  exatamente o que faltava no relato 1.
+- Tudo **derivado** do que já está gravado (extensão do arquivo, `tipo_elemento='traducao'`,
+  `url=` na trilha de auditoria, existência de paleta). **Sem coluna nova, sem flag nova
+  para alguém esquecer de preencher — e vale retroativamente**, inclusive para as duas
+  revisões que geraram os relatos.
+- `aviso_visual` só aparece quando não houve achado visual, dizendo com todas as letras
+  que isso não é aprovação.
+
+**Dois defeitos reais apareceram no caminho da investigação:**
+
+- **`tela_estimada` estava NULA em 100% dos 812 apontamentos do banco.** A coluna existia
+  desde o início e **nenhum extrator a preenchia** — a coluna "Tela" do relatório mostrava
+  um traço em toda linha, e num material de centenas de telas o revisor recebia a correção
+  sem saber onde ela fica. Agora o extrator de tradução grava o nome real da tela do
+  Storyline (medido: **987 de 987 fragmentos**, com nomes como "1.5 Missão"), e
+  `Apontamento.tela_rotulo` **deriva** o resto do caminho do arquivo — "Slide 10",
+  "Pagina 2235" —, o que faz o rótulo aparecer também nas revisões antigas. UUID interno
+  do Storyline é descartado: não ajuda ninguém a procurar nada no editor.
+- **A reexpansão de ocorrências colapsava tudo num DOCX.** A chave era
+  `(arquivo, elemento)`, e num DOCX os dois são **constantes** (`word/document.xml`,
+  `traducao`) — então a chave tinha um único valor possível e o dicionário descartava
+  todas as ocorrências menos a última. Um termo repetido em 30 telas virava 1 apontamento,
+  o pacote corrigia 1 lugar e os outros 29 saíam intactos, **sem log e com a tela dizendo
+  "1 de 1 aplicado"**. Agora a chave é a **âncora** — que é, por construção, a identidade
+  de "um lugar no arquivo". Não muda custo de IA: a deduplicação que economiza tokens
+  acontece antes, ao montar os lotes.
+
+Também nesta rodada, a pedido do responsável: **seletor explícito de cliente** no Cadastro
+(a barra "Cadastrando para"). Antes, "Cliente" nos formulários significava "o que estiver
+selecionado na lista lá em cima" — vínculo invisível, e a primeira pergunta de quem usou a
+tela foi *"como escolho o cliente da regra?"*. Agora há **um** lugar que diz para quem o
+cadastro vale, lido pelos quatro formulários (regra, critério, guia, paleta), e a lista
+mostra **qual** cliente cada regra alcança, não só o nível. E o botão **"Gerar pacote
+revisado" repetido no rodapé** da tabela: o revisor termina a triagem na última linha, e
+rolar centenas de linhas de volta ao topo era o único caminho. Os botões do rodapé
+**acionam os do topo** em vez de repetir a lógica, e o estado é espelhado — um habilitado
+embaixo e desabilitado em cima seria pior que não ter o de baixo.
 
 ## CI (GitHub Actions)
 
 `.github/workflows/verificacao.yml` roda a cada push/PR em `master`, tudo a custo zero e
-sem API/worker/Redis. **763 verificações + 34 chamadas de rota**, nesta ordem:
+sem API/worker/Redis. **1.018 verificações** (somadas rodando o workflow inteiro em
+2026-08-02; 34 delas são chamadas HTTP reais de rota. O número anterior, 763, é de antes
+do `testar_banco`, do `testar_auth`, do `testar_cobertura` e do `testar_renderizador`),
+nesta ordem:
 
 | Passo | O que trava |
 | --- | --- |
 | `verificar_nomes.py` | nome usado sem import, **em toda a árvore de `app/`** |
-| `testar_rotas.py` (34 chamadas) | toda rota GET responde sem 5xx, como Admin e como comum |
+| `testar_rotas.py` (38) | toda rota GET responde sem 5xx, como Admin e como comum — **e os 4 cabeçalhos de defesa saem nas 34 respostas** (SEG-4) |
 | `verificar_js.py` | o `<script>` inline da tela **carrega** (`node --check`) |
+| `verificar_html_seguro.py` | **A.1** — dado interpolado em HTML sem `esc()`. Autotesta-se com 12 casos antes de varrer: lint que parou de enxergar o defeito imprime verde, que é pior que não existir |
 | imports + `alembic heads` + `gerar_css --conferir` | sintaxe, cabeça única de migração, CSS em dia |
+| `testar_banco.py` (30) | BD-1/BD-2 — `PRAGMA foreign_keys` ligado, FK órfã recusada, índices na ordem certa |
 | `verificar_acessibilidade.py` (15) | contraste, rótulo, foco |
 | `testar_aplicacao.py` (18) | RF-035 — aplica ajuste real e confere byte a byte |
 | `testar_regras.py` (59) | RF-013/014/041/042/051 — precedência e trava do system prompt |
 | `testar_guias.py` (56) | RF-011 — candidata **nunca** vira regra sozinha (dublê da API) |
 | `testar_ia.py` (99) | RF-052 — requisição campo a campo, Anthropic e Gemini (dublê) |
-| `testar_custos.py` (54) | P0.12 — aritmética, limiares e recusa no upload |
+| `testar_custos.py` (58) | P0.12 — aritmética, limiares, recusa no upload e **as etapas somam** |
 | `testar_edicao.py` (24) | RF-035b — o que pode ser gravado no pacote do cliente |
 | `testar_integridade.py` (23) | P6.2 — metade confere o que **não** deve ser apontado |
 | `testar_marca.py` (37) | RF-050 — normalização de cor no fonte |
+| `testar_auth.py` (96) | A.3/S.3 — login, token, sessão, rate limit e cabeçalhos: o portão de entrada |
 | `testar_admin.py` (172) | RF-002 — cadastro, permissão e auditoria |
 | `testar_legendas.py` (26) | Fase 1 — sincronia do `.srt` (linha em branco e `-->` recusados) |
 | `testar_visual.py` (53) | Fase 2 — imagem nos dois dialetos + export de tradução |
 | `testar_parecer.py` (54) | parecer — critério não respondido não vira "atende"; `evidencia` obrigatória |
 | `testar_falhas.py` (36) | a causa da falha chega à tela; **todos os lotes perdidos = Falha**, não "Parcial" |
 | `testar_baixador.py` (37) | Fase 2 — **SSRF**: o servidor busca endereço que o usuário deu |
-| `verificar_js.py` | sintaxe do JS das telas via `node --check` — uma crase derrubou o `<script>` inteiro |
+| `testar_renderizador.py` (29) | P3 — captura por navegador, pacote extraído, sondagem por `#N`; tela com rolagem é descartada; **na CI as que exigem Edge são puladas, e ele diz que foram** |
+| `testar_escopo.py` (18) | quem envia escolhe o que revisar; "não pedi" ≠ "está desligado" |
+| `testar_cobertura.py` (40) | a tela **declara o que NÃO foi revisado**; rótulo de tela preenchido; reexpansão de ocorrências por âncora |
 | `verificar_docs.py` | link quebrado entre os `.md` (não falha em lugar nenhum sozinho) |
 
 **Teste não pode afirmar o estado do ambiente de quem roda.** O `testar_parecer` nasceu
@@ -454,46 +802,64 @@ a regra que fica: **linguagem embutida sem parser na CI é defeito esperando dat
    (Redis, API, worker, chave da Anthropic, banco, migrações, CSS). Rode isso primeiro
    sempre que algo parecer quebrado.
 
-## Organização da pasta (arrumada em 2026-07-30, requisitos movidos em 2026-08-01)
+## Organização da pasta (documentação toda em `docs/` desde 2026-08-02)
 
 ```
 app/              codigo da aplicacao (api, services, worker, db, static)
 scripts/          verificacoes e ferramentas de linha de comando
 alembic/          migracoes
 fixtures/         pacotes SCORM de teste (ver fixtures/LEIA-ME.md)
-docs/requisitos/  historico de requisitos (ver docs/requisitos/LEIA-ME.md)
-*.md / *.pdf      documentos correntes do projeto, na raiz
+docs/             TODA a documentacao (ver docs/LEIA-ME.md) — nada de .md solto na raiz
+  produto/          negocio: caderno, backlog, relatorio executivo, resumo e custos
+  tecnico/          auditoria, plano de evolucao, seguranca e multi-provedor
+  requisitos/       historico datado, um adendo por marco
+backups/          copias do banco e do .env (ignorado pelo Git)
+dados-cliente/    material real de cliente (ignorado pelo Git)
+CLAUDE.md         unico .md da raiz — e onde o Claude Code procura por convencao
 *.bat             atalhos: iniciar-api, iniciar-worker, verificar, perfilar, gerar-pdf
 ```
 
-`scripts/verificar_docs.py` (na CI) confere que todo link entre documentos aponta para
-arquivo existente. Link quebrado em markdown **não falha em lugar nenhum** — o arquivo
-continua abrindo e só quem clica descobre; foi o risco de mover 43 referências de uma vez.
+**Por que a raiz ficou quase vazia (2026-08-02):** eram 10 documentos soltos misturados a
+`.bat`, `.db`, backups e material de cliente — o pedido foi literal, *"tem muito arquivo
+solto e confuso"*. `CLAUDE.md` fica na raiz porque é lá que a ferramenta o procura; todo o
+resto desceu para `docs/`. A mudança quebrou **59 links** de uma vez, todos consertados e
+conferidos por `scripts/verificar_docs.py` — que existe exatamente para isso: link
+quebrado em markdown **não falha em lugar nenhum**, o arquivo continua abrindo e só quem
+clica descobre.
 
-**Backups do banco:** mantido só o mais recente (`scorm_review.db.bak-*`). Os 10 anteriores
-foram apagados em 2026-07-30 depois de conferir `PRAGMA integrity_check` e as contagens do
-banco atual. Continue fazendo cópia antes de cada migração — e apague as antigas quando a
-migração estiver verificada, senão voltam a acumular 5 MB.
+**Backups do banco e do `.env`:** agora em `backups/`. Foram **movidos, não apagados** —
+apagar é irreversível e a política do projeto (uma cópia por migração, apagar as antigas
+depois de verificada) continua valendo; o que mudou é que elas deixaram de poluir a raiz.
+Havia 5 do banco e 2 do `.env` quando a pasta foi criada.
 
-**Conteúdo de cliente na raiz:** `atendimento-pj-varejo-REAL-ZIP.zip` (45 MB) e
-`relatorio-revisao-2.xlsx` seguem lá. Ambos são ignorados pelo Git, mas o achado **I.4** da
-auditoria continua valendo: dado real de cliente não deveria morar na pasta de
-desenvolvimento. Não foram apagados por não haver como saber se existe outra cópia.
+**Conteúdo de cliente:** `atendimento-pj-varejo-REAL-ZIP.zip` (45 MB) e
+`relatorio-revisao-2.xlsx` saíram da raiz para `dados-cliente/`. O achado **I.4** continua
+valendo — dado real de cliente não deveria morar na pasta de desenvolvimento —, mas agora
+está num lugar só, com nome que diz o que é, e a pasta inteira está no `.gitignore`. Não
+foram apagados por não haver como saber se existe outra cópia.
 
 ## Documentos do projeto (não duplicar conteúdo deles aqui, só consultar)
 
-- `PLANO-EVOLUCAO.md` — **plano de ataque vigente** (2026-08-02): itens por dimensão da
-  auditoria com critério de aceite, mais a dimensão de features; proposta de semana.
-- `AUDITORIA-TECNICA.md` — auditoria técnica completa, achados por severidade.
-- `BACKLOG.md` — backlog de funcionalidades e status de cada item.
-- `CADERNO-DEFINITIVO.md`, `RELATORIO-EXECUTIVO.md` — visão de produto/negócio.
+**Comece por [`docs/LEIA-ME.md`](docs/LEIA-ME.md)** — índice de tudo, com uma linha por
+documento dizendo para que serve e para quem.
+
+- `docs/tecnico/PLANO-EVOLUCAO.md` — **plano de ataque vigente** (2026-08-02): itens por
+  dimensão da auditoria com critério de aceite, mais a dimensão de features.
+- `docs/tecnico/AUDITORIA-TECNICA.md` — auditoria técnica completa, achados por severidade.
+- `docs/produto/BACKLOG.md` — backlog de funcionalidades e status de cada item.
+- `docs/produto/CADERNO-DEFINITIVO.md`, `docs/produto/RELATORIO-EXECUTIVO.md` — visão de
+  produto/negócio. O relatório executivo é o documento de apresentação à diretoria e é
+  onde moram as **medições de custo por tipo de revisão**.
 - `docs/requisitos/` — histórico de requisitos, um adendo datado por marco.
   **Comece pelo `docs/requisitos/LEIA-ME.md`**: índice com uma linha por versão e um mapa
   dos outros documentos. Ficam numa pasta desde 2026-08-01 (eram 10 arquivos de nome quase
   igual na raiz); **não foram consolidados num só de propósito** — o valor deles é serem
   imutáveis e datados, e juntar tudo daria 3.000 linhas sem a cronologia, que é a parte
   útil quando alguém pergunta "por que isso é assim?".
-  A **v2.1 é a vigente**: registra os três defeitos de observabilidade encontrados em uso
+  A **v2.2 é a vigente**: registra os dois relatos de uso real de 2026-08-02 (o DOCX que
+  "voltou sem ajuste" e o link "sem achado visual"), os dois defeitos silenciosos achados
+  ao investigá-los e os primeiros itens do plano de evolução.
+  A v2.1 registra os três defeitos de observabilidade encontrados em uso
   real (recusa de fornecedor virando 500, revisão sem coluna de erro, falha total
   registrada como "Concluído Parcial") e a saída da leitura de guia do SDK da Anthropic.
   A v2.0 registra o roadmap por fases definido pelo usuário, as decisões do SRT (Fase 1),
@@ -506,13 +872,13 @@ desenvolvimento. Não foram apagados por não haver como saber se existe outra c
   a v1.7 registra três pedidos ainda **não implementados** — cadastro de requisitos pelo
   Admin (RF-050, cor por verificação estática), padrão de revisão da própria Revvo
   (RF-051, nível que hoje não existe) e provedor de IA por tipo de revisão (RF-052).
-- `RESUMO-E-CUSTOS.md` / `.html` / `.pdf` — resumo executivo para negócio (o `.html` é a
+- `docs/produto/RESUMO-E-CUSTOS.md` / `.html` / `.pdf` — resumo executivo para negócio (o `.html` é a
   versão de página/impressão e a **fonte do PDF**; regere com `gerar-pdf.bat`, que usa o
   Edge headless para o PDF não divergir da página). Conteúdo: como o sistema funciona, o que
   existe hoje, **custos de IA medidos e preços de tabela conferidos em 2026-07-30**,
   como os fornecedores cobram e roadmap. Atenção: registra que o Sonnet 5 sobe de
   US$ 2/10 para US$ 3/15 em **01/09/2026** (+50% por revisão).
-- `SEGURANCA-DADOS-E-IA-MULTIPROVEDOR.md`/`.pdf` — política de dados e estratégia de IA.
+- `docs/tecnico/SEGURANCA-DADOS-E-IA-MULTIPROVEDOR.md`/`.pdf` — política de dados e estratégia de IA.
 
 ## Regras de segurança sempre válidas
 

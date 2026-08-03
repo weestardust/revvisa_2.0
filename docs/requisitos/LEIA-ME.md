@@ -1,6 +1,6 @@
 # Requisitos — índice
 
-**Vigente: [v2.1](REQUISITOS-v2.1.md)** (2026-08-01) — a falha que chega a quem clicou, e tudo no Gemini.
+**Vigente: [v2.3](REQUISITOS-v2.3.md)** (2026-08-02) — revisão de tela medida, print no relatório, renderizador com escopo declarado.
 
 Cada arquivo aqui é um **adendo datado**, não uma reescrita do anterior. Eles registram
 *por que* cada decisão foi tomada e o que foi medido na época — por isso não são
@@ -23,19 +23,21 @@ documentos dizem o que foi decidido em cada marco, não o que existe hoje.
 | [v1.8](REQUISITOS-v1.8.md) | 2026-07-29 | Camada de provedor de IA (RF-052) e teto de custo (P0.12) |
 | [v1.9](REQUISITOS-v1.9.md) | 2026-07-30 | Cadastro administrativo (RF-002, P1.6) |
 | [v2.0](REQUISITOS-v2.0.md) | 2026-08-01 | Entrega por fases; SRT; calibração de ruído; DOCX de tradução e link do Review 360 |
-| **[v2.1](REQUISITOS-v2.1.md)** | **2026-08-01** | **Recusa de fornecedor nunca vira 500; motivo da falha na tela; leitura de guia sai do SDK da Anthropic** |
+| [v2.1](REQUISITOS-v2.1.md) | 2026-08-01 | Recusa de fornecedor nunca vira 500; motivo da falha na tela; leitura de guia sai do SDK da Anthropic |
+| [v2.2](REQUISITOS-v2.2.md) | 2026-08-02 | Cobertura declarada na tela; `tela_estimada` nula em 100% dos apontamentos; ocorrências colapsadas no DOCX; SEG-1/2/3/4, BD-1/2, OPS-1 |
+| **[v2.3](REQUISITOS-v2.3.md)** | **2026-08-02** | **Print da tela no relatório; análise visual medida (US$ 0,0077/tela); renderizador headless com escopo declarado; consumo de IA somava errado** |
 
 ## Onde está o resto
 
 | Documento | Para quê |
 |---|---|
 | [CLAUDE.md](../../CLAUDE.md) | Estado atual do sistema — **comece por aqui** |
-| [BACKLOG.md](../../BACKLOG.md) | O que falta, com esforço e origem de cada item |
-| [AUDITORIA-TECNICA.md](../../AUDITORIA-TECNICA.md) | Achados de segurança e qualidade, por severidade |
-| [CADERNO-DEFINITIVO.md](../../CADERNO-DEFINITIVO.md) | Caderno de requisitos original consolidado |
-| [RELATORIO-EXECUTIVO.md](../../RELATORIO-EXECUTIVO.md) | Medições de 2026-07-26: tempo, custo, **qualidade** e cobertura por ferramenta |
-| [RESUMO-E-CUSTOS.md](../../RESUMO-E-CUSTOS.md) | Visão de negócio e preços conferidos em 2026-07-30 (fonte do PDF) |
-| [SEGURANCA-DADOS-E-IA-MULTIPROVEDOR.md](../../SEGURANCA-DADOS-E-IA-MULTIPROVEDOR.md) | Retenção de dados por fornecedor e estratégia multi-provedor |
+| [BACKLOG.md](../produto/BACKLOG.md) | O que falta, com esforço e origem de cada item |
+| [AUDITORIA-TECNICA.md](../tecnico/AUDITORIA-TECNICA.md) | Achados de segurança e qualidade, por severidade |
+| [CADERNO-DEFINITIVO.md](../produto/CADERNO-DEFINITIVO.md) | Caderno de requisitos original consolidado |
+| [RELATORIO-EXECUTIVO.md](../produto/RELATORIO-EXECUTIVO.md) | Medições de 2026-07-26: tempo, custo, **qualidade** e cobertura por ferramenta |
+| [RESUMO-E-CUSTOS.md](../produto/RESUMO-E-CUSTOS.md) | Visão de negócio e preços conferidos em 2026-07-30 (fonte do PDF) |
+| [SEGURANCA-DADOS-E-IA-MULTIPROVEDOR.md](../tecnico/SEGURANCA-DADOS-E-IA-MULTIPROVEDOR.md) | Retenção de dados por fornecedor e estratégia multi-provedor |
 
 `RELATORIO-EXECUTIVO` e `RESUMO-E-CUSTOS` se sobrepõem em custo e riscos, mas **não são
 redundantes**: o primeiro é o único que traz medição de *qualidade da revisão* e de

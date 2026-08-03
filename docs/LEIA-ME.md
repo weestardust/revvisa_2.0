@@ -1,0 +1,57 @@
+# Documentação — índice
+
+Toda a documentação do projeto vive aqui desde **2026-08-02**. Antes eram 10 arquivos
+soltos na raiz, misturados a `.bat`, banco, backups e material de cliente.
+
+**A única exceção é o [`CLAUDE.md`](../CLAUDE.md), que fica na raiz** — é onde a
+ferramenta o procura por convenção, e ele é o retrato do **estado atual** do sistema.
+Comece por ele se a pergunta for *"como está isso hoje?"*.
+
+## Para quem é cada pasta
+
+| Pasta | Para quem | O que tem |
+|---|---|---|
+| [`produto/`](produto/) | diretoria, negócio, comercial | o que o sistema faz, quanto custa, o que falta |
+| [`tecnico/`](tecnico/) | quem programa e quem decide infraestrutura | achados de auditoria, plano de ataque, política de dados |
+| [`requisitos/`](requisitos/) | quem pergunta *"por que isso é assim?"* | histórico datado, um adendo por marco |
+
+## produto/
+
+| Documento | Para quê |
+|---|---|
+| [RELATORIO-EXECUTIVO.md](produto/RELATORIO-EXECUTIVO.md) | **Documento de apresentação à diretoria.** Medições de tempo, custo, qualidade da revisão e cobertura por ferramenta de autoria. É onde moram os **custos medidos por tipo de revisão** |
+| [RESUMO-E-CUSTOS.md](produto/RESUMO-E-CUSTOS.md) · [.html](produto/RESUMO-E-CUSTOS.html) · [.pdf](produto/RESUMO-E-CUSTOS.pdf) | Visão de negócio: como o sistema funciona, preços de tabela conferidos na fonte e modelo de cobrança dos fornecedores. O `.html` é a fonte do PDF — regere com `gerar-pdf.bat` |
+| [BACKLOG.md](produto/BACKLOG.md) | O que falta, com esforço e origem de cada item (P0–P7) |
+| [CADERNO-DEFINITIVO.md](produto/CADERNO-DEFINITIVO.md) | Caderno de requisitos original consolidado |
+
+`RELATORIO-EXECUTIVO` e `RESUMO-E-CUSTOS` se sobrepõem em custo e riscos, mas **não são
+redundantes**: o primeiro é o único com medição de *qualidade da revisão* e de *cobertura
+por ferramenta*; o segundo é o único com preços conferidos na fonte e modelo de cobrança.
+
+## tecnico/
+
+| Documento | Para quê |
+|---|---|
+| [PLANO-EVOLUCAO.md](tecnico/PLANO-EVOLUCAO.md) | **Plano de ataque vigente.** Itens por dimensão da auditoria, com critério de aceite. Item sem critério de aceite não entra |
+| [AUDITORIA-TECNICA.md](tecnico/AUDITORIA-TECNICA.md) | Achados de segurança e qualidade, por severidade, com o método de medição e a declaração de conflito de interesse |
+| [SEGURANCA-DADOS-E-IA-MULTIPROVEDOR.md](tecnico/SEGURANCA-DADOS-E-IA-MULTIPROVEDOR.md) · [.pdf](tecnico/SEGURANCA-DADOS-E-IA-MULTIPROVEDOR.pdf) | Retenção de dados por fornecedor de IA e estratégia de usar (ou não) mais de um |
+
+## requisitos/
+
+Um **adendo datado por marco**, não uma reescrita do anterior — ver
+[requisitos/LEIA-ME.md](requisitos/LEIA-ME.md) para o índice completo.
+
+**Não foram consolidados num arquivo só de propósito.** O valor deles é serem imutáveis e
+datados, como um registro de commits: juntar tudo daria 3.000 linhas e apagaria a
+cronologia, que é justamente a parte útil quando alguém pergunta *"por que isso é assim?"*.
+
+## Uma regra que vale para todos
+
+`scripts/verificar_docs.py` roda na CI e confere que **todo link entre documentos aponta
+para arquivo existente**. Ele existe porque link quebrado em markdown **não falha em lugar
+nenhum**: o arquivo continua abrindo e só quem clica descobre. A arrumação de 2026-08-02
+quebrou 59 links de uma vez — todos consertados e conferidos por ele.
+
+Ao mover ou renomear qualquer documento, rode:
+
+    python -m scripts.verificar_docs
