@@ -286,7 +286,7 @@ def verificar_css() -> bool:
     como elemento torto na tela — e provavelmente na frente de quem assiste a
     demonstracao. O gerador tambem acusa classe que ele nao sabe traduzir.
     """
-    print("\n7. CSS DA INTERFACE")
+    print("\n8. CSS DA INTERFACE")
     from scripts.gerar_css import CSS, gerar, HTML  # import local: evita ciclo
 
     if not os.path.exists(CSS):
@@ -312,6 +312,83 @@ def verificar_css() -> bool:
     return True
 
 
+def verificar_material_das_revisoes() -> bool:
+    """
+    As revisoes que ainda nao expiraram tem o material original em disco?
+
+    Existe por um achado de 2026-08-03: **12 de 12 revisoes recentes tinham o
+    arquivo ausente**, e nada no sistema dizia isso. A causa e o desenho:
+    `SCORM_TEMP_DIR` cai, por padrao, na pasta temporaria do SISTEMA OPERACIONAL
+    (`%TEMP%\\scorms`), que o Windows limpa quando quer — sem nenhuma relacao com
+    a retencao de 30 dias que o produto promete para o relatorio.
+
+    O efeito nao aparece na triagem: o revisor abre a revisao, le os 105
+    apontamentos, aceita 40 e **so descobre no fim**, ao pedir o pacote ajustado,
+    que nao ha de onde gerar. O relatorio segue valido; a entrega, nao.
+
+    Nao falha o diagnostico (nao e defeito do ambiente de quem roda, e material
+    antigo desaparecer e esperado): avisa, com a contagem. Perda silenciosa
+    virando perda visivel.
+    """
+    from datetime import datetime, timezone
+
+    from sqlalchemy import select
+
+    from app.db.database import SessionLocal
+    from app.db.models import RevisaoSCORM
+
+    print("\n7. MATERIAL ORIGINAL DAS REVISOES")
+    try:
+        with SessionLocal() as db:
+            revisoes = list(db.scalars(
+                select(RevisaoSCORM).order_by(RevisaoSCORM.id.desc()).limit(50)
+            ))
+    except Exception as e:  # pragma: no cover - diagnostico
+        print(f"{AVISO} Nao foi possivel consultar as revisoes: {e}")
+        return True
+
+    if not revisoes:
+        print(f"{VERDE} Nenhuma revisao no banco ainda.")
+        return True
+
+    agora = datetime.now(timezone.utc)
+    vigentes = ausentes = 0
+    for r in revisoes:
+        expira = getattr(r, "data_expiracao", None)
+        if expira is not None:
+            # O banco guarda datetime ingenuo; comparar direto explodiria.
+            if expira.tzinfo is None:
+                expira = expira.replace(tzinfo=timezone.utc)
+            if expira < agora:
+                continue                      # expirada: ausencia e o esperado
+        vigentes += 1
+        caminho = r.caminho_arquivo_temp or ""
+        if not os.path.isfile(caminho):
+            ausentes += 1
+
+    if not vigentes:
+        print(f"{VERDE} Nenhuma revisao dentro do prazo de retencao.")
+        return True
+    if ausentes:
+        print(f"{AVISO} {ausentes} de {vigentes} revisoes DENTRO do prazo estao sem")
+        print("           o material original em disco. Nelas, 'Gerar pacote")
+        print("           revisado' nao tem de onde extrair — o relatorio")
+        print("           continua valido, o arquivo corrigido nao sai.")
+        print(f"           -> os uploads moram em: {_pasta_de_uploads()}")
+        print("           -> se for a pasta temporaria do sistema, o proprio")
+        print("              Windows a limpa; aponte SCORM_TEMP_DIR para uma")
+        print("              pasta que voce controle (e mantenha fora do Git).")
+        return True
+    print(f"{VERDE} As {vigentes} revisoes no prazo tem o material em disco.")
+    return True
+
+
+def _pasta_de_uploads() -> str:
+    """Onde os uploads caem hoje — lido do mesmo lugar que a API le."""
+    import tempfile
+    return os.getenv("SCORM_TEMP_DIR", os.path.join(tempfile.gettempdir(), "scorms"))
+
+
 def main() -> None:
     print("=" * 68)
     print("DIAGNOSTICO DO AMBIENTE - Revisao Linguistica de SCORM")
@@ -324,6 +401,7 @@ def main() -> None:
         verificar_chave_ia(),
         verificar_banco(),
         verificar_migracoes(),
+        verificar_material_das_revisoes(),
         verificar_css(),
     ]
 

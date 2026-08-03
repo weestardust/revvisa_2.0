@@ -254,6 +254,49 @@ o código existe) e **construir valor novo**.
 
 ---
 
+## 9. Rodada de 2026-08-03 (tarde) — o arnês de medição e três achados
+
+Nasceu da estratégia da semana: em vez de esperar o gabarito, construir o que faz
+o gabarito ser barato de produzir. Os três achados abaixo apareceram **no caminho**,
+nenhum estava no plano.
+
+| ID | Item | Situação |
+|---|---|---|
+| **MED-1** ✅ | **Arnês do gabarito** (`scripts/gabarito.py`): `trechos` exporta os fragmentos extraídos para marcação **às cegas** (mede recall), `achados` exporta os apontamentos para julgamento explícito (mede precisão), `comparar` calcula os dois e **lista os erros que o sistema não achou** — que é o produto mais útil da medição. Dois arquivos e dois comandos de propósito: aba única deixaria quem marca os trechos ler os achados ao lado, e o recall passaria a medir concordância com a IA em vez de detecção independente | ✅ 2026-08-03, `testar_gabarito.py` na CI |
+| **MED-2** ⚠️ | **A triagem NÃO serve de gabarito, e o número seria uma mentira confortável.** Medido no banco: 303 Aceito, **1 Rejeitado**, 613 Pendente → "precisão" aparente de **99,7%**. E a revisão #33 tem **210 apontamentos aceitos com 4 registros de auditoria de triagem** — as aceitações saíram de cliques na ação em massa, não de 210 julgamentos (no banco inteiro: 53 registros para 304 mudanças de status) | ⚠️ achado registrado; **o FEAT-12 herda o furo** (ver abaixo) |
+| **ROB-5** ✅ | **A exportação do relatório podia falhar por causa do texto do cliente.** O `openpyxl` **levanta exceção** com caractere de controle numa célula (não substitui: recusa), e o exportador escrevia `trecho_original`/`sugestao`/`justificativa` sem filtro. Um curso com `\x0b` (tab vertical, que conversor de PDF produz) derrubaria o XLSX — que é o arquivo que o revisor manda para o cliente. Medido: **0 dos 917 apontamentos** têm o caractere hoje, e é por isso que nunca estourou e não havia sinal de que estouraria | ✅ 2026-08-03, `app/services/planilha.py` |
+| **OPS-7** ⬜ | **O material original de TODAS as revisões já foi apagado — 41 de 41.** Os uploads moram em `SCORM_TEMP_DIR`, cujo padrão é a pasta temporária do **sistema operacional**; o Windows a limpa quando quer, sem nenhuma relação com a retenção de 30 dias que o produto promete. Efeito: "Gerar pacote revisado" (RF-035e) **não tem de onde extrair** em nenhuma revisão existente | ⬜ **decisão do Igor**: onde o material de cliente deve morar |
+| **DOC-4** ✅ | **Lint de afirmação de capacidade sem data** — ver §7 | ✅ 2026-08-03 |
+
+### O que o OPS-7 exige decidir (é decisão, não código)
+
+O conserto técnico é uma linha: apontar `SCORM_TEMP_DIR` para uma pasta que não
+seja a temporária do sistema. **A pergunta que não é técnica** é qual pasta —
+porque ali dorme material real de cliente, e isso encosta nos achados I.2 e I.4:
+
+| Opção | A favor | Contra |
+|---|---|---|
+| Pasta dentro do projeto (`dados-cliente/uploads/`) | simples; já há `.gitignore` para a pasta | põe conteúdo de cliente na pasta de desenvolvimento, que é exatamente o I.4 |
+| Pasta fora do repositório (ex.: `C:\revvo-uploads`) | separa código de dado de cliente | mais um lugar para lembrar de apagar e de conferir permissão |
+| Manter como está | nenhum trabalho | a promessa de 30 dias continua não sendo verdade, e o revisor descobre ao pedir o pacote |
+
+Enquanto não houver decisão, duas coisas **já valem** (feitas em 2026-08-03): a
+mensagem de erro deixou de ser *"Arquivo temporario nao encontrado no servidor"* e
+passou a dizer o que fazer, e `verificar.bat` conta quantas revisões no prazo
+perderam o material — perda silenciosa virando perda visível.
+
+### Correção ao FEAT-12, por causa do MED-2
+
+O FEAT-12 (taxa de aceite por regra: *"regra com aceite baixo é regra ruim"*) está
+montado sobre a premissa de que Aceito/Rejeitado é julgamento por item. **Não é**,
+enquanto existir ação em massa e a rejeição for 1 em 917. Construí-lo hoje
+produziria um painel onde toda regra tem ~100% de aceite — e a leitura seria "todas
+as regras são boas", que é o oposto de medir. Ele volta a fazer sentido depois de
+uma rodada de triagem item a item (que o arnês do MED-1 agora sabe registrar
+separadamente da triagem de trabalho).
+
+---
+
 ## Cronograma
 
 ### O que a proposta original previa para segunda e terça — e por que ela venceu

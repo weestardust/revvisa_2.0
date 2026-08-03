@@ -474,7 +474,18 @@ def _validar_e_extrair_pacote(caminho_pacote: str, pasta_destino: str) -> str:
         ErroProcessamento: qualquer validacao reprovada.
     """
     if not os.path.exists(caminho_pacote):
-        raise ErroProcessamento("Arquivo temporario nao encontrado no servidor.")
+        # Mensagem acionavel, nao diagnostico interno. O caso real (medido em
+        # 2026-08-03: 12 de 12 revisoes recentes com o arquivo ausente) e o
+        # material ter sido apagado — os uploads moram em `SCORM_TEMP_DIR`, que
+        # por padrao e a pasta temporaria do SISTEMA OPERACIONAL, e o Windows a
+        # limpa quando quer, sem relacao com a retencao de 30 dias do relatorio.
+        # "Arquivo temporario nao encontrado" mandava o revisor procurar defeito
+        # onde nao havia: o relatorio esta certo, o material e que nao existe mais.
+        raise ErroProcessamento(
+            "O material enviado nao esta mais no servidor, entao nao ha de onde "
+            "gerar o pacote ajustado. O relatorio desta revisao continua valido. "
+            "Para receber o arquivo corrigido, envie o material novamente."
+        )
 
     formato = _detectar_formato(caminho_pacote)
     if formato is None:

@@ -47,6 +47,7 @@ from app.db.models import (
 )
 from app.services.auditoria import registrar as registrar_auditoria
 from app.services.permissoes import validar_acesso_revisao
+from app.services.planilha import limpar_para_xlsx
 
 logger = logging.getLogger(__name__)
 
@@ -644,7 +645,11 @@ def _gerar_xlsx(
             a.observacao_revisor or "",
         ]
         for coluna, valor in enumerate(valores, start=1):
-            celula = ws.cell(row=linha, column=coluna, value=valor)
+            # `limpar_para_xlsx`: o texto vem do material do CLIENTE, e o
+            # openpyxl levanta excecao com caractere de controle em vez de
+            # substitui-lo. Um `\x0b` num curso derrubaria a exportacao inteira,
+            # que e justamente o arquivo que o revisor manda para fora.
+            celula = ws.cell(row=linha, column=coluna, value=limpar_para_xlsx(valor))
             # Trechos longos precisam quebrar linha para a planilha ser legivel.
             if coluna in (7, 8, 9, 15):
                 celula.alignment = Alignment(wrap_text=True, vertical="top")
@@ -670,7 +675,9 @@ def _gerar_xlsx(
                 aj.data_criacao.strftime("%Y-%m-%d %H:%M") if aj.data_criacao else "",
             ]
             for coluna, valor in enumerate(valores, start=1):
-                celula = wd.cell(row=linha, column=coluna, value=valor)
+                celula = wd.cell(
+                    row=linha, column=coluna, value=limpar_para_xlsx(valor)
+                )
                 if coluna in (3, 4, 5):
                     celula.alignment = Alignment(wrap_text=True, vertical="top")
 

@@ -300,6 +300,18 @@ jobs:
       - name: O caminho inteiro com dublê de IA (ROB-1)
         run: python -m scripts.testar_e2e
 
+      # O arnês que mede recall e precisão (MED-1). Planilha de verdade escrita e
+      # lida de volta numa pasta temporária, porque o comparador acha as colunas
+      # pelo NOME: se o gerador renomear uma coluna, nada explode — o comparador
+      # simplesmente imprime "precisão não medida", que se lê como "ainda não
+      # fizemos" em vez de "o arnês quebrou".
+      #
+      # Trava também o que o formato XLSX proíbe: caractere de controle no texto
+      # do cliente faz o openpyxl levantar exceção, e foi por aqui que apareceu o
+      # ROB-5 (o exportador de relatório em produção não filtrava).
+      - name: Arnês de medição do gabarito (MED-1)
+        run: python -m scripts.testar_gabarito
+
       # Links entre documentos + duas afirmações que envelhecem em silêncio.
       # Link quebrado em markdown não falha em lugar nenhum: o arquivo continua
       # abrindo e só quem clica descobre. Entrou ao mover os requisitos para
