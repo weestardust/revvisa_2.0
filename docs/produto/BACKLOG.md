@@ -63,7 +63,8 @@ Ver [v1.4](../requisitos/REQUISITOS-v1.4.md).
 | Comando | O que cobre |
 |---|---|
 | `python -m scripts.verificar` | Ambiente: Redis, API, worker, chave da IA, banco, **migrações**, CSS. Diagnóstico local, não CI |
-| `python -m scripts.testar_fluxo` | Fluxo ponta a ponta pela API. **⚠️ Gasta centavos de IA real** — nunca entra na CI, e por isso o caminho completo segue sem rede automatizada (item ROB-1 do plano) |
+| `python -m scripts.testar_e2e` | **O caminho inteiro**: upload → worker em processo → apontamentos → triagem → aplicação → download, conferindo o arquivo entregue byte a byte em PPTX, DOCX e SRT. Dublê de IA, sem Celery e sem Redis. Validado por mutação |
+| `python -m scripts.testar_fluxo` | Fluxo ponta a ponta pela **API de verdade, com IA de verdade**. **⚠️ Gasta centavos de IA real** — nunca entra na CI. O que ele cobre e o `testar_e2e` não: a fila do Celery, o Redis e a qualidade da revisão |
 | `python -m scripts.testar_aplicacao` | Geração do pacote revisado: aplica ajuste real e confere byte a byte |
 | `python -m scripts.testar_edicao` | Edição manual do ajuste (RF-035b): o que destrava e o que continua bloqueado |
 | `python -m scripts.testar_guias` | Guia de estilo, leitura do documento e regras candidatas (RF-011), com dublê da camada de provedor |

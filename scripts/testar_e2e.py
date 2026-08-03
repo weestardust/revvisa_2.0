@@ -1,0 +1,1020 @@
+"""
+scripts/testar_e2e.py
+=====================
+
+O CAMINHO INTEIRO, ponta a ponta, com dubla de IA — custo zero (ROB-1/TST-3).
+
+    python -m scripts.testar_e2e
+
+    upload (HTTP) -> worker (em processo) -> apontamentos -> triagem (HTTP)
+                  -> aplicacao (worker) -> download do pacote (HTTP)
+                  -> conferencia byte a byte do arquivo entregue
+
+Por que este script existe
+--------------------------
+Ate 2026-08-03 o projeto tinha mais de mil verificacoes e **nenhuma** que
+atravessasse o pipeline. Cada elo era testado sozinho: `testar_aplicacao` grava
+no pacote com sessao falsa, `testar_ia` monta a requisicao sem worker,
+`testar_admin` cadastra sem revisar, `testar_rotas` chama rota sem pipeline. O
+unico teste que ligava tudo era o `testar_fluxo`, que **cobra da conta de IA a
+cada execucao** e por isso nunca entrou na CI — ou seja, o caminho que o
+usuario percorre de verdade era o menos verificado do sistema.
+
+Isso e a quarta repeticao da mesma familia de defeito que este projeto ja
+documentou quatro vezes (`NameError` sem teste, rota 500 sem chamada,
+JavaScript sem parser, verificador sem autoverificacao): **cada peca provada e o
+encaixe nao**. Os dois defeitos de 2026-08-02 (ocorrencias colapsadas num DOCX,
+`tela_estimada` nula em 812 de 812 linhas) viviam exatamente no encaixe, e
+nenhuma verificacao de peca podia enxerga-los.
+
+O que ele NAO e
+---------------
+Nao substitui o `testar_fluxo`: aqui a IA e uma dubla deterministica, entao
+nada se afirma sobre a QUALIDADE da revisao — so sobre a mecanica do caminho.
+Um verde aqui significa "o pipeline entrega o arquivo corrigido que prometeu",
+nao "a revisao e boa".
+
+Decisoes de desenho, e o motivo de cada uma
+-------------------------------------------
+1. **Banco em ARQUIVO temporario, nao em memoria.** O worker abre a propria
+   sessao por `SessionLocal()`; com SQLite em memoria as duas sessoes teriam de
+   compartilhar uma conexao (`StaticPool`) e as transacoes se atropelariam. Com
+   arquivo, API e worker se enxergam por commit — como em producao. De brinde, o
+   `PRAGMA foreign_keys` do BD-1 vale aqui, e uma FK violada quebra o teste.
+
+2. **O ambiente e FIXADO no topo, antes de importar `app`.** Metade das
+   configuracoes deste sistema e lida no import (`SCORM_TEMP_DIR`,
+   `IA_TAMANHO_LOTE`, `IA_VISUAL_ATIVA`, `IA_PRECOS_USD`...). Fixar depois nao
+   teria efeito. E fixar e obrigatorio, nao conveniencia: o `.env` da maquina de
+   quem programa tem provedor Gemini, tabela de precos e teto de custo; a CI nao
+   tem nada disso. **Teste que afirma o ambiente de quem roda fica vermelho num
+   dos dois lugares** — foi o que aconteceu com o `testar_parecer` no dia em que
+   o responsavel ligou o parecer para testa-lo.
+
+3. **Celery nao roda.** O `.delay()` das duas tarefas e trocado por um duble
+   que chama `.apply()` — execucao sincrona, em processo, sem broker e sem
+   Redis. Guardamos o `EagerResult` para imprimir o traceback real quando um
+   elo quebra: sem isso, o sintoma seria "status = Falha" sem causa.
+
+4. **A dubla de IA responde a partir do lote que RECEBEU.** Ela nao devolve
+   apontamento fabricado no vacuo: procura o defeito plantado entre os
+   fragmentos que o worker extraiu de verdade e copia o `trecho_original`
+   exato. Uma dubla que inventasse o trecho testaria a si mesma — a ancoragem
+   passaria a receber texto que nao existe no arquivo, e o teste ficaria verde
+   com um pipeline que nao localiza nada.
+
+5. **PPTX, DOCX e SRT.** Nao e "cobrir mais formato": cada um expoe um defeito
+   que os outros esconderiam. PPTX e container OOXML com um arquivo por slide;
+   **DOCX tem `arquivo` e `elemento` constantes**, que e a condicao exata da
+   regressao de 2026-08-02 (ver `montar_docx`); SRT e texto puro, reconhecido
+   por linha de tempo, com a regra mais rigida do projeto — uma linha de tempo
+   alterada reprova o arquivo inteiro.
+
+A prova de que este teste PEGA defeito (2026-08-03)
+---------------------------------------------------
+Um E2E verde nao prova nada por si: ele pode estar percorrendo o caminho e nao
+olhando o que importa. Entao o caminho foi quebrado de proposito, um elo por
+vez, e o resultado registrado:
+
+| Mutacao no codigo | O que o teste acusou |
+|---|---|
+| chave da reexpansao volta a `(arquivo, elemento)` (o defeito de 2026-08-02) | **4 falhas** — 3 linhas viram 1, o resumo diz "1 aplicado", duas ocorrencias saem intactas do DOCX |
+| a fala do `.srt` passa a comecar NA linha de tempo | **1 falha** — timestamp indo para a IA |
+| `lotes_perdidos == total` deixa de virar Falha | **3 falhas** — status, motivo gravado e causa na rota de status |
+| `tela_rotulo` volta a devolver `None` | **1 falha** — a coluna "Tela" vazia |
+
+**A primeira mutacao passou verde na primeira tentativa**, e foi assim que o
+fixture de DOCX nasceu: com so PPTX e SRT, o teste percorria o caminho inteiro e
+**nao enxergava** a regressao mais silenciosa que este projeto ja encontrou —
+porque no PPTX o `arquivo` varia por slide e a chave antiga ainda distinguia as
+ocorrencias. Um E2E que so exercita o formato mais facil da o mesmo verde de um
+que exercita o pior, e custa a mesma confianca.
+
+Refazer a prova: aplicar a mutacao, rodar, `git checkout -- <arquivo>`.
+"""
+
+import os
+import sys
+import tempfile
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+# ---------------------------------------------------------------------------
+# AMBIENTE FIXADO — antes de qualquer `import app.*` (ver decisao 2 acima)
+# ---------------------------------------------------------------------------
+_TMP = tempfile.mkdtemp(prefix="e2e_revvo_")
+
+_AMBIENTE = {
+    # Banco proprio: nunca toca o `scorm_review.db` de quem roda.
+    "DATABASE_URL": "sqlite:///" + os.path.join(_TMP, "e2e.db").replace("\\", "/"),
+    # Uploads, extracao e pacote gerado ficam aqui.
+    "SCORM_TEMP_DIR": os.path.join(_TMP, "scorms"),
+    # Lote pequeno de proposito: com 2 textos por lote os fixtures geram
+    # VARIOS lotes, exercitando o lote 1 isolado (que grava o cache do prompt)
+    # e os demais em paralelo. Lote unico esconderia o caminho de paralelismo.
+    "IA_TAMANHO_LOTE": "2",
+    "IA_MAX_LOTES": "40",
+    "IA_PARALELISMO": "3",
+    # Provedor: a dubla e injetada por codigo, mas estas duas variaveis nao
+    # podem herdar o `.env` da maquina — `criar_provedor` real nao e chamado.
+    "IA_TEXTO_PROVEDOR": "anthropic",
+    "IA_TEXTO_MODELO": "",
+    # Escopo: so texto. Telas exigiriam navegador (que a CI nao tem) e parecer
+    # exigiria outra chamada de IA — os dois tem suite propria.
+    "IA_VISUAL_ATIVA": "",
+    "IA_PARECER_ATIVO": "",
+    # Tabela de precos CONHECIDA, para conferir a aritmetica do P0.12 dentro do
+    # pipeline real: US$ 10/milhao de entrada, US$ 20/milhao de saida.
+    "IA_PRECOS_USD": '{"modelo-dubla":{"entrada":10,"saida":20}}',
+    # Teto alto: aqui nao se testa recusa por custo (isso e o `testar_custos`);
+    # teto baixo faria o upload ser recusado e o E2E morrer no primeiro passo.
+    "IA_TETO_USD_ANTHROPIC": "1000",
+    "IA_TETO_USD_GEMINI": "1000",
+}
+_ANTERIOR = {k: os.environ.get(k) for k in _AMBIENTE}
+os.environ.update(_AMBIENTE)
+
+import json  # noqa: E402
+import shutil  # noqa: E402
+import traceback  # noqa: E402
+import zipfile  # noqa: E402
+
+from fastapi.testclient import TestClient  # noqa: E402
+
+from app.api.dependencies import get_current_active_user  # noqa: E402
+from app.api.routers import upload as router_upload  # noqa: E402
+from app.db.database import Base, SessionLocal, engine, get_db  # noqa: E402
+from app.db.models import (  # noqa: E402
+    AcaoAuditoria,
+    Apontamento,
+    Cliente,
+    LogAuditoria,
+    ProjetoCurso,
+    RevisaoSCORM,
+    RoleUsuario,
+    StatusApontamento,
+    StatusRevisao,
+    Usuario,
+    UsuarioProjeto,
+)
+from app.main import app  # noqa: E402
+from app.services.ia import Uso  # noqa: E402
+from app.worker import tasks  # noqa: E402
+
+_ok = 0
+_falhas: list[str] = []
+
+
+def checar(condicao: bool, descricao: str, detalhe: str = "") -> bool:
+    global _ok
+    if condicao:
+        _ok += 1
+        print(f"  [OK]    {descricao}")
+    else:
+        _falhas.append(descricao)
+        print(f"  [FALHA] {descricao}")
+        if detalhe:
+            print(f"          {detalhe}")
+    return bool(condicao)
+
+
+def secao(titulo: str) -> None:
+    print(f"\n--- {titulo} " + "-" * max(0, 62 - len(titulo)))
+
+
+# ---------------------------------------------------------------------------
+# Dubla de IA
+# ---------------------------------------------------------------------------
+# O defeito plantado nos fixtures. Escolhido com criterio:
+#   - `concinuacao` nao aparece em nenhum outro lugar do pacote, entao a
+#     ancoragem tem um alvo unico;
+#   - e um erro OBJETIVO (ortografia), a unica classe que o RF-035 aplica
+#     sozinho — apontamento subjetivo seria bloqueado e o teste nao chegaria
+#     ao pacote;
+#   - aparece em DOIS lugares no PPTX, o que exercita a reexpansao de
+#     ocorrencias (o defeito silencioso de 2026-08-02, em que 30 ocorrencias
+#     viravam 1 e o pacote corrigia so uma dizendo "1 de 1 aplicado").
+ERRADO = "concinuacao"
+CERTO = "continuacao"
+
+
+class ProvedorDubla:
+    """
+    Responde como a IA responderia, sem rede e sem custo.
+
+    `ERROS_TRANSIENTES` vazio e proposital: nenhuma falha e simulada aqui, e a
+    camada de retentativa (`revisar_lote_com_retentativa`) tem teste proprio em
+    `testar_ia`. Uma tupla vazia num `except` nunca casa.
+    """
+
+    nome = "dubla"
+    ERROS_TRANSIENTES: tuple[type[BaseException], ...] = ()
+
+    def __init__(self) -> None:
+        self.modelo = "modelo-dubla"
+        self.lotes_vistos: list[list[dict]] = []
+        self.system_prompts: list[str] = []
+        self._uso = Uso()
+        self.fechado = False
+
+    @property
+    def uso(self) -> Uso:
+        return self._uso
+
+    def revisar_lote(
+        self, system_prompt: str, lote: list[dict], numero_lote: int
+    ) -> list[dict]:
+        self.lotes_vistos.append(lote)
+        self.system_prompts.append(system_prompt)
+        # 100 tokens de entrada e 50 de saida por lote: numero redondo para a
+        # conferencia de custo ser legivel a olho.
+        self._uso = Uso(
+            entrada=self._uso.entrada + 100,
+            saida=self._uso.saida + 50,
+            cache_leitura=self._uso.cache_leitura,
+            cache_escrita=self._uso.cache_escrita,
+        )
+
+        achados = []
+        for frag in lote:
+            if ERRADO not in frag["texto"]:
+                continue
+            achados.append(
+                {
+                    "arquivo": frag["arquivo"],
+                    # O trecho vem do fragmento REAL extraido pelo worker.
+                    "trecho_original": ERRADO,
+                    "sugestao": CERTO,
+                    "justificativa": "Erro de grafia: falta o 't'.",
+                    "categoria": "Ortografia",
+                    "severidade": "Alta",
+                    "objetivo": True,
+                    "regra_origem": "",
+                }
+            )
+        return achados
+
+    def fechar(self) -> None:
+        self.fechado = True
+
+
+class TarefaSincrona:
+    """
+    Substitui `.delay()` por execucao em processo, sem broker.
+
+    Guarda o resultado para que a falha de um elo apareca com o traceback de
+    verdade. Sem isso, o unico sintoma seria `status = Falha` no banco — que e
+    exatamente o tipo de diagnostico que este projeto passou dois dias
+    perseguindo em 2026-08-01.
+    """
+
+    def __init__(self, tarefa) -> None:
+        self._tarefa = tarefa
+        self.resultados: list = []
+
+    def delay(self, *args, **kwargs):
+        resultado = self._tarefa.apply(args=args, kwargs=kwargs)
+        self.resultados.append(resultado)
+        return resultado
+
+    def ultimo_erro(self) -> str:
+        for r in reversed(self.resultados):
+            if not r.successful():
+                return "".join(
+                    traceback.format_exception(
+                        type(r.result), r.result, r.traceback
+                        if isinstance(r.traceback, type(None)) else None
+                    )
+                ) or repr(r.result)
+        return ""
+
+
+# ---------------------------------------------------------------------------
+# Fixtures: um PPTX e um SRT minimos, mas de verdade
+# ---------------------------------------------------------------------------
+def _slide_xml(*textos: str) -> str:
+    runs = "".join(f"<a:r><a:t>{t}</a:t></a:r>" for t in textos)
+    return (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"'
+        ' xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
+        f"<p:cSld><p:spTree><p:sp><p:txBody>{runs}</p:txBody></p:sp></p:spTree></p:cSld>"
+        "</p:sld>"
+    )
+
+
+def montar_pptx(caminho: str) -> None:
+    """
+    PPTX minimo com o defeito em DOIS slides.
+
+    Nao usa `python-pptx` pelo mesmo motivo que o sistema nao usa: a biblioteca
+    reescreve o arquivo inteiro ao salvar, e o RF-035 depende de o resto do
+    arquivo ficar byte a byte identico.
+    """
+    with zipfile.ZipFile(caminho, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr(
+            "[Content_Types].xml",
+            '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/'
+            'package/2006/content-types"><Default Extension="xml" '
+            'ContentType="application/xml"/></Types>',
+        )
+        # O namespace `p:` precisa ser DECLARADO: a validacao pos-edicao do
+        # `pacote.py` reabre cada XML com `ET.fromstring`, e um prefixo sem
+        # declaracao ("unbound prefix") reprova o pacote inteiro. A primeira
+        # versao deste fixture escrevia `<p:presentation/>` cru e o sistema
+        # recusou a entrega — barreira funcionando sobre um arquivo que ela
+        # nem havia alterado.
+        zf.writestr(
+            "ppt/presentation.xml",
+            '<?xml version="1.0"?><p:presentation xmlns:p="http://schemas.'
+            'openxmlformats.org/presentationml/2006/main"/>',
+        )
+        zf.writestr(
+            "ppt/slides/slide1.xml",
+            _slide_xml("Bem-vindo ao curso", f"Damos {ERRADO} ao modulo anterior"),
+        )
+        zf.writestr(
+            "ppt/slides/slide2.xml",
+            _slide_xml(f"Damos {ERRADO} ao modulo anterior", "Ate a proxima tela"),
+        )
+        # Arquivo que NAO deve ser tocado: serve de testemunha de que a
+        # remontagem preserva o que nao foi corrigido.
+        zf.writestr("ppt/media/nota.txt", "testemunha")
+
+
+def montar_docx(caminho: str) -> None:
+    """
+    DOCX com o MESMO texto em tres paragrafos.
+
+    Este fixture existe por um motivo especifico, e ele nao e "cobrir mais um
+    formato": num DOCX todo fragmento tem `arquivo="word/document.xml"` e
+    `elemento="paragrafo"` — os dois CONSTANTES. Era exatamente a condicao do
+    defeito de 2026-08-02, em que a chave de reexpansao `(arquivo, elemento)`
+    tinha um unico valor possivel e o dicionario descartava todas as
+    ocorrencias menos a ultima: um termo repetido em 30 telas virava 1
+    apontamento, o pacote corrigia 1 lugar e a tela informava "1 de 1
+    aplicado".
+
+    O PPTX NAO expoe esse defeito (medido: reintroduzindo a chave antiga, a
+    secao do PPTX continua verde), porque ali o `arquivo` varia por slide.
+    Sem este fixture, o E2E passaria por cima da regressao mais silenciosa que
+    o projeto ja encontrou.
+    """
+    corpo = "".join(
+        f"<w:p><w:r><w:t>{t}</w:t></w:r></w:p>"
+        for t in (
+            "Abertura do documento",
+            f"Damos {ERRADO} ao modulo anterior",
+            "Um paragrafo no meio",
+            f"Damos {ERRADO} ao modulo anterior",
+            f"Damos {ERRADO} ao modulo anterior",
+        )
+    )
+    with zipfile.ZipFile(caminho, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr(
+            "[Content_Types].xml",
+            '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/'
+            'package/2006/content-types"><Default Extension="xml" '
+            'ContentType="application/xml"/></Types>',
+        )
+        zf.writestr(
+            "word/document.xml",
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/'
+            '2006/main"><w:body>' + corpo + "</w:body></w:document>",
+        )
+
+
+SRT_ORIGINAL = (
+    "1\r\n"
+    "00:00:01,000 --> 00:00:04,000\r\n"
+    "Bem-vindo ao treinamento.\r\n"
+    "\r\n"
+    "2\r\n"
+    "00:00:04,500 --> 00:00:08,200\r\n"
+    f"Damos {ERRADO} ao modulo\r\n"
+    "anterior desta trilha.\r\n"
+    "\r\n"
+    "3\r\n"
+    "00:00:09,000 --> 00:00:12,000\r\n"
+    "Ate a proxima aula.\r\n"
+)
+
+
+def montar_srt(caminho: str) -> None:
+    """
+    Legenda com CRLF de proposito.
+
+    A primeira versao do extrator de `.srt` nao reconhecia NENHUMA legenda
+    gerada no Windows: o `$` do modo MULTILINE nao casa antes do `\\r`. Um
+    fixture com LF passaria por cima justamente do defeito que aquele achado
+    documentou.
+    """
+    with open(caminho, "wb") as f:
+        f.write(SRT_ORIGINAL.encode("utf-8"))
+
+
+# ---------------------------------------------------------------------------
+# Montagem do mundo
+# ---------------------------------------------------------------------------
+def montar():
+    """Banco novo, usuario com acesso ao projeto, cliente e projeto ativos."""
+    Base.metadata.create_all(engine)
+    db = SessionLocal()
+
+    usuario = Usuario(
+        email="di@revvo.com.br", senha_hash="x",
+        role=RoleUsuario.DI, is_active=True,
+    )
+    cliente = Cliente(nome="Cliente E2E", is_active=True)
+    db.add_all([usuario, cliente])
+    db.commit()
+
+    projeto = ProjetoCurso(cliente_id=cliente.id, nome="Projeto E2E", is_active=True)
+    db.add(projeto)
+    db.commit()
+    db.add(UsuarioProjeto(usuario_id=usuario.id, projeto_id=projeto.id))
+    db.commit()
+
+    # A sessao da API e SEPARADA da do worker de proposito: e assim em
+    # producao, e um teste que compartilhasse a sessao esconderia qualquer
+    # dependencia de commit entre os dois lados.
+    def _sessao_da_api():
+        s = SessionLocal()
+        try:
+            yield s
+        finally:
+            s.close()
+
+    app.dependency_overrides[get_db] = _sessao_da_api
+    app.dependency_overrides[get_current_active_user] = lambda: usuario
+
+    return db, TestClient(app), usuario, projeto
+
+
+def revisar(cli, projeto_id: int, caminho: str, mime: str) -> tuple[int, dict]:
+    """Sobe um arquivo e devolve (revisao_id, corpo da resposta)."""
+    with open(caminho, "rb") as f:
+        resposta = cli.post(
+            "/api/v1/upload/scorm",
+            data={"projeto_id": projeto_id, "revisar_texto": "true"},
+            files={"arquivo": (os.path.basename(caminho), f, mime)},
+        )
+    corpo = resposta.json() if resposta.content else {}
+    return resposta.status_code, corpo
+
+
+# ---------------------------------------------------------------------------
+# 1. PPTX: o caminho completo, com aplicacao e download
+# ---------------------------------------------------------------------------
+def teste_pptx(db, cli, projeto, dubla, tarefa_processar, tarefa_aplicar) -> None:
+    secao("1. PPTX: upload -> worker -> triagem -> pacote -> conferencia")
+
+    caminho = os.path.join(_TMP, "curso.pptx")
+    montar_pptx(caminho)
+
+    codigo, corpo = revisar(
+        cli, projeto.id, caminho,
+        "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    )
+    checar(codigo == 202, "upload aceito com 202", f"{codigo}: {corpo}")
+    if codigo != 202:
+        return
+    revisao_id = corpo["revisao_id"]
+
+    # O worker rodou dentro do `.delay()` (duble sincrono).
+    rev = db.get(RevisaoSCORM, revisao_id)
+    db.refresh(rev)
+    checar(
+        rev.status == StatusRevisao.CONCLUIDO,
+        "revisao terminou como Concluido",
+        f"status={rev.status.value} erro={rev.erro!r}\n{tarefa_processar.ultimo_erro()}",
+    )
+    if rev.status != StatusRevisao.CONCLUIDO:
+        return
+
+    # --- O que a IA recebeu ------------------------------------------------
+    textos_vistos = [f["texto"] for lote in dubla.lotes_vistos for f in lote]
+    checar(
+        any(ERRADO in t for t in textos_vistos),
+        "o worker extraiu o texto com o defeito e o enviou a IA",
+        f"textos={textos_vistos}",
+    )
+    checar(
+        sum(1 for t in textos_vistos if ERRADO in t) == 1,
+        "o texto repetido nos 2 slides foi deduplicado antes de gastar IA",
+        f"vezes={sum(1 for t in textos_vistos if ERRADO in t)}",
+    )
+    checar(
+        len(dubla.lotes_vistos) >= 2,
+        "mais de um lote foi enviado (lote 1 isolado + paralelos)",
+        f"lotes={len(dubla.lotes_vistos)}",
+    )
+    checar(
+        all(p == dubla.system_prompts[0] for p in dubla.system_prompts),
+        "todos os lotes usaram o MESMO system prompt (cache do prompt)",
+    )
+    checar(dubla.fechado, "o provedor foi fechado no fim (achado W.4)")
+
+    # --- Consumo e custo, dentro do pipeline real --------------------------
+    lotes = len(dubla.lotes_vistos)
+    esperado = (lotes * 100 / 1_000_000 * 10) + (lotes * 50 / 1_000_000 * 20)
+    checar(
+        rev.ia_tokens_entrada == lotes * 100 and rev.ia_tokens_saida == lotes * 50,
+        "tokens de TODOS os lotes somados na revisao (nao so o ultimo)",
+        f"entrada={rev.ia_tokens_entrada} saida={rev.ia_tokens_saida} lotes={lotes}",
+    )
+    checar(
+        rev.ia_custo_usd is not None and abs(rev.ia_custo_usd - esperado) < 1e-9,
+        "custo estimado congelado com a tabela de precos configurada",
+        f"gravado={rev.ia_custo_usd} esperado={esperado}",
+    )
+    checar(
+        rev.ia_provedor == "dubla" and rev.ia_modelo == "modelo-dubla",
+        "provedor e modelo gravados na revisao",
+        f"{rev.ia_provedor}/{rev.ia_modelo}",
+    )
+
+    # --- Apontamentos: reexpansao e rotulo de tela ------------------------
+    r = cli.get(f"/api/v1/revisoes/{revisao_id}/apontamentos")
+    checar(r.status_code == 200, "a tela de revisao responde 200", r.text[:150])
+    dados = r.json()
+    itens = dados["apontamentos"] if isinstance(dados, dict) else dados
+    checar(
+        len(itens) == 2,
+        "1 apontamento da IA virou 2 linhas — uma por ocorrencia real "
+        "(reexpansao por ancora)",
+        f"linhas={len(itens)}",
+    )
+    arquivos = sorted({i["arquivo"] for i in itens})
+    checar(
+        arquivos == ["ppt/slides/slide1.xml", "ppt/slides/slide2.xml"],
+        "as duas ocorrencias apontam para slides DIFERENTES",
+        f"{arquivos}",
+    )
+    telas = sorted({(i.get("tela_rotulo") or "") for i in itens})
+    checar(
+        telas == ["Slide 1", "Slide 2"],
+        "cada linha traz o rotulo da tela (a coluna que ficou nula em 812 de 812)",
+        f"{telas}",
+    )
+    checar(
+        all(i.get("tela_estimada") is None for i in itens),
+        "no PPTX o rotulo e DERIVADO do caminho, nao gravado — "
+        "e por isso vale para as revisoes antigas",
+        f"{[i.get('tela_estimada') for i in itens]}",
+    )
+    checar(
+        all(i["status"] == StatusApontamento.PENDENTE.value for i in itens),
+        "apontamento nasce Pendente — o sistema nunca corrige sozinho",
+    )
+
+    # --- Nada foi aplicado antes da decisao humana ------------------------
+    r = cli.post(f"/api/v1/revisoes/{revisao_id}/aplicar")
+    checar(
+        r.status_code == 422,
+        "aplicar sem triagem e recusado com 422 (fluxo invertido da v1.3)",
+        f"{r.status_code}: {r.text[:150]}",
+    )
+    r = cli.get(f"/api/v1/revisoes/{revisao_id}/pacote")
+    checar(
+        r.status_code == 404,
+        "download nao existe antes de gerar o pacote",
+        str(r.status_code),
+    )
+
+    # --- Triagem em massa -------------------------------------------------
+    ids = [i["id"] for i in itens]
+    r = cli.post(
+        f"/api/v1/revisoes/{revisao_id}/triagem",
+        json={"ids": ids, "status": StatusApontamento.ACEITO.value},
+    )
+    checar(r.status_code == 200, "triagem em lote aceita", r.text[:150])
+    checar(
+        r.json().get("atualizados") == 2,
+        "os 2 apontamentos foram aceitos numa chamada",
+        r.text[:150],
+    )
+
+    # --- Aplicacao --------------------------------------------------------
+    r = cli.post(f"/api/v1/revisoes/{revisao_id}/aplicar")
+    checar(
+        r.status_code == 202,
+        "aplicacao aceita depois da triagem",
+        f"{r.status_code}: {r.text[:200]}",
+    )
+    db.expire_all()
+    rev = db.get(RevisaoSCORM, revisao_id)
+    checar(
+        rev.status == StatusRevisao.CONCLUIDO and rev.caminho_pacote_revisado,
+        "pacote gerado e caminho gravado",
+        f"status={rev.status.value} pacote={rev.caminho_pacote_revisado}"
+        f"\n{tarefa_aplicar.ultimo_erro()}",
+    )
+    resumo = json.loads(rev.resumo_aplicacao or "{}")
+    checar(
+        resumo.get("aplicados") == 2,
+        "o resumo declara 2 ajustes aplicados — nao '1 de 1'",
+        f"{resumo}",
+    )
+
+    # --- Download e conferencia byte a byte -------------------------------
+    r = cli.get(f"/api/v1/revisoes/{revisao_id}/pacote")
+    checar(r.status_code == 200, "download do pacote responde 200", str(r.status_code))
+    checar(
+        ".pptx" in r.headers.get("content-disposition", ""),
+        "o arquivo entregue mantem a extensao .pptx (abre por duplo clique)",
+        r.headers.get("content-disposition", ""),
+    )
+
+    entregue = os.path.join(_TMP, "revisado.pptx")
+    with open(entregue, "wb") as f:
+        f.write(r.content)
+
+    with zipfile.ZipFile(entregue) as zf:
+        nomes = set(zf.namelist())
+        s1 = zf.read("ppt/slides/slide1.xml").decode("utf-8")
+        s2 = zf.read("ppt/slides/slide2.xml").decode("utf-8")
+        testemunha = zf.read("ppt/media/nota.txt").decode("utf-8")
+
+    checar(CERTO in s1 and ERRADO not in s1, "slide 1 corrigido no arquivo entregue")
+    checar(
+        CERTO in s2 and ERRADO not in s2,
+        "slide 2 TAMBEM corrigido — a segunda ocorrencia nao saiu intacta",
+        s2[:200],
+    )
+    checar(
+        "Bem-vindo ao curso" in s1,
+        "texto sem apontamento ficou intacto (nada de reformatar o arquivo)",
+    )
+    checar(testemunha == "testemunha", "arquivo nao relacionado preservado byte a byte")
+    checar(
+        nomes == {
+            "[Content_Types].xml", "ppt/presentation.xml",
+            "ppt/slides/slide1.xml", "ppt/slides/slide2.xml", "ppt/media/nota.txt",
+        },
+        "o pacote entregue tem exatamente os mesmos membros do original",
+        f"{sorted(nomes)}",
+    )
+
+    # --- O original nunca foi tocado --------------------------------------
+    with zipfile.ZipFile(caminho) as zf:
+        original = zf.read("ppt/slides/slide1.xml").decode("utf-8")
+    checar(
+        ERRADO in original,
+        "o arquivo ENVIADO pelo usuario continua com o texto original",
+    )
+
+    # --- Trilha de auditoria do caminho inteiro ---------------------------
+    acoes = [
+        log.acao for log in db.query(LogAuditoria)
+        .filter(LogAuditoria.recurso == f"revisao:{revisao_id}").all()
+    ]
+    for esperada in (
+        AcaoAuditoria.UPLOAD,
+        AcaoAuditoria.APONTAMENTO_TRIAGEM,
+        AcaoAuditoria.PACOTE_GERAR,
+        AcaoAuditoria.PACOTE_BAIXAR,
+    ):
+        checar(esperada in acoes, f"trilha registrou {esperada.value}", f"{acoes}")
+
+    return revisao_id
+
+
+# ---------------------------------------------------------------------------
+# 1b. DOCX: as tres ocorrencias no MESMO arquivo e no MESMO elemento
+# ---------------------------------------------------------------------------
+def teste_docx_ocorrencias(db, cli, projeto, dubla, tarefa_aplicar) -> None:
+    secao("1b. DOCX: 3 ocorrencias no mesmo arquivo — todas corrigidas")
+
+    caminho = os.path.join(_TMP, "roteiro.docx")
+    montar_docx(caminho)
+
+    codigo, corpo = revisar(
+        cli, projeto.id, caminho,
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    )
+    if not checar(codigo == 202, "upload de .docx aceito", f"{codigo}: {corpo}"):
+        return
+    revisao_id = corpo["revisao_id"]
+
+    db.expire_all()
+    rev = db.get(RevisaoSCORM, revisao_id)
+    if not checar(
+        rev.status == StatusRevisao.CONCLUIDO,
+        "revisao do DOCX concluida",
+        f"status={rev.status.value} erro={rev.erro!r}",
+    ):
+        return
+
+    r = cli.get(f"/api/v1/revisoes/{revisao_id}/apontamentos")
+    dados = r.json()
+    itens = dados["apontamentos"] if isinstance(dados, dict) else dados
+    checar(
+        len(itens) == 3,
+        "1 apontamento da IA virou 3 linhas — arquivo e elemento sao CONSTANTES "
+        "num DOCX, e a identidade vem da ancora",
+        f"linhas={len(itens)}",
+    )
+    textos = [f["texto"] for lote in dubla.lotes_vistos for f in lote]
+    checar(
+        sum(1 for t in textos if ERRADO in t) == 1,
+        "ainda assim a IA recebeu o texto UMA vez (a economia de token nao muda)",
+        f"vezes={sum(1 for t in textos if ERRADO in t)}",
+    )
+
+    ids = [i["id"] for i in itens]
+    cli.post(
+        f"/api/v1/revisoes/{revisao_id}/triagem",
+        json={"ids": ids, "status": StatusApontamento.ACEITO.value},
+    )
+    r = cli.post(f"/api/v1/revisoes/{revisao_id}/aplicar")
+    checar(r.status_code == 202, "aplicacao do DOCX aceita", r.text[:200])
+
+    db.expire_all()
+    rev = db.get(RevisaoSCORM, revisao_id)
+    resumo = json.loads(rev.resumo_aplicacao or "{}")
+    checar(
+        resumo.get("aplicados") == 3,
+        "o resumo declara 3 aplicados — nao '1 de 1'",
+        f"{resumo}\n{tarefa_aplicar.ultimo_erro()}",
+    )
+
+    r = cli.get(f"/api/v1/revisoes/{revisao_id}/pacote")
+    if not checar(r.status_code == 200, "download do DOCX responde 200",
+                  str(r.status_code)):
+        return
+    entregue = os.path.join(_TMP, "revisado.docx")
+    with open(entregue, "wb") as f:
+        f.write(r.content)
+    with zipfile.ZipFile(entregue) as zf:
+        documento = zf.read("word/document.xml").decode("utf-8")
+
+    checar(
+        documento.count(CERTO) == 3,
+        "as TRES ocorrencias foram corrigidas no arquivo entregue",
+        f"corrigidas={documento.count(CERTO)}",
+    )
+    checar(
+        ERRADO not in documento,
+        "nenhuma ocorrencia sobrou intacta (o defeito silencioso de 2026-08-02)",
+    )
+    checar(
+        "Um paragrafo no meio" in documento,
+        "o paragrafo sem apontamento ficou intacto",
+    )
+    checar(
+        ".docx" in r.headers.get("content-disposition", ""),
+        "o arquivo entregue mantem a extensao .docx",
+        r.headers.get("content-disposition", ""),
+    )
+
+
+# ---------------------------------------------------------------------------
+# 2. SRT: o formato que nao e container
+# ---------------------------------------------------------------------------
+def teste_srt(db, cli, projeto, dubla, tarefa_processar, tarefa_aplicar) -> None:
+    secao("2. SRT: o mesmo caminho, no formato que nao e container")
+
+    caminho = os.path.join(_TMP, "aula.srt")
+    montar_srt(caminho)
+
+    codigo, corpo = revisar(cli, projeto.id, caminho, "text/plain")
+    checar(codigo == 202, "upload de .srt aceito com 202", f"{codigo}: {corpo}")
+    if codigo != 202:
+        return
+    revisao_id = corpo["revisao_id"]
+
+    db.expire_all()
+    rev = db.get(RevisaoSCORM, revisao_id)
+    checar(
+        rev.status == StatusRevisao.CONCLUIDO,
+        "revisao de legenda terminou como Concluido",
+        f"status={rev.status.value} erro={rev.erro!r}\n{tarefa_processar.ultimo_erro()}",
+    )
+    if rev.status != StatusRevisao.CONCLUIDO:
+        return
+
+    textos = [f["texto"] for lote in dubla.lotes_vistos for f in lote]
+    checar(
+        any("00:00:" in t for t in textos) is False,
+        "NENHUMA linha de tempo foi enviada a IA (corrigir tempo dessincroniza o video)",
+        f"{textos}",
+    )
+    checar(
+        any(t.strip() in ("1", "2", "3") for t in textos) is False,
+        "o numero do bloco tambem nao foi enviado",
+        f"{textos}",
+    )
+    checar(
+        any("anterior desta trilha" in t and ERRADO in t for t in textos),
+        "o bloco INTEIRO virou uma unidade (nao meia frase por linha de tela)",
+        f"{textos}",
+    )
+
+    r = cli.get(f"/api/v1/revisoes/{revisao_id}/apontamentos")
+    dados = r.json()
+    itens = dados["apontamentos"] if isinstance(dados, dict) else dados
+    ids = [i["id"] for i in itens]
+    checar(len(ids) == 1, "um apontamento na legenda", f"{len(ids)}")
+
+    cli.post(
+        f"/api/v1/revisoes/{revisao_id}/triagem",
+        json={"ids": ids, "status": StatusApontamento.ACEITO.value},
+    )
+    r = cli.post(f"/api/v1/revisoes/{revisao_id}/aplicar")
+    checar(r.status_code == 202, "aplicacao da legenda aceita", r.text[:200])
+
+    db.expire_all()
+    rev = db.get(RevisaoSCORM, revisao_id)
+    checar(
+        rev.caminho_pacote_revisado is not None,
+        "arquivo de legenda revisado gerado",
+        f"status={rev.status.value}\n{tarefa_aplicar.ultimo_erro()}",
+    )
+
+    r = cli.get(f"/api/v1/revisoes/{revisao_id}/pacote")
+    checar(r.status_code == 200, "download da legenda responde 200", str(r.status_code))
+    disposicao = r.headers.get("content-disposition", "")
+    checar(
+        ".srt" in disposicao and ".zip" not in disposicao,
+        "a legenda volta como .srt, NAO como .zip",
+        disposicao,
+    )
+
+    entregue = r.content.decode("utf-8")
+    checar(CERTO in entregue and ERRADO not in entregue, "a legenda saiu corrigida")
+
+    tempos_antes = [l for l in SRT_ORIGINAL.splitlines() if "-->" in l]
+    tempos_depois = [l for l in entregue.splitlines() if "-->" in l]
+    checar(
+        tempos_antes == tempos_depois,
+        "TODAS as linhas de tempo estao identicas (a sincronia com o video)",
+        f"{tempos_depois}",
+    )
+    checar(
+        [l for l in entregue.splitlines() if l.strip().isdigit()] ==
+        [l for l in SRT_ORIGINAL.splitlines() if l.strip().isdigit()],
+        "a numeracao dos blocos nao mudou",
+    )
+    checar(
+        entregue.count("\n\n") == SRT_ORIGINAL.replace("\r", "").count("\n\n")
+        or entregue.count("\r\n\r\n") == SRT_ORIGINAL.count("\r\n\r\n"),
+        "a contagem de blocos nao mudou (linha em branco parte o bloco)",
+    )
+
+
+# ---------------------------------------------------------------------------
+# 3. O que acontece quando a IA nao responde nada util
+# ---------------------------------------------------------------------------
+def teste_sem_achado(db, cli, projeto) -> None:
+    secao("3. Sem achado nenhum: conclui limpo, e nao 'Parcial' nem 'Falha'")
+
+    class SemAchado(ProvedorDubla):
+        def revisar_lote(self, system_prompt, lote, numero_lote):
+            super().revisar_lote(system_prompt, lote, numero_lote)
+            return []
+
+    dubla = SemAchado()
+    tasks.criar_provedor = lambda *a, **k: dubla
+
+    caminho = os.path.join(_TMP, "limpo.srt")
+    with open(caminho, "wb") as f:
+        f.write(
+            b"1\r\n00:00:01,000 --> 00:00:03,000\r\nTexto sem nenhum problema.\r\n"
+        )
+
+    codigo, corpo = revisar(cli, projeto.id, caminho, "text/plain")
+    if not checar(codigo == 202, "upload aceito", f"{codigo}: {corpo}"):
+        return
+
+    db.expire_all()
+    rev = db.get(RevisaoSCORM, corpo["revisao_id"])
+    checar(
+        rev.status == StatusRevisao.CONCLUIDO,
+        "zero apontamento com todos os lotes OK = Concluido (nao Parcial)",
+        f"{rev.status.value}",
+    )
+    checar(
+        len(list(rev.apontamentos)) == 0,
+        "nenhum apontamento gravado",
+        f"{len(list(rev.apontamentos))}",
+    )
+    checar(
+        rev.ia_tokens_entrada and rev.ia_tokens_entrada > 0,
+        "o consumo foi registrado mesmo sem achado (a chamada foi paga)",
+        f"{rev.ia_tokens_entrada}",
+    )
+
+
+def teste_todos_os_lotes_perdidos(db, cli, projeto) -> None:
+    secao("4. Todos os lotes falhando: Falha com motivo, jamais 'Parcial'")
+
+    class SempreQuebra(ProvedorDubla):
+        def revisar_lote(self, system_prompt, lote, numero_lote):
+            from app.core.erros import ErroFornecedorIA
+
+            raise ErroFornecedorIA(
+                "Your credit balance is too low to access the API.", status=400
+            )
+
+    dubla = SempreQuebra()
+    tasks.criar_provedor = lambda *a, **k: dubla
+
+    caminho = os.path.join(_TMP, "quebrado.srt")
+    with open(caminho, "wb") as f:
+        f.write(b"1\r\n00:00:01,000 --> 00:00:03,000\r\nQualquer texto aqui.\r\n")
+
+    codigo, corpo = revisar(cli, projeto.id, caminho, "text/plain")
+    if not checar(codigo == 202, "upload aceito", f"{codigo}: {corpo}"):
+        return
+
+    db.expire_all()
+    rev = db.get(RevisaoSCORM, corpo["revisao_id"])
+    checar(
+        rev.status == StatusRevisao.FALHA,
+        "revisao sem NENHUM lote revisado termina como Falha "
+        "(era 'Concluido Parcial' com zero apontamentos ate 2026-08-01)",
+        f"{rev.status.value}",
+    )
+    checar(
+        bool(rev.erro),
+        "o motivo ficou gravado na revisao, nao so no terminal do worker",
+        f"erro={rev.erro!r}",
+    )
+    r = cli.get(f"/api/v1/revisoes/{corpo['revisao_id']}/status")
+    checar(
+        r.status_code == 200 and (r.json().get("erro") or ""),
+        "e a causa chega a quem clicou, pela rota de status",
+        r.text[:200],
+    )
+
+
+# ---------------------------------------------------------------------------
+def main() -> int:
+    print("=" * 70)
+    print("CAMINHO INTEIRO COM DUBLA DE IA - CUSTO ZERO (ROB-1)")
+    print("=" * 70)
+    print(f"  banco e arquivos temporarios em: {_TMP}")
+
+    # Celery fora do caminho: `.delay()` executa em processo.
+    tarefa_processar = TarefaSincrona(tasks.processar_scorm_task)
+    tarefa_aplicar = TarefaSincrona(tasks.aplicar_ajustes_task)
+    router_upload.processar_scorm_task = tarefa_processar
+    # `aplicar_ajustes_task` e importada DENTRO da rota, entao o alvo do duble
+    # e o modulo do worker.
+    tasks.aplicar_ajustes_task = tarefa_aplicar
+
+    criar_provedor_real = tasks.criar_provedor
+    db = None
+    try:
+        db, cli, _usuario, projeto = montar()
+
+        dubla = ProvedorDubla()
+        tasks.criar_provedor = lambda *a, **k: dubla
+        teste_pptx(db, cli, projeto, dubla, tarefa_processar, tarefa_aplicar)
+
+        dubla_docx = ProvedorDubla()
+        tasks.criar_provedor = lambda *a, **k: dubla_docx
+        teste_docx_ocorrencias(db, cli, projeto, dubla_docx, tarefa_aplicar)
+
+        dubla_srt = ProvedorDubla()
+        tasks.criar_provedor = lambda *a, **k: dubla_srt
+        teste_srt(db, cli, projeto, dubla_srt, tarefa_processar, tarefa_aplicar)
+
+        teste_sem_achado(db, cli, projeto)
+        teste_todos_os_lotes_perdidos(db, cli, projeto)
+    finally:
+        tasks.criar_provedor = criar_provedor_real
+        tasks.aplicar_ajustes_task = tarefa_aplicar._tarefa
+        router_upload.processar_scorm_task = tarefa_processar._tarefa
+        app.dependency_overrides.clear()
+        if db is not None:
+            db.close()
+        # Ambiente de quem roda restaurado — outro script na mesma sessao nao
+        # deve herdar a tabela de precos nem o banco deste teste.
+        for chave, valor in _ANTERIOR.items():
+            if valor is None:
+                os.environ.pop(chave, None)
+            else:
+                os.environ[chave] = valor
+        try:
+            engine.dispose()
+            shutil.rmtree(_TMP, ignore_errors=True)
+        except Exception:
+            pass
+
+    print("\n" + "=" * 70)
+    if _falhas:
+        print(f"{len(_falhas)} FALHA(S) de {_ok + len(_falhas)} verificacoes:")
+        for f in _falhas:
+            print(f"  - {f}")
+        print("=" * 70)
+        return 1
+    print(f"TODAS AS {_ok} VERIFICACOES PASSARAM (caminho completo, custo zero).")
+    print("=" * 70)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

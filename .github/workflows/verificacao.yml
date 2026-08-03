@@ -282,6 +282,24 @@ jobs:
       - name: O que foi e o que NÃO foi revisado
         run: python -m scripts.testar_cobertura
 
+      # O CAMINHO INTEIRO (ROB-1). Até 2026-08-03 este projeto tinha mais de mil
+      # verificações e nenhuma que atravessasse o pipeline: cada elo era provado
+      # sozinho e o ENCAIXE não. Os dois defeitos silenciosos de 2026-08-02
+      # (ocorrências colapsadas num DOCX, `tela_estimada` nula em 812 de 812
+      # linhas) viviam exatamente no encaixe, onde nenhuma verificação de peça
+      # podia enxergá-los. O único teste que ligava tudo — `testar_fluxo` — cobra
+      # da conta de IA e por isso nunca entrou aqui.
+      #
+      # Roda com dublê de IA, sem Celery, sem Redis e sem rede: banco SQLite em
+      # arquivo temporário, `.delay()` executando em processo. Custo zero.
+      #
+      # O teste foi validado por MUTAÇÃO (as quatro estão no cabeçalho do
+      # script): quebrar cada elo de propósito o deixa vermelho. A primeira
+      # mutação passou verde e foi o que revelou que faltava o fixture de DOCX —
+      # a prova de que E2E verde, sozinho, não é evidência de nada.
+      - name: O caminho inteiro com dublê de IA (ROB-1)
+        run: python -m scripts.testar_e2e
+
       # Links entre documentos. Link quebrado em markdown não falha em lugar
       # nenhum: o arquivo continua abrindo e só quem clica descobre. Entrou ao
       # mover os requisitos para docs/requisitos/ — 43 referências de uma vez.

@@ -123,6 +123,23 @@ para verificar de graça", **não** "está tudo certo". Fechar os 100% do T.2
 exigiria um dublê da API da Anthropic (gravar/reproduzir respostas), que é
 trabalho de porte médio ainda não feito.
 
+> **Atualização de 2026-08-03 — o dublê foi feito (ROB-1).**
+> `scripts/testar_e2e.py` entrou na CI: upload por HTTP → worker chamado **em
+> processo** → apontamentos → triagem → aplicação → download, com conferência do
+> arquivo entregue **byte a byte** em PPTX, DOCX e SRT, sem Celery, sem Redis e
+> sem rede. O parágrafo acima subestimava o esforço: o dublê não precisou de
+> gravar/reproduzir respostas reais — responder a partir do lote recebido é
+> suficiente e mais robusto, porque não envelhece junto com o formato da API.
+>
+> **O que o T.2 ainda não cobre, e agora é o resíduo exato:** a fila do Celery, o
+> Redis e a **qualidade** da revisão. O `testar_e2e` prova a mecânica do caminho;
+> `testar_fluxo` continua sendo o único que exercita a infraestrutura real e a IA
+> real, e continua fora da CI por custo.
+>
+> Este é também o item que sustentava a nota de Robustez em 7,0 na §13.3 (*"o
+> caminho ponta a ponta continua sem teste automatizado"*). A nota nova sai da
+> próxima rodada de auditoria, não daqui — quem implementou não se auto-avalia.
+
 **Pontos sólidos**: `scripts/testar_aplicacao.py` usa fakes em memória — zero custo, zero poluição, e ainda assim testa conteúdo real do zip gerado (o mais confiável do conjunto); `scripts/verificar.py` faz checagem real de migração (compara `alembic heads` com o estado do banco, não só "processo rodando") e diff de conteúdo do CSS gerado; as asserções de `testar_fluxo.py`, apesar de não terem teardown, são genuinamente específicas (códigos HTTP, campos exatos, integridade do XLSX, presença de log de auditoria, corrida de cancelamento) — não são testes de fachada.
 
 ---

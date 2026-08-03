@@ -684,6 +684,40 @@ rolar centenas de linhas de volta ao topo era o único caminho. Os botões do ro
 **acionam os do topo** em vez de repetir a lógica, e o estado é espelhado — um habilitado
 embaixo e desabilitado em cima seria pior que não ter o de baixo.
 
+## O caminho inteiro passou a ter rede (ROB-1 — ✅ 2026-08-03)
+
+`scripts/testar_e2e.py`, **68 verificações de custo zero, na CI**: upload por HTTP → worker
+chamado **em processo** (sem Celery, sem Redis) → apontamentos → triagem → aplicação →
+download, e a conferência do **arquivo entregue byte a byte**, em **PPTX, DOCX e SRT**.
+
+Até aqui o projeto tinha mais de mil verificações e **nenhuma que atravessasse o pipeline**:
+cada elo era provado sozinho e o **encaixe não**. É onde viviam os dois defeitos silenciosos
+de 2026-08-02 — ocorrências colapsadas no DOCX e `tela_estimada` nula em 812 de 812 linhas.
+O único teste que ligava tudo (`testar_fluxo`) cobra da conta de IA e por isso nunca entrou
+na CI: o caminho que o usuário percorre era o menos verificado do sistema.
+
+**A dublê responde a partir do lote que recebeu**, procurando o defeito plantado entre os
+fragmentos que o worker extraiu de verdade e copiando o `trecho_original` exato. Dublê que
+inventasse o trecho testaria a si mesma — a ancoragem passaria a receber texto que não
+existe no arquivo e o teste ficaria verde com um pipeline que não localiza nada.
+
+**O ambiente é fixado antes de importar `app`** (banco em arquivo temporário, `SCORM_TEMP_DIR`
+próprio, tabela de preços conhecida, lote de 2 textos para gerar vários lotes). Não é
+conveniência: metade da configuração é lida no import, e o `.env` da máquina de quem programa
+tem provedor, preços e teto que a CI não tem — a armadilha do `testar_parecer`.
+
+**Validado por mutação, e é aí que está a lição.** Quatro mutações no código deixam o teste
+vermelho (chave da reexpansão, timestamp do `.srt`, `lotes_perdidos == total`, `tela_rotulo`).
+**A primeira passou verde na primeira tentativa:** com só PPTX e SRT, o E2E percorria o
+caminho inteiro e **não enxergava** a regressão de 2026-08-02, porque no PPTX o `arquivo`
+varia por slide e a chave antiga ainda distinguia as ocorrências. Foi o que fez nascer o
+fixture de DOCX — onde `arquivo` e `elemento` são **constantes**. *E2E que só exercita o
+formato mais fácil dá o mesmo verde de um que exercita o pior, e custa a mesma confiança.*
+
+**Um defeito nosso apareceu na primeira execução, do lado certo:** o fixture escrevia
+`<p:presentation/>` sem declarar o namespace, e a validação pós-edição do `pacote.py`
+**recusou a entrega** — barreira funcionando sobre um arquivo que ela nem havia alterado.
+
 ## O documento de diretoria afirmava o contrário do sistema (2026-08-03)
 
 Rodada de documentação (DOC-1/DOC-2 do plano de evolução), depois de reler tudo para montar
@@ -749,10 +783,11 @@ passos da CI **deixaram de trazer número**: quatro estavam errados ao mesmo tem
 `verificar_docs.py` passou a **recusar contagem sem data** nos documentos vivos — número de
 verificação envelhece mais rápido que qualquer outra afirmação deste projeto.
 
-**Medição de 2026-08-03: 1.020 verificações numeradas**, rodando os 25 scripts na ordem do
+**Medição de 2026-08-03: 1.088 verificações numeradas**, rodando os 26 scripts na ordem do
 workflow (36 delas são chamadas HTTP reais de rota). Mais quatro passos que travam sem
 contar: `verificar_nomes`, `verificar_js`, `verificar_html_seguro` (88 interpolações
-conferidas) e `verificar_docs`. Números anteriores: 1.018 em 2026-08-02, 763 antes do
+conferidas) e `verificar_docs`. Números anteriores: 1.020 no mesmo dia (antes do
+`testar_e2e`), 1.018 em 2026-08-02, 763 antes do
 `testar_banco`/`testar_auth`/`testar_cobertura`/`testar_renderizador`.
 
 | Passo | O que trava |
@@ -782,6 +817,7 @@ conferidas) e `verificar_docs`. Números anteriores: 1.018 em 2026-08-02, 763 an
 | `testar_renderizador.py` (29) | P3 — captura por navegador, pacote extraído, sondagem por `#N`; tela com rolagem é descartada; **na CI as que exigem Edge são puladas, e ele diz que foram** |
 | `testar_escopo.py` (18) | quem envia escolhe o que revisar; "não pedi" ≠ "está desligado" |
 | `testar_cobertura.py` (40) | a tela **declara o que NÃO foi revisado**; rótulo de tela preenchido; reexpansão de ocorrências por âncora |
+| `testar_e2e.py` (68) | **ROB-1 — o caminho inteiro**: upload → worker em processo → apontamentos → triagem → aplicação → download, conferindo o arquivo entregue byte a byte, em PPTX, DOCX e SRT. Dublê de IA, sem Celery e sem Redis. **Validado por mutação** (4 mutações no cabeçalho do script) |
 | `verificar_docs.py` | link quebrado entre os `.md` (não falha em lugar nenhum sozinho) **e contagem de verificação sem data em documento vivo** (DOC-2) — autotesta a regra antes de varrer |
 
 **Teste não pode afirmar o estado do ambiente de quem roda.** O `testar_parecer` nasceu

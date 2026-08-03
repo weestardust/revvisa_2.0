@@ -26,9 +26,9 @@ foi acionada — **não** uma nota nova: nota nova sai só da auditoria de sexta
 |---|---|---|---|---|
 | Segurança | 6,5 | 7,5+ | SEG-1 a SEG-4 (todos P) | ✅ os quatro; falta SEG-5 (rotação é P e não depende de infra) |
 | Arquitetura | 8,0 | 8,0 (manter) | ARQ-1 se sobrar tempo | ARQ-2 pela metade; `tasks.py` **cresceu** para 3.024 linhas |
-| Robustez | 7,0 | 7,5+ | ROB-1 (E2E com dublê) | ⬜ **é o item da terça** |
+| Robustez | 7,0 | 7,5+ | ROB-1 (E2E com dublê) | ✅ **ROB-1 fechado**, com 4 mutações provando que ele pega defeito; faltam ROB-2/3/4 |
 | Banco | 7,0 | 7,5+ | BD-1 e BD-2 (ambos P) | ✅ os dois; faltam BD-3 e BD-4 |
-| Testes/CI | 6,5 | 7,5+ | TST-1 a TST-3 | ✅ TST-1; TST-2 e TST-3 na quarta e terça |
+| Testes/CI | 6,5 | 7,5+ | TST-1 a TST-3 | ✅ TST-1 e **TST-3 (o E2E, o item mais valioso em aberto)**; falta TST-2 |
 | Operacional | 6,0 | 7,0 | OPS-1 (teto de custo!) | ✅ OPS-1; OPS-2/3/6 na quinta |
 | Documentação | 8,5 | 8,5 (manter) | DOC-1 | ✅ DOC-2 (com lint); DOC-1 parcial — **e a caça achou uma afirmação falsa no documento de diretoria** |
 
@@ -80,7 +80,7 @@ dimensões. Se sobrar tempo, extrair **um** formato (SRT, o mais isolado) como p
 
 | ID | Item | Origem | Esforço | Critério de aceite |
 |---|---|---|---|---|
-| **ROB-1** | **E2E com dublê de IA na CI**: upload → worker (chamado em processo, sem Celery) → apontamentos → triagem → aplicação → pacote, com `ProvedorFalso`. É o `testar_fluxo.py` sem custo e sem infra | §13.3 ("o caminho ponta a ponta continua sem teste automatizado") | M | O fluxo inteiro roda na CI para PPTX **e** SRT; quebra se qualquer elo do pipeline quebrar; zero chamadas pagas |
+| ~~**ROB-1**~~ ✅ | **E2E com dublê de IA na CI**: upload → worker (chamado em processo, sem Celery) → apontamentos → triagem → aplicação → pacote. É o `testar_fluxo.py` sem custo e sem infra | §13.3 ("o caminho ponta a ponta continua sem teste automatizado") | M | ✅ **2026-08-03.** `scripts/testar_e2e.py`, **68 verificações**, na CI: PPTX, **DOCX** e SRT, com conferência do arquivo entregue byte a byte, trilha de auditoria das quatro ações e aritmética de custo dentro do pipeline real. Sem Celery, sem Redis, sem rede. **O critério "quebra se qualquer elo quebrar" foi provado por mutação** — quatro mutações no código, todas acusadas (registro no cabeçalho do script). **A primeira mutação passou verde**, e foi o que revelou a lacuna: com só PPTX e SRT o teste não enxergava a regressão de 2026-08-02, porque no PPTX o `arquivo` varia por slide. Daí o fixture de DOCX, onde `arquivo` e `elemento` são constantes — a condição exata do defeito |
 | ROB-2 | **Cobertura de `ancoragem.py`** (30% → 70%+): CRLF, multibyte, âncora no primeiro/último byte, âncora duplicada, texto novo maior/menor que o original | A.4 (é o módulo que escreve no pacote do cliente) | P–M | `testar_aplicacao.py` ganha seção própria de âncora; casos de borda listados viram verificação |
 | ROB-3 | Checkpoint/retomada por lote: revisão que caiu no lote 7 de 12 retoma do 7, não do 1 | seção 9 item 1 da auditoria (resíduo do W.1: janela de cobrança dupla) | M–G | Derrubar o worker no meio (teste com dublê) e religar não repete lote pago nem duplica apontamento |
 | ROB-4 | Watchdog de detalhe: revisão sem atualização de `etapa_detalhe` por N minutos aparece na tela como "possivelmente travada" antes dos 45 min do abandono | O.2 (família) | P | Tela mostra o aviso; nenhum falso positivo em revisão de lote longo |
@@ -107,7 +107,7 @@ ressalva. Contagens idênticas antes e depois da migração (39 revisões, 812 a
 |---|---|---|---|---|
 | ~~**TST-1**~~ ✅ | `testar_auth.py` (= SEG-3, contado uma vez) | A.3 | P–M | ✅ **2026-08-02** — 96 verificações na CI, entre `testar_marca` e `testar_admin` (primeiro quem entra, depois o que pode fazer). Ver SEG-3 |
 | **TST-2** | **Cobertura medida na CI**: o script de `settrace` da auditoria vira `scripts/medir_cobertura.py`, roda na CI e **falha se a cobertura de `app/` cair abaixo do piso** (começar em 40%, subir o piso conforme sobe a real) | §13.1 | P–M | Número impresso a cada push; regressão abaixo do piso fica vermelha; piso registrado no próprio script com data |
-| TST-3 | E2E com dublê (= ROB-1, contado uma vez) | §13.3 | M | ver ROB-1 |
+| ~~TST-3~~ ✅ | E2E com dublê (= ROB-1, contado uma vez) | §13.3 | M | ✅ **2026-08-03** — ver ROB-1. A CI passou de 25 para 26 scripts e de 1.020 para 1.088 verificações |
 | TST-4 | Lint de `innerHTML` (= SEG-2) | A.1 | P | ver SEG-2 |
 | TST-5 | Metas de módulo: `ancoragem.py` ≥70% (ROB-2), `auth.py` >0% (SEG-3), `upload.py` ≥40% (hoje 6% — o E2E do ROB-1 puxa isso de graça) | §13.1 | — | tabela de cobertura da CI confirma |
 
@@ -278,8 +278,8 @@ sexta.
 | Dia | Bloco | Itens |
 |---|---|---|
 | **Seg (03/08)** | ✅ **Documentos + o pedido com prazo de terceiros** | DOC-1 (parcial: negócio), **DOC-2 fechado com lint**, USO-13, este cronograma. E o **gabarito (P2.7) assumido pelo responsável** — o item com maior tempo de espera do projeto entrou na fila dele no primeiro dia |
-| **Ter (04/08)** | O caminho inteiro sob teste | **ROB-1/TST-3** (E2E com dublê de IA: upload → worker → apontamentos → triagem → aplicação → pacote, para PPTX **e** SRT). É o item mais valioso em aberto e o último elo grande sem rede |
-| **Qua (05/08)** | Fechar o que o ROB-1 revelar + piso de cobertura | **TST-2** (`medir_cobertura.py` na CI, piso inicial 40%), **ROB-2** (ancoragem 30% → 70%) |
+| ~~**Ter (04/08)**~~ | ✅ **Antecipado para segunda** | **ROB-1/TST-3 fechado em 2026-08-03**: E2E com dublê, 68 verificações, PPTX + DOCX + SRT, validado por mutação. Terça fica para **TST-2** (piso de cobertura) e **ROB-2** (ancoragem), que era o bloco de quarta |
+| **Qua (05/08)** | Robustez fina | **ROB-4** (watchdog de detalhe), **ARQ-2** (fechar a metade que falta) e, se o TST-2 revelar módulo descoberto, subir o piso |
 | **Qui (06/08)** | Endurecimento que não depende de ninguém | **Etapa 0 da §6c**: SEG-5 (rotação + apagar a pasta do OneDrive), OPS-6 (`.env` reproduzível), BD-3 (backup), OPS-2 (worker duplicado), OPS-3 (log com rotação), BD-4 |
 | **Sex (07/08)** | Valor + medição da semana | FEAT-3 (parecer no XLSX), USO-17 (teto de telas no **código**, não só no `.env` desta máquina), ARQ-2 (fechar a metade que falta); **nova rodada de auditoria** pelo método da §13; levar OPS-4 (§6c) e FEAT-4 (Builder) para decisão |
 
