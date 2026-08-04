@@ -2,8 +2,8 @@
 scripts/verificar_js.py
 =======================
 
-Confere a SINTAXE do JavaScript embutido nas telas (`app/static/*.html`) —
-custo zero, pensado para a CI.
+Confere a SINTAXE do JavaScript das telas — os arquivos `app/static/*.js` e
+qualquer bloco `<script>` inline que sobre nos `.html`. Custo zero, na CI.
 
     python -m scripts.verificar_js
 
@@ -33,10 +33,9 @@ O que ele NAO cobre (de proposito)
 ----------------------------------
 - **So sintaxe.** `null.foo` continua passando; isso e trabalho de teste, nao de
   parser. O que se compra aqui e a garantia de que o arquivo CARREGA.
-- **Um bloco por vez.** Nome declarado duas vezes em blocos `<script>`
-  diferentes nao e visto. Hoje ha um unico bloco inline por tela; se passarem a
-  ser varios interdependentes, isto vira limitacao real.
-- **Arquivo `.js` externo** nao e varrido — nao existe nenhum no projeto.
+- **Um arquivo/bloco por vez.** Nome declarado duas vezes em unidades diferentes
+  nao e visto. Hoje ha um `.js` so; se passarem a ser varios interdependentes,
+  isto vira limitacao real.
 - `node --check` avalia como script CommonJS. A diferenca pratica para um script
   de navegador e `return` no topo do arquivo, que o Node aceita e o navegador
   recusa. Nao vale um parser proprio para isso.
@@ -78,6 +77,24 @@ def _telas() -> list[str]:
         os.path.join(PASTA_ESTATICA, a)
         for a in os.listdir(PASTA_ESTATICA)
         if a.lower().endswith((".html", ".htm"))
+    )
+
+
+def _arquivos_js() -> list[str]:
+    """
+    Os `.js` de `app/static/`.
+
+    Existe desde 2026-08-04 (SEG-7): o JavaScript da tela saiu do bloco inline
+    para `app.js`, e este script FALHAVA quando nao achava bloco inline nenhum —
+    a trava contra varredura vazia teria acusado a extracao como defeito. A trava
+    continua, agora contando as duas formas juntas.
+    """
+    if not os.path.isdir(PASTA_ESTATICA):
+        return []
+    return sorted(
+        os.path.join(PASTA_ESTATICA, a)
+        for a in os.listdir(PASTA_ESTATICA)
+        if a.lower().endswith(".js")
     )
 
 
@@ -159,6 +176,18 @@ def main() -> int:
     falhas: list[str] = []
     blocos_total = 0
 
+    # Arquivos .js primeiro: desde o SEG-7 e onde o JavaScript da tela mora.
+    for caminho in _arquivos_js():
+        with open(caminho, encoding="utf-8") as f:
+            codigo = f.read()
+        rel = os.path.relpath(caminho, RAIZ).replace(os.sep, "/")
+        blocos_total += 1
+        # `linha_inicial=1`: o arquivo e o proprio codigo, sem deslocamento.
+        erro = _conferir_bloco(codigo, 1, modulo=caminho.endswith(".mjs"))
+        if erro:
+            falhas.append(f"{rel}:\n{erro}")
+        print(f"    {rel}: arquivo ({codigo.count(chr(10)) + 1} linhas)")
+
     for caminho in telas:
         with open(caminho, encoding="utf-8") as f:
             html = f.read()
@@ -183,11 +212,14 @@ def main() -> int:
 
         print(f"    {rel}: {blocos} bloco(s) inline")
 
-    print(f"\n  {len(telas)} tela(s), {blocos_total} bloco(s) de script\n")
+    print(f"\n  {len(telas)} tela(s), {len(_arquivos_js())} arquivo(s) .js, "
+          f"{blocos_total} unidade(s) de script\n")
 
     if blocos_total == 0:
-        print("  ERRO: nenhum bloco <script> inline encontrado — a varredura")
-        print("  provavelmente parou de funcionar (o index.html tem um).")
+        print("  ERRO: nenhum JavaScript encontrado — nem arquivo .js em")
+        print("  app/static/, nem bloco <script> inline. A varredura")
+        print("  provavelmente parou de funcionar: desde 2026-08-04 o JS da tela")
+        print("  vive em app/static/app.js, e ele existe.")
         print("=" * 70)
         return 1
 

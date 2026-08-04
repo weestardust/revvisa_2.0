@@ -39,6 +39,17 @@ RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HTML = os.path.join(RAIZ, "app", "static", "index.html")
 CSS = os.path.join(RAIZ, "app", "static", "app.css")
 
+# O JS da tela saiu do `index.html` em 2026-08-04 (SEG-7) e leva com ele CENTENAS
+# de nomes de classe: a tabela de apontamentos, o modal do print e o painel de
+# custos sao todos montados por template literal.
+#
+# **Este arquivo TEM de ser varrido junto.** Se o gerador olhasse so o HTML, as
+# classes que existem apenas no JS sairiam do CSS e os elementos apareceriam sem
+# estilo em producao — sem erro, sem aviso, sem nada acusar. E o mesmo risco que
+# ja estava anotado no projeto sobre classe montada em tempo de execucao
+# (`border-${cor}-300`), agora valendo para o arquivo inteiro.
+FONTES = (HTML, os.path.join(RAIZ, "app", "static", "app.js"))
+
 # --------------------------------------------------------------------------
 # Paleta
 # --------------------------------------------------------------------------
@@ -490,10 +501,18 @@ def main() -> int:
                    help="apenas verifica se o CSS em disco esta atualizado")
     args = p.parse_args()
 
-    with open(HTML, encoding="utf-8") as f:
-        html = f.read()
+    fontes = []
+    for caminho in FONTES:
+        if not os.path.exists(caminho):
+            # Falha alto em vez de gerar CSS pela metade: fonte que desapareceu
+            # produziria um `app.css` menor e plausivel, e o sintoma apareceria
+            # como elemento sem estilo na tela do cliente.
+            print(f"ERRO: fonte de classes nao encontrada: {caminho}", file=sys.stderr)
+            return 1
+        with open(caminho, encoding="utf-8") as f:
+            fontes.append(f.read())
 
-    css, desconhecidas = gerar(html)
+    css, desconhecidas = gerar("\n".join(fontes))
 
     if desconhecidas:
         print("ERRO: classes sem regra conhecida no gerador:", file=sys.stderr)

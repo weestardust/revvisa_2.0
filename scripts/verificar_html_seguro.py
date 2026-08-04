@@ -464,27 +464,41 @@ def main() -> int:
         print(f"\n  ERRO: pasta nao encontrada: {PASTA_ESTATICA}")
         return 1
 
-    telas = sorted(
+    # Desde 2026-08-04 (SEG-7) o JavaScript da tela mora em `app/static/app.js`.
+    # Varrer so os `.html` deixaria de fora exatamente o arquivo onde conteudo de
+    # cliente vira HTML — e a trava de "varredura vazia" logo abaixo acusaria a
+    # extracao como se fosse defeito, o que e o alarme certo pelo motivo errado.
+    #
+    # Efeito colateral bem-vindo: num `.js` nao existe comentario HTML, e foi um
+    # `<!-- ... -->` com crase dentro que derrubou o login em 2026-08-01. Varrer
+    # JavaScript de verdade e mais simples do que varrer JavaScript embutido em
+    # HTML — a dessincronia de 2026-08-02, que fez este lint cobrir so 68% do
+    # codigo, nasceu justamente dessa mistura.
+    fontes = sorted(
         os.path.join(PASTA_ESTATICA, a)
         for a in os.listdir(PASTA_ESTATICA)
-        if a.lower().endswith((".html", ".htm"))
+        if a.lower().endswith((".html", ".htm", ".js"))
     )
-    if not telas:
-        print(f"\n  ERRO: nenhuma tela encontrada em {PASTA_ESTATICA}")
+    if not fontes:
+        print(f"\n  ERRO: nenhuma tela nem .js encontrado em {PASTA_ESTATICA}")
         return 1
 
     falhas = []
     conferidas = 0
 
-    for caminho in telas:
+    for caminho in fontes:
         with open(caminho, encoding="utf-8") as f:
             html = f.read()
         rel = os.path.relpath(caminho, RAIZ).replace(os.sep, "/")
         do_arquivo = 0
 
-        for bloco in _RE_SCRIPT.finditer(html):
-            codigo = bloco.group(1)
-            base = bloco.start(1)
+        if caminho.lower().endswith(".js"):
+            # O arquivo inteiro E o codigo: uma "unidade" comecando no byte 0.
+            unidades = [(html, 0)]
+        else:
+            unidades = [(b.group(1), b.start(1)) for b in _RE_SCRIPT.finditer(html)]
+
+        for codigo, base in unidades:
 
             # Conferencia independente: nenhuma crase-com-tag pode ter ficado
             # fora do que a varredura enxergou. Ver `_crases_nao_cobertas`.
@@ -514,7 +528,7 @@ def main() -> int:
         # Mesma trava do `testar_rotas.py` e do `verificar_js.py`: varredura que
         # nao acha nada passaria verde sem ter verificado coisa alguma.
         print("  ERRO: nenhuma interpolacao encontrada — a varredura")
-        print("  provavelmente parou de funcionar (o index.html tem dezenas).")
+        print("  provavelmente parou de funcionar (o app.js tem dezenas).")
         print("=" * 70)
         return 1
 

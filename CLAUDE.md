@@ -825,6 +825,41 @@ existe, e documentos que erram sobre o próprio produto. Detalhes na
   `ANTHROPIC_API_KEY` e `SECRET_KEY` em uso têm impressão digital **idêntica** à cópia no
   OneDrive; o grave é o `SECRET_KEY`, que forja token de AdminGlobal sem senha e sem log.
 
+## O JS saiu do HTML e a CSP fechou (SEG-7 — ✅ 2026-08-04)
+
+A dívida declarada no SEG-4 foi quitada: o bloco `<script>` inline de 2.826 linhas saiu
+para **`app/static/app.js`** e `script-src` virou **`'self'`**. Antes disso a CSP **não
+impedia a execução** do XSS do A.1 — `'unsafe-inline'` autoriza `<img src=x onerror=...>`,
+que é a forma exata do payload; ela continha só o que ele faria depois.
+
+Barato e sem risco por duas coisas **medidas antes de mexer**: havia **um** único bloco
+`<script>`, no fim do body (arquivo externo na mesma posição tem a mesma semântica de
+execução), e **zero** atributos de evento inline na tela inteira, então nada dependia da
+permissão que estava sendo retirada. `style-src` **continua** com `'unsafe-inline'`
+(sobraram um `<style>` e dois `style=`) — dívida menor e de outra natureza, declarada no
+módulo em vez de escondida.
+
+**Seis verificações assumiam que o JavaScript morava dentro do HTML**, e três delas
+passariam **verdes conferindo menos**:
+
+| Verificação | O que aconteceria sem ajuste |
+|---|---|
+| `gerar_css.py` | classes escritas só no JS sairiam do CSS — elemento sem estilo em produção, sem erro nenhum. **Prova de que nada se perdeu: o `app.css` gerado é byte a byte idêntico ao anterior** |
+| `verificar_acessibilidade.py` | caiu de **10 `<th>` para 6** e de **7 `<svg>` para 6** — quatro cabeçalhos de tabela e um ícone deixaram de ser olhados, em silêncio, com resultado verde |
+| `verificar_html_seguro.py` | varreria zero interpolação; a trava de "varredura vazia" acusaria a extração como defeito. Com o ajuste: **as mesmas 88 de antes** |
+| `verificar_js.py` | **falhava** por não achar bloco inline (a trava certa, pelo motivo errado) |
+| `testar_visual.py` / `testar_falhas.py` | ficaram vermelhas procurando no HTML o que virou JS |
+| `testar_auth.py` | exigia `'unsafe-inline'` **presente** — era a escolha deliberada da época. Agora exige o contrário, e é a asserção mais forte do bloco |
+
+**Lição da rodada, e ela aconteceu na minha própria prova:** o primeiro teste no navegador
+deu *"0 violações de CSP"* e eu quase registrei isso como evidência. O **controle** —
+página com script inline sob `script-src 'self'`, onde a violação *tem* de aparecer —
+também deu **0**, e foi o que revelou que meu coletor descartava as mensagens no laço de
+espera. A CSP estava certa desde o início; a **medição** é que não media. Corrigido o
+coletor: controle acusa 1, tela real 0, `esc` é função. É a quinta vez que este projeto
+tropeça na mesma família — *toda verificação precisa provar que verificou, não só que
+passou* —, e a primeira em que o tropeço foi de quem estava verificando.
+
 ## CI (GitHub Actions)
 
 `.github/workflows/verificacao.yml` roda a cada push/PR em `master`, tudo a custo zero e

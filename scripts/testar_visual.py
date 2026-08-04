@@ -526,8 +526,15 @@ def main() -> int:
     import re
 
     raiz = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    html = open(os.path.join(raiz, "app", "static", "index.html"),
-                encoding="utf-8").read()
+    # Le a tela INTEIRA — marcacao e comportamento. O JavaScript saiu do
+    # `index.html` para `app.js` em 2026-08-04 (SEG-7), e ler so o HTML fez esta
+    # verificacao nao achar mais `TIPOS_ENTRADA`. Concatenar os dois mantem o
+    # teste valido em qualquer dos dois sentidos, hoje e se algo voltar para o
+    # HTML amanha.
+    html = "\n".join(
+        open(os.path.join(raiz, "app", "static", nome), encoding="utf-8").read()
+        for nome in ("index.html", "app.js")
+    )
     from app.api.routers.upload import _EXTENSOES_ACEITAS
 
     bloco = re.search(r"const TIPOS_ENTRADA = \[(.*?)\n\];", html, re.S)

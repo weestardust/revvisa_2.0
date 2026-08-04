@@ -14,8 +14,8 @@ substituisse. O que estes cabecalhos fazem e reduzir o ESTRAGO de um XSS que
 escape das duas primeiras redes — e reduzir o estrago de um XSS e uma pergunta
 diferente de impedi-lo.
 
-Concretamente, com a politica abaixo um payload injetado ainda executa (ver a
-secao "A divida do 'unsafe-inline'"), mas deixa de conseguir:
+Concretamente, com a politica abaixo um payload injetado nao executa, e ainda
+que executasse deixaria de conseguir:
 
     - carregar `<script src="https://servidor-do-atacante/...">`  (script-src)
     - mandar o token do `localStorage` para fora por fetch/XHR   (connect-src)
@@ -26,34 +26,38 @@ secao "A divida do 'unsafe-inline'"), mas deixa de conseguir:
 Ou seja: o token de sessao, que hoje mora no `localStorage` e e o alvo obvio
 de um XSS neste sistema, deixa de ter para onde ir.
 
-A divida do 'unsafe-inline' (e o que custa quitar)
---------------------------------------------------
-`app/static/index.html` e uma SPA de arquivo unico: todo o JavaScript da tela
-vive num unico bloco `<script>` INLINE (hoje ~2.400 linhas), e ha tambem um
-bloco `<style>` inline com a animacao da barra de progresso. Uma politica sem
-`'unsafe-inline'` em `script-src` faria o navegador descartar esse bloco
-inteiro — exatamente o mesmo efeito da crase perdida de 2026-08-01, quando
-ninguem conseguiu logar. Por isso o `'unsafe-inline'` esta aqui: nao e
-descuido, e o preco de a tela ser um arquivo so.
+A divida do 'unsafe-inline' foi QUITADA em 2026-08-04 (SEG-7)
+------------------------------------------------------------
+Ate 2026-08-03 esta politica trazia `script-src 'self' 'unsafe-inline'`, porque
+todo o JavaScript da tela vivia num unico bloco `<script>` inline dentro do
+`index.html` — e uma politica sem `'unsafe-inline'` faria o navegador descartar
+esse bloco inteiro, com o mesmo efeito da crase perdida de 2026-08-01, quando
+ninguem conseguiu logar.
 
-O preco dele: `'unsafe-inline'` tambem autoriza atributos de evento inline
-(`<img src=x onerror=...>`), que e justamente a forma do payload do A.1. Logo,
-esta CSP **nao bloqueia a execucao** do XSS do A.1 — bloqueia o que ele
-conseguiria fazer depois. Escrever o contrario seria vender protecao que nao
-existe.
+O problema de manter assim: **`'unsafe-inline'` tambem autoriza atributo de
+evento inline** (`<img src=x onerror=...>`), que e exatamente a forma do payload
+do achado A.1. Enquanto ele estava aqui, esta CSP nao impedia a EXECUCAO do XSS;
+impedia so o que ele faria depois. A documentacao dizia isso com todas as
+letras, e continuar dizendo seria escolher explicar a brecha em vez de fecha-la.
 
-Como quitar (nao e feito aqui de proposito — mexeria no `index.html`, que e o
-arquivo mais movimentado do projeto):
+O que foi feito, na ordem: o bloco saiu para `app/static/app.js` (2.826 linhas),
+a pagina passou a carregar `<script src="/static/app.js">`, e `script-src` virou
+`'self'`. Duas coisas tornaram a troca barata e sem risco, e as duas foram
+medidas antes:
 
-    1. Extrair o bloco `<script>` para `app/static/app.js` e o `<style>` para
-       o CSS gerado; a pagina passa a carregar `<script src="/static/app.js">`.
-    2. Trocar `script-src 'self' 'unsafe-inline'` por `script-src 'self'`.
-    3. `scripts/verificar_js.py` passa a checar o arquivo, nao o bloco inline.
+    - o `index.html` tinha **um** unico bloco `<script>`, no fim do body — o
+      arquivo externo na mesma posicao tem a mesma semantica de execucao;
+    - **zero** atributos de evento inline (`onclick=`, `onchange=`...) na tela
+      inteira, entao nada dependia da permissao que estava sendo retirada.
 
-Um `nonce` resolveria o item 2 sem o item 1, mas exigiria gerar a pagina por
-template a cada requisicao — hoje o `index.html` sai como arquivo estatico
-(`FileResponse`), e um nonce fixo em arquivo estatico nao vale nada. Extrair o
-JS e o caminho mais curto e o mais barato de manter.
+`style-src` **continua** com `'unsafe-inline'`: sobraram dois atributos `style=`
+e um bloco `<style>` com a animacao da barra de progresso. E divida menor e de
+outra natureza — CSS injetado nao executa codigo —, e fica declarada aqui em vez
+de escondida.
+
+Um `nonce` resolveria sem extrair o arquivo, mas exigiria gerar a pagina por
+template a cada requisicao: hoje o `index.html` sai como arquivo estatico
+(`FileResponse`), e nonce fixo em arquivo estatico nao vale nada.
 
 Por que a documentacao interativa tem politica propria
 ------------------------------------------------------
@@ -156,11 +160,16 @@ _CSP_APLICACAO: tuple[tuple[str, str], ...] = (
     # ja passaria pela politica atual, mas infla um PNG de 887 KB para ~1,2 MB
     # de string no DOM.
     ("img-src", "'self' data: blob:"),
-    # 'unsafe-inline': o JS da tela e um bloco inline. Ver a secao "A divida do
-    # 'unsafe-inline'" no topo deste arquivo antes de mexer.
-    ("script-src", "'self' 'unsafe-inline'"),
-    # Mesma razao: ha um bloco `<style>` inline (animacao da barra) e dois
-    # atributos `style=` no HTML.
+    # SEM 'unsafe-inline' desde 2026-08-04 (SEG-7): o JS da tela mora em
+    # `/static/app.js`. Esta e a diretiva que decide se o payload do A.1
+    # EXECUTA — `'unsafe-inline'` autoriza `<img src=x onerror=...>`, e sem ele
+    # o navegador recusa tanto o atributo de evento quanto qualquer `<script>`
+    # injetado no corpo da pagina. Nao recolocar sem ler a secao "A divida do
+    # 'unsafe-inline' foi QUITADA" no topo deste arquivo.
+    ("script-src", "'self'"),
+    # `style-src` CONTINUA com 'unsafe-inline', e e divida declarada: sobraram um
+    # bloco `<style>` (animacao da barra de progresso) e dois atributos `style=`.
+    # E de outra natureza — CSS injetado nao executa codigo.
     ("style-src", "'self' 'unsafe-inline'"),
     # fetch/XHR so para a propria origem. E esta diretiva que impede o token do
     # `localStorage` de ser enviado para o servidor de um atacante.

@@ -39,6 +39,15 @@ RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HTML = os.path.join(RAIZ, "app", "static", "index.html")
 CSS = os.path.join(RAIZ, "app", "static", "app.css")
 
+# O JS da tela saiu para `app.js` em 2026-08-04 (SEG-7), e **boa parte da
+# marcacao nasce nele**: a tabela de apontamentos, o modal do print, o painel de
+# custos. Varrer so o `index.html` fez esta verificacao passar de 10 para 6 `<th>`
+# e de 7 para 6 `<svg>` conferidos — quatro cabecalhos de tabela e um icone
+# deixaram de ser olhados, em silencio, com resultado VERDE. Foi o achado que
+# esta linha existe para nao repetir: acessibilidade que confere menos nao
+# reclama, so parabeniza.
+FONTES_MARCACAO = (HTML, os.path.join(RAIZ, "app", "static", "app.js"))
+
 _ok = 0
 _problemas: list[str] = []
 
@@ -255,8 +264,16 @@ def main() -> int:
     print("AUDITORIA DE ACESSIBILIDADE - WCAG 2.1 AA (analise estatica)")
     print("=" * 70)
 
-    with open(HTML, encoding="utf-8") as f:
-        html = f.read()
+    partes = []
+    for caminho in FONTES_MARCACAO:
+        if not os.path.exists(caminho):
+            # Falha alto: fonte ausente reduziria o que e conferido, e o script
+            # imprimiria "todas passaram" tendo olhado menos. Ver FONTES_MARCACAO.
+            print(f"ERRO: fonte de marcacao nao encontrada: {caminho}", file=sys.stderr)
+            return 1
+        with open(caminho, encoding="utf-8") as f:
+            partes.append(f.read())
+    html = "\n".join(partes)
     with open(CSS, encoding="utf-8") as f:
         css = f.read()
 

@@ -291,10 +291,16 @@ def main() -> int:
 
     # --- 6. A tela usa o campo -------------------------------------------
     print("\n6. A tela mostra o motivo")
-    html = open(
-        os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                     "app", "static", "index.html"),
-        encoding="utf-8").read()
+    # Marcacao E comportamento: o JavaScript da tela saiu do `index.html` para
+    # `app.js` em 2026-08-04 (SEG-7), e as tres verificacoes abaixo sao sobre o
+    # que o JS faz com o campo `erro`. Ler so o HTML as deixou vermelhas sem
+    # nenhum defeito de produto por tras.
+    _est = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                        "app", "static")
+    html = "\n".join(
+        open(os.path.join(_est, nome), encoding="utf-8").read()
+        for nome in ("index.html", "app.js")
+    )
 
     checar("s.erro" in html, "a tela le `s.erro` do status")
     checar(

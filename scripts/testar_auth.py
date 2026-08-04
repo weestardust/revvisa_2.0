@@ -637,11 +637,24 @@ def teste_cabecalhos(cli, ativo) -> None:
            "form-action 'self': se o JS cair, o form nativo ainda posta para casa")
     checar("object-src 'none'" in csp, "object-src 'none'")
 
-    # A divida declarada. O teste NAO exige que o `unsafe-inline` saia — exige
-    # que ele so exista onde a tela precisa e que ninguem o acrescente em
-    # `default-src`, o que valeria para tudo de uma vez.
-    checar("script-src 'self' 'unsafe-inline'" in csp,
-           "script-src permite o inline (o JS da tela e um bloco `<script>` unico)")
+    # A divida foi QUITADA em 2026-08-04 (SEG-7): o JS saiu para
+    # `/static/app.js` e `script-src` virou `'self'`. Ate 2026-08-03 esta
+    # verificacao exigia o contrario — que o `'unsafe-inline'` estivesse
+    # presente —, porque era a escolha deliberada da epoca e o teste existia
+    # para ela nao ser desfeita por acidente. Agora ela guarda o outro lado, e e
+    # a assercao mais importante deste bloco: `'unsafe-inline'` em `script-src`
+    # autoriza `<img src=x onerror=...>`, que e a forma exata do payload do
+    # achado A.1. Com ele fora, a CSP passa a impedir a EXECUCAO do XSS, nao
+    # apenas o que ele faria depois.
+    checar("script-src 'self'" in csp and "script-src 'self' 'unsafe-inline'" not in csp,
+           "script-src 'self' SEM 'unsafe-inline' — a CSP impede o payload do A.1",
+           csp)
+    # `style-src` continua com o inline, e isso e proposital: sobraram um bloco
+    # `<style>` e dois atributos `style=`. CSS injetado nao executa codigo, e a
+    # divida esta declarada no modulo. O teste fixa o estado para a diferenca
+    # entre as duas diretivas nao ser lida como esquecimento.
+    checar("style-src 'self' 'unsafe-inline'" in csp,
+           "style-src ainda aceita inline (divida menor, declarada)")
     checar("default-src 'self';" in csp or csp.endswith("default-src 'self'"),
            "`default-src` continua so 'self' — o unsafe-inline nao vazou para ele",
            csp)
