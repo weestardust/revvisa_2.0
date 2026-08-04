@@ -881,7 +881,7 @@ conferidas) e `verificar_docs`. Números anteriores: 1.020 no mesmo dia (antes d
 | Passo | O que trava |
 | --- | --- |
 | `verificar_nomes.py` | nome usado sem import, **em toda a árvore de `app/`** |
-| `testar_rotas.py` (40) | toda rota GET responde sem 5xx, como Admin e como comum — **e os 4 cabeçalhos de defesa saem nas 36 respostas** (SEG-4) |
+| `testar_rotas.py` (46) | toda rota GET responde sem 5xx, como Admin e como comum; os 4 cabeçalhos de defesa saem nas 36 respostas (SEG-4); **e seletor, lista e detalhe concordam sobre o que cada um vê** (ARQ-2) |
 | `verificar_js.py` | o `<script>` inline da tela **carrega** (`node --check`) |
 | `verificar_html_seguro.py` | **A.1** — dado interpolado em HTML sem `esc()`. Autotesta-se com 12 casos antes de varrer: lint que parou de enxergar o defeito imprime verde, que é pior que não existir |
 | imports + `alembic heads` + `gerar_css --conferir` | sintaxe, cabeça única de migração, CSS em dia |

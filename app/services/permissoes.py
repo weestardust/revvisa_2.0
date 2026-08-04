@@ -54,6 +54,46 @@ def e_admin(usuario: Usuario) -> bool:
     return usuario.role == RoleUsuario.ADMIN_GLOBAL
 
 
+def restringir_aos_projetos_visiveis(stmt, usuario: Usuario, coluna_projeto):
+    """
+    Aplica a regra de visibilidade a uma CONSULTA de listagem (ARQ-2 / achado V.3).
+
+    As duas funcoes acima respondem "esta pessoa pode ver ESTE registro?" e
+    levantam 404 quando nao. Esta responde a outra metade da mesma regra: "quais
+    registros esta pessoa ve numa lista?". Sao perguntas diferentes com **a mesma
+    politica** — e e por isso que precisam morar juntas.
+
+    Ate 2026-08-04 esta parte estava reimplementada inline em `revisoes.py`, em
+    dois endpoints (achado V.3 da auditoria, aberto desde julho). A metade que
+    faltava era exatamente esta: o `e_admin()` ja havia centralizado a *pergunta*
+    sobre papel, mas cada listagem montava o proprio `join` com `UsuarioProjeto`.
+
+    O risco de manter duplicado nao e teorico e nao e sobre elegancia: uma
+    mudanca de politica aplicada aqui **nao propagaria** para as listagens, e o
+    sintoma seria a tela mostrando linha que a rota de detalhe recusa com 404 —
+    ou, na direcao pior, mostrando o que nao devia.
+
+    Args:
+        stmt: o `select()` em construcao.
+        usuario: o autenticado.
+        coluna_projeto: a coluna que guarda o id do projeto NESTA consulta
+            (`ProjetoCurso.id` numa lista de projetos, `RevisaoSCORM.projeto_id`
+            numa lista de revisoes). Explicito de proposito: adivinhar a coluna
+            exigiria inspecionar o `select`, e errar aqui vazaria dado de outro
+            cliente sem levantar erro nenhum.
+
+    Returns:
+        O mesmo `stmt` para AdminGlobal; com o `join` restritivo para os demais.
+    """
+    # Deny-by-default: qualquer papel diferente de AdminGlobal precisa de vinculo
+    # explicito em `usuarios_projetos`.
+    if e_admin(usuario):
+        return stmt
+    return stmt.join(
+        UsuarioProjeto, UsuarioProjeto.projeto_id == coluna_projeto
+    ).where(UsuarioProjeto.usuario_id == usuario.id)
+
+
 def _tem_vinculo(db: Session, usuario_id: int, projeto_id: int) -> bool:
     """Verifica o vinculo explicito usuario<->projeto (RF-003)."""
     return (

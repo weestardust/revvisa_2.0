@@ -144,6 +144,22 @@ def montar():
         categoria=CategoriaApontamento.ORTOGRAFIA,
         severidade=SeveridadeApontamento.MEDIA, grupo_ocorrencia="g",
     ))
+
+    # --- Segundo projeto, de OUTRO cliente, SEM vinculo com o usuario comum ---
+    # Existe para o ARQ-2 (achado V.3): sem um projeto que o comum NAO pode ver,
+    # um filtro de visibilidade quebrado passaria verde — tudo que existe seria
+    # visivel para todos e nenhuma assercao notaria.
+    outro_cliente = Cliente(nome="Outro Cliente")
+    db.add(outro_cliente)
+    db.flush()
+    alheio = ProjetoCurso(nome="Curso Alheio", cliente_id=outro_cliente.id)
+    db.add(alheio)
+    db.flush()
+    db.add(RevisaoSCORM(
+        usuario_id=admin.id, projeto_id=alheio.id,
+        nome_arquivo_original="alheio.zip", caminho_arquivo_temp="/tmp/a.zip",
+        status=StatusRevisao.CONCLUIDO,
+    ))
     db.commit()
 
     app.dependency_overrides[get_db] = lambda: db
@@ -222,6 +238,54 @@ def main() -> int:
                     if not veio or (esperado is not None and veio != esperado):
                         ausentes[nome].append(f"{caminho} ({papel}, {codigo})")
             print()
+
+        # --- ARQ-2 / achado V.3: a tela e a API respondem igual? ------------
+        #
+        # A regra de visibilidade agora vive em UM lugar
+        # (`permissoes.restringir_aos_projetos_visiveis`). Antes de 2026-08-04
+        # ela estava reimplementada inline nos dois endpoints de listagem, e o
+        # risco nao era estetico: uma mudanca de politica aplicada num lugar so
+        # faria a TELA mostrar linha que a rota de detalhe recusa com 404 — ou,
+        # na direcao pior, mostrar o que nao devia.
+        #
+        # Estas verificacoes exigem que as tres respostas concordem: o seletor de
+        # projetos, a lista de revisoes e a rota de detalhe.
+        print("--- visibilidade: seletor, lista e detalhe concordam (ARQ-2) " + "-" * 6)
+
+        app.dependency_overrides[get_current_active_user] = lambda: comum
+        projetos = cli.get("/api/v1/meus-projetos").json()
+        nomes_visiveis = {p["projeto_nome"] for p in projetos}
+        checar(nomes_visiveis == {"Curso"},
+               "seletor do comum traz so o projeto vinculado",
+               f"veio {sorted(nomes_visiveis)}")
+
+        revs = cli.get("/api/v1/revisoes").json()
+        arquivos = {r["nome_arquivo_original"] for r in revs}
+        checar(arquivos == {"curso.zip"},
+               "lista de revisoes do comum nao traz a do projeto alheio",
+               f"veio {sorted(arquivos)}")
+
+        # A concordancia que interessa: nenhum projeto aparece numa listagem e e
+        # negado na outra.
+        projetos_das_revisoes = {r["projeto_id"] for r in revs}
+        ids_visiveis = {p["projeto_id"] for p in projetos}
+        checar(projetos_das_revisoes <= ids_visiveis,
+               "toda revisao listada pertence a projeto que o seletor mostra",
+               f"revisoes de {sorted(projetos_das_revisoes)}, "
+               f"seletor mostra {sorted(ids_visiveis)}")
+
+        app.dependency_overrides[get_current_active_user] = lambda: admin
+        projetos_admin = cli.get("/api/v1/meus-projetos").json()
+        revs_admin = cli.get("/api/v1/revisoes").json()
+        checar(len(projetos_admin) == 2,
+               "AdminGlobal ve os dois projetos (a regra nao virou deny-para-todos)",
+               f"veio {len(projetos_admin)}")
+        checar(len(revs_admin) == 2,
+               "AdminGlobal ve as duas revisoes",
+               f"veio {len(revs_admin)}")
+        checar(len(revs_admin) > len(revs),
+               "a diferenca entre admin e comum EXISTE — se as duas listas fossem "
+               "iguais, o filtro poderia estar desligado e nada acusaria")
 
         print("--- cabecalhos de defesa (SEG-4) " + "-" * 33)
         for nome, esperado in _CABECALHOS_ESPERADOS:

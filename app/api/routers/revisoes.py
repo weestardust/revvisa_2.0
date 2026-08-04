@@ -45,7 +45,10 @@ from app.db.models import (
 from app.api.routers.relatorio import _garantir_nao_expirado
 from app.services import cobertura as svc_cobertura
 from app.services.auditoria import registrar as registrar_auditoria
-from app.services.permissoes import e_admin, validar_acesso_revisao
+from app.services.permissoes import (
+    restringir_aos_projetos_visiveis,
+    validar_acesso_revisao,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -269,12 +272,7 @@ def meus_projetos(
         .where(ProjetoCurso.is_active.is_(True), Cliente.is_active.is_(True))
     )
 
-    # Deny-by-default: qualquer papel diferente de AdminGlobal precisa de vinculo.
-    if not e_admin(usuario):
-        stmt = stmt.join(
-            UsuarioProjeto, UsuarioProjeto.projeto_id == ProjetoCurso.id
-        ).where(UsuarioProjeto.usuario_id == usuario.id)
-
+    stmt = restringir_aos_projetos_visiveis(stmt, usuario, ProjetoCurso.id)
     stmt = stmt.order_by(Cliente.nome, ProjetoCurso.nome)
 
     return [
@@ -318,11 +316,7 @@ def listar_revisoes(
         .join(ProjetoCurso, ProjetoCurso.id == RevisaoSCORM.projeto_id)
     )
 
-    if not e_admin(usuario):
-        stmt = stmt.join(
-            UsuarioProjeto, UsuarioProjeto.projeto_id == RevisaoSCORM.projeto_id
-        ).where(UsuarioProjeto.usuario_id == usuario.id)
-
+    stmt = restringir_aos_projetos_visiveis(stmt, usuario, RevisaoSCORM.projeto_id)
     stmt = stmt.order_by(RevisaoSCORM.id.desc()).limit(limite)
 
     return [
