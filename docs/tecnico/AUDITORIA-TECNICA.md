@@ -797,3 +797,59 @@ código.
   declarado na §14.0. Fica para a confirmação externa que continua pendente.
 - **Nada mais da §14.4** mudou: releitura integral de `app/`, qualidade da
   revisão, concorrência real e chamada paga de IA continuam de fora.
+
+### 14.5 Adendo do mesmo dia: o SEG-5 foi executado, e achou mais do que o §14.3 supunha
+
+Escrito **depois** das notas da §14.3, e por isso não as recalcula — muda o que se
+sabe sobre uma delas.
+
+A §14.3 fechou a justificativa de Segurança em **7,5** dizendo que o que segurava
+a nota não era código: *"`SECRET_KEY` e a chave da Anthropic continuam replicados
+no OneDrive"*. Naquela tarde o SEG-5 foi executado, e o achado era maior:
+
+**N.5 — credencial deste sistema fora do `.env`, em arquivo de anotação.**
+Severidade: **Alto**. Situação: ✅ corrigido no mesmo dia.
+
+Na pasta **ao lado** da que o roteiro mandava apagar havia `API Key.txt`
+(2026-07-29, texto puro, sincronizado pelo OneDrive) contendo:
+
+- uma terceira chave do Gemini, diferente da que estava no `.env`;
+- **as senhas de `admin@revvo.com.br` (AdminGlobal) e `di@revvo.com.br`** — testadas
+  contra o hash do banco: **ainda autenticavam**.
+
+Por que isso é mais grave que o item que o §14.3 nomeou: rotacionar o `SECRET_KEY`
+impede **forjar** token de AdminGlobal. Senha em texto puro dispensa a forja — o
+acesso entra pelo login e o registro de auditoria mostra um acesso legítimo. Não
+há assinatura que distinga.
+
+**Consequência para o achado T.5**, classificado como **Baixo** desde 2026-07-27
+("credenciais hardcoded em `scripts/inicializar.py`"): estava subestimado. O risco
+não era o script conter `Admin@123` — era **a senha de semeadura continuar válida**
+meses depois, em conta AdminGlobal ativa, **e** ter sido copiada para um arquivo de
+anotações sincronizado. As duas metades juntas fazem um Alto, e nenhuma das duas
+aparece lendo só o script.
+
+**Causa do erro de escopo, que é o que importa reter:** em 2026-08-03 a pasta
+antiga foi conferida item por item e o resultado registrado foi *"nada de único
+vive lá"* — verdade sobre a pasta, e irrelevante para a pergunta certa. O achado
+I.2 dizia *"segredos em `.env`"*, e o enunciado do achado definiu o escopo da
+conferência. Segredo não mora só onde o código o lê: mora onde uma pessoa o anotou.
+A pergunta que responde de verdade é **"que credencial deste sistema existe em
+algum lugar sincronizado?"**, e ela só se responde varrendo.
+
+Feito depois: **1.467** arquivos de texto de todo o OneDrive varridos por prefixo
+publicado de fornecedor (Anthropic, OpenAI, Google, GitHub, Slack, AWS, chave
+privada) e pelas duas senhas da casa; mais **11.267** por artefato deste sistema
+(banco, código, `.env`, relatórios). Resultado: **nada deste sistema restou**.
+
+**O que a próxima auditoria deve levar em conta:** a justificativa de Segurança da
+§14.3 foi escrita com o SEG-5 aberto e hoje está **desatualizada para o lado
+conservador**. Não recalculo a nota aqui — quem implementou não se auto-avalia, e
+menos ainda duas vezes no mesmo dia. Fica o registro de que o item que a §14.3
+elegeu como *"o UM item que justifica a nota não ser mais alta"* está fechado, e de
+que apareceu um Alto novo (N.5) que também está fechado.
+
+**Resíduo declarado:** a lixeira online do OneDrive retém o que foi apagado por
+~30 dias (até ~2026-09-03). O conteúdo de credencial que está lá **já é inútil** —
+tudo foi rotacionado. O que permanece é **dado de cliente** (banco antigo com 30
+revisões, ZIP de 43 MB): é confidencialidade, não acesso.

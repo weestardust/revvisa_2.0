@@ -987,6 +987,53 @@ nem `scorm_review.db`. Decisões na [v2.6](docs/requisitos/REQUISITOS-v2.6.md).
   quem está esperando. Ganhou **piso de módulo em 85%** no `medir_cobertura`, o
   primeiro que não é sobre escrever no arquivo do cliente.
 
+## O SEG-5 executado, e o que a conferência anterior não viu (2026-08-04)
+
+O achado **I.2**, aberto desde 2026-07-27, fechou. Rotacionados: `SECRET_KEY`, chave da
+Anthropic (antiga **revogada**) e chave do Gemini. Pasta antiga do OneDrive removida
+(312,9 MB). Detalhes e método em [v2.7](docs/requisitos/REQUISITOS-v2.7.md).
+
+**O roteiro tratava de um arquivo; havia um segundo, na pasta ao lado.** `API Key.txt`
+(29/07, texto puro, sincronizado) trazia uma terceira chave do Gemini **e as senhas de
+`admin@revvo.com.br` e `di@revvo.com.br` — testadas contra o hash do banco, ainda
+autenticavam**. Isso é pior que o `SECRET_KEY`: senha em texto puro dispensa forjar
+token — entra-se pelo login, e a auditoria registra um acesso legítimo, indistinguível do
+verdadeiro. As duas foram trocadas na mesma transação, com `usuario.editar` na trilha.
+
+**O achado T.5 estava subestimado.** Classificado como *Baixo* em julho olhando o script
+(`inicializar.py` tem `Admin@123` fixo), quando o risco real tinha duas metades que não
+estão no script: a senha de semeadura **continuava válida** dez dias depois numa conta
+AdminGlobal ativa, **e** havia sido copiada para um arquivo sincronizado. Registrado como
+**N.5** na §14.5 da auditoria.
+
+**A lição é de método, e é a que fica.** Em 2026-08-03 a pasta foi conferida item por item
+e o registro foi *"nada de único vive lá"* — verdade sobre a pasta, e irrelevante para a
+pergunta certa. O enunciado do achado (*"segredos em `.env`"*) definiu o escopo da
+conferência: conferiu-se o **artefato nomeado**, não o **risco descrito**. Segredo não mora
+só onde o código o lê — mora onde alguém o anotou. A pergunta que responde é *"que
+credencial deste sistema existe em algum lugar sincronizado?"*, e ela só se responde
+**varrendo**: 1.467 arquivos de texto por prefixo publicado de fornecedor (não pela palavra
+"key", que aparece em centenas de arquivos legítimos e daria um resultado indistinguível de
+nenhum) e 11.267 por artefato deste sistema. Nada nosso restou.
+
+**Duas decisões operacionais que ficaram:**
+
+- **`SCORM_TEMP_DIR=C:\revvo-dados\uploads`** — fora do repositório e fora da sincronização.
+  Fecha metade do OPS-7: os uploads pararam de morar na pasta temporária do Windows. **A
+  outra metade nasceu junto:** naquela pasta nada apaga sozinho, e a retenção de 30 dias
+  depende de `scripts/limpeza.py`, que é manual. Agendar `limpeza` e `backup` está em aberto.
+- **Segredo em texto puro no `.env` continua** — a rotação fecha a exposição, não o desenho.
+  Sair disso é a Etapa 0.3 da §6c (cofre do Windows/DPAPI).
+
+**Resíduo declarado:** a lixeira online do OneDrive retém o apagado por ~30 dias (até
+~2026-09-03). O conteúdo de credencial que está lá **já é inútil**; o que permanece é dado
+de cliente — confidencialidade, não acesso.
+
+**E uma lição sobre a ferramenta de conferência:** ao exibir o arquivo suspeito com máscara,
+o limiar era 20 caracteres, e uma credencial de **16** passou inteira para a saída.
+Mascarar por tamanho é chute — senha de aplicativo do Google tem 16. A regra: mascarar **o
+valor de todo par `chave=valor`**, não a sequência que parece longa o bastante.
+
 ## CI (GitHub Actions)
 
 `.github/workflows/verificacao.yml` roda a cada push/PR em `master`, tudo a custo zero e

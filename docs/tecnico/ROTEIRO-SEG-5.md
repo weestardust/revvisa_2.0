@@ -4,6 +4,84 @@
 > Tempo estimado: **20 a 30 minutos**, quase todo em espera de página web.
 > Nada aqui depende de servidor, de decisão de infraestrutura ou de outra pessoa.
 
+## ✅ EXECUTADO em 2026-08-04 — e o roteiro estava incompleto
+
+Tudo abaixo foi feito. Mas o roteiro **subestimou o achado**, e o registro disso vale
+mais que o roteiro em si.
+
+### O que o roteiro previa, e o que se encontrou
+
+O roteiro tratava de **um** arquivo: o `.env` dentro da pasta antiga. Na execução,
+apareceu **um segundo arquivo, na pasta ao lado** — `API Key.txt`, de 2026-07-29,
+em texto puro, ainda sincronizado:
+
+| Conteúdo | Situação ao ser encontrado |
+|---|---|
+| Chave da Claude | a antiga, revogada minutos antes — inofensiva |
+| Chave do **Gemini** (rotulada "Teste - pessoal") | **não** era a do `.env`: uma terceira credencial |
+| `admin@revvo.com.br / Admin@123` | **testado no banco: a senha AINDA autenticava.** AdminGlobal, conta ativa |
+| `di@revvo.com.br / Designer@123` | **testado: também autenticava** |
+
+**Isto é pior do que aquilo que o roteiro existia para consertar.** Trocar o
+`SECRET_KEY` impede que alguém *forje* um token de AdminGlobal. Este arquivo
+entregava o e-mail e a senha: não é preciso forjar nada, basta entrar pela porta
+da frente — e o acesso aparece no log como um login legítimo.
+
+As duas senhas eram as do `scripts/inicializar.py` (achado **T.5** da auditoria,
+"credenciais fixas no script de inicialização", classificado como **Baixo** desde
+julho). Elas nunca foram trocadas depois da primeira execução. O T.5 estava
+subestimado: o risco não era o script — era a senha padrão continuar valendo em
+produção **e** ter sido copiada para um arquivo de anotações.
+
+### A causa do erro, e ela é de método
+
+Em 2026-08-03 eu conferi a pasta antiga item por item e escrevi *"nada de único
+vive lá"*. Estava certo — **sobre a pasta**. Eu não olhei a pasta **ao lado**.
+
+O achado I.2 da auditoria dizia *"segredos reais em `.env`"*, e eu deixei o
+enunciado do achado definir o escopo da conferência. Segredo não mora só onde o
+código o lê: mora onde uma pessoa o anotou para não esquecer. **A pergunta certa
+não era "o `.env` está exposto?", era "que credencial deste sistema existe em
+algum lugar sincronizado?"** — e essa pergunta só se responde varrendo, não
+inspecionando o lugar que já se conhece.
+
+Foi o que se fez depois: varredura de **1.467 arquivos de texto** de todo o
+OneDrive por prefixos publicados pelos fornecedores (Anthropic, OpenAI, Google,
+GitHub, Slack, AWS, chave privada) e pelas duas senhas da casa; mais **11.267
+arquivos** por conteúdo deste sistema (banco, código, relatórios, `.env`).
+
+### O que ficou verdadeiro no fim do dia
+
+| Item | Estado |
+|---|---|
+| `SECRET_KEY` | ✅ trocado (86 caracteres novos) |
+| Chave da Anthropic | ✅ nova em uso, antiga **revogada** no console |
+| Chave do Gemini | ✅ nova em uso; a que estava exposta saiu do `.env` |
+| Senhas de `admin` e `di` | ✅ trocadas, na mesma transação, com registro em `usuario.editar`. Conferido: a nova autentica, **a antiga não** |
+| Pasta antiga (312,9 MB / 17.159 arquivos) | ✅ removida — os dois `.venv` (16.941 arquivos, lixo recriável) em definitivo, os 218 que importavam para a Lixeira |
+| `API Key.txt` | ✅ removido |
+| 3 relatórios de revisão (`.xlsx`) | ✅ movidos para `dados-cliente/` |
+| Varredura de todo o OneDrive | ✅ **nenhuma credencial nem artefato deste sistema restou** |
+
+**O que sobra, e já não é sobre acesso:** a lixeira online do OneDrive guarda o
+que foi apagado por ~30 dias. O conteúdo dela **está inútil** — as duas chaves
+foram revogadas/trocadas, o `SECRET_KEY` também, e as duas senhas também. O que
+resta lá é **dado de cliente** (o banco antigo com 30 revisões e o ZIP de 43 MB):
+é confidencialidade, não acesso, e expira sozinho até **~2026-09-03**.
+
+### Uma lição sobre a própria ferramenta de conferência
+
+Ao imprimir o arquivo achado com os segredos mascarados, a máscara cobria
+sequências de **20 caracteres ou mais**. Uma credencial de **16** passou inteira
+para a saída. **Mascarar por tamanho é um chute**, e segredo curto existe — senha
+de aplicativo do Google tem 16, PIN de serviço tem menos. A regra que fica: ao
+exibir arquivo suspeito, mascarar **o valor de todo par `chave=valor`**, não as
+sequências que parecem longas o bastante.
+
+---
+
+*O roteiro original segue abaixo, sem edição, como registro do que se previa.*
+
 ## Por que hoje, e não numa semana
 
 Duas coisas se juntam neste momento e não vão durar:
