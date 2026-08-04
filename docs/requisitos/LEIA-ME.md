@@ -1,6 +1,6 @@
 # Requisitos — índice
 
-**Vigente: [v2.4](REQUISITOS-v2.4.md)** (2026-08-03) — o caminho inteiro sob teste (ROB-1), a afirmação falsa no documento de diretoria e o lint que impede a próxima.
+**Vigente: [v2.6](REQUISITOS-v2.6.md)** (2026-08-04, tarde) — P0.8 no navegador (teclado, reflow 320px, zoom 200%), os seis defeitos de acessibilidade que a medição achou, e N.3/N.4 fechados.
 
 Cada arquivo aqui é um **adendo datado**, não uma reescrita do anterior. Eles registram
 *por que* cada decisão foi tomada e o que foi medido na época — por isso não são
@@ -27,7 +27,8 @@ documentos dizem o que foi decidido em cada marco, não o que existe hoje.
 | [v2.2](REQUISITOS-v2.2.md) | 2026-08-02 | Cobertura declarada na tela; `tela_estimada` nula em 100% dos apontamentos; ocorrências colapsadas no DOCX; SEG-1/2/3/4, BD-1/2, OPS-1 |
 | [v2.3](REQUISITOS-v2.3.md) | 2026-08-02 | Print da tela no relatório; análise visual medida (US$ 0,0077/tela); renderizador headless com escopo declarado; consumo de IA somava errado |
 | [v2.4](REQUISITOS-v2.4.md) | 2026-08-03 | ROB-1 (o caminho inteiro sob teste, validado por mutação); o relatório de diretoria afirmava que Storyline não era atendido; lint de contagem sem data; `.env` não reproduzível; reprocessar não existe |
-| **[v2.5](REQUISITOS-v2.5.md)** | **2026-08-03 (tarde)** | **MED-1 (o arnês que torna o gabarito barato) e por que a triagem não serve de gabarito; TST-2 (cobertura era 81%, não 41%); ROB-2 (ancoragem a 96,6%); OPS-6; três defeitos achados ao medir: XLSX que quebra com texto do cliente, material de 41/41 revisões apagado, capacidade negada em 4 lugares** |
+| [v2.5](REQUISITOS-v2.5.md) | 2026-08-03 (tarde) | MED-1 (o arnês que torna o gabarito barato) e por que a triagem não serve de gabarito; TST-2 (cobertura era 81%, não 41%); ROB-2 (ancoragem a 96,6%); OPS-6; três defeitos achados ao medir: XLSX que quebra com texto do cliente, material de 41/41 revisões apagado, capacidade negada em 4 lugares |
+| **[v2.6](REQUISITOS-v2.6.md)** | **2026-08-04 (tarde)** | **P0.8 com navegador: teclado ponta a ponta, reflow em 320px e zoom 200% no Edge headless — 6 defeitos reais de WCAG AA corrigidos (o cabeçalho rolava de lado em todas as telas pós-login; o modal do print não levava, prendia nem devolvia o foco). N.3 (`/status` contradizendo a si mesmo) e N.4 (`progresso.py` de 52% para 98%) fechados. E três defeitos do próprio medidor, um deles um falso negativo** |
 
 ## Onde está o resto
 

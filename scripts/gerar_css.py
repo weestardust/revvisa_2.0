@@ -308,10 +308,23 @@ def regra(classe: str) -> str | None:
         "pl": ("padding-left",),
         "m": ("margin",), "mt": ("margin-top",), "mb": ("margin-bottom",),
         "ml": ("margin-left",),
-        "gap": ("gap",), "w": ("width",), "h": ("height",),
+        "gap": ("gap",),
+        # `gap-x`/`gap-y` separados entram com o reflow do cabecalho em 320 px
+        # (P0.8, 2026-08-04): quando a barra passa a quebrar em duas linhas, o
+        # espaco ENTRE as linhas tem de ser menor que o espaco entre os itens —
+        # com `gap` unico, afastar os itens afasta as linhas na mesma medida e a
+        # barra fica alta demais no telefone.
+        "gap-x": ("column-gap",), "gap-y": ("row-gap",),
+        "w": ("width",), "h": ("height",),
     }
-    if "-" in c:
-        eixo, valor = c.split("-", 1)
+    # Dois cortes, e nao um: o eixo pode ter hifen no nome (`gap-x-4`), e o
+    # valor tambem (`p-1.5` nao, mas `gap-x-1.5` sim). Partir sempre pelo
+    # primeiro hifen daria eixo `gap` e valor `x-4`, que nao esta na escala —
+    # e o gerador acusaria a classe como desconhecida.
+    for eixo, valor in (
+        c.split("-", 1) if c.count("-") >= 1 else ("", ""),
+        c.rsplit("-", 1) if c.count("-") >= 1 else ("", ""),
+    ):
         if eixo in eixos and valor in ESPACO:
             return ";".join(f"{p}:{ESPACO[valor]}" for p in eixos[eixo])
 

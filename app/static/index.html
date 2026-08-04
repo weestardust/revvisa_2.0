@@ -65,7 +65,20 @@
 <div id="app" hidden class="min-h-screen flex flex-col">
 
   <header class="bg-marca-900 text-white">
-    <div class="max-w-6xl mx-auto px-4 h-16 flex items-center justify-between">
+    <!-- `flex-wrap` + `sm:h-16` em vez de `h-16` fixo: reflow em 320 px
+         (WCAG 1.4.10, achado da medição com navegador em 2026-08-04). A barra
+         tinha logo + menu + e-mail + Sair numa única linha que não quebrava, e
+         media 477 px num viewport de 320 — ou seja, a PÁGINA INTEIRA rolava de
+         lado, em todas as telas pós-login. A altura fixa era a outra metade do
+         problema: com ela, o conteúdo que quebrasse vazaria para fora da barra.
+         De 640 px para cima nada muda (`sm:h-16` com `box-sizing:border-box`
+         mantém os 64 px, e o `py-3` cabe dentro deles).
+
+         O `flex-wrap` do grupo da direita (logo abaixo) é o que de fato sustenta
+         o critério — provado por mutação: removê-lo deixa as quatro
+         verificações de reflow vermelhas de novo. -->
+
+    <div class="max-w-6xl mx-auto px-4 py-3 sm:h-16 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
       <div class="flex items-center gap-3">
         <div class="h-9 w-9 rounded-lg bg-white/15 grid place-items-center font-bold">R</div>
         <div>
@@ -78,14 +91,20 @@
            do trabalho de quem só quer revisar. São duas atividades diferentes,
            feitas em momentos diferentes — cadastrar cliente é raro, revisar é
            diário. Só AdminGlobal enxerga o item. -->
-      <div class="flex items-center gap-4">
+      <div class="flex flex-wrap items-center gap-x-4 gap-y-2 min-w-0">
         <nav id="menu-principal" hidden aria-label="Seções" class="flex items-center gap-1">
           <button id="nav-revisao" type="button"
                   class="text-sm rounded-lg px-3 py-1.5 transition">Revisão</button>
           <button id="nav-cadastro" type="button"
                   class="text-sm rounded-lg px-3 py-1.5 transition">Cadastro</button>
         </nav>
-        <span id="rotulo-usuario" class="text-sm text-white/80"></span>
+        <!-- `truncate min-w-0` é COSMÉTICO, e a distinção foi medida por mutação
+             (2026-08-04): sem ele o reflow em 320 px continua correto — o
+             navegador quebra o e-mail nos hífens e ele ocupa duas linhas. Quem
+             sustenta o 1.4.10 aqui é o `flex-wrap` acima. Isto só evita as duas
+             linhas dentro da barra; cortado com reticências, o e-mail continua
+             identificando quem está logado, que é a única função dele. -->
+        <span id="rotulo-usuario" class="text-sm text-white/80 truncate min-w-0"></span>
         <button id="btn-sair" class="text-sm rounded-lg border border-white/25 px-3 py-1.5 hover:bg-white/10 transition">Sair</button>
       </div>
     </div>

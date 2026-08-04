@@ -107,7 +107,10 @@ Decisões e medições de cada fase em `docs/requisitos/REQUISITOS-v2.0.md`.
   quebrou foi feita **no navegador** (Edge headless por CDP), com servidor de controle de
   CSP estrita para provar que a detecção pega a violação quando ela existe.
 - **Auditoria técnica** (`AUDITORIA-TECNICA.md`): **nota 7,8/10** na rodada de 2026-08-04
-  (era 7,1 em 2026-08-01 e 6,4 em 2026-07-27) — a **§14 é a vigente** e traz o método, as
+  (era 7,1 em 2026-08-01 e 6,4 em 2026-07-27) — a **§14 traz a nota**, e a **§15 é a
+  continuação da tarde do mesmo dia** (P0.8 no navegador, N.3 e N.4 fechados; a nota **não**
+  foi recalculada lá, de propósito: mexer nela na mesma sessão que escreveu o código seria a
+  pior forma do conflito já declarado). A §14 traz o método, as
   12 medições por execução e a **declaração de conflito de interesse mais forte da série**:
   quem avaliou escreveu o código **horas antes**, então os números são evidência
   reproduzível, não veredito, e a confirmação externa continua pendente. A caça começou
@@ -115,7 +118,8 @@ Decisões e medições de cada fase em `docs/requisitos/REQUISITOS-v2.0.md`.
   sem chamador (o mesmo padrão que eu havia criticado no FEAT-13 poucas horas antes, e o
   teste de `hasattr` foi o que deixou passar) e a **falta de `Cache-Control`**, forma de
   falha que o SEG-7 criou ao partir a tela em dois arquivos: "HTML novo com `app.js`
-  velho" falha em silêncio. Os dois corrigidos na mesma rodada. **O que segura a nota
+  velho" falha em silêncio. Os dois corrigidos na mesma rodada; os outros dois (N.3 e N.4)
+  fecharam na rodada da tarde — ver a seção própria abaixo. **O que segura a nota
   deixou de ser código:** o `SECRET_KEY` replicado no OneDrive (SEG-5), o gabarito que não
   existe (P2.7) e onde o sistema mora (OPS-4/OPS-7).
   **A.1 (XSS armazenado) foi CORRIGIDO em 2026-08-02** — ver o item SEG-1/SEG-2 abaixo.
@@ -900,6 +904,89 @@ roda fica vermelho num lugar e verde no outro. Agora usa dublê, e exercita os *
 caminhos: sem batida (cai para a idade) e com batida recente numa revisão de 40 minutos,
 que é exatamente o caso que não pode alarmar.
 
+## A acessibilidade saiu do fonte para o navegador (P0.8 — ✅ 2026-08-04, tarde)
+
+`scripts/verificar_acessibilidade_navegador.py`: sobe a API numa porta de teste
+(8190-8199), abre o **Edge headless por CDP** e mede **teclado ponta a ponta,
+reflow em 320 px e zoom 200%** nas três telas do sistema. **Só o leitor de tela
+(NVDA) continua pendente**, e continua sendo de humano.
+
+A verificação estática existia desde 2026-07-26 e o cabeçalho dela sempre
+declarou o que ficava de fora. O motivo de as três coisas não aparecerem no fonte
+é o mesmo: **não são propriedades do texto do arquivo, são resultado do
+navegador.** `<div onclick>` e `<button>` são idênticos para quem lê por regex, e
+opostos para quem navega por Tab.
+
+**Seis defeitos reais, todos em critério de nível Must (RNF-014):**
+
+- **a barra de cabeçalho rolava de lado em 320 px, em TODAS as telas pós-login** —
+  logo + menu + e-mail + Sair numa linha que não quebrava, **477 px medidos num
+  viewport de 320**. Não era um elemento escapando: era a página inteira com
+  rolagem horizontal, que é o que a 1.4.10 proíbe;
+- o **modal do print** não levava o foco para dentro (quem abria por teclado
+  seguia tabulando pela tabela atrás do fundo escuro), **não o prendia** (do
+  último controle o Tab caía em "Aceitar"/"Rejeitar" invisíveis embaixo — decidir
+  um apontamento que não se está vendo) e **não o devolvia** ao fechar. O
+  `aria-modal="true"` já estava na marcação e **não** resolve: ele fala com o
+  leitor de tela, não com o Tab do navegador;
+- os dois achados N.3 e N.4 da auditoria da manhã (abaixo).
+
+**O tropeço da rodada, e é o sexto da mesma família — o segundo seguido de quem
+mede.** Das nove falhas da primeira execução, **três eram do medidor**. A pior:
+quando o caminhamento por Tab passa do último controle, o foco sai da página para
+a interface do navegador; dali em diante `elemento.focus()` continua mudando
+`document.activeElement` (e o script lê isso e acredita estar medindo), `Tab`,
+`Enter` e `Escape` continuam chegando, e **as setas não chegam mais**. O medidor
+acusou "as abas não andam com as setas" sobre um `keydown` que a tela trata
+corretamente — **falso negativo**, que é o pior tipo, porque alarme falso ensina a
+desligar a verificação. `Emulation.setFocusEmulationEnabled` não resolve (cuida da
+renderização, não do alvo do teclado); `Page.bringToFront` resolve. Consequência
+de desenho: **toda medição de teclado afirma primeiro que as teclas CHEGARAM ao
+documento** — zero tecla vista deixou de ser "a tela não reagiu" e passou a ser "a
+medição não mediu".
+
+**E uma mutação passou verde**, como o fixture de DOCX do ROB-1: reverter só o
+`flex-wrap` externo do cabeçalho não deixava nada vermelho. Isso revelou que quem
+sustenta a 1.4.10 é o `flex-wrap` do grupo da direita, e que o `truncate` do
+e-mail é **cosmético** (sem ele o navegador quebra o e-mail nos hífens e o reflow
+segue correto). As duas justificativas que eu havia escrito antes de mutar estavam
+erradas e foram corrigidas.
+
+**Na CI é pulado, dizendo que foi** — mesma decisão do `testar_renderizador`: Node
+é ferramenta de build, o Edge é o navegador do usuário final. Cada detector se
+autotesta contra defeito plantado antes de medir a tela real. Nunca toca `.env`
+nem `scorm_review.db`. Decisões na [v2.6](docs/requisitos/REQUISITOS-v2.6.md).
+
+## Os dois achados da auditoria fecharam no mesmo dia (N.3 e N.4 — ✅ 2026-08-04)
+
+- **N.3 — `/status` afirmava duas coisas incompatíveis na mesma resposta.**
+  `etapa`, `rotulo` e `terminal` eram derivados do status **antes** de
+  `_encerrar_se_abandonada`, e `status` era relido **depois**: no ciclo em que o
+  watchdog encerra a revisão, saía `status: "Falha"` com `terminal: false` e a
+  etapa de um passo em andamento. O efeito era pequeno (a tela demorava um ciclo
+  de 3 s a mais para mostrar o erro), **a forma da falha não**: quem consome não
+  tem como escolher em qual dos dois campos acreditar, e dois outros já dependiam
+  do `terminal` — `etapa_detalhe` mostrava "Analisando lote 3 de 12" embaixo de
+  uma falha, e a cobertura não aparecia. **A correção é de ordem, não de lógica:**
+  encerrar primeiro, derivar depois, e não sobra nada a recalcular abaixo.
+  Travado na §8 do `testar_falhas` **pela rota**, com o watchdog disparando — o
+  defeito vivia na ordem de duas chamadas dentro do endpoint, onde nenhuma
+  verificação de peça isolada podia enxergá-lo. A invariante entrou como
+  invariante: para **cada** valor de `StatusRevisao`, `terminal` e `status` têm de
+  concordar. Validado por mutação (5 verificações vermelhas).
+- **N.4 — "exigiria Redis na CI" estava errado.** `progresso.py` foi de **52,1%
+  para 97,9%**. O módulo fala com **quatro** métodos (`set`/`get`/`delete`/
+  `exists`) e um dicionário os implementa; faltava escrever o dublê, não uma
+  dependência de infraestrutura. A §9 do `testar_falhas` exercita o caminho
+  normal, o **Redis fora do ar** (as sete funções, nenhuma pode levantar — é a
+  regra de ouro do módulo, e ela é feita de `except`), o cliente inexistente, a
+  batida ilegível e a batida **no futuro** (relógio adiantado, que daria silêncio
+  negativo). Importava mais que o número: este é o módulo do watchdog do ROB-4, e
+  o teste do watchdog roda com `segundos_de_silencio` **substituída** — a única
+  peça que ninguém exercitava era a fonte do número que decide se a tela avisa
+  quem está esperando. Ganhou **piso de módulo em 85%** no `medir_cobertura`, o
+  primeiro que não é sobre escrever no arquivo do cliente.
+
 ## CI (GitHub Actions)
 
 `.github/workflows/verificacao.yml` roda a cada push/PR em `master`, tudo a custo zero e
@@ -911,22 +998,29 @@ passos da CI **deixaram de trazer número**: quatro estavam errados ao mesmo tem
 `verificar_docs.py` passou a **recusar contagem sem data** nos documentos vivos — número de
 verificação envelhece mais rápido que qualquer outra afirmação deste projeto.
 
-**Medição de 2026-08-03: 1.088 verificações numeradas**, rodando os 26 scripts na ordem do
-workflow (36 delas são chamadas HTTP reais de rota). Mais quatro passos que travam sem
-contar: `verificar_nomes`, `verificar_js`, `verificar_html_seguro` (88 interpolações
-conferidas) e `verificar_docs`. Números anteriores: 1.020 no mesmo dia (antes do
-`testar_e2e`), 1.018 em 2026-08-02, 763 antes do
-`testar_banco`/`testar_auth`/`testar_cobertura`/`testar_renderizador`.
+**Medição de 2026-08-04 (tarde): 1.343 verificações numeradas**, somando a contagem que
+cada um dos 25 scripts numerados imprime no fim. Mais quatro passos que travam sem contar:
+`verificar_nomes`, `verificar_js`, `verificar_html_seguro` (89 interpolações conferidas) e
+`verificar_docs`.
+
+O que mudou nesta rodada: **+57** do `verificar_acessibilidade_navegador` (novo) e **+42**
+no `testar_falhas` (as seções 8 e 9, dos achados N.3 e N.4). Números anteriores, para
+comparação: 1.107 medidos em 2026-08-04 (manhã, §14.1 da auditoria), 1.088 em 2026-08-03,
+1.018 em 2026-08-02, 763 antes do
+`testar_banco`/`testar_auth`/`testar_cobertura`/`testar_renderizador`. **Atenção ao
+comparar:** os números não somam o mesmo conjunto de scripts em todas as datas, e nenhum
+foi recontado retroativamente — servem para ordem de grandeza, não para aritmética.
 
 | Passo | O que trava |
 | --- | --- |
 | `verificar_nomes.py` | nome usado sem import, **em toda a árvore de `app/`** |
-| `testar_rotas.py` (46) | toda rota GET responde sem 5xx, como Admin e como comum; os 4 cabeçalhos de defesa saem nas 36 respostas (SEG-4); **e seletor, lista e detalhe concordam sobre o que cada um vê** (ARQ-2) |
+| `testar_rotas.py` (47) | toda rota GET responde sem 5xx, como Admin e como comum; os 4 cabeçalhos de defesa saem nas 36 respostas (SEG-4); **e seletor, lista e detalhe concordam sobre o que cada um vê** (ARQ-2) |
 | `verificar_js.py` | o `<script>` inline da tela **carrega** (`node --check`) |
 | `verificar_html_seguro.py` | **A.1** — dado interpolado em HTML sem `esc()`. Autotesta-se com 12 casos antes de varrer: lint que parou de enxergar o defeito imprime verde, que é pior que não existir |
 | imports + `alembic heads` + `gerar_css --conferir` | sintaxe, cabeça única de migração, CSS em dia |
 | `testar_banco.py` (30) | BD-1/BD-2 — `PRAGMA foreign_keys` ligado, FK órfã recusada, índices na ordem certa |
-| `verificar_acessibilidade.py` (15) | contraste, rótulo, foco |
+| `verificar_acessibilidade.py` (15) | contraste calculado, rótulo, foco — o que se vê no fonte |
+| `verificar_acessibilidade_navegador.py` (57) | **P0.8** — teclado ponta a ponta, reflow em 320 px e zoom 200% no **Edge headless**, sobre a API no ar, nas 3 telas; login **sem mouse**; o modal do print leva, prende e devolve o foco. Cada detector se autotesta contra defeito plantado antes de medir. **Na CI é pulado (não há Edge), e ele diz que foi** |
 | `testar_aplicacao.py` (89) | RF-035 — aplica ajuste real e confere byte a byte; a **seção 9 é o ROB-2**: casos de borda da ancoragem (primeiro/último byte, multibyte, âncora duplicada, as duas recusas do `.srt`, a aspa simples do V.1) que levaram `ancoragem.py` de 47,7% para 96,6% |
 | `testar_regras.py` (59) | RF-013/014/041/042/051 — precedência e trava do system prompt |
 | `testar_guias.py` (56) | RF-011 — candidata **nunca** vira regra sozinha (dublê da API) |
@@ -935,12 +1029,12 @@ conferidas) e `verificar_docs`. Números anteriores: 1.020 no mesmo dia (antes d
 | `testar_edicao.py` (24) | RF-035b — o que pode ser gravado no pacote do cliente |
 | `testar_integridade.py` (23) | P6.2 — metade confere o que **não** deve ser apontado |
 | `testar_marca.py` (37) | RF-050 — normalização de cor no fonte |
-| `testar_auth.py` (96) | A.3/S.3 — login, token, sessão, rate limit e cabeçalhos: o portão de entrada |
+| `testar_auth.py` (97) | A.3/S.3 — login, token, sessão, rate limit e cabeçalhos: o portão de entrada |
 | `testar_admin.py` (172) | RF-002 — cadastro, permissão e auditoria |
 | `testar_legendas.py` (26) | Fase 1 — sincronia do `.srt` (linha em branco e `-->` recusados) |
 | `testar_visual.py` (53) | Fase 2 — imagem nos dois dialetos + export de tradução |
 | `testar_parecer.py` (54) | parecer — critério não respondido não vira "atende"; `evidencia` obrigatória |
-| `testar_falhas.py` (53) | a causa da falha chega à tela; **todos os lotes perdidos = Falha**, não "Parcial"; e o **watchdog do ROB-4** com dublê do sinal de vida — inclusive o caso que proíbe o falso positivo (revisão de 40 min com batida de 12 s **não** avisa) |
+| `testar_falhas.py` (95) | a causa da falha chega à tela; **todos os lotes perdidos = Falha**, não "Parcial"; o **watchdog do ROB-4** com dublê do sinal de vida — inclusive o caso que proíbe o falso positivo (revisão de 40 min com batida de 12 s **não** avisa); a **§8 é o N.3** (`/status` não pode afirmar `status` terminal com `terminal: false`, conferido pela rota com o watchdog disparando, para os 10 valores do enum) e a **§9 é o N.4** (o módulo do sinal de vida inteiro, com dublê de Redis — inclusive o Redis fora do ar, em que nenhuma das 7 funções pode levantar) |
 | `testar_baixador.py` (37) | Fase 2 — **SSRF**: o servidor busca endereço que o usuário deu |
 | `testar_renderizador.py` (29) | P3 — captura por navegador, pacote extraído, sondagem por `#N`; tela com rolagem é descartada; **na CI as que exigem Edge são puladas, e ele diz que foram** |
 | `testar_escopo.py` (18) | quem envia escolhe o que revisar; "não pedi" ≠ "está desligado" |
@@ -948,7 +1042,7 @@ conferidas) e `verificar_docs`. Números anteriores: 1.020 no mesmo dia (antes d
 | `testar_gabarito.py` | **MED-1** — o arnês que mede recall e precisão: planilha escrita e lida de volta (o comparador acha as colunas pelo nome, e um rename silencioso viraria "precisão não medida"), branco nunca contado como "sem erro", e o caractere de controle que o XLSX proíbe |
 | `testar_e2e.py` (68) | **ROB-1 — o caminho inteiro**: upload → worker em processo → apontamentos → triagem → aplicação → download, conferindo o arquivo entregue byte a byte, em PPTX, DOCX e SRT. Dublê de IA, sem Celery e sem Redis. **Validado por mutação** (4 mutações no cabeçalho do script) |
 | `verificar_env.py` (3) | **OPS-6** — o `.env.example` documenta **toda** variável que `app/` lê, e nenhuma que ele ignora. Achado de 2026-08-03: o código lia 58 e o exemplo documentava 31; faltavam blocos inteiros (`RENDER_*`, `IA_VISUAL_*`, os limites que contêm o SSRF) |
-| `medir_cobertura.py` | **TST-2** — cobertura de linha de `app/` com **piso que falha**: 75% no total (medido 81,1% em 2026-08-03) e pisos por módulo para quem escreve no arquivo do cliente (`ancoragem.py` ≥90%, `pacote.py` ≥75%). Roda os scripts de novo, um processo por script, com `sys.monitoring` — **não** `settrace`, que é por thread e fez a auditoria descartar uma medição inteira |
+| `medir_cobertura.py` | **TST-2** — cobertura de linha de `app/` com **piso que falha**: 75% no total (medido 83,3% em 2026-08-04) e pisos por módulo onde uma linha não exercitada custa algo a alguém (`ancoragem.py` ≥90%, `pacote.py` ≥75%, `progresso.py` ≥85%). Roda os scripts de novo, um processo por script, com `sys.monitoring` — **não** `settrace`, que é por thread e fez a auditoria descartar uma medição inteira |
 | `verificar_docs.py` | link quebrado entre os `.md` (não falha em lugar nenhum sozinho), **contagem de verificação sem data** (DOC-2) e, desde 2026-08-03, **afirmação de capacidade sem data** (DOC-4: "não está ligado", "é a única", "hoje só") — autotesta as duas regras antes de varrer |
 
 **Teste não pode afirmar o estado do ambiente de quem roda.** O `testar_parecer` nasceu
@@ -1088,7 +1182,16 @@ documento dizendo para que serve e para quem.
   igual na raiz); **não foram consolidados num só de propósito** — o valor deles é serem
   imutáveis e datados, e juntar tudo daria 3.000 linhas sem a cronologia, que é a parte
   útil quando alguém pergunta "por que isso é assim?".
-  A **v2.4 é a vigente** (2026-08-03): registra o **ROB-1** (o caminho inteiro sob teste,
+  A **v2.6 é a vigente** (2026-08-04, tarde): registra o **P0.8 no navegador** (teclado
+  ponta a ponta, reflow em 320 px e zoom 200% no Edge headless), os **seis defeitos reais de
+  WCAG AA** que a medição achou, os **três defeitos do próprio medidor** — um deles um falso
+  negativo, o sexto tropeço da mesma família e o segundo seguido de quem estava medindo — e
+  o fechamento de **N.3** (`/status` contradizendo a si mesmo) e **N.4** (`progresso.py` de
+  52% para 98%).
+  A v2.5 registra o **MED-1** (o arnês que torna o gabarito barato), o **TST-2** (a
+  cobertura era 81%, não 41%), o **ROB-2** e os três defeitos que apareceram por terem ido
+  medir.
+  A v2.4 registra o **ROB-1** (o caminho inteiro sob teste,
   validado por mutação — e a mutação que passou verde, revelando que faltava o fixture de
   DOCX), a **afirmação falsa no documento de apresentação à diretoria** (§5.2 dizia que
   Storyline não era atendido), o lint de contagem sem data, e três achados novos: `.env`

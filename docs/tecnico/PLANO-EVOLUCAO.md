@@ -298,6 +298,47 @@ separadamente da triagem de trabalho).
 
 ---
 
+## 10. Rodada de 2026-08-04 (tarde) — P0.8 no navegador, e os dois achados da manhã
+
+Item 4 da semana. A auditoria da manhã (§14) deixou dois achados abertos e listou,
+na §14.4, "teclado ponta a ponta, leitor de tela, reflow em 320 px e zoom 200%"
+como o que ela não cobriu. Três dos quatro saíram do fonte para o navegador aqui.
+
+| ID | Item | Situação |
+|---|---|---|
+| **A11Y-1** ✅ | **Acessibilidade com navegador** (`scripts/verificar_acessibilidade_navegador.py`): sobe a API numa porta de teste (8190-8199), abre o **Edge headless por CDP** e mede **teclado ponta a ponta** (2.1.1/2.1.2/2.4.3/2.4.7), **reflow em 320 px** (1.4.10) e **zoom 200%** (1.4.4) nas três telas do sistema, com tecla de verdade e **login sem mouse**. Cada detector se autotesta contra defeito plantado antes de medir a tela real | ✅ 2026-08-04, na CI (pulado onde não há Edge, **dizendo que foi**) |
+| **A11Y-2** ✅ | **Seis defeitos reais de WCAG AA corrigidos.** O maior: **a barra de cabeçalho rolava de lado em 320 px em TODAS as telas pós-login** — 477 px medidos num viewport de 320, ou seja a página inteira com rolagem horizontal. Os outros três: o **modal do print** não levava o foco para dentro, **não o prendia** (do último controle o Tab caía em "Aceitar"/"Rejeitar" atrás do fundo escuro) e **não o devolvia** ao fechar. `aria-modal="true"` já estava lá e não resolve — ele fala com o leitor de tela, não com o Tab | ✅ 2026-08-04, validado por mutação |
+| **A11Y-3** ⬜ | **Leitor de tela real (NVDA/VoiceOver).** É o que resta do P0.8, e continua sendo de humano: o que um leitor **anuncia**, e em que ordem, depende do mapeamento para a API de acessibilidade da plataforma e do modo de navegação, não do DOM | ⬜ **de humano**, declarado na saída do script |
+| **N.3** ✅ | **`/status` afirmava duas coisas incompatíveis na mesma resposta.** `etapa`/`rotulo`/`terminal` eram derivados **antes** de `_encerrar_se_abandonada` e `status` relido **depois**. Correção de **ordem**, não de lógica. Travado pela rota, com o watchdog disparando, mais a invariante para os 10 valores do enum. Validado por mutação (5 vermelhas) | ✅ 2026-08-04, §8 do `testar_falhas` |
+| **N.4** ✅ | **`progresso.py` de 52,1% para 97,9%**, e a situação original — *"aceito: exigiria Redis na CI"* — estava errada: o módulo fala com **quatro** métodos e um dicionário os implementa. Exercita o Redis fora do ar (as 7 funções, nenhuma pode levantar), o cliente inexistente, a batida ilegível e a batida no futuro. **Piso de módulo em 85%** | ✅ 2026-08-04, §9 do `testar_falhas` |
+
+### O tropeço, e por que ele entra no plano
+
+Das nove falhas da primeira execução, **três eram do próprio medidor** — e uma
+delas era um **falso negativo**: acusou "as abas não andam com as setas" sobre um
+`keydown` que a tela trata corretamente. A causa é específica de medir navegador e
+vale registrada para a próxima vez:
+
+> Quando o caminhamento por Tab passa do último controle, o foco sai da página
+> para a interface do navegador. `elemento.focus()` continua mudando
+> `document.activeElement` — e o script lê isso e acredita estar medindo —,
+> `Tab`/`Enter`/`Escape` continuam chegando, e **as setas não chegam mais**.
+> `Emulation.setFocusEmulationEnabled` não resolve; `Page.bringToFront` resolve.
+
+É a **sexta** repetição da família que este plano já persegue, e a **segunda
+seguida** em que o tropeço é de quem mede, não do produto (a primeira foi o
+coletor de CSP do SEG-7). A regra que fica, agora aplicada a teclado: **toda
+medição afirma primeiro que mediu.** Zero tecla vista deixou de ser "a tela não
+reagiu" e passou a ser "a medição não mediu".
+
+E, como no fixture de DOCX do ROB-1, **uma mutação passou verde** — o que revelou
+qual metade da correção do cabeçalho sustenta o critério e qual é cosmética. As
+duas justificativas escritas antes de mutar estavam erradas e foram corrigidas.
+
+**A nota da auditoria não foi recalculada nesta rodada, de propósito:** Testes e
+Robustez subiriam, e mexer na nota na mesma sessão que escreveu o código seria a
+pior forma do conflito de interesse que a §14.0 declara.
+
 ## Cronograma
 
 ### O que a proposta original previa para segunda e terça — e por que ela venceu

@@ -136,6 +136,25 @@ jobs:
       - name: Acessibilidade (análise estática)
         run: python -m scripts.verificar_acessibilidade
 
+      # Acessibilidade COM NAVEGADOR (P0.8). O passo anterior lê HTML e CSS, e o
+      # próprio cabeçalho dele diz desde 2026-07-26 que teclado ponta a ponta,
+      # reflow em 320 px e zoom 200% ficavam de fora — nenhuma das três aparece
+      # no fonte: são resultado do navegador resolvendo cascata, `tabindex` e
+      # layout calculado.
+      #
+      # Na CI não há Edge, então tudo aqui é PULADO com contagem separada e aviso
+      # em voz alta — mesma decisão do `testar_renderizador`, e pelo mesmo
+      # motivo: Node é ferramenta de build e existe em qualquer runner, o Edge é
+      # o navegador do usuário final. Rode na máquina de quem programa.
+      #
+      # A primeira execução (2026-08-04) achou seis defeitos reais: o cabeçalho
+      # rolava de lado em 320 px em TODAS as telas pós-login, e o modal do print
+      # não levava o foco para dentro, não o prendia e não o devolvia. Também
+      # achou três defeitos do próprio medidor — daí a seção 2, que exige que
+      # cada detector acuse um defeito plantado antes de medir a tela real.
+      - name: Acessibilidade com navegador — teclado, reflow 320px, zoom 200% (P0.8)
+        run: python -m scripts.verificar_acessibilidade_navegador
+
       # A verificação mais importante do lote: exercita o RF-035 de verdade
       # (aplica ajuste real no pacote e confere byte a byte), incluindo os
       # casos que DEVEM ser recusados. Custo zero — não chama IA.

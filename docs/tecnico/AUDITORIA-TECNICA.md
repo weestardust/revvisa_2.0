@@ -578,8 +578,8 @@ O que foi feito para reduzir — não eliminar — o viés:
 |---|---|---|---|
 | **N.1** | **`progresso.tocar()` criado hoje e sem nenhum chamador** | Baixo | ✅ Corrigido nesta rodada |
 | **N.2** | **`Cache-Control` ausente**: o SEG-7 partiu a tela em dois arquivos e criou a combinação "HTML novo com `app.js` velho" | **Médio** | ✅ Corrigido nesta rodada |
-| **N.3** | **`/status` pode responder de forma internamente contraditória**: `status: "Falha"` com `terminal: false` e `etapa` de passo em andamento | Baixo | ⬜ Aberto |
-| **N.4** | `progresso.py` caiu para **52,1%** de cobertura — o watchdog do ROB-4 não é exercitado contra Redis real em lugar nenhum | Baixo | ⬜ Aberto (aceito: exigiria Redis na CI) |
+| **N.3** | **`/status` pode responder de forma internamente contraditória**: `status: "Falha"` com `terminal: false` e `etapa` de passo em andamento | Baixo | ✅ Corrigido em 2026-08-04 (rodada seguinte) |
+| **N.4** | `progresso.py` caiu para **52,1%** de cobertura — o watchdog do ROB-4 não é exercitado contra Redis real em lugar nenhum | Baixo | ✅ Corrigido em 2026-08-04 (rodada seguinte) — **97,9%**, com dublê |
 
 #### N.1 — o defeito que eu havia criticado horas antes
 
@@ -623,6 +623,34 @@ mas é a classe de defeito que este projeto persegue: a API afirmando duas coisa
 incompatíveis na mesma resposta. Não corrigido aqui por não ter sido escrito nesta
 rodada e por já haver correção óbvia (recalcular as três variáveis depois do
 encerramento) que merece o seu próprio teste.
+
+**Fechado na rodada seguinte, no mesmo dia.** A correção foi de ordem, não de
+lógica: `_encerrar_se_abandonada` passou a rodar **antes** de qualquer derivação
+do status, e não há mais nada a recalcular depois dela. Travado na §8 do
+`testar_falhas`, com a rota chamada de verdade e o watchdog disparando — o defeito
+vivia na ordem de duas chamadas dentro do endpoint, que nenhuma verificação de
+peça isolada podia enxergar. **Validado por mutação:** devolver a derivação para
+cima deixa 5 verificações vermelhas. A invariante também entrou como tal — para
+**cada** valor de `StatusRevisao`, `terminal` e `status` têm de concordar na mesma
+resposta.
+
+#### N.4 — fechado, e o "exigiria Redis na CI" estava errado
+
+Também fechado na rodada seguinte: `progresso.py` foi de **52,1% para 97,9%**.
+
+O que a situação original dizia — *"aceito: exigiria Redis na CI"* — não se
+sustentou. O módulo conversa com **quatro** métodos (`set`/`get`/`delete`/
+`exists`), e um dicionário os implementa; o que faltava era escrever o dublê, não
+uma dependência de infraestrutura. A §9 do `testar_falhas` exercita o caminho
+normal, o Redis fora do ar (as sete funções, nenhuma pode levantar — é a regra de
+ouro do módulo), o cliente inexistente, a batida ilegível e a batida **no futuro**
+(relógio adiantado, que daria silêncio negativo).
+
+Por que importava mais do que "um número baixo": este é o módulo do watchdog do
+ROB-4, e o teste do watchdog roda com `segundos_de_silencio` **substituída**. A
+única peça que ninguém exercitava era exatamente a fonte do número que decide se
+a tela avisa quem está esperando. Agora há **piso de módulo em 85%** no
+`medir_cobertura`, ao lado dos dois de `ancoragem.py` e `pacote.py`.
 
 ### 14.3 Notas por dimensão
 
@@ -681,5 +709,91 @@ ninguém executou o roteiro — que existe, conferido, em
 - **Navegador além da CSP.** Teclado ponta a ponta, leitor de tela, reflow em
   320 px e zoom 200% (P0.8) seguem sem verificação — a acessibilidade medida é
   estática.
+  **Deixou de valer no mesmo dia, para três das quatro** (2026-08-04, rodada
+  seguinte): `scripts/verificar_acessibilidade_navegador.py` mede teclado ponta a
+  ponta, reflow em 320 px e zoom 200% no Edge headless, sobre a API no ar, nas três
+  telas do sistema — e achou **seis defeitos reais**, todos corrigidos. Ver a §15.
+  **Leitor de tela (NVDA) continua sem verificação e continua sendo de humano.**
 - **Concorrência real.** Dois usuários revisando ao mesmo tempo, SQLite com dois
   escritores, worker duplicado processando a mesma fila: nada disso foi exercitado.
+
+## 15. Rodada de 2026-08-04 (tarde) — P0.8 no navegador, N.3 e N.4 fechados
+
+Continuação direta da §14, mesma sessão e mesmo conflito de interesse: **quem
+escreveu o código desta seção também a escreveu.** Os números são reproduzíveis
+(uma linha de comando cada), o veredito não é independente.
+
+### 15.1 O que passou a ser medido
+
+| Verificação | Método | Resultado |
+|---|---|---|
+| Teclado ponta a ponta | Edge headless por CDP, tecla real (`Input.dispatchKeyEvent`), 3 telas | **57 verificações**, todas verdes ao fim |
+| Login sem mouse | Tab → digitar → Tab → digitar → Enter | entra |
+| Reflow em 320 px CSS (1.4.10) | viewport CSS de 320, `scrollWidth` da página | sem rolagem horizontal nas 3 telas |
+| Zoom 200% (1.4.4) | viewport CSS de 640 (metade de 1280) | sem rolagem horizontal; nenhum controle desaparece |
+| Foco do modal (2.4.3) | Enter abre, Tab circula, Escape fecha | entra, prende e devolve |
+| Cobertura de linha de `app/` | `sys.monitoring`, 23 scripts | **83,3%** (era 82,6%) |
+| `app/core/progresso.py` | idem | **97,9%** (era 52,1%) |
+| Verificações numeradas | soma da contagem impressa por 25 scripts | **1.343** |
+
+### 15.2 Os seis defeitos reais que a medição achou
+
+Todos em WCAG 2.1 AA, nível **Must** pelo RNF-014 do caderno, e nenhum deles
+visível na análise estática — que passava verde nos mesmos arquivos.
+
+1. **A barra de cabeçalho rolava de lado em 320 px, em TODAS as telas
+   pós-login.** Logo + menu + e-mail + Sair numa linha que não quebrava: **477 px
+   medidos num viewport de 320**. Corrigido com `flex-wrap` e altura fixa apenas
+   de 640 px para cima. Provado por mutação: o markup anterior deixa 4
+   verificações vermelhas.
+2. **O modal do print não levava o foco para dentro.** Quem abria por teclado
+   continuava tabulando pelas linhas da tabela, atrás do fundo escuro.
+3. **O modal não prendia o foco.** Do último controle dele, o Tab seguia para os
+   botões "Aceitar"/"Rejeitar"/"Editar" invisíveis embaixo — decidir um
+   apontamento que não se está vendo. `aria-modal="true"` já estava na marcação e
+   **não** resolve isto: ele fala com o leitor de tela em modo virtual, não com o
+   Tab do navegador.
+4. **O modal não devolvia o foco ao fechar.** O foco caía no `<body>` e a pessoa
+   recomeçava do topo — numa tabela de centenas de apontamentos, a cada print.
+5. e 6. Os dois defeitos meus da §14.2 (N.3 e N.4), fechados aqui.
+
+### 15.3 O tropeço da rodada, e é o sexto da mesma família
+
+A primeira execução acusou **nove** falhas. Seis eram do produto; **três eram do
+próprio medidor**, e a terceira é a que vale registrar:
+
+> Quando o caminhamento por Tab passa do último controle, o foco sai da página
+> para a interface do navegador. Dali em diante `elemento.focus()` continua
+> mudando `document.activeElement` — e o script lê isso e acredita estar medindo
+> —, `Tab`, `Enter` e `Escape` continuam chegando, e **as setas não chegam mais**.
+
+Ou seja: o medidor acusou "as abas não andam com as setas" sobre um `keydown` que
+a tela trata corretamente. **Falso negativo**, que é o pior tipo — alarme falso
+ensina a desligar a verificação. `Emulation.setFocusEmulationEnabled` não resolve
+(cuida da renderização, não do alvo do teclado); `Page.bringToFront` resolve, e
+isso está travado por um passo do autoteste.
+
+A consequência de desenho é a parte reaproveitável: **toda medição de teclado
+deste script afirma primeiro que as teclas CHEGARAM ao documento.** Zero tecla
+vista deixou de ser "a tela não reagiu" e passou a ser, com todas as letras, "a
+medição não mediu".
+
+Também nesta rodada, o mesmo padrão do fixture de DOCX do ROB-1: **uma mutação
+passou verde.** Reverter só o `flex-wrap` externo do cabeçalho não deixava nada
+vermelho, o que revelou qual metade da correção sustenta o critério (o `flex-wrap`
+do grupo da direita) e qual é cosmética (o `truncate` do e-mail). As duas
+justificativas escritas antes da mutação estavam erradas e foram corrigidas no
+código.
+
+### 15.4 O que esta rodada NÃO cobriu
+
+- **Leitor de tela real.** NVDA/VoiceOver seguem pendentes, e seguem sendo de
+  humano: o que um leitor anuncia depende do mapeamento para a API de
+  acessibilidade da plataforma, não do DOM.
+- **Julgamento de conteúdo.** Se o rótulo diz o que o controle faz, se a mensagem
+  de erro orienta, se a ordem de leitura faz sentido para quem não vê a tela.
+- **A nota da §14.3 não foi recalculada.** Testes e Robustez subiriam; mudar a
+  nota na mesma sessão que escreveu o código seria a pior forma do conflito já
+  declarado na §14.0. Fica para a confirmação externa que continua pendente.
+- **Nada mais da §14.4** mudou: releitura integral de `app/`, qualidade da
+  revisão, concorrência real e chamada paga de IA continuam de fora.

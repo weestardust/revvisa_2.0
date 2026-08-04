@@ -220,7 +220,7 @@ RF-041/042 e RF-051). IDs preservados exatamente como no v1.0/adendos para rastr
 | RNF-011 | Retenção de logs de auditoria por 180 dias | v1.0 | ✅ — tabela existe; rotina de expurgo aos 180 dias não confirmada |
 | RNF-012 | Chrome, Edge, Firefox (duas últimas versões) | v1.0 | 🟡 — testado formalmente só em um navegador (backlog P0.10) |
 | RNF-013 | Safari não obrigatório | v1.0 | **Won't** (mantido) |
-| RNF-014 | WCAG 2.1 AA nos fluxos principais | v1.0 | 🟡 — auditoria estática feita em 2026-07-26 (contraste calculado de 27 pares, 8 defeitos reais corrigidos); teclado ponta a ponta, NVDA, reflow 320px e zoom 200% pendentes (backlog P0.8) |
+| RNF-014 | WCAG 2.1 AA nos fluxos principais | v1.0 | 🟡 — auditoria estática feita em 2026-07-26 (contraste calculado de 27 pares, 8 defeitos reais corrigidos) e **com navegador em 2026-08-04** (teclado ponta a ponta, reflow 320px e zoom 200% no Edge headless, nas 3 telas; 6 defeitos reais corrigidos). Falta só **leitor de tela real (NVDA)**, que é de humano (backlog P0.8) |
 | RNF-015 | Máx. 3 revisões simultâneas por usuário | v1.0 | ✅ — **achado da auditoria (S.2)**: corrida TOCTOU pode furar o limite sob upload paralelo |
 | RNF-016 | Controle de acesso por cliente/projeto | v1.0 | ✅ — auditoria confirma sólido, sem IDOR |
 | RNF-017 | E-mails sem conteúdo sensível | v1.0 | Não aplicável ainda — SMTP não implementado (backlog P1.8) |

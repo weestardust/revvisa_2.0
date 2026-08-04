@@ -20,12 +20,19 @@ Aquilo que se verifica lendo o HTML e o CSS, sem navegador:
                                  progressbar com aria-valuenow,
                                  regiao que muda com aria-live
 
-O que ele NAO cobre — e por que
--------------------------------
-Ordem de leitura real, comportamento de leitor de tela, reflow em 320px e
-navegacao completa por teclado exigem navegador e teste manual. Este script
-elimina a classe de defeito que se detecta por analise estatica; ele NAO
-substitui a auditoria manual, que segue no backlog.
+O que ele NAO cobre — e onde isso passou a ser coberto
+-----------------------------------------------------
+Teclado ponta a ponta, reflow em 320 px e zoom 200% exigem navegador, e desde
+2026-08-04 tem script proprio: **`scripts/verificar_acessibilidade_navegador.py`**
+(P0.8). Ele sobe a API numa porta de teste, abre o Edge headless por CDP e mede
+com tecla de verdade. Este arquivo continua valendo pelo que faz melhor —
+contraste calculado e estrutura, a custo zero e sem navegador, o que o deixa
+rodar na CI de verdade em vez de ser pulado la.
+
+Continua sem verificacao automatizada, e continua no P0.8: **leitor de tela
+real** (NVDA/VoiceOver). O que um leitor ANUNCIA, e em que ordem, nao se deduz
+do DOM — depende do mapeamento para a API de acessibilidade da plataforma e do
+modo de navegacao.
 
 Honestidade sobre o resultado: passar aqui significa "sem erro estrutural
 detectavel", nao "conforme WCAG 2.1 AA".
@@ -303,9 +310,13 @@ def main() -> int:
     print(f"AS {_ok} VERIFICACOES ESTATICAS PASSARAM.")
     print()
     print("Isto significa 'sem erro estrutural detectavel por analise de")
-    print("codigo' — NAO significa conformidade WCAG 2.1 AA. Ainda faltam,")
-    print("com navegador: navegacao completa por teclado, leitor de tela real")
-    print("(NVDA), reflow em 320px e zoom de 200%.")
+    print("codigo' — NAO significa conformidade WCAG 2.1 AA.")
+    print()
+    print("Teclado ponta a ponta, reflow em 320px e zoom 200% sao medidos por")
+    print("  python -m scripts.verificar_acessibilidade_navegador")
+    print("(exige Edge na maquina; na CI ele se declara pulado).")
+    print()
+    print("Continua pendente de humano: leitor de tela real (NVDA).")
     print("=" * 70)
     return 0
 

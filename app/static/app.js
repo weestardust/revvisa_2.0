@@ -2009,6 +2009,7 @@ function desenharTabela() {
     const botaoCaptura = a.captura_ref
       ? `<button class="ver-tela mt-1 text-xs text-marca-700 hover:underline"
                  data-ref="${esc(a.captura_ref)}"
+                 data-apontamento="${Number(a.id)}"
                  data-tela="${esc(a.tela_rotulo || a.tela_estimada || '')}">ver a tela</button>`
       : '';
     /* Agrupado, um clique decide TODAS as ocorrências daquele texto — então a
@@ -2063,7 +2064,9 @@ function desenharTabela() {
     botao.addEventListener('click', () => editarSugestao(Number(botao.dataset.id)));
   });
   document.querySelectorAll('#corpo-tabela .ver-tela').forEach((botao) => {
-    botao.addEventListener('click', () => verTela(botao.dataset.ref, botao.dataset.tela));
+    botao.addEventListener('click', () => verTela(
+      botao.dataset.ref, botao.dataset.tela, botao.dataset.apontamento
+    ));
   });
   document.querySelectorAll('#corpo-tabela .sel').forEach((caixa) => {
     caixa.addEventListener('change', () => {
@@ -2416,6 +2419,22 @@ const ROTULO_SITUACAO = {
    887 KB por tela na memória do navegador até a página recarregar. */
 let urlTelaAberta = null;
 
+/* Quem abriu o modal. Guardado para devolver o foco no fechamento (WCAG 2.4.3):
+   sem isso o foco cai no <body> e quem navega por teclado recomeça do topo da
+   página, tabulando de novo até a linha em que estava — numa tabela de 800
+   apontamentos, a cada print aberto. */
+let focoAntesDoModal = null;
+
+/* Controles focáveis DENTRO do modal, na ordem do documento.
+   Recalculado a cada uso porque a lista muda: os botões de decisão de cada
+   apontamento são montados por `desenharItensDaTela`. */
+function focaveisDoModal() {
+  const modal = el('modal-tela');
+  return [].slice.call(modal.querySelectorAll(
+    'a[href],button,input,select,textarea,[tabindex]:not([tabindex="-1"])'
+  )).filter((e) => !e.disabled && e.getClientRects().length > 0);
+}
+
 function fecharTela() {
   if (urlTelaAberta) { URL.revokeObjectURL(urlTelaAberta); urlTelaAberta = null; }
   telaAberta = null;
@@ -2424,6 +2443,17 @@ function fecharTela() {
   // do print mudaram o status daqueles apontamentos.
   desenharTabela();
   atualizarBlocoPacote();
+
+  /* O foco volta para o botão que abriu — DEPOIS de `desenharTabela`, que
+     reconstrói as linhas e destruiria o elemento guardado. Por isso a volta é
+     por `id` do apontamento, e não pela referência ao nó antigo. */
+  if (focoAntesDoModal) {
+    const alvo = document.querySelector(
+      '#corpo-tabela .ver-tela[data-apontamento="' + focoAntesDoModal + '"]'
+    );
+    if (alvo) alvo.focus();
+    focoAntesDoModal = null;
+  }
 }
 
 /* Guarda qual tela está aberta, para redesenhar a lista sem refazer a busca
@@ -2497,14 +2527,24 @@ function desenharItensDaTela() {
   });
 }
 
-async function verTela(ref, rotulo) {
+async function verTela(ref, rotulo, apontamentoId) {
   if (!ref) return;
   telaAberta = { ref, rotulo };
+  focoAntesDoModal = apontamentoId || null;
   el('modal-tela-titulo').textContent = rotulo || 'Tela do apontamento';
   el('modal-tela-erro').hidden = true;
   el('modal-tela-img').removeAttribute('src');
   desenharItensDaTela();
   mostrar('modal-tela', true);
+
+  /* O foco entra no modal (WCAG 2.4.3). Sem isto ele fica no botão da tabela,
+     ATRÁS do fundo escuro: quem navega por teclado continua tabulando pelas
+     linhas invisíveis embaixo do modal, sem nenhum sinal de que a tela mudou.
+     Achado da medição com navegador em 2026-08-04.
+
+     O "Fechar" é o alvo, e não a imagem: é a única ação sempre presente (a
+     lista de apontamentos varia) e é a que a pessoa mais provavelmente quer. */
+  el('modal-tela-fechar').focus();
 
   try {
     /* Mesmo motivo do XLSX e do pacote: `<img src>` é uma navegação do
@@ -2538,7 +2578,42 @@ el('modal-tela').addEventListener('click', (ev) => {
   if (ev.target === el('modal-tela')) fecharTela();
 });
 document.addEventListener('keydown', (ev) => {
-  if (ev.key === 'Escape' && !el('modal-tela').hidden) fecharTela();
+  if (el('modal-tela').hidden) return;
+
+  if (ev.key === 'Escape') { fecharTela(); return; }
+
+  /* Foco preso enquanto o modal está aberto (WCAG 2.4.3). O que acontecia
+     antes, medido em 2026-08-04: a partir do último controle do modal o Tab
+     seguia para os botões "Aceitar"/"Rejeitar"/"Editar" da tabela — que estão
+     atrás do fundo escuro. A pessoa decidia um apontamento que não estava
+     vendo, ou ficava perdida sem entender por que nada responde.
+
+     `aria-modal="true"` já está na marcação e resolve isso para o leitor de
+     tela em modo virtual; ele NÃO prende o Tab do navegador, que é outra coisa.
+     Daí as duas medidas juntas.
+
+     A ordem é lida do DOM a cada Tab, e não guardada: os botões de decisão de
+     cada apontamento são recriados por `desenharItensDaTela` quando o revisor
+     decide dentro do print, e uma lista guardada apontaria para nós mortos. */
+  if (ev.key !== 'Tab') return;
+  const focaveis = focaveisDoModal();
+  if (!focaveis.length) return;
+  const primeiro = focaveis[0];
+  const ultimo = focaveis[focaveis.length - 1];
+  const atual = document.activeElement;
+
+  if (!el('modal-tela').contains(atual)) {
+    /* O foco escapou (clique no fundo, ou estado que o modal não conhece):
+       traz de volta em vez de deixar circular pela página de baixo. */
+    ev.preventDefault();
+    primeiro.focus();
+  } else if (ev.shiftKey && atual === primeiro) {
+    ev.preventDefault();
+    ultimo.focus();
+  } else if (!ev.shiftKey && atual === ultimo) {
+    ev.preventDefault();
+    primeiro.focus();
+  }
 });
 
 /* --- O que foi e o que não foi revisado --------------------------------- */
