@@ -76,23 +76,39 @@ PISO_PERCENTUAL = 75.0
 PISO_DEFINIDO_EM = "2026-08-03"
 PISO_ORIGEM = "81,1% medidos em 2026-08-03; ~6 pontos de folga"
 
-# Pisos por modulo (TST-5). A lista e curta de proposito: sao os modulos que
-# ESCREVEM no arquivo do cliente, onde uma linha nao exercitada custa o material
-# de alguem. Cada valor esta abaixo do medido em 2026-08-03, e subir e ato
-# deliberado — a mesma regra do piso geral.
+# Pisos por modulo (TST-5). A lista e curta de proposito: entra aqui o modulo em
+# que uma linha nao exercitada custa alguma coisa a alguem — o material do
+# cliente, ou a informacao de que algo deu errado. Cada valor esta abaixo do
+# medido, e subir e ato deliberado — a mesma regra do piso geral.
 #
-#   ancoragem.py  medido 96,6%  -> piso 90%   (era 47,7% e piso 45%; o ROB-2 subiu
-#                                              no mesmo dia, 2026-08-03, e o piso
-#                                              subiu junto — piso que fica atras da
-#                                              realidade para de acusar queda)
-#   pacote.py     medido 80,6%  -> piso 75%
+#   ancoragem.py  medido 96,6% em 2026-08-03  -> piso 90%
+#       (era 47,7% e piso 45%; o ROB-2 subiu no mesmo dia e o piso subiu junto —
+#        piso que fica atras da realidade para de acusar queda)
+#   pacote.py     medido 80,6% em 2026-08-03  -> piso 75%
+#   progresso.py  medido 97,9% em 2026-08-04  -> piso 85%
+#       Este nao escreve em arquivo de cliente, e entrou por outro motivo: a
+#       auditoria de 2026-08-04 o mediu em **52,1%** (achado N.4) e registrou
+#       "aceito, exigiria Redis na CI". Nao exigia — o modulo fala com quatro
+#       metodos e um dicionario os implementa (ver secao 9 do `testar_falhas`).
+#       O que faz dele caso de piso e a combinacao: e a fonte do numero que
+#       decide se a tela diz "possivelmente travada" a quem esta esperando, e o
+#       teste do watchdog (ROB-4) roda com `segundos_de_silencio` SUBSTITUIDA.
+#       Ou seja, a suite pode ficar verde com este modulo inteiro quebrado.
 PISOS_POR_MODULO = {
     "app/services/ancoragem.py": 90.0,
     "app/services/pacote.py": 75.0,
+    "app/core/progresso.py": 85.0,
 }
 
 # Os mesmos scripts da CI, na mesma ordem. `testar_fluxo` NUNCA entra: cobra da
 # conta real de IA a cada execucao.
+#
+# `verificar_acessibilidade_navegador` tambem NAO entra, e o motivo e o mesmo do
+# `testar_parecer`: ele exige Edge, entao passaria por dezenas de linhas de
+# `app/` na maquina de quem programa e por nenhuma na CI. A cobertura medida
+# ficaria dependente da maquina, e o piso — que e um portao — deixaria de
+# significar a mesma coisa nos dois lugares. Cobertura de graca so vale se for a
+# mesma para todos.
 SCRIPTS = (
     "verificar_nomes", "testar_rotas", "testar_banco", "testar_aplicacao",
     "testar_regras", "testar_guias", "testar_ia", "testar_custos",

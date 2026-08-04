@@ -49,6 +49,7 @@ responder — e o usuario conclui que "nao aconteceu nada".
 import os
 import re
 import sys
+import time
 from datetime import datetime, timedelta, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -121,6 +122,381 @@ def nova_revisao(db, usuario, projeto, status=StatusRevisao.REVISANDO_IA):
     db.add(r)
     db.commit()
     return r
+
+
+# ---------------------------------------------------------------------------
+# 8. `/status` nao pode afirmar duas coisas incompativeis (achado N.3)
+# ---------------------------------------------------------------------------
+def teste_status_coerente(db, usuario, projeto) -> None:
+    """
+    A resposta de `/status` tem de concordar consigo mesma.
+
+    O defeito (N.3 da auditoria de 2026-08-04): `etapa`, `rotulo` e `terminal`
+    eram derivados do status ANTES de `_encerrar_se_abandonada`, e `status` era
+    relido do objeto DEPOIS. No unico ciclo em que o watchdog encerra a revisao,
+    a resposta saia com `status: "Falha"`, `terminal: false` e a etapa de um
+    passo em andamento — tres campos, duas verdades.
+
+    Por que vale um teste em vez de "e so 3 segundos": o campo que a tela usa
+    para decidir se para o polling e o `terminal`, e ele estava dizendo o
+    contrario do `status` na mesma resposta. Quem consome a API nao tem como
+    escolher em qual dos dois acreditar, e a proxima pessoa a ler `terminal`
+    para outra decisao (esconder o botao de cancelar, mostrar a cobertura)
+    herdaria o erro sem saber.
+
+    Verificado pela ROTA, com o watchdog disparando de verdade — nao pela
+    funcao isolada. O defeito vivia justamente na ORDEM de duas chamadas dentro
+    do endpoint, e nenhuma verificacao de peca podia enxerga-lo.
+    """
+    print("\n8. `/status` concorda consigo mesmo (achado N.3)")
+
+    from fastapi.testclient import TestClient
+
+    from app.api.dependencies import get_current_active_user
+    from app.api.routers import revisoes as mod_rev
+    from app.db.database import get_db
+    from app.main import app
+
+    app.dependency_overrides[get_db] = lambda: db
+    app.dependency_overrides[get_current_active_user] = lambda: usuario
+    cliente = TestClient(app)
+
+    # Duble das DUAS leituras de Redis, pelo mesmo motivo da secao 7: o Redis da
+    # maquina de quem programa tem chaves de outros scripts da mesma execucao de
+    # `medir_cobertura`, e as revisoes deste banco em memoria comecam no id 1 —
+    # exatamente os ids que os outros scripts usaram.
+    #
+    # `segundos_de_silencio` -> None: nenhuma batida, o watchdog cai para a idade
+    # da revisao, que e o caso real (worker fora do ar).
+    #
+    # `obter_detalhe` -> texto FIXO, e nao None: e o que torna a assercao de
+    # `etapa_detalhe` uma prova. Com None ela passaria mesmo com o defeito
+    # presente, porque nao havia detalhe nenhum para vazar.
+    original = mod_rev.segundos_de_silencio
+    original_detalhe = mod_rev.obter_detalhe
+    mod_rev.segundos_de_silencio = lambda _id: None
+    mod_rev.obter_detalhe = lambda _id: "Analisando lote 3 de 12"
+    try:
+        # --- A revisao abandonada: o ciclo exato em que o defeito aparecia ---
+        # Criada ha mais tempo que MINUTOS_ABANDONO e ainda em estado de
+        # andamento. Este `GET` e o que encerra a revisao; a resposta que ele
+        # devolve e a que estava incoerente.
+        presa = nova_revisao(db, usuario, projeto, StatusRevisao.REVISANDO_IA)
+        presa.data_criacao = datetime.now(timezone.utc) - timedelta(
+            minutes=mod_rev.MINUTOS_ABANDONO + 5
+        )
+        db.commit()
+
+        s = cliente.get(f"/api/v1/revisoes/{presa.id}/status").json()
+
+        checar(s["status"] == StatusRevisao.FALHA.value,
+               "o watchdog encerrou a revisao abandonada nesta chamada",
+               f"veio status={s['status']!r} — sem o encerramento, o resto "
+               "desta secao nao testa nada")
+        checar(s["terminal"] is True,
+               "`terminal` acompanha o `status` na MESMA resposta (N.3)",
+               f"status={s['status']!r} com terminal={s['terminal']!r}: a tela "
+               "le `if (!s.terminal) return` e continuaria o polling de uma "
+               "revisao que a propria resposta declara encerrada")
+        checar(s["etapa"] == -1,
+               "a etapa e a da falha (-1), nao a do passo que estava em curso",
+               f"veio etapa={s['etapa']} rotulo={s['etapa_rotulo']!r}")
+        checar("alha" in s["etapa_rotulo"],
+               "o rotulo da etapa fala de falha, nao de 'Revisando com IA'",
+               f"veio {s['etapa_rotulo']!r}")
+        checar(s["etapa_detalhe"] is None,
+               "revisao encerrada nao mostra detalhe de lote em andamento",
+               f"veio {s['etapa_detalhe']!r} — o detalhe do Redis sobreviveu ao "
+               "encerramento e a tela mostraria 'Analisando lote 3 de 12' "
+               "embaixo de uma falha")
+        checar(s["aviso_parada"] is None,
+               "nao avisa 'possivelmente travada' sobre uma revisao que ACABOU "
+               "de ser encerrada — seria pedir para esperar o que ja terminou")
+        checar(s["erro"] and str(mod_rev.MINUTOS_ABANDONO) in s["erro"],
+               "o motivo do encerramento vem junto, na mesma resposta",
+               f"veio erro={s['erro']!r}")
+
+        # --- A invariante, e nao um caso ------------------------------------
+        # Conferir a revisao abandonada prova que o defeito foi corrigido; esta
+        # parte prova que ele nao volta por OUTRO estado. `terminal` e `status`
+        # sao duas leituras da mesma coisa, e a unica forma de nunca divergirem
+        # e derivarem da mesma fonte no mesmo instante.
+        for estado in StatusRevisao:
+            rev = nova_revisao(db, usuario, projeto, estado)
+            resp = cliente.get(f"/api/v1/revisoes/{rev.id}/status").json()
+            esperado = estado not in mod_rev._ESTADOS_EM_ANDAMENTO
+            checar(resp["terminal"] is esperado and resp["status"] == estado.value,
+                   f"status '{estado.value}' e terminal={esperado} concordam",
+                   f"veio status={resp['status']!r} terminal={resp['terminal']!r}")
+    finally:
+        mod_rev.segundos_de_silencio = original
+        mod_rev.obter_detalhe = original_detalhe
+        app.dependency_overrides.clear()
+
+    # A ordem dentro do endpoint E o conserto: derivar antes de encerrar era o
+    # defeito. Se alguem mover a derivacao de volta para cima, os casos acima
+    # ficam vermelhos — mas esta verificacao diz POR QUE, o que economiza a
+    # investigacao.
+    fonte = open(
+        os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                     "app", "api", "routers", "revisoes.py"),
+        encoding="utf-8").read()
+    corpo = fonte[fonte.index("def status_revisao"):fonte.index("def _cobertura")]
+    checar(corpo.index("_encerrar_se_abandonada(db, revisao)")
+           < corpo.index("etapa, rotulo, terminal = _ETAPAS.get"),
+           "no endpoint, encerrar vem ANTES de derivar do status",
+           "invertido, `etapa`/`rotulo`/`terminal` voltam a descrever o estado "
+           "anterior ao encerramento — que e o achado N.3")
+
+
+# ---------------------------------------------------------------------------
+# 9. O modulo do sinal de vida, exercitado com duble (achado N.4)
+# ---------------------------------------------------------------------------
+class _RedisFalso:
+    """
+    Redis de mentira: um dicionario com a interface que `progresso.py` usa.
+
+    Por que duble e nao o Redis real, mesmo ele existindo na maquina do
+    responsavel: um teste que dependesse dele ficaria verde aqui e vermelho na
+    CI — e essa e a armadilha que este projeto ja pisou duas vezes
+    (`testar_parecer`, e a primeira versao da secao 7 acima). Pior: o Redis
+    real e COMPARTILHADO entre os scripts da mesma execucao de
+    `medir_cobertura`, entao a batida de um script vazaria para o outro.
+
+    `falhar` liga o outro caminho que importa: o Redis fora do ar. A regra de
+    ouro do modulo e "nunca derrubar o processamento", e ela e feita de `except`
+    — que so e verificado quando algo levanta de verdade.
+    """
+
+    def __init__(self, falhar: bool = False) -> None:
+        self.dados: dict[str, str] = {}
+        self.falhar = falhar
+        self.expiracoes: dict[str, int] = {}
+
+    def _talvez_falhar(self) -> None:
+        if self.falhar:
+            raise ConnectionError("Redis de mentira fora do ar (de proposito)")
+
+    def set(self, chave, valor, ex=None):
+        self._talvez_falhar()
+        self.dados[chave] = str(valor)
+        if ex is not None:
+            self.expiracoes[chave] = ex
+        return True
+
+    def get(self, chave):
+        self._talvez_falhar()
+        return self.dados.get(chave)
+
+    def delete(self, chave):
+        self._talvez_falhar()
+        return 1 if self.dados.pop(chave, None) is not None else 0
+
+    def exists(self, chave):
+        self._talvez_falhar()
+        return 1 if chave in self.dados else 0
+
+
+def teste_progresso_com_duble() -> None:
+    """
+    `app/core/progresso.py` inteiro, sem Redis (achado N.4).
+
+    Por que existe: a auditoria de 2026-08-04 mediu **52,1%** de cobertura neste
+    modulo e registrou N.4 como "aceito, exigiria Redis na CI". Nao exigia — o
+    modulo fala com quatro metodos (`set`/`get`/`delete`/`exists`), e um
+    dicionario os implementa. O que estava faltando era escrever o duble.
+
+    Importa porque este e o modulo do watchdog do ROB-4: a decisao de dizer
+    "possivelmente travada" a quem esta esperando sai de `segundos_de_silencio`,
+    e a secao 7 acima testa o watchdog com essa funcao SUBSTITUIDA. Ou seja, a
+    unica coisa que ninguem exercitava era exatamente a fonte do numero.
+
+    As tres regras deste modulo, e o que acontece se cada uma cair:
+
+    1. **Nunca derrubar o processamento.** Redis fora do ar tem de degradar em
+       silencio — uma revisao paga nao pode morrer porque a barra de progresso
+       nao atualizou.
+    2. **Ignorancia se declara, nao se inventa.** `segundos_de_silencio`
+       devolve `None` quando nao ha como saber. Devolver 0 afirmaria "vivinha" e
+       o watchdog nunca avisaria; devolver infinito acusaria sem base.
+    3. **Cancelamento falha para False.** Redis oscilando faz o worker concluir
+       uma revisao que seria cancelada (custa centavos). Falhar para True
+       abortaria trabalho legitimo e ja pago.
+    """
+    print("\n9. Sinal de vida e cancelamento, com duble de Redis (achado N.4)")
+
+    from app.core import progresso as prog
+
+    guardado = prog._cliente
+    try:
+        # --- Caminho normal: Redis respondendo ------------------------------
+        falso = _RedisFalso()
+        prog._cliente = falso
+
+        prog.definir_detalhe(7, "Analisando lote 3 de 12")
+        checar(prog.obter_detalhe(7) == "Analisando lote 3 de 12",
+               "o detalhe publicado pelo worker e lido pela API")
+        checar(prog.obter_detalhe(8) is None,
+               "revisao sem detalhe devolve None, nao o detalhe de outra")
+
+        # `definir_detalhe` bate de brinde — e o que faz o sinal de vida
+        # existir sem exigir chamada extra do worker (ver secao 7).
+        silencio = prog.segundos_de_silencio(7)
+        checar(silencio is not None and silencio < 5,
+               "publicar detalhe registra o sinal de vida na mesma chamada",
+               f"veio {silencio!r}")
+        checar(prog.segundos_de_silencio(8) is None,
+               "revisao que nunca chegou ao worker devolve None (ignorancia "
+               "declarada), nao 0 — 0 seria afirmar que esta viva")
+
+        # Batida antiga: o numero que faz o watchdog avisar.
+        falso.dados[prog._chave_batida(9)] = str(time.time() - 600)
+        antigo = prog.segundos_de_silencio(9)
+        checar(antigo is not None and 595 < antigo < 605,
+               "o silencio e medido em segundos desde a ultima batida",
+               f"veio {antigo!r}, esperado ~600")
+
+        # Batida ilegivel (chave sobrescrita a mao, versao antiga do formato):
+        # None, nunca excecao — a barra de progresso nao pode derrubar o polling.
+        falso.dados[prog._chave_batida(10)] = "nao-e-numero"
+        checar(prog.segundos_de_silencio(10) is None,
+               "batida ilegivel vira None, nao ValueError subindo pela API")
+
+        # Batida no FUTURO (relogio do worker adiantado, ou hora do sistema
+        # mexida): silencio negativo seria lido como "avancou depois de agora".
+        falso.dados[prog._chave_batida(11)] = str(time.time() + 3600)
+        futuro = prog.segundos_de_silencio(11)
+        checar(futuro == 0.0,
+               "batida no futuro vira silencio zero, nao numero negativo",
+               f"veio {futuro!r}")
+
+        prog.limpar_detalhe(7)
+        checar(prog.obter_detalhe(7) is None,
+               "limpar remove o detalhe — residuo de 'Analisando lote 3 de 12' "
+               "numa revisao concluida seria informacao falsa na tela")
+
+        # --- Cancelamento cooperativo ---------------------------------------
+        checar(prog.cancelamento_pedido(7) is False,
+               "sem pedido, o worker nao para")
+        checar(prog.pedir_cancelamento(7) is True,
+               "o pedido devolve True quando ficou gravado — a API depende "
+               "disso para nao prometer uma interrupcao que nao vira")
+        checar(prog.cancelamento_pedido(7) is True,
+               "o worker encontra o pedido depositado pela API")
+        prog.limpar_cancelamento(7)
+        checar(prog.cancelamento_pedido(7) is False,
+               "limpar o pedido evita que um cancelamento antigo aborte o "
+               "reenvio do mesmo pacote (a chave tem TTL de horas)")
+
+        # Toda chave gravada expira sozinha: sem TTL, detalhe de revisao morta
+        # ficaria no Redis para sempre.
+        checar(all(v > 0 for v in falso.expiracoes.values()) and falso.expiracoes,
+               "toda chave e gravada com expiracao",
+               f"veio {falso.expiracoes!r}")
+
+        # --- Redis fora do ar: degradacao silenciosa ------------------------
+        # A regra de ouro do modulo. Cada chamada abaixo passaria pelo `except`
+        # que existe para nao derrubar o processamento — e nenhuma delas era
+        # exercitada em lugar nenhum antes desta secao.
+        prog._cliente = _RedisFalso(falhar=True)
+        quebrado = []
+        for nome, chamada in (
+            ("definir_detalhe", lambda: prog.definir_detalhe(7, "x")),
+            ("obter_detalhe", lambda: prog.obter_detalhe(7)),
+            ("limpar_detalhe", lambda: prog.limpar_detalhe(7)),
+            ("segundos_de_silencio", lambda: prog.segundos_de_silencio(7)),
+            ("pedir_cancelamento", lambda: prog.pedir_cancelamento(7)),
+            ("cancelamento_pedido", lambda: prog.cancelamento_pedido(7)),
+            ("limpar_cancelamento", lambda: prog.limpar_cancelamento(7)),
+        ):
+            try:
+                chamada()
+            except Exception as e:  # noqa: BLE001 - e exatamente o que nao pode
+                quebrado.append(f"{nome}: {type(e).__name__}")
+        checar(not quebrado,
+               "com o Redis fora do ar, nenhuma das 7 funcoes levanta",
+               "\n".join(quebrado) + "\n  a regra de ouro do modulo e nunca "
+               "derrubar o processamento: a barra de progresso e enfeite, a "
+               "revisao e o produto")
+
+        prog._cliente = _RedisFalso(falhar=True)
+        checar(prog.segundos_de_silencio(7) is None,
+               "Redis fora do ar vira 'nao sei' (None), nao 'esta parada'",
+               "um watchdog que lesse queda de Redis como revisao travada "
+               "acusaria TODAS as revisoes em andamento de uma vez")
+        prog._cliente = _RedisFalso(falhar=True)
+        checar(prog.pedir_cancelamento(7) is False,
+               "sem Redis, o pedido de cancelamento admite que nao foi "
+               "entregue — a rota registra isso na auditoria em vez de "
+               "prometer uma interrupcao que nao vai acontecer")
+        prog._cliente = _RedisFalso(falhar=True)
+        checar(prog.cancelamento_pedido(7) is False,
+               "sem Redis, o worker segue trabalhando (falha para False): o "
+               "pior resultado e gastar alguns centavos, contra abortar "
+               "trabalho legitimo e ja pago")
+
+        # --- Sem cliente nenhum: o caminho de `_conexao() is None` -----------
+        # Acontece quando o `from_url` falha no import (URL invalida no .env).
+        # As mesmas 7 funcoes tem de continuar mudas.
+        original_conexao = prog._conexao
+        prog._conexao = lambda: None
+        try:
+            prog.definir_detalhe(7, "x")
+            prog.limpar_detalhe(7)
+            prog.limpar_cancelamento(7)
+            checar(prog.obter_detalhe(7) is None
+                   and prog.segundos_de_silencio(7) is None
+                   and prog.pedir_cancelamento(7) is False
+                   and prog.cancelamento_pedido(7) is False,
+                   "sem cliente Redis, todas as leituras degradam para o valor "
+                   "seguro e nenhuma escrita levanta")
+        finally:
+            prog._conexao = original_conexao
+
+        # --- A criacao do cliente, que e onde o modulo pode morrer no import --
+        # `redis.Redis.from_url` NAO conecta: a conexao e preguicosa, aberta no
+        # primeiro comando. Entao este trecho roda sem Redis nenhum e cobre o
+        # unico caminho do modulo que ainda ficava de fora — o que decide se ha
+        # ou nao com quem falar.
+        prog._cliente = None
+        criado = prog._conexao()
+        checar(criado is not None,
+               "sem cliente ainda, `_conexao` cria um (o `from_url` do redis-py "
+               "e preguicoso: nao conecta aqui, so no primeiro comando)")
+        checar(prog._conexao() is criado,
+               "o cliente e REAPROVEITADO entre chamadas — uma conexao nova por "
+               "leitura de progresso, a cada 3 s de polling, seria caro e "
+               "esgotaria descritor de arquivo")
+
+        # E o outro lado: URL invalida no `.env`. Tem de virar `None` e degradar,
+        # nao explodir no import de `app.api.routers.revisoes`.
+        import redis as mod_redis
+
+        prog._cliente = None
+        de_url = mod_redis.Redis.from_url
+        mod_redis.Redis.from_url = staticmethod(
+            lambda *_a, **_k: (_ for _ in ()).throw(ValueError("URL invalida"))
+        )
+        try:
+            checar(prog._conexao() is None,
+                   "URL de Redis invalida vira `None`, nao excecao subindo pelo "
+                   "import — o modulo e importado por `revisoes.py`, e um erro "
+                   "aqui derrubaria a API inteira por causa da barra de progresso")
+        finally:
+            mod_redis.Redis.from_url = de_url
+            prog._cliente = None
+
+        # As chaves de revisoes diferentes nao se misturam — obvio, e e por isso
+        # que vale travar: o id entra por formatacao de string, e um `%s` no
+        # lugar errado faria duas revisoes compartilharem progresso.
+        checar(prog._chave(1) != prog._chave(2)
+               and prog._chave_batida(1) != prog._chave(1)
+               and prog._chave_cancelamento(1) != prog._chave_batida(1),
+               "detalhe, batida e cancelamento tem chaves distintas por revisao",
+               f"{prog._chave(1)} / {prog._chave_batida(1)} / "
+               f"{prog._chave_cancelamento(1)}")
+    finally:
+        prog._cliente = guardado
 
 
 def main() -> int:
@@ -468,6 +844,9 @@ def main() -> int:
     checar("aviso_parada" in html,
            "a tela mostra o aviso — campo na API que a tela ignora nao serve "
            "para nada")
+
+    teste_status_coerente(db, usuario, projeto)
+    teste_progresso_com_duble()
 
     db.close()
 

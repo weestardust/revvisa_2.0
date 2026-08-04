@@ -429,10 +429,6 @@ def status_revisao(
     """
     revisao = validar_acesso_revisao(db, usuario, revisao_id)
 
-    etapa, rotulo, terminal = _ETAPAS.get(
-        revisao.status, (0, revisao.status.value, False)
-    )
-
     total = db.execute(
         select(func.count(Apontamento.id)).where(Apontamento.revisao_id == revisao_id)
     ).scalar_one()
@@ -443,6 +439,24 @@ def status_revisao(
     # terminal, com explicacao.
     _encerrar_se_abandonada(db, revisao)
 
+    # TUDO que deriva do status e derivado DEPOIS do encerramento — achado N.3
+    # da auditoria de 2026-08-04. Antes, `etapa`, `rotulo` e `terminal` saiam
+    # daqui de cima e `status` era relido do objeto la embaixo: no unico ciclo em
+    # que o watchdog encerra a revisao, a resposta afirmava duas coisas
+    # incompativeis ao mesmo tempo — `status: "Falha"` com `terminal: false` e a
+    # etapa de um passo em andamento.
+    #
+    # O efeito medido era pequeno (a tela le `if (!s.terminal) return` e demorava
+    # um ciclo de 3 s a mais para mostrar o erro), mas a forma da falha e a que
+    # este projeto persegue: a API afirmando o contrario de si mesma na MESMA
+    # resposta. Quem consome nao tem como escolher em qual das duas acreditar.
+    #
+    # Nao ha mais nada a recalcular abaixo: a ordem — encerrar, depois derivar —
+    # e o que impede a proxima derivacao de nascer dessincronizada.
+    etapa, rotulo, terminal = _ETAPAS.get(
+        revisao.status, (0, revisao.status.value, False)
+    )
+
     return StatusOut(
         revisao_id=revisao.id,
         status=revisao.status.value,
@@ -451,11 +465,7 @@ def status_revisao(
         # Detalhe vem do Redis (publicado pelo worker). None se indisponivel —
         # a tela apenas nao mostra a linha extra.
         etapa_detalhe=None if terminal else obter_detalhe(revisao_id),
-        # Recalculado DEPOIS de `_encerrar_se_abandonada`: se ela encerrou agora,
-        # `terminal` mudou e o aviso nao deve mais aparecer.
-        aviso_parada=_aviso_de_parada(
-            revisao, revisao.status not in _ESTADOS_EM_ANDAMENTO
-        ),
+        aviso_parada=_aviso_de_parada(revisao, terminal),
         total_etapas=len(ETAPAS_VISIVEIS),
         terminal=terminal,
         total_apontamentos=total,
