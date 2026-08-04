@@ -82,6 +82,12 @@ _CABECALHOS_ESPERADOS: tuple[tuple[str, str | None], ...] = (
     ("X-Content-Type-Options", "nosniff"),
     ("X-Frame-Options", "DENY"),
     ("Referrer-Policy", "no-referrer"),
+    # Acrescentado em 2026-08-04, na auditoria: o SEG-7 partiu a tela em dois
+    # arquivos (HTML + app.js) e nenhum tinha `Cache-Control`. Sem ele o
+    # navegador pode servir do cache SEM revalidar, e a combinacao "HTML novo com
+    # JS velho" falha em silencio — funcao que "nao existe", campo que a tela
+    # ignora, botao que nao responde, nada no servidor.
+    ("Cache-Control", "no-cache"),
 )
 
 # Valores plausiveis para os parametros de caminho. Precisam existir no banco

@@ -1,4 +1,4 @@
-# Plano de Evolução — da nota 7,1 para um produto de produção
+# Plano de Evolução — de 6,4 a 7,8, e o que falta para produção
 
 > Criado: 2026-08-02 · Cronograma e situação revisados: 2026-08-03
 > Origem: auditoria de 2026-08-01 (`AUDITORIA-TECNICA.md` §13, nota **7,1/10**) e pedido
@@ -337,7 +337,7 @@ fornecedor de transcrição antes de qualquer linha), FEAT-9/10/11.
 
 | Data | O que |
 |---|---|
-| **2026-08-07** | Nova rodada de auditoria — a nota 7,1 não vale sem ela, e quem implementou não se auto-avalia |
+| ~~2026-08-07~~ | **Antecipada para 2026-08-04**: rodada feita, nota **7,8** (§14 da auditoria). **Continua valendo a ressalva, e ela ficou mais forte:** quem avaliou escreveu o código **horas antes**, então a §14.0 declara o conflito e entrega a evidência reproduzível em vez de pedir crédito. A confirmação externa segue pendente |
 | **2026-08-31** | Último dia do preço promocional do `claude-sonnet-5` (US$ 2/10 por milhão) |
 | **2026-09-01** | Trocar o preço no `IA_PRECOS_USD` para **US$ 3/15**. Sem isso a estimativa fica 33% abaixo da conta real. Hoje o impacto é só na estimativa — rodamos no Gemini —, e volta a ser dinheiro no dia em que houver crédito Anthropic |
 

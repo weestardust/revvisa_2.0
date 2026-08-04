@@ -106,9 +106,18 @@ Decisões e medições de cada fase em `docs/requisitos/REQUISITOS-v2.0.md`.
   `testar_rotas` confere os 4 cabeçalhos nas 34 respostas; a prova de que a tela não
   quebrou foi feita **no navegador** (Edge headless por CDP), com servidor de controle de
   CSP estrita para provar que a detecção pega a violação quando ela existe.
-- **Auditoria técnica** (`AUDITORIA-TECNICA.md`): **nota 7,1/10** na rodada de 2026-08-01
-  (era 6,4 em 2026-07-27) — a §13 traz o método, a medição e a **declaração de conflito
-  de interesse** (quem auditou escreveu o código; a nota precisa de confirmação externa).
+- **Auditoria técnica** (`AUDITORIA-TECNICA.md`): **nota 7,8/10** na rodada de 2026-08-04
+  (era 7,1 em 2026-08-01 e 6,4 em 2026-07-27) — a **§14 é a vigente** e traz o método, as
+  12 medições por execução e a **declaração de conflito de interesse mais forte da série**:
+  quem avaliou escreveu o código **horas antes**, então os números são evidência
+  reproduzível, não veredito, e a confirmação externa continua pendente. A caça começou
+  pelo código do próprio dia e achou **dois defeitos meus** — `progresso.tocar()` criado
+  sem chamador (o mesmo padrão que eu havia criticado no FEAT-13 poucas horas antes, e o
+  teste de `hasattr` foi o que deixou passar) e a **falta de `Cache-Control`**, forma de
+  falha que o SEG-7 criou ao partir a tela em dois arquivos: "HTML novo com `app.js`
+  velho" falha em silêncio. Os dois corrigidos na mesma rodada. **O que segura a nota
+  deixou de ser código:** o `SECRET_KEY` replicado no OneDrive (SEG-5), o gabarito que não
+  existe (P2.7) e onde o sistema mora (OPS-4/OPS-7).
   **A.1 (XSS armazenado) foi CORRIGIDO em 2026-08-02** — ver o item SEG-1/SEG-2 abaixo.
   Antes disso: 12 corrigidos, 1 parcial, 15 abertos
   (todo o Crítico, a maior parte do Alto, 3 do Médio) — ver seção 8 do arquivo para a

@@ -77,23 +77,21 @@ def _bater(con, revisao_id: int) -> None:
         pass
 
 
-def tocar(revisao_id: int) -> None:
-    """
-    Sinal de vida SEM mudar o texto da etapa (ROB-4).
-
-    Existe para os passos que sao longos e legitimos: a analise visual de 173
-    telas leva ~15 minutos, e o texto da etapa nao muda nesse periodo. Sem esta
-    funcao, o watchdog acusaria de "possivelmente travada" exatamente a revisao
-    que esta trabalhando mais — o falso positivo que o proprio criterio de aceite
-    do ROB-4 proibia.
-
-    Chamar isto e barato (um SET no Redis) e deve acontecer em todo laco que
-    demore mais que o limiar de silencio.
-    """
-    con = _conexao()
-    if con is None:
-        return
-    _bater(con, revisao_id)
+# NAO existe um `tocar()` aqui, e a ausencia e deliberada — registrada porque a
+# primeira versao do ROB-4 (2026-08-04) o criou e nao o chamou de lugar nenhum.
+#
+# A ideia era um sinal de vida "sem mudar o texto da etapa", para os lacos longos.
+# Na pratica a solucao ficou melhor: os dois lacos que demoravam (analise visual e
+# captura de telas) passaram a publicar detalhe POR ITEM, e `definir_detalhe` ja
+# bate. Ou seja, o problema foi resolvido com informacao a mais na tela, em vez de
+# um batimento invisivel — e sobrou uma funcao sem chamador.
+#
+# Ela foi APAGADA em vez de mantida "para o caso de precisar", porque codigo sem
+# chamador e exatamente o achado que o proprio plano registra contra o
+# `AcaoAuditoria.REVISAO_REPROCESSAR` (no enum desde julho, zero chamadores). O
+# teste que a acompanhava conferia `hasattr(...)` — presenca, nao uso —, que e o
+# tipo de assercao que deixa isso passar. Se um dia houver laco longo que nao
+# possa publicar progresso, `_bater()` esta aqui e a funcao volta com chamador.
 
 
 def segundos_de_silencio(revisao_id: int) -> float | None:

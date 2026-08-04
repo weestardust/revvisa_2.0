@@ -242,6 +242,22 @@ def cabecalhos_de_seguranca(caminho: str, esquema: str = "http") -> dict[str, st
             "accelerometer=(), camera=(), geolocation=(), gyroscope=(), "
             "magnetometer=(), microphone=(), payment=(), usb=()"
         ),
+        # `no-cache` = "pode guardar, mas PERGUNTE antes de usar". Nao e
+        # `no-store`: o ETag continua valendo e a resposta reaproveitada custa um
+        # 304 de alguns bytes, nao o download inteiro.
+        #
+        # Entrou em 2026-08-04, com a auditoria, por uma forma de falha que o
+        # SEG-7 criou: a tela e o JavaScript viraram DOIS arquivos, e nenhum dos
+        # dois tinha `Cache-Control`. Sem ele o navegador aplica frescor
+        # heuristico e pode servir do cache SEM revalidar — o que permite a
+        # combinacao nova e silenciosa de **HTML novo com app.js velho** (ou o
+        # inverso). Enquanto o JS vivia dentro do HTML isso nao existia: cache
+        # velho trazia os dois juntos, coerentes.
+        #
+        # O sintoma de uma divergencia dessas e o pior possivel para diagnosticar:
+        # uma funcao que "nao existe", um campo da API que a tela ignora, um botao
+        # que nao responde — tudo isso sem erro visivel e sem nada no servidor.
+        "Cache-Control": "no-cache",
     }
 
     if esquema == "https":

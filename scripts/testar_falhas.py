@@ -401,6 +401,18 @@ def main() -> int:
 
         mod_rev.segundos_de_silencio = lambda _id: None
         aviso = mod_rev._aviso_de_parada(parada, terminal=False)
+
+        # Sem batida E sem data de criacao nao ha como medir silencio. Avisar
+        # seria acusar sem base; devolver None e admitir a ignorancia.
+        #
+        # Esta assercao estava FORA do bloco do duble na primeira versao e
+        # falhou por isso: com o Redis real, a revisao 1 tinha batida antiga de
+        # outro script e o silencio media horas. Mesmo defeito que este bloco
+        # acabou de consertar, cometido duas linhas abaixo — o duble so vale
+        # dentro do `try`.
+        checar(mod_rev._aviso_de_parada(
+            _RevFalsa(StatusRevisao.PENDENTE, None), terminal=False) is None,
+            "sem data de criacao e sem batida, nao inventa um aviso")
     finally:
         mod_rev.segundos_de_silencio = original
     checar(aviso is not None and "worker" in aviso,
@@ -419,18 +431,29 @@ def main() -> int:
         checar(mod_rev._aviso_de_parada(velha, terminal=True) is None,
                f"revisao {status.value} nao recebe aviso de parada")
 
-    # Sem data de criacao e sem batida nao ha como medir silencio. Devolver
-    # aviso seria acusar sem base; devolver None e admitir a ignorancia.
-    checar(mod_rev._aviso_de_parada(
-        _RevFalsa(StatusRevisao.PENDENTE, None), terminal=False) is None,
-        "sem data de criacao e sem batida, nao inventa um aviso")
-
     # O batimento existe e e chamado nos dois lacos longos — sem isso o aviso
     # apareceria durante a analise visual e a captura de telas, que sao as
     # etapas mais demoradas e mais saudaveis do sistema.
     from app.core import progresso as mod_prog
-    checar(hasattr(mod_prog, "tocar") and hasattr(mod_prog, "segundos_de_silencio"),
-           "progresso.py expoe o sinal de vida (`tocar`) e a leitura dele")
+    # A versao anterior desta verificacao era `hasattr(mod_prog, "tocar")` —
+    # presenca, nao uso. Ela passou verde sobre uma funcao que eu havia criado e
+    # NUNCA chamado, que e o mesmo defeito que o plano registra contra o
+    # `REVISAO_REPROCESSAR` (no enum desde julho, zero chamadores). A funcao foi
+    # apagada; a verificacao passou a exigir que o batimento REALMENTE aconteca
+    # dentro de `definir_detalhe`, que e quem o worker chama.
+    fonte_prog = open(
+        os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                     "app", "core", "progresso.py"), encoding="utf-8").read()
+    corpo_definir = fonte_prog[fonte_prog.index("def definir_detalhe"):
+                               fonte_prog.index("def _bater")]
+    checar("_bater(" in corpo_definir,
+           "`definir_detalhe` grava o batimento — e por ele que o sinal de vida "
+           "chega ao watchdog, sem exigir chamada extra do worker")
+    checar(hasattr(mod_prog, "segundos_de_silencio"),
+           "progresso.py expoe a leitura do silencio")
+    checar(not hasattr(mod_prog, "tocar"),
+           "nao ha funcao de batimento sem chamador (codigo morto que um "
+           "`hasattr` faria passar por implementado)")
 
     fonte_tasks = open(
         os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),

@@ -528,3 +528,158 @@ estavam, porque são decisão de infraestrutura, não de código.
 — um XSS armazenado, com correção de uma linha, num arquivo que passou por várias
 revisões sem ninguém notar. Ele mede exatamente o que a nota de Testes tenta medir: a
 diferença entre código revisado e código verificado.
+
+---
+
+## 14. Auditoria de 2026-08-04 — reavaliação com nota
+
+### 14.0 Declaração de conflito de interesse — o pior desta série, leia antes da nota
+
+**Esta rodada é a MENOS independente de todas.** A §13.0 já registrava que quem
+auditava havia escrito parte do código; aqui o intervalo é de **horas**: os itens
+SEG-7, ARQ-2, ROB-4, MED-1, TST-2, ROB-2, OPS-6, BD-3, OPS-2 e DOC-4 foram
+escritos hoje, pela mesma sessão que assina esta avaliação.
+
+Ou seja: **os números abaixo são evidência, não veredito.** A nota precisa de
+confirmação externa — outra pessoa, ou outro modelo em contexto limpo, lendo o
+código do zero. O que esta seção entrega é o material reproduzível para isso.
+
+O que foi feito para reduzir — não eliminar — o viés:
+
+- **A caça começou pelo código de hoje**, não pelo antigo, e achou **dois
+  defeitos meus** (§14.2, itens N.1 e N.2). Um deles é literalmente o padrão que
+  eu havia criticado no plano poucas horas antes.
+- **Medição por execução:** rotas inspecionadas pelo `dependant` real, cobertura
+  por `sys.monitoring`, `PRAGMA` no banco de verdade, cabeçalhos lidos de uma API
+  no ar, impressão digital dos segredos comparada por SHA-256.
+- **Nenhum número herdado.** Onde a §13 dizia 41% de cobertura e 30% em
+  `ancoragem.py`, esta rodada mediu de novo — e os dois estavam errados.
+
+### 14.1 O que foi verificado por execução
+
+| Verificação | Método | Resultado |
+|---|---|---|
+| Rotas sem autenticação | `dependant` de cada `APIRoute` | **2**: `/` e `/health` — correto |
+| Rotas `/admin/` sem guarda de admin | idem | **nenhuma** |
+| IDOR em rotas com `{revisao_id}` | leitura do corpo de cada endpoint | **nenhuma** sem `validar_acesso_revisao` |
+| CSP servida | requisição real a uma API no ar | `script-src 'self'` — **sem `unsafe-inline`** |
+| Violação de CSP no navegador | Edge headless por CDP, com **controle** | **0** na tela real; **1** no controle (a detecção detecta) |
+| Cobertura de linha de `app/` | `sys.monitoring`, 23 scripts | **82,6%** |
+| Verificações que inspecionam texto-fonte | análise das asserções | **1,8%** (20 de 1.107) — o resto testa comportamento |
+| FK aplicada no SQLite | `PRAGMA foreign_keys` pelo engine do app | **1** (ligada) |
+| Integridade do banco | `integrity_check` + `foreign_key_check` | **ok**, **0 órfãos** em 41/917/158 linhas |
+| Migrações | `alembic heads` | **cabeça única** (`b7e4c91d20a5`) |
+| `.env.example` × código | AST de `app/` e `scripts/` | **completo nos dois sentidos** |
+| Segredos no OneDrive | SHA-256 de `.env` × cópia na nuvem | **`ANTHROPIC_API_KEY` e `SECRET_KEY` ainda idênticos** |
+
+### 14.2 Achados novos
+
+| # | Achado | Severidade | Situação |
+|---|---|---|---|
+| **N.1** | **`progresso.tocar()` criado hoje e sem nenhum chamador** | Baixo | ✅ Corrigido nesta rodada |
+| **N.2** | **`Cache-Control` ausente**: o SEG-7 partiu a tela em dois arquivos e criou a combinação "HTML novo com `app.js` velho" | **Médio** | ✅ Corrigido nesta rodada |
+| **N.3** | **`/status` pode responder de forma internamente contraditória**: `status: "Falha"` com `terminal: false` e `etapa` de passo em andamento | Baixo | ⬜ Aberto |
+| **N.4** | `progresso.py` caiu para **52,1%** de cobertura — o watchdog do ROB-4 não é exercitado contra Redis real em lugar nenhum | Baixo | ⬜ Aberto (aceito: exigiria Redis na CI) |
+
+#### N.1 — o defeito que eu havia criticado horas antes
+
+Criei `progresso.tocar()` como "sinal de vida para laços longos", documentei o
+porquê, escrevi um teste — `hasattr(mod_prog, "tocar")` — e **nunca a chamei**. O
+problema real acabou resolvido por outro caminho (detalhe por lote, que já bate),
+e a função ficou como código morto.
+
+É exatamente o achado que o próprio plano registra contra o
+`AcaoAuditoria.REVISAO_REPROCESSAR` (no enum desde julho, zero chamadores), e o
+teste de `hasattr` é o que deixou passar: **presença não é uso**. A função foi
+apagada e a verificação passou a exigir que o batimento aconteça dentro de
+`definir_detalhe`, que é quem o worker realmente chama — mais uma que exige
+`not hasattr`, para o código morto não voltar.
+
+#### N.2 — uma forma de falha que o SEG-7 criou
+
+Antes do SEG-7, HTML e JavaScript eram **um** arquivo: cache velho trazia os dois
+juntos, coerentes. Depois, são dois, e nenhum tinha `Cache-Control` — só `ETag` e
+`Last-Modified`. Sem `Cache-Control` o navegador aplica frescor heurístico e pode
+servir do cache **sem revalidar**, o que permite `index.html` novo com `app.js`
+velho (ou o inverso).
+
+O sintoma dessa divergência é o pior possível de diagnosticar: uma função que
+"não existe", um campo da API que a tela ignora, um botão que não responde — sem
+erro visível e sem nada no servidor. Corrigido com `Cache-Control: no-cache`
+("pode guardar, mas pergunte antes de usar"), que preserva o 304 barato do
+ETag; conferido em execução e travado no `testar_rotas`, junto dos outros quatro
+cabeçalhos.
+
+#### N.3 — o payload contraditório de `/status`
+
+`etapa`, `rotulo` e `terminal` são calculados **antes** de
+`_encerrar_se_abandonada`, e `status` é relido do objeto **depois**. No ciclo em
+que o watchdog encerra a revisão, a resposta sai com `status: "Falha"`,
+`terminal: false` e a etapa de um passo em andamento.
+
+Efeito prático medido: a tela lê `if (!s.terminal) return` e **continua o
+polling**, então a mensagem de erro aparece um ciclo depois — 3 segundos. Pequeno,
+mas é a classe de defeito que este projeto persegue: a API afirmando duas coisas
+incompatíveis na mesma resposta. Não corrigido aqui por não ter sido escrito nesta
+rodada e por já haver correção óbvia (recalcular as três variáveis depois do
+encerramento) que merece o seu próprio teste.
+
+### 14.3 Notas por dimensão
+
+Escala 0–10, estado **hoje**. Entre parênteses, a nota de 2026-08-01.
+
+| Dimensão | Nota | Justificativa |
+|---|---|---|
+| Arquitetura e qualidade de código | **8,0** (8,0) | **Mantém, e o motivo é honesto: subiu e desceu.** O V.3 fechou (ARQ-2) — a regra de visibilidade existe uma vez só, com a coluna do projeto explícita —, e o JavaScript saiu do HTML, o que separou duas linguagens que estavam misturadas num arquivo de 3.768 linhas. Mas **`tasks.py` cresceu para 3.024 linhas** (eram 2.836) e o ARQ-1 não foi tocado: o módulo que faz tudo continua fazendo tudo, e piora sozinho a cada formato novo. |
+| Segurança | **7,5** (6,5) | **Maior salto, e por medição.** O A.1 fechou em duas camadas: `esc()` nos pontos (SEG-1) e o lint que se autotesta (SEG-2). E o SEG-7 quitou a dívida que a própria auditoria anterior declarava: `script-src` virou `'self'`, então a CSP passou a **impedir** o payload, não só conter o que ele faria depois — provado no navegador, **com controle**. Some N.2 corrigido. Não vai a 8,0 por um motivo que não é código: **`SECRET_KEY` e a chave da Anthropic continuam replicados no OneDrive, com impressão digital idêntica à do `.env` em uso** (I.2/SEG-5, verificado hoje). Com o `SECRET_KEY` se forja token de AdminGlobal sem senha e sem log — é a maior exposição do sistema, e a única que não depende de escrever código. |
+| Robustez do pipeline / integridade | **8,0** (7,0) | **Sobe.** O caminho ponta a ponta passou a ter teste (ROB-1), validado por **mutação** — e a mutação que passou verde revelou que faltava o fixture de DOCX, o que diz mais sobre o teste que o teste em si. `ancoragem.py`, o único módulo que escreve no arquivo do cliente, foi de 47,7% para **96,6%** (ROB-2). O ROB-4 encurtou de 45 min para 5 o tempo até a tela admitir que algo travou. Não chega a 8,5 porque o ROB-3 (retomada por lote) segue aberto e `tasks.py` está em **60,5%** — é o módulo mais crítico e o terceiro menos coberto. |
+| Banco de dados e migrações | **8,0** (7,0) | **Sobe.** A.2 fechou (BD-1: pragma ligado por listener de classe, `foreign_key_check` numa cópia antes, zero órfãos) e D.3/D.4 fecharam (BD-2, com `EXPLAIN QUERY PLAN` medido antes e depois). O BD-3 deu ao banco um backup que **se verifica e apaga a cópia ruim** — antes era manual, feito só antes de migração. Verificado hoje: `integrity_check` ok, 0 órfãos, cabeça única. Não passa de 8,0 porque BD-4 segue aberto e porque o SQLite num arquivo de notebook continua sendo o retrato do risco. |
+| Testes e integração contínua | **8,0** (6,5) | **Segundo maior salto.** De 763 para **1.107 verificações**, 29 passos na CI, **82,6%** de cobertura de linha — e, o que importa mais, **1,8%** delas inspecionam texto-fonte: 98% testam comportamento. O que muda de natureza é o **piso** (TST-2): a cobertura deixou de ser um número num documento e passou a ser um portão que falha, com pisos por módulo para quem escreve no arquivo do cliente. O A.3 fechou com folga (`auth.py` de 0% para **92,3%**). Não vai a 8,5 por N.4, por `testar_fluxo` seguir fora da CI (decisão de custo) e porque a **qualidade** da revisão continua sem gabarito — o arnês existe (MED-1), o número não. |
+| Disciplina operacional e infraestrutura | **6,5** (6,0) | **Sobe pouco, e é a dimensão mais teimosa.** OPS-1 (teto de custo ligado, com preços conferidos na fonte), OPS-2, OPS-6 (o `.env.example` documentava 31 de 58 variáveis — faltavam blocos inteiros, inclusive **todos** os limites que contêm o SSRF), BD-3. E o OPS-7 apareceu: **41 de 41 revisões perderam o material original**, porque os uploads moram na pasta temporária do Windows — "Gerar pacote revisado" não tem de onde extrair em nenhuma revisão existente. Continua sem HTTPS, sem deploy, com segredo em texto puro e com o I.2 aberto desde julho. |
+| Documentação e honestidade | **8,5** (8,5) | **Mantém, e o empate esconde as duas metades.** Sobe porque a honestidade virou **verificação**: `verificar_docs` passou a recusar contagem sem data (DOC-2) e afirmação de capacidade sem data (DOC-4) — e o DOC-4 achou **duas afirmações falsas** que a revisão humana não pegou. Cai porque a rodada precisou desse lint: "não está ligado ao pipeline" sobreviveu em **quatro** lugares, um deles um comentário **em cima da chamada que renderiza**, e a §5.1 do documento de diretoria negava capacidade existente. Documentação boa que afirma estado sem consultá-lo apodrece — agora com dois alarmes em vez de nenhum. |
+
+### Nota final: **7,8 / 10** (era 7,1)
+
+Média simples das sete dimensões, mesmo método das §10 e §13.
+
+**Leitura:** o projeto saiu de *"produto com rede de segurança montada e duas
+lacunas conhecidas"* para *"produto verificado, cujo risco maior deixou de ser
+código"*. As três dimensões que mais subiram — Segurança, Testes, Robustez — não
+subiram por opinião: subiram porque o que antes era declarado agora é medido por
+portão que falha (piso de cobertura, lint de capacidade, CSP provada no navegador
+com controle).
+
+**O que impede ir além de 7,8 mudou de natureza, e isso é a informação mais útil
+desta rodada.** Não é mais *"o que não é verificado"* — é:
+
+1. **Um segredo vivo fora do perímetro** (I.2/SEG-5). `SECRET_KEY` e chave de IA
+   replicados no OneDrive, com impressão digital idêntica à do `.env` em uso,
+   conferido hoje. Não depende de código; depende de 20 minutos de execução.
+2. **Uma medição de qualidade que não existe** (P2.7). O arnês foi construído
+   (MED-1), mas nenhum número de recall ou precisão foi produzido — e sem ele
+   *"a revisão é boa?"* segue sem resposta, oito dias depois de ser a pergunta
+   mais importante do projeto.
+3. **Onde o sistema mora** (OPS-4/OPS-7). O material de cliente vive numa pasta
+   que o Windows limpa, e o banco é um arquivo num notebook.
+
+**Se eu tivesse que escolher UM item para justificar a nota não ser mais alta:**
+o **SEG-5**. É o único achado que combina impacto máximo (forjar token de
+AdminGlobal sem senha e sem log), custo mínimo (minutos), e janela que se fecha
+(hoje a chave da Anthropic está fora do caminho crítico; quando houver crédito,
+não estará). Está aberto desde julho, e a única razão para continuar aberto é que
+ninguém executou o roteiro — que existe, conferido, em
+[ROTEIRO-SEG-5.md](ROTEIRO-SEG-5.md).
+
+### 14.4 O que esta rodada NÃO cobriu
+
+- **Releitura integral de `app/`.** A auditoria de referência continua sendo a de
+  2026-07-27. Esta foi dirigida: código escrito hoje, medições da §14.1 e caça
+  adversarial nos itens fechados.
+- **Qualquer chamada paga de IA.** Nada aqui gastou centavo.
+- **A qualidade da revisão.** Nenhum número de recall ou precisão foi produzido:
+  o gabarito não existe, e o arnês sozinho não substitui a leitura humana.
+- **Navegador além da CSP.** Teclado ponta a ponta, leitor de tela, reflow em
+  320 px e zoom 200% (P0.8) seguem sem verificação — a acessibilidade medida é
+  estática.
+- **Concorrência real.** Dois usuários revisando ao mesmo tempo, SQLite com dois
+  escritores, worker duplicado processando a mesma fila: nada disso foi exercitado.
