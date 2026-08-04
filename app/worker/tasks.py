@@ -1586,7 +1586,15 @@ def _montar_telas(
         return []
 
     try:
-        capturas = svc_render.renderizar_pacote(pasta_extracao, _MAX_TELAS_VISUAL)
+        # Sinal de vida por tela (ROB-4): capturar 60 telas leva minutos, e sem
+        # isto a revisao ficaria silenciosa o tempo todo — o watchdog acusaria de
+        # travada exatamente quem esta trabalhando.
+        capturas = svc_render.renderizar_pacote(
+            pasta_extracao, _MAX_TELAS_VISUAL,
+            ao_capturar=lambda i, total, rotulo: definir_detalhe(
+                revisao_id, f"Abrindo as telas do curso: {i} de {total}"
+            ),
+        )
     except Exception:  # pragma: no cover - extra nunca derruba
         logger.exception(
             "Revisao %s: falha ao renderizar as telas do pacote.", revisao_id
@@ -1638,6 +1646,15 @@ def _analisar_telas_por_ia(
             passo = svc_ia.TELAS_POR_CHAMADA
             for numero, inicio in enumerate(range(0, len(telas), passo), start=1):
                 _abortar_se_cancelada(revisao_id, f"antes do lote visual {numero}")
+                # Detalhe por LOTE, nao uma vez para a etapa inteira (ROB-4).
+                # Antes, "Analisando as telas" era gravado uma unica vez para uma
+                # etapa que em 173 telas leva ~15 minutos: quem olhava a tela nao
+                # tinha como distinguir "trabalhando" de "travada", e o watchdog
+                # acusaria a revisao mais ocupada do sistema.
+                total_lotes = (len(telas) + passo - 1) // passo
+                definir_detalhe(
+                    revisao_id, f"Analisando telas: lote {numero} de {total_lotes}"
+                )
                 lote = telas[inicio:inicio + passo]
                 try:
                     achados = provedor.analisar_telas(

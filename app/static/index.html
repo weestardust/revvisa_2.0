@@ -621,6 +621,13 @@
       <p id="proc-detalhe" hidden role="status" aria-live="polite"
          class="mt-4 text-sm text-marca-700 bg-marca-100 border border-marca-500/20 rounded-lg px-3 py-2"></p>
 
+      <!-- ROB-4: "possivelmente travada". Cor de AVISO (amber), nao de erro:
+           a revisao continua em andamento e pode voltar a avancar sozinha.
+           Antes disto, worker morto so dava sinal aos 45 min, ja como falha —
+           e nesse meio-tempo a tela mostrava uma barra viva e nada mais. -->
+      <p id="proc-parada" hidden role="status" aria-live="polite"
+         class="mt-3 text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2"></p>
+
       <!-- Barra indeterminada: não sabemos quanto falta, apenas que trabalha.
            aria-hidden porque e puramente decorativa — a informacao real esta
            na trilha e no detalhe acima, que ja sao anunciados. Expo-la como

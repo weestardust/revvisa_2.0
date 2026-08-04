@@ -469,6 +469,7 @@ def renderizar(enderecos: list[tuple[str, str]]) -> list[tuple[str, bytes]]:
 
 def renderizar_detalhado(
     enderecos: list[tuple[str, str]],
+    ao_capturar=None,
 ) -> list[tuple[str, bytes, float]]:
     """
     Como `renderizar`, mais a fracao de texto que ficou FORA de cada captura.
@@ -481,13 +482,24 @@ def renderizar_detalhado(
     tela conferir a mao.
 
     O descarte sai no log com o numero, para nao virar sumico silencioso.
+
+    `ao_capturar(indice, total, rotulo)`, se vier, e chamado ANTES de cada
+    captura. Serve ao sinal de vida do ROB-4: capturar 60 telas leva minutos, e
+    sem isso a revisao ficaria silenciosa durante todo o periodo — o watchdog
+    acusaria de travada justamente quem esta trabalhando. Este modulo NAO conhece
+    Redis nem revisao: recebe uma funcao e a chama.
     """
     if not enderecos:
         return []
 
     saida: list[tuple[str, bytes, float]] = []
     with _Navegador() as nav:
-        for rotulo, url in enderecos:
+        for indice, (rotulo, url) in enumerate(enderecos, start=1):
+            if ao_capturar is not None:
+                try:
+                    ao_capturar(indice, len(enderecos), rotulo)
+                except Exception:  # pragma: no cover - aviso nunca derruba
+                    logger.debug("Falha no aviso de progresso.", exc_info=True)
             try:
                 jpeg = nav.capturar(url)
             except (ErroRenderizacao, OSError, ValueError, KeyError) as e:
@@ -538,7 +550,9 @@ def _paginas_do_pacote(pasta: str) -> list[str]:
     return achados
 
 
-def renderizar_pacote(pasta: str, maximo: int) -> list[tuple[str, bytes]]:
+def renderizar_pacote(
+    pasta: str, maximo: int, ao_capturar=None
+) -> list[tuple[str, bytes]]:
     """
     Captura as telas de um pacote de curso JA EXTRAIDO.
 
@@ -561,6 +575,9 @@ def renderizar_pacote(pasta: str, maximo: int) -> list[tuple[str, bytes]]:
     interacao.
 
     Telas com rolagem interna sao descartadas por `renderizar_detalhado`.
+
+    `ao_capturar(indice, total, rotulo)` e repassado adiante — sinal de vida do
+    ROB-4, ver `renderizar_detalhado`.
     """
     paginas = _paginas_do_pacote(pasta)
     if not paginas:
@@ -575,11 +592,11 @@ def renderizar_pacote(pasta: str, maximo: int) -> list[tuple[str, bytes]]:
                     "Pacote tem %d paginas; renderizando as primeiras %d "
                     "(teto de telas).", len(paginas), maximo,
                 )
-            return [(r, j) for r, j, _ in renderizar_detalhado(alvos)]
+            return [(r, j) for r, j, _ in renderizar_detalhado(alvos, ao_capturar)]
 
         # Pagina unica: sonda `#N`.
         unica = paginas[0]
-        return _sondar_indices(f"{base}/{unica}", maximo)
+        return _sondar_indices(f"{base}/{unica}", maximo, ao_capturar)
 
 
 @contextlib.contextmanager
@@ -606,7 +623,9 @@ def _servidor_local(pasta: str):
         servidor.server_close()
 
 
-def _sondar_indices(url_base: str, maximo: int) -> list[tuple[str, bytes]]:
+def _sondar_indices(
+    url_base: str, maximo: int, ao_capturar=None
+) -> list[tuple[str, bytes]]:
     """Captura `#1..#N`, parando quando as telas passam a se repetir."""
     saida: list[tuple[str, bytes]] = []
     vistos: set[str] = set()

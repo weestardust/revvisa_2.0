@@ -860,6 +860,37 @@ coletor: controle acusa 1, tela real 0, `esc` é função. É a quinta vez que e
 tropeça na mesma família — *toda verificação precisa provar que verificou, não só que
 passou* —, e a primeira em que o tropeço foi de quem estava verificando.
 
+## A revisão travada avisa em 5 min, não em 45 (ROB-4 — ✅ 2026-08-04)
+
+Entre o worker morrer e os 45 minutos do encerramento por abandono, a tela mostrava barra
+de progresso viva e nada mais: quem enviou o arquivo esperava **45 minutos** por uma falha
+que já era certa no primeiro. Agora há aviso de "possivelmente travada" aos **5 minutos**
+(`REVISAO_MINUTOS_SILENCIO`), em cor de aviso e não de erro — a revisão pode voltar a
+andar sozinha, e o texto diz isso.
+
+**A parte difícil era não dar falso positivo, e ela exigiu mexer no worker.** Medir
+"detalhe parado" acusaria a análise visual de 173 telas: ela gravava `"Analisando as
+telas"` **uma vez** para ~15 minutos de trabalho legítimo. O watchdog cairia sobre a
+revisão mais ocupada do sistema. Então:
+
+- o detalhe da análise visual passou a ser **por lote** (`Analisando telas: lote 3 de 44`);
+- a captura passou a reportar **por tela** — `renderizar_pacote(..., ao_capturar=)`, por
+  callback: o renderizador não conhece Redis nem revisão, recebe uma função e a chama;
+- `progresso.py` ganhou `tocar()` (sinal de vida sem mudar o texto) e
+  `segundos_de_silencio()`.
+
+Duas fontes de silêncio, nesta ordem: a **batida do worker**; e, quando não houve batida
+nenhuma, a **idade da revisão** — que cobre o caso mais comum de todos, o worker fora do ar
+com a tarefa parada em `Pendente`.
+
+**Defeito no meu próprio teste, e vale registrar:** a primeira versão dependia de o Redis
+da máquina estar vazio. Passava sozinha e **falhava dentro do `medir_cobertura`**, porque um
+script anterior da mesma execução havia gravado batida para a revisão 1 no Redis real.
+É a armadilha do `testar_parecer` outra vez — teste que afirma o estado do ambiente de quem
+roda fica vermelho num lugar e verde no outro. Agora usa dublê, e exercita os **dois**
+caminhos: sem batida (cai para a idade) e com batida recente numa revisão de 40 minutos,
+que é exatamente o caso que não pode alarmar.
+
 ## CI (GitHub Actions)
 
 `.github/workflows/verificacao.yml` roda a cada push/PR em `master`, tudo a custo zero e
@@ -900,7 +931,7 @@ conferidas) e `verificar_docs`. Números anteriores: 1.020 no mesmo dia (antes d
 | `testar_legendas.py` (26) | Fase 1 — sincronia do `.srt` (linha em branco e `-->` recusados) |
 | `testar_visual.py` (53) | Fase 2 — imagem nos dois dialetos + export de tradução |
 | `testar_parecer.py` (54) | parecer — critério não respondido não vira "atende"; `evidencia` obrigatória |
-| `testar_falhas.py` (36) | a causa da falha chega à tela; **todos os lotes perdidos = Falha**, não "Parcial" |
+| `testar_falhas.py` (53) | a causa da falha chega à tela; **todos os lotes perdidos = Falha**, não "Parcial"; e o **watchdog do ROB-4** com dublê do sinal de vida — inclusive o caso que proíbe o falso positivo (revisão de 40 min com batida de 12 s **não** avisa) |
 | `testar_baixador.py` (37) | Fase 2 — **SSRF**: o servidor busca endereço que o usuário deu |
 | `testar_renderizador.py` (29) | P3 — captura por navegador, pacote extraído, sondagem por `#N`; tela com rolagem é descartada; **na CI as que exigem Edge são puladas, e ele diz que foram** |
 | `testar_escopo.py` (18) | quem envia escolhe o que revisar; "não pedi" ≠ "está desligado" |

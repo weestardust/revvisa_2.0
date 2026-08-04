@@ -18,6 +18,7 @@ principal continua vindo da tabela `revisoes_scorm`, que e a fonte de verdade.
 
 import logging
 import os
+import time
 
 import redis
 
@@ -51,6 +52,11 @@ def _chave(revisao_id: int) -> str:
     return f"revisao:{revisao_id}:detalhe"
 
 
+def _chave_batida(revisao_id: int) -> str:
+    """Chave do ultimo SINAL DE VIDA do worker nesta revisao (ROB-4)."""
+    return f"revisao:{revisao_id}:batida"
+
+
 def definir_detalhe(revisao_id: int, texto: str) -> None:
     """Publica o detalhe da etapa atual (chamado pelo worker)."""
     con = _conexao()
@@ -58,8 +64,60 @@ def definir_detalhe(revisao_id: int, texto: str) -> None:
         return
     try:
         con.set(_chave(revisao_id), texto, ex=_TTL_SEGUNDOS)
+        _bater(con, revisao_id)
     except Exception:  # pragma: no cover - degradacao silenciosa
         logger.debug("Progresso: falha ao gravar detalhe.", exc_info=True)
+
+
+def _bater(con, revisao_id: int) -> None:
+    """Grava o instante do sinal de vida. Nunca levanta."""
+    try:
+        con.set(_chave_batida(revisao_id), str(time.time()), ex=_TTL_SEGUNDOS)
+    except Exception:  # pragma: no cover - degradacao silenciosa
+        pass
+
+
+def tocar(revisao_id: int) -> None:
+    """
+    Sinal de vida SEM mudar o texto da etapa (ROB-4).
+
+    Existe para os passos que sao longos e legitimos: a analise visual de 173
+    telas leva ~15 minutos, e o texto da etapa nao muda nesse periodo. Sem esta
+    funcao, o watchdog acusaria de "possivelmente travada" exatamente a revisao
+    que esta trabalhando mais — o falso positivo que o proprio criterio de aceite
+    do ROB-4 proibia.
+
+    Chamar isto e barato (um SET no Redis) e deve acontecer em todo laco que
+    demore mais que o limiar de silencio.
+    """
+    con = _conexao()
+    if con is None:
+        return
+    _bater(con, revisao_id)
+
+
+def segundos_de_silencio(revisao_id: int) -> float | None:
+    """
+    Quanto tempo desde o ultimo sinal de vida do worker nesta revisao.
+
+    `None` quando nao ha como saber — Redis fora do ar, ou nenhuma batida
+    registrada (revisao que nunca chegou ao worker). Quem chama decide o que
+    fazer com a ignorancia; devolver 0 seria afirmar "esta vivinha", e devolver
+    infinito seria acusar sem base.
+    """
+    con = _conexao()
+    if con is None:
+        return None
+    try:
+        bruto = con.get(_chave_batida(revisao_id))
+    except Exception:  # pragma: no cover - degradacao silenciosa
+        return None
+    if not bruto:
+        return None
+    try:
+        return max(0.0, time.time() - float(bruto))
+    except (TypeError, ValueError):
+        return None
 
 
 def obter_detalhe(revisao_id: int) -> str | None:

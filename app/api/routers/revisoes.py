@@ -29,7 +29,12 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.api.dependencies import get_current_active_user
-from app.core.progresso import limpar_detalhe, obter_detalhe, pedir_cancelamento
+from app.core.progresso import (
+    limpar_detalhe,
+    obter_detalhe,
+    pedir_cancelamento,
+    segundos_de_silencio,
+)
 from app.db.database import get_db
 from app.db.models import (
     AcaoAuditoria,
@@ -126,6 +131,13 @@ class StatusOut(BaseModel):
     # A tela cai no texto generico nesse caso — ver `erro-proc` no index.html.
     erro: Optional[str] = None
 
+    # --- Watchdog de etapa parada (ROB-4) --------------------------------
+    # Aviso, nao veredito: a revisao continua em andamento e pode voltar a
+    # avancar. Serve para encurtar a espera cega — antes disto, uma revisao com
+    # o worker morto so dava sinal aos 45 minutos, ja encerrada como Falha.
+    # Nulo quando nao ha o que dizer (revisao terminada, ou Redis fora do ar).
+    aviso_parada: Optional[str] = None
+
     # --- Pacote revisado (RF-035) ---------------------------------------
     # A tela usa estes dois para decidir se mostra o botao de download e o
     # resumo do que entrou. `pacote_pronto` e derivado do arquivo existir em
@@ -205,6 +217,69 @@ _ESTADOS_EM_ANDAMENTO = frozenset(
 # abandonada. Generoso de proposito: um pacote grande com 40 lotes leva
 # minutos, e encerrar cedo demais mataria trabalho legitimo.
 MINUTOS_ABANDONO = int(os.getenv("REVISAO_MINUTOS_ABANDONO", "45"))
+
+# ROB-4: minutos de SILENCIO do worker apos os quais a tela avisa
+# "possivelmente travada" — muito antes dos 45 minutos do encerramento.
+#
+# O valor precisa ser maior que o passo legitimo mais lento, senao o aviso vira
+# ruido e ensina a ignorar. Passos medidos, ja com o batimento por lote que o
+# ROB-4 acrescentou: lote de texto ~20 s; lote visual de 4 telas 15 a 30 s; uma
+# captura de tela ate 30 s (`RENDER_TIMEOUT_S`); parecer numa chamada so, ~1 min.
+# O pior caso real e um lote com as 3 tentativas e espera progressiva, na casa
+# de 2 a 3 minutos. Cinco minutos deixa folga sem transformar espera normal em
+# alarme.
+MINUTOS_SILENCIO_AVISO = int(os.getenv("REVISAO_MINUTOS_SILENCIO", "5"))
+
+
+def _aviso_de_parada(revisao: RevisaoSCORM, terminal: bool) -> Optional[str]:
+    """
+    Aviso de "possivelmente travada" antes do encerramento por abandono (ROB-4).
+
+    O problema que resolve: entre o worker morrer e os 45 minutos do
+    `_encerrar_se_abandonada`, a tela mostrava uma barra de progresso viva e nada
+    mais. Quem enviou o arquivo ficava esperando **45 minutos** para receber uma
+    falha que ja era certa no primeiro minuto — e, se decidisse esperar, esperava
+    olhando um progresso que nunca ia mudar.
+
+    Duas fontes de silencio, nesta ordem:
+
+    1. **Batida do worker** (`progresso.segundos_de_silencio`), gravada a cada
+       `definir_detalhe` e a cada `tocar`. E a medida boa: diz que o worker
+       estava vivo naquele instante.
+    2. **A criacao da revisao**, quando nao houve batida nenhuma. Cobre o caso
+       mais comum de todos — o worker nao esta no ar, a tarefa nunca saiu de
+       `Pendente` e nada foi gravado no Redis.
+
+    Nunca avisa quando: a revisao terminou (nao ha o que esperar), o Redis esta
+    fora do ar E a revisao e recente, ou o silencio ainda esta abaixo do limiar.
+    Preferir o silencio ao alarme fraco e deliberado: aviso que aparece em
+    revisao saudavel ensina a ignorar avisos, e o proximo sera o verdadeiro.
+    """
+    if terminal or revisao.status not in _ESTADOS_EM_ANDAMENTO:
+        return None
+
+    silencio = segundos_de_silencio(revisao.id)
+    fonte = "sem avanco"
+    if silencio is None:
+        # Nenhuma batida: mede desde a criacao. E o caso "worker fora do ar".
+        criada = revisao.data_criacao
+        if criada is None:
+            return None
+        if criada.tzinfo is None:
+            criada = criada.replace(tzinfo=timezone.utc)
+        silencio = (datetime.now(timezone.utc) - criada).total_seconds()
+        fonte = "sem sinal do processamento"
+
+    if silencio < MINUTOS_SILENCIO_AVISO * 60:
+        return None
+
+    minutos = int(silencio // 60)
+    return (
+        f"Esta revisao esta {minutos} min {fonte}. Ela pode simplesmente estar "
+        f"num lote demorado, mas a causa mais comum e o worker nao estar em "
+        f"execucao — confira a janela do iniciar-worker.bat. Sem avanco, ela "
+        f"sera encerrada automaticamente aos {MINUTOS_ABANDONO} min."
+    )
 
 
 def _encerrar_se_abandonada(db: Session, revisao: RevisaoSCORM) -> bool:
@@ -376,6 +451,11 @@ def status_revisao(
         # Detalhe vem do Redis (publicado pelo worker). None se indisponivel —
         # a tela apenas nao mostra a linha extra.
         etapa_detalhe=None if terminal else obter_detalhe(revisao_id),
+        # Recalculado DEPOIS de `_encerrar_se_abandonada`: se ela encerrou agora,
+        # `terminal` mudou e o aviso nao deve mais aparecer.
+        aviso_parada=_aviso_de_parada(
+            revisao, revisao.status not in _ESTADOS_EM_ANDAMENTO
+        ),
         total_etapas=len(ETAPAS_VISIVEIS),
         terminal=terminal,
         total_apontamentos=total,

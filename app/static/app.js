@@ -1794,11 +1794,23 @@ async function consultarStatus(revisaoId) {
       mostrar('proc-detalhe', false);
     }
 
+    /* ROB-4: aviso de "possivelmente travada". `textContent` e não innerHTML —
+       é texto do servidor e não precisa virar marcação. Aparece e desaparece
+       conforme o worker volta a dar sinal: um aviso que fica depois de a
+       revisão voltar a andar ensina a ignorar avisos. */
+    if (s.aviso_parada) {
+      el('proc-parada').textContent = s.aviso_parada;
+      mostrar('proc-parada', true);
+    } else {
+      mostrar('proc-parada', false);
+    }
+
     if (!s.terminal) return;   // continua o polling
 
     pararPolling();
     mostrar('barra-proc', false);
     mostrar('proc-detalhe', false);
+    mostrar('proc-parada', false);
 
     if (falhou) {
       /* `s.erro` é o motivo real, gravado pelo worker e já em português (ver

@@ -49,6 +49,7 @@ responder — e o usuario conclui que "nao aconteceu nada".
 import os
 import re
 import sys
+from datetime import datetime, timedelta, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -317,6 +318,133 @@ def main() -> int:
                        html.find("guias/${g.id}/extrair") + 700]
     checar("finally" in trecho_guia and "desenharGuias" in trecho_guia,
            "extracao de guia repinta a lista TAMBEM quando falha")
+
+    # --- 7. Watchdog de etapa parada (ROB-4) ------------------------------
+    #
+    # O que ele existe para resolver: entre o worker morrer e os 45 minutos do
+    # encerramento por abandono, a tela mostrava barra de progresso viva e nada
+    # mais. Quem enviou esperava 45 minutos por uma falha que ja era certa no
+    # primeiro minuto.
+    #
+    # O criterio de aceite do ROB-4 tem DUAS metades, e a segunda e a dificil:
+    # "tela mostra o aviso" **e** "nenhum falso positivo em revisao de lote
+    # longo". A analise visual de 173 telas leva ~15 minutos, e ate hoje gravava
+    # o detalhe UMA vez ("Analisando as telas") — um watchdog ingenuo acusaria
+    # justamente a revisao que trabalha mais. Dai o batimento por lote.
+    print("\n7. Watchdog de etapa parada (ROB-4)")
+
+    from app.api.routers import revisoes as mod_rev
+
+    class _RevFalsa:
+        def __init__(self, status, criada, ident=1):
+            self.id = ident
+            self.status = status
+            self.data_criacao = criada
+
+    agora = datetime.now(timezone.utc)
+    limiar = mod_rev.MINUTOS_SILENCIO_AVISO
+
+    checar(limiar < mod_rev.MINUTOS_ABANDONO,
+           f"o aviso ({limiar} min) vem ANTES do encerramento "
+           f"({mod_rev.MINUTOS_ABANDONO} min) — depois seria inutil")
+
+    # DUBLE do sinal de vida, e nao o Redis real. A primeira versao deste bloco
+    # dependia de o Redis estar vazio: ela passava sozinha e FALHAVA dentro do
+    # `medir_cobertura`, porque um script anterior da mesma execucao havia
+    # gravado batida para a revisao 1 no Redis da maquina — o silencio virava
+    # zero e o aviso, correto, nao aparecia. Mesma armadilha do `testar_parecer`:
+    # teste que afirma o estado do ambiente de quem roda fica vermelho num lugar
+    # e verde no outro, o que treina o time a ignorar a CI.
+    original = mod_rev.segundos_de_silencio
+    try:
+        # --- Caminho 1: nenhuma batida (worker nunca pegou a tarefa) --------
+        mod_rev.segundos_de_silencio = lambda _id: None
+
+        nova = _RevFalsa(StatusRevisao.PENDENTE, agora - timedelta(minutes=1))
+        checar(mod_rev._aviso_de_parada(nova, terminal=False) is None,
+               "revisao de 1 minuto NAO recebe aviso (falso positivo seria o "
+               "defeito, nao o silencio)")
+
+        quase = _RevFalsa(StatusRevisao.REVISANDO_IA,
+                          agora - timedelta(minutes=limiar - 1))
+        checar(mod_rev._aviso_de_parada(quase, terminal=False) is None,
+               f"a {limiar - 1} min ainda nao avisa — o limiar e limiar")
+
+        parada = _RevFalsa(StatusRevisao.REVISANDO_IA,
+                           agora - timedelta(minutes=limiar + 3))
+        aviso = mod_rev._aviso_de_parada(parada, terminal=False)
+        checar(aviso is not None, f"sem batida, a {limiar + 3} min avisa")
+
+        # --- Caminho 2: o worker BATEU agora --------------------------------
+        # A verificacao que o criterio de aceite do ROB-4 exige: revisao ANTIGA,
+        # mas viva. E o caso da analise visual de 173 telas — 15 minutos de
+        # trabalho legitimo. Se o aviso aparecesse aqui, o watchdog estaria
+        # acusando a revisao que trabalha mais.
+        mod_rev.segundos_de_silencio = lambda _id: 12.0
+        antiga_mas_viva = _RevFalsa(StatusRevisao.REVISANDO_VISUAL,
+                                    agora - timedelta(minutes=40))
+        checar(mod_rev._aviso_de_parada(antiga_mas_viva, terminal=False) is None,
+               "revisao de 40 min com batida de 12 s NAO recebe aviso — lote "
+               "longo e legitimo nao pode virar alarme (criterio do ROB-4)")
+
+        # E o inverso: recem-criada, mas o worker calado ha muito tempo.
+        mod_rev.segundos_de_silencio = lambda _id: (limiar + 2) * 60
+        recente_e_calada = _RevFalsa(StatusRevisao.REVISANDO_IA,
+                                     agora - timedelta(seconds=30))
+        avisa = mod_rev._aviso_de_parada(recente_e_calada, terminal=False)
+        checar(avisa is not None,
+               "a batida vence a idade: revisao criada ha 30 s com worker "
+               "calado ha muito tempo recebe aviso")
+        checar(avisa is not None and "sem avanco" in avisa,
+               "com batida, a mensagem diz 'sem avanco'; sem batida, 'sem "
+               "sinal do processamento' — sao situacoes diferentes")
+
+        mod_rev.segundos_de_silencio = lambda _id: None
+        aviso = mod_rev._aviso_de_parada(parada, terminal=False)
+    finally:
+        mod_rev.segundos_de_silencio = original
+    checar(aviso is not None and "worker" in aviso,
+           "o aviso nomeia a causa mais comum (worker fora do ar), em vez de "
+           "dizer so 'algo pode estar errado'")
+    checar(aviso is not None and str(mod_rev.MINUTOS_ABANDONO) in aviso,
+           "o aviso diz QUANDO a revisao sera encerrada — quem le decide se "
+           "espera ou se vai conferir o worker")
+    checar(aviso is not None and "pode simplesmente estar" in aviso,
+           "o aviso admite a possibilidade de estar tudo bem: e aviso, nao "
+           "veredito, e a revisao pode voltar a andar sozinha")
+
+    # Terminou: nao ha o que esperar, e um aviso aqui seria ruido puro.
+    for status in (StatusRevisao.CONCLUIDO, StatusRevisao.FALHA):
+        velha = _RevFalsa(status, agora - timedelta(hours=5))
+        checar(mod_rev._aviso_de_parada(velha, terminal=True) is None,
+               f"revisao {status.value} nao recebe aviso de parada")
+
+    # Sem data de criacao e sem batida nao ha como medir silencio. Devolver
+    # aviso seria acusar sem base; devolver None e admitir a ignorancia.
+    checar(mod_rev._aviso_de_parada(
+        _RevFalsa(StatusRevisao.PENDENTE, None), terminal=False) is None,
+        "sem data de criacao e sem batida, nao inventa um aviso")
+
+    # O batimento existe e e chamado nos dois lacos longos — sem isso o aviso
+    # apareceria durante a analise visual e a captura de telas, que sao as
+    # etapas mais demoradas e mais saudaveis do sistema.
+    from app.core import progresso as mod_prog
+    checar(hasattr(mod_prog, "tocar") and hasattr(mod_prog, "segundos_de_silencio"),
+           "progresso.py expoe o sinal de vida (`tocar`) e a leitura dele")
+
+    fonte_tasks = open(
+        os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                     "app", "worker", "tasks.py"), encoding="utf-8").read()
+    checar("Analisando telas: lote" in fonte_tasks,
+           "a analise visual publica o detalhe POR LOTE (antes era uma vez "
+           "para uma etapa de ~15 min em 173 telas)")
+    checar("Abrindo as telas do curso" in fonte_tasks,
+           "a captura de telas publica progresso por tela (capturar 60 telas "
+           "leva minutos)")
+
+    checar("aviso_parada" in html,
+           "a tela mostra o aviso — campo na API que a tela ignora nao serve "
+           "para nada")
 
     db.close()
 
