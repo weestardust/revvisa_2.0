@@ -11,10 +11,10 @@ O que este teste protege
 ------------------------
 1. **Que `suggest()` continua fora.** Duas medicoes de 2026-08-05 mantiveram-no
    fora: ele devolve `['Revivo', 'Revoo', 'Relvo']` para "Revvo" (trocaria o
-   nome do cliente dentro do curso entregue) e custa **mais de 200 s** numa
-   palavra longa sem acento, porque a busca por edicao explode em Python puro.
-   Uma revisao travada foi o defeito do dia anterior. Ha verificacao explicita
-   de que o modulo nao chama `suggest`.
+   nome do cliente dentro do curso entregue) e custou **1.948 s -- 32 minutos
+   -- para 20 palavras**, porque a busca por edicao explode em Python puro. Num
+   curso com centenas de nomes proprios isso nao ficaria lento: nao terminaria.
+   Ha verificacao explicita de que o modulo nao chama `suggest`.
 
 2. **Que a suspeita NUNCA e auto-aplicavel.** `objetivo=False` em todo
    apontamento deste modulo. Palavra desconhecida nao e erro: e nome proprio,
@@ -350,6 +350,60 @@ def teste_desenho() -> None:
         "fragmento sem texto e ignorado, sem levantar")
 
 
+def teste_duas_camadas() -> None:
+    """
+    As duas camadas nao podem se contradizer na mesma tela.
+
+    Nasceu de um achado real: o VERO **nao conhece `fôrma`** (2026-08-05 —
+    sugere "forma", "formá", "firma"). Sem lista branca, o ORT-2 acusaria como
+    "palavra desconhecida" exatamente a palavra que o ORT-1 se esforca para NAO
+    corrigir. O revisor veria duas linhas sobre `fôrma`, cada uma com metade da
+    razao, e nenhuma das duas util.
+    """
+    secao("6. ORT-1 e ORT-2 concordam (as duas camadas)")
+
+    from app.services import ortografia as orto
+
+    # 1. Nenhuma forma protegida pelo ORT-1 pode virar suspeita do ORT-2.
+    protegidas = sorted(orto.EXCECOES_PROTEGIDAS)
+    texto = "Frase de teste com " + " e com ".join(protegidas) + " no meio."
+    acusadas = [
+        a["trecho_original"] for a in _verificar(texto)
+        if a["trecho_original"].lower() in {p.lower() for p in protegidas}
+    ]
+    checar(not acusadas,
+           f"nenhuma das {len(protegidas)} formas protegidas pelo ORT-1 e "
+           "acusada pelo ORT-2",
+           f"acusadas: {acusadas!r} — as duas camadas se contradizendo sobre a "
+           "mesma palavra, na mesma tela")
+
+    # 2. E o inverso, que e a validacao cruzada de verdade: toda palavra que o
+    #    ORT-1 PRODUZ como correcao tem de existir no dicionario. Se o ORT-1
+    #    "corrige" para algo que o VERO nao conhece, uma das duas camadas esta
+    #    errada — e o ORT-1 escreve no arquivo do cliente.
+    amostra = (
+        "idéia assembléia platéia geléia bóia jóia paranóia heróico paranóico "
+        "asteróide pára pêlo pólo pêra freqüência conseqüência tranqüilo "
+        "cinqüenta lingüiça crêem lêem vêem dêem vôo enjôo perdôo anti-social "
+        "co-autor infra-estrutura auto-escola extra-oficial"
+    )
+    corrigidas = [
+        a["sugestao"] for a in orto.verificar_fragmentos(
+            [{"arquivo": "x", "texto": amostra}]
+        )
+    ]
+    checar(len(corrigidas) >= 25,
+           f"o ORT-1 produziu {len(corrigidas)} correcoes nesta amostra",
+           "amostra pequena tornaria a conferencia abaixo fraca")
+    desconhecidas = [p for p in corrigidas if not dic.conhece(p)]
+    checar(not desconhecidas,
+           "TODA correcao que o ORT-1 produz existe no dicionario VERO — "
+           "validacao cruzada entre as duas camadas",
+           f"o ORT-1 corrigiria para palavras que o dicionario nao conhece: "
+           f"{desconhecidas!r}. Uma das duas camadas esta errada, e o ORT-1 "
+           "escreve no arquivo do cliente")
+
+
 def main() -> int:
     print("=" * 70)
     print("VOCABULARIO POR DICIONARIO (ORT-2) - CUSTO ZERO")
@@ -367,6 +421,7 @@ def main() -> int:
     teste_filtros()
     teste_confere_ia()
     teste_desenho()
+    teste_duas_camadas()
 
     print("\n" + "=" * 70)
     if _falhas:

@@ -281,6 +281,29 @@ _RE_COMPOSTAS = (
 
 
 # ---------------------------------------------------------------------------
+# Formas que este modulo DELIBERADAMENTE nao toca
+# ---------------------------------------------------------------------------
+# Constante publica porque o ORT-2 (`services/dicionario.py`) precisa dela: o
+# dicionario VERO **nao conhece `fôrma`** (medido em 2026-08-05 — ele sugere
+# "forma", "formá", "firma"), entao sem esta lista o ORT-2 acusaria como
+# "palavra desconhecida" exatamente a palavra que o ORT-1 protege. As duas
+# camadas se contradiriam na mesma tela, sobre a mesma palavra.
+#
+# Uma lista, dois leitores: duplicar isto no outro modulo seria criar duas
+# verdades que divergem na primeira alteracao.
+EXCECOES_PROTEGIDAS: frozenset[str] = frozenset({
+    # Acento diferencial que o Acordo MANTEVE.
+    "pôde", "pôr", "fôrma",
+    # Oxitonas com ditongo aberto: mantem acento (paroxitona perde).
+    "herói", "heróis", "papéis", "anéis", "réis", "lençóis", "dói", "sóis",
+    "constrói", "destrói", "corrói",
+    # Hifens que o Acordo manteve (vogal/consoante repetida, prefixo tonico).
+    "micro-ondas", "contra-ataque", "anti-inflamatório", "pré-escola",
+    "pré-escolar", "pós-graduação", "sub-bloco", "sobre-humano",
+})
+
+
+# ---------------------------------------------------------------------------
 # Aplicacao
 # ---------------------------------------------------------------------------
 def _casar_caixa(molde: str, novo: str) -> str:

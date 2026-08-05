@@ -28,9 +28,17 @@ A proposta original era *"aplicar a melhor sugestao, com filtro de distancia
    cliente dentro do curso entregue.
 
 2. **`suggest()` tem custo imprevisivel.** Medido: 0,4 s para "Revvo" e
-   **mais de 200 s** para uma palavra longa sem acento, porque o espaco de busca
-   por edicao explode em Python puro. Num curso com centenas de nomes proprios,
-   isso travaria a revisao — e a revisao travada foi o defeito de ontem.
+   **1.948 s (32 minutos) para 20 palavras** — medicao completa, ~139 s por
+   palavra desconhecida —, porque o espaco de busca por edicao explode em
+   Python puro. Num curso com centenas de nomes proprios isso nao "ficaria
+   lento": nao terminaria. E revisao travada foi o defeito do dia anterior.
+
+   E as sugestoes sao piores que inuteis:
+
+       SCORM      -> SCORE, CORMOSO, COSCORAM
+       Storyline  -> Tolineiro, Nestoriano, Estenocline
+       e-learning -> pinguelear, engalear, Leningrado
+       onboarding -> gardingo, gardingato, bombardino
 
 Entao este modulo **nunca chama `suggest()`**. Ele responde uma pergunta so:
 *"esta palavra existe no dicionario?"*. O que ele produz e uma **suspeita**
@@ -65,6 +73,8 @@ import os
 import re
 import threading
 from collections import Counter
+
+from app.services import ortografia as svc_ortografia
 
 logger = logging.getLogger(__name__)
 
@@ -257,7 +267,15 @@ def verificar_fragmentos(
         # que nao pode e a TELA ler vazio como "vocabulario conferido".
         return achados
 
-    permitidas = set(_LISTA_BASE)
+    # As formas que o ORT-1 PROTEGE entram na lista branca, e isto nao e
+    # zelo: medido em 2026-08-05, o VERO **nao conhece `fôrma`** (sugere
+    # "forma", "formá", "firma"). Sem esta linha, o ORT-2 acusaria como
+    # "palavra desconhecida" justamente a palavra que o ORT-1 se esforca para
+    # NAO corrigir — as duas camadas se contradizendo na mesma tela, sobre a
+    # mesma palavra, cada uma com metade da razao.
+    permitidas = set(_LISTA_BASE) | {
+        p.lower() for p in svc_ortografia.EXCECOES_PROTEGIDAS
+    }
     for t in (termos_do_cliente or set()):
         permitidas.update(p.lower() for p in _RE_PALAVRA.findall(t))
     # O que ja foi apontado sai da varredura pelo mesmo caminho da lista
