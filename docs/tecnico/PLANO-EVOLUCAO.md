@@ -375,8 +375,8 @@ no relatório executivo, senão o produto promete conformidade normativa que nã
 
 | ID | Item | Por quê | Esforço |
 |---|---|---|---|
-| **ORT-1** ⬜ | **Camada determinística do Acordo Ortográfico**: lista **fechada** de grafias abolidas em 2009 (para, pela/pelo, polo, pera, coa + hiatos `ee`/`oo`: creem, leem, veem, deem, voo, enjoo, zoo, perdoo), junções (`tal vez`, `em bora`) e compostos hifenizados por **lista**, não por padrão | É a metade da ortografia que **não** precisa de IA nem de dicionário: é regra com resposta única. Custo zero, auditável, e sustenta `objetivo=true` sem depender de julgamento de ninguém | M |
-| **ORT-2** ⬜ | **Camada de dicionário (VERO/hunspell) como VETO, não como gerador**: palavra desconhecida vira apontamento `objetivo=false`; só é objetiva com distância **≤1** e **uma única** sugestão; lista branca por cliente. E, principalmente, **confere a IA**: correção que o VERO aceita perde o direito de ser auto-aplicável | Ataca o problema de origem — as 131 correções ortográficas do histórico foram escritas no pacote do cliente **sem segunda fonte** | M–G |
+| **ORT-1** ✅ | **Camada determinística do Acordo Ortográfico**: lista **fechada** de grafias abolidas em 2009 (para, pela/pelo, polo, pera, coa + hiatos `ee`/`oo`: creem, leem, veem, deem, voo, enjoo, zoo, perdoo), junções (`tal vez`, `em bora`) e compostos hifenizados por **lista**, não por padrão | É a metade da ortografia que **não** precisa de IA nem de dicionário: é regra com resposta única. Custo zero, auditável, e sustenta `objetivo=true` sem depender de julgamento de ninguém | M |
+| **ORT-2** ✅ | **Camada de dicionário (VERO/hunspell) como VETO, não como gerador**: palavra desconhecida vira apontamento `objetivo=false`; só é objetiva com distância **≤1** e **uma única** sugestão; lista branca por cliente. E, principalmente, **confere a IA**: correção que o VERO aceita perde o direito de ser auto-aplicável | Ataca o problema de origem — as 131 correções ortográficas do histórico foram escritas no pacote do cliente **sem segunda fonte** | M–G |
 | **ORT-3** ⬜ | **`pra`/`né`/`tá` saem de Ortografia**: são registro, não grafia. Vão para `criterios_qualidade.tom` / `TipoRegra.PADRAO_ESCRITA`, com `objetivo=false`, e ligadas **por origem** (`.srt` da Fase 1, transcrição da Fase 4) | Curso com tom informal deliberado teria a voz reescrita sem ninguém pedir; depoimento e fala de personagem, destruídos. E como Ortografia isso seria **auto-aplicado** | P |
 | **ORT-4** ⬜ | **Frase do resumo executivo**: *"É um revisor ortográfico e gramatical, sim"* (§ do `RESUMO-E-CUSTOS.md`) evoca corretor de Word — base fechada e determinística. Não é mentira (a linha seguinte diz que a revisão sai da IA), mas é a frase que sustentaria mal a pergunta de um cliente | P |
 | **IA-2** ⬜ 💰 | **Anthropic × Gemini medido, não escolhido por intuição**: mesma revisão nos dois provedores, comparada contra gabarito. ~US$ 0,30 o experimento | O responsável perguntou se deve trocar. **Não há medição** — e a partir de **01/09/2026** o Sonnet 5 vai de US$ 2/10 para US$ 3/15, então a escolha passa a ser de dinheiro, não só de qualidade | P (rodar) — **bloqueado pelo P2.7** |
@@ -407,6 +407,56 @@ que é a família de defeito que este plano já persegue sete vezes. Dicionário
 versionado no repositório, e ausência dele **falha alto**.
 
 ---
+
+---
+
+## 12. Rodada de 2026-08-05 — o que foi feito, e o que ela abriu
+
+Detalhes em [v2.8](../requisitos/REQUISITOS-v2.8.md).
+
+| ID | Item | Situação |
+|---|---|---|
+| **ORT-1** ✅ | Ortografia determinística do Acordo, sobre os fragmentos (herda a ancoragem, logo é aplicável). Padrão só para sequências abolidas; lista fechada para o resto — `pôde`/`pôr`/`fôrma` mantêm o acento, e uma regra por padrão as escreveria erradas | ✅ 2026-08-05, `testar_ortografia` (88), na CI |
+| **ORT-2** ✅ | Dicionário VERO/hunspell (312.368 palavras, versionado) como **veto**. `suggest()` fora: devolve "Revivo" para "Revvo" e custou 1.948 s para 20 palavras. O valor está em **retirar a auto-aplicação** das correções da IA que o dicionário contesta | ✅ 2026-08-05, `testar_dicionario` (63), na CI |
+| **VIS-1** ✅ | O print do SCORM passa a existir (era capturado, enviado à IA e **descartado** — 7 achados visuais sem imagem na #42), e a análise visual cai **67%** de custo: o token de imagem é por RESOLUÇÃO, não por tamanho de arquivo | ✅ 2026-08-05, `testar_imagem` (28), na CI |
+| **ROB-6** ✅ | O watchdog media **duração**, não silêncio, e encerrou a #43 aos 45 min com 111 apontamentos prontos e US$ 1,02 pagos, mandando "envie o arquivo de novo". A medida certa existia desde o dia anterior e estava ligada só no aviso dos 5 min | ✅ validado por mutação |
+| **ROB-7** ✅ | Achado visual era o único sem print (0 de 49, contra 59 de 61 no texto) | ✅ 2 linhas |
+| **CI-1** ✅ | A CI verificava **11 de 39 passos** e desistia, há 5 execuções: o runner ganhou Edge e a condição de pulo ("não achei o executável") virou falha dura, abortando 26 passos que aparecem **cinza**. Os passos de navegador foram para o fim, **com a ordem verificada** — a trava é do dano, não da causa | ✅ run seguinte: 43 passos verdes |
+
+### O que esta rodada ABRIU
+
+| ID | Item | Por quê |
+|---|---|---|
+| **ORT-3** ⬜ | `pra`/`né`/`tá` saem de Ortografia para tom/padrão de escrita, `objetivo=False`, ligados por origem | Como Ortografia seriam **auto-aplicados**: curso com tom informal deliberado teria a voz reescrita, e depoimento de personagem destruído |
+| **ORT-4** ⬜ | A frase *"É um revisor ortográfico e gramatical, sim"* do `RESUMO-E-CUSTOS.md` | Evoca corretor de Word — base fechada. Não é mentira (a linha seguinte diz que a revisão sai da IA), mas sustentaria mal a pergunta de um cliente |
+| **A11Y-CI** ⬜ | Ligar a acessibilidade de verdade na CI | Possível agora (o `--no-sandbox` era o que faltava). Exige recalibrar limiares para as fontes do runner: é rodada de trabalho, não ajuste de três linhas |
+| **VAL-1** ⬜ | **Exercitar ORT-1, a redução a 1280×720 e o print salvo numa revisão REAL** | Os três estão provados a custo zero, inclusive ponta a ponta com dublê. Nenhum foi exercitado com o fornecedor — e o ORT-1 **escreve no pacote do cliente** |
+
+### A lição que generaliza, e ela é sobre condição de pulo
+
+O CI-1 é a **sétima** repetição da família que este plano persegue, com uma volta
+nova: o pulo não parou de provar que pulou — **o motivo dele caducou**.
+
+> **Premissa sobre ambiente de terceiros não serve de condição de pulo.**
+> *"Não há a ferramenta"* é uma afirmação sobre a máquina de outra pessoa, e ela
+> muda sem avisar ninguém. `GITHUB_ACTIONS=true` é uma afirmação sobre **onde
+> estamos**, que é do que a decisão realmente depende.
+
+E o custo veio da **ordem**, não da causa: passo frágil no meio esconde tudo que
+vem depois, porque passo que não roda aparece cinza e ninguém olha o cinza.
+
+### O padrão dos sete defeitos desta rodada
+
+Todos têm a mesma forma: **algo que afirmava mais do que sabia.** O prompt
+afirmando conformidade ortográfica sem consultar nada; o watchdog afirmando
+"ninguém está trabalhando" quando media duração; o achado visual afirmando um
+problema sem mostrar onde; a rota afirmando `private` que era apagado; o script
+afirmando "não há Edge" na máquina de outro; o resumo afirmando "por falta de
+navegador" onde havia navegador; e o filtro de idioma afirmando "não é português"
+sobre frase portuguesa cheia de erros.
+
+Em todos, o custo não foi o erro — foi a **aparência de certeza**.
+
 
 ## Cronograma
 

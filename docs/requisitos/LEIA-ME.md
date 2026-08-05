@@ -1,6 +1,6 @@
 # Requisitos — índice
 
-**Vigente: [v2.7](REQUISITOS-v2.7.md)** (2026-08-04, fim do dia) — o SEG-5 executado: senha de AdminGlobal viva num arquivo do OneDrive, e a lição de por que a conferência anterior não a viu.
+**Vigente: [v2.8](REQUISITOS-v2.8.md)** (2026-08-05) — a ortografia ganha base verificável (ORT-1 determinística + ORT-2 por dicionário VERO), o print do SCORM passa a existir, a análise visual cai a 1/3 do custo, e a CI que verificava 11 de 39 passos e desistia.
 
 Cada arquivo aqui é um **adendo datado**, não uma reescrita do anterior. Eles registram
 *por que* cada decisão foi tomada e o que foi medido na época — por isso não são
@@ -29,7 +29,8 @@ documentos dizem o que foi decidido em cada marco, não o que existe hoje.
 | [v2.4](REQUISITOS-v2.4.md) | 2026-08-03 | ROB-1 (o caminho inteiro sob teste, validado por mutação); o relatório de diretoria afirmava que Storyline não era atendido; lint de contagem sem data; `.env` não reproduzível; reprocessar não existe |
 | [v2.5](REQUISITOS-v2.5.md) | 2026-08-03 (tarde) | MED-1 (o arnês que torna o gabarito barato) e por que a triagem não serve de gabarito; TST-2 (cobertura era 81%, não 41%); ROB-2 (ancoragem a 96,6%); OPS-6; três defeitos achados ao medir: XLSX que quebra com texto do cliente, material de 41/41 revisões apagado, capacidade negada em 4 lugares |
 | [v2.6](REQUISITOS-v2.6.md) | 2026-08-04 (tarde) | P0.8 com navegador: teclado ponta a ponta, reflow em 320px e zoom 200% no Edge headless — 6 defeitos reais de WCAG AA corrigidos (o cabeçalho rolava de lado em todas as telas pós-login; o modal do print não levava, prendia nem devolvia o foco). N.3 (`/status` contradizendo a si mesmo) e N.4 (`progresso.py` de 52% para 98%) fechados. E três defeitos do próprio medidor, um deles um falso negativo |
-| **[v2.7](REQUISITOS-v2.7.md)** | **2026-08-04 (fim do dia)** | **SEG-5 executado (achado I.2, aberto desde 27/07): as duas chaves e o `SECRET_KEY` rotacionados — e, na pasta AO LADO da que o roteiro mandava apagar, um `API Key.txt` com a senha do AdminGlobal que AINDA autenticava. O T.5 estava subestimado. Varredura de 1.467 + 11.267 arquivos do OneDrive: nada deste sistema restou** |
+| [v2.7](REQUISITOS-v2.7.md) | 2026-08-04 (fim do dia) | **SEG-5 executado (achado I.2, aberto desde 27/07): as duas chaves e o `SECRET_KEY` rotacionados — e, na pasta AO LADO da que o roteiro mandava apagar, um `API Key.txt` com a senha do AdminGlobal que AINDA autenticava. O T.5 estava subestimado. Varredura de 1.467 + 11.267 arquivos do OneDrive: nada deste sistema restou** |
+| **[v2.8](REQUISITOS-v2.8.md)** | **2026-08-05** | **A ortografia ganha base verificável: ORT-1 (as grafias que o Acordo aboliu, determinística e auto-aplicável) e ORT-2 (dicionário VERO/hunspell como VETO — `suggest()` fora, porque devolve "Revivo" para "Revvo" e custou 32 min para 20 palavras). O VOLP não tem consulta automatizada legítima (403, sem API, sem base). VIS-1: o print do SCORM passa a existir (era descartado) e a análise visual cai 67% — o custo é por RESOLUÇÃO, não por tamanho de arquivo. ROB-6: o watchdog media duração e matava a revisão trabalhando. E a CI verificava 11 de 39 passos há 5 execuções** |
 
 ## Onde está o resto
 

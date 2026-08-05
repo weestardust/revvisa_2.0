@@ -29,7 +29,7 @@ link chegou a ser escrita**.
 
 Decisões e medições de cada fase em `docs/requisitos/REQUISITOS-v2.0.md`.
 
-## Estado atual (última atualização: 2026-08-03)
+## Estado atual (última atualização: 2026-08-05)
 
 - **Pasta do projeto foi movida** de `OneDrive\Desktop\...` para
   `C:\Users\igor_\Documents\Dev\sistema-revisao-ia` — de propósito, para sair da
@@ -443,6 +443,150 @@ Decisões e medições de cada fase em `docs/requisitos/REQUISITOS-v2.0.md`.
   ESTÁ no Gemini** (`IA_TEXTO_PROVEDOR=gemini`, `IA_TEXTO_MODELO=gemini-3.5-flash` no
   `.env`) — a frase anterior, "o sistema ainda não usa Gemini", envelheceu e foi
   corrigida em 2026-08-02.
+
+## A ortografia ganhou base verificável (ORT-1 e ORT-2 — ✅ 2026-08-05)
+
+Nasceu de uma pergunta do responsável: *"qual sua base para revisão ortográfica?
+De onde vem essa revisão?"*. A resposta medida era **uma frase** no system prompt
+(`tasks.py:1941` — *"grafia conforme o acordo ortografico vigente"*) mais o
+conhecimento do modelo configurado. Zero dependência lexical, zero ocorrência de
+"VOLP" na árvore. E `ORTOGRAFIA` está em `CATEGORIAS_OBJETIVAS`, ou seja: aquele
+palpite era **escrito direto no pacote do cliente** — 131 apontamentos no
+histórico, nenhum com segunda fonte.
+
+**O VOLP não tem caminho legítimo de consulta automatizada** (apurado: a página
+da ABL devolve **403**, não há API pública nem base distribuível; e
+`servbib.academia.org.br/dlp/` é o **DLP**, outra obra, incompleta). O substituto
+é o **VERO/hunspell pt_BR** (LibreOffice, LGPLv3+MPL, 3.2.15, 312.368 palavras),
+versionado em `app/data/hunspell/` — **derivado do VOLP e NÃO o VOLP**. A frase
+honesta para o cliente é *"dicionário oficial do LibreOffice, construído a partir
+do VOLP"*, e ela está escrita no módulo, na justificativa de cada apontamento e
+na saída do teste.
+
+- **ORT-1 (`app/services/ortografia.py`)** — as grafias que o Acordo aboliu.
+  **Duas famílias, e a distinção é o centro:** *padrão* só para sequências que
+  **não existem mais** (`qü`/`gü`, `êem`, `ôo`, ditongo aberto + vogal), *lista
+  fechada* para todo o resto. A proposta original era "abolir o acento
+  diferencial" como regra geral, e **ele tem exceções que ficaram** — `pôde`,
+  `pôr`, `fôrma`: por padrão, a regra escreveria `pôr`→`por` e **introduziria
+  erro em texto correto**, que é pior que não achar o erro. Roda sobre os
+  **fragmentos** (não sobre os arquivos, como `marca.py`) para herdar a ancoragem
+  — sem âncora o apontamento não é aplicável, e aplicar é a razão de existir.
+  **Três armadilhas recusadas:** `por tanto`→`portanto` (*"trabalhou por tanto
+  tempo"*), `mal` + palavra por padrão (`mal-entendido` ≠ "foi mal entendido") e
+  `pra`/`né`/`tá`, que são **registro, não ortografia** (ficam para o ORT-3).
+- **ORT-2 (`app/services/dicionario.py`)** — o dicionário como **veto, nunca
+  gerador**. `suggest()` **não é usado**, e há verificação no fonte exigindo isso:
+  devolve `['Revivo','Revoo','Relvo']` para "Revvo" (trocaria o nome do cliente
+  dentro do curso), `['Tolineiro','Nestoriano','Estenocline']` para "Storyline" —
+  e custou **1.948 s (32 min) para 20 palavras**, o que num curso com centenas de
+  nomes próprios não ficaria lento: não terminaria. **O que ele faz de mais
+  valioso é conferir a IA:** correção ortográfica cuja palavra original o VERO
+  aceita **perde a auto-aplicação** e espera decisão humana.
+  **Calibrado no material real** (778 fragmentos da #43): 9 suspeitas, 7 falsas →
+  três filtros novos → **2 suspeitas, ambas erro real**. Leitura honesta: os 2
+  **a IA já havia achado**, então naquela amostra o ORT-2 não achou nada que ela
+  perdeu — o valor está na conferência, e medir recall é o gabarito (P2.7).
+- **As duas camadas se contradiziam sobre `fôrma`**: o VERO **não a conhece**, e
+  o ORT-2 acusaria justamente a palavra que o ORT-1 protege. Corrigido com
+  `EXCECOES_PROTEGIDAS` (uma lista, dois leitores) mais a **validação cruzada**:
+  toda correção que o ORT-1 produz tem de existir no dicionário. **Cada camada
+  estava verde com a contradição presente** — nenhum teste de peça isolada podia
+  vê-la.
+- **Dois defeitos meus achados pelo próprio teste:** o padrão de trema não
+  reconhecia `freqüência` nem `conseqüência` (depois do trema vem `ê`, não `e`); e
+  `IDÉIA` virava `IDeIA` — o apontamento auto-aplicável trocaria um erro de
+  acento por um de caixa.
+- **Não exercitado com IA real.** O ORT-1 nunca rodou numa revisão paga, e a
+  primeira vai **escrever no pacote do cliente**: vale conferir uma amostra antes
+  de aceitar em massa. Decisões na [v2.8](docs/requisitos/REQUISITOS-v2.8.md).
+
+## O print do SCORM passa a existir, e a tela custa 1/3 (VIS-1 — ✅ 2026-08-05)
+
+O renderizador capturava a tela, mandava para a IA e **descartava a imagem**.
+Medido na revisão #42 (SCORM real): **7 achados visuais legítimos** —
+*"contraste extremamente baixo no botão"*, *"botão sobreposto ao losango azul"* —
+e **zero print**, nem na tela nem no relatório. Achado sobre a imagem sem a
+imagem é inacionável, e indistinguível de "não foi analisado".
+
+Agora vão para `<SCORM_TEMP_DIR>/capturas_<id>/`, com prefixo `render:` em
+`captura_ref`. **Nada mudou na persistência**: as telas renderizadas entram no
+mesmo mapa `{nome da tela: ref}` que só o DOCX preenchia — esse era o buraco.
+`scripts/limpeza.py` conhece a pasta nova (mesma retenção do relatório).
+
+**A conta que desfez o pedido de "compressão":** o custo de token de imagem é por
+**RESOLUÇÃO**, não por tamanho de arquivo. O Gemini cobra 258 tokens por bloco de
+768×768, e os prints do Storyline são **todos 1920×1080 = 6 blocos = 1.548
+tokens**. Converter PNG para JPEG na mesma resolução mantém os 1.548 — economiza
+rede, não dinheiro. Em **1280×720 são 2 blocos = 516**.
+
+Medido no material real (40 das 173 telas): **29,0 MB → 2,4 MB (−92%) e 61.920 →
+20.640 tokens (−67%)**. No curso inteiro, US$ 0,40 → US$ 0,13 de entrada.
+`app/services/imagem.py`, com `IA_VISUAL_LARGURA_MAX` para voltar a 1920 — e
+quem voltar deve saber que **triplica** o custo. **Limite declarado:** 1280×720
+tem 44% dos pixels, e texto muito pequeno pode ficar ilegível para o modelo;
+isso **não** foi julgado contra achado real.
+
+A imagem que a IA analisa é a **mesma** que o revisor vê — guardar a grande e
+mandar a pequena faria conferir um achado sobre uma imagem que o modelo não olhou.
+
+**Defeito encontrado no caminho, e não era sobre imagem:** o middleware de
+cabeçalhos **sobrescreve** `Cache-Control`, e a rota do print declarava
+`private, max-age=3600` — apagado em silêncio desde 2026-08-04. Corrigido no
+valor **global** (`no-cache, private`), não excetuando a rota: **toda** resposta
+deste sistema é conteúdo de cliente. E a rota deixou de declarar o que não
+controla, porque política sobrescrita **mente para quem lê o código**.
+
+## A revisão que morria trabalhando (ROB-6/ROB-7 — ✅ 2026-08-05)
+
+- **O watchdog media DURAÇÃO, não silêncio.** Medido na revisão #43: criada
+  14:24:50, **declarada abandonada aos 45 min** com a mensagem *"o worker não
+  está em execução, envie o arquivo de novo"*, e o worker **terminou às
+  15:20:33** com 111 apontamentos e US$ 1,02 pagos. Seguir aquela instrução
+  gastaria o dobro. `agora - data_criacao` confunde *"ninguém está trabalhando
+  nisto"* com *"isto dá trabalho"*. **O irônico:** a medida certa já existia — o
+  ROB-4, do dia anterior, criou `segundos_de_silencio()` e a ligou só no aviso
+  dos 5 min. Agora as duas decisões leem o mesmo número, e a mensagem depende da
+  fonte (com batida: "começou e parou"; sem: "rode o worker"). Validado por
+  mutação — e as verificações que já existiam continuavam **verdes** com o
+  defeito, porque "sem batida → encerra" passa nos dois desenhos.
+- **A análise visual era uma fila de um** enquanto o texto rodava com
+  paralelismo 6. `IA_VISUAL_PARALELISMO` (padrão 6, a pedido: *"a análise visual
+  será rotina"*), com os achados remontados na **ordem dos lotes** — relatório
+  que muda de ordem entre execuções iguais impede comparar duas revisões.
+- **ROB-7:** achado visual era o **único sem print** (0 de 49, contra 59 de 61 no
+  texto) — ele não tem trecho para ancorar, então caía no ramo "sem ancoragem"
+  que gravava `tela=None` fixo. Duas linhas. O teste confere **os dois lados**:
+  verificar só o dicionário ficaria verde com a persistência ignorando o campo.
+
+## A CI verificava 11 de 39 passos e desistia (✅ 2026-08-05)
+
+`verificar_acessibilidade_navegador` pulava quando não achava o Edge, com o motivo
+escrito em três lugares: *"na CI não há Edge"*. **O runner `ubuntu-latest` passou
+a ter Edge** — então o script decidia medir, e o Chromium não iniciava lá (sem
+`--no-sandbox`), morrendo em silêncio porque o stderr vai para `DEVNULL`.
+
+É a **sétima** repetição da família, com volta nova: o pulo não parou de provar
+que pulou, **o motivo dele caducou**. A regra que fica: **premissa sobre ambiente
+de terceiros não serve de condição de pulo** — *"não há a ferramenta"* é
+afirmação sobre a máquina de outra pessoa, e ela muda sem avisar.
+
+**O custo foi maior que a causa:** passo que falha aborta o job, e o de
+acessibilidade era o **12º de 39** — os 26 seguintes não rodaram, aparecendo
+**cinza, não vermelho**. Por cinco execuções, ROB-6, ROB-7 e ORT-1 foram para o
+master com ~1.300 verificações sem rodar no remoto, inclusive o teste do próprio
+commit sendo empurrado. A CI dizia "vermelho no item 12"; o que ela não dizia era
+*"não verifiquei mais nada"*.
+
+Quatro consertos: **`--no-sandbox` condicionado a root ou `GITHUB_ACTIONS`** (não
+sempre — o flag remove isolamento real e este navegador abre conteúdo de cliente;
+e a primeira versão, só com `geteuid()==0`, **estava errada**, porque no runner os
+passos rodam como `runner`); acessibilidade **pulada por decisão** (reflow e zoom
+são medidos em pixel, e pixel depende da fonte — as do Linux não são as do usuário
+final); `testar_renderizador` passa a **rodar** na CI; e **os passos de navegador
+foram para o fim, com a ordem VERIFICADA** (§0 do `testar_renderizador`, validada
+por mutação) — essa é a trava do **dano**, não da causa. Run seguinte: **43 passos,
+todos verdes, nenhum pulado**.
 
 ## Quem envia escolhe o que revisar (2026-08-02)
 
@@ -1045,7 +1189,13 @@ passos da CI **deixaram de trazer número**: quatro estavam errados ao mesmo tem
 `verificar_docs.py` passou a **recusar contagem sem data** nos documentos vivos — número de
 verificação envelhece mais rápido que qualquer outra afirmação deste projeto.
 
-**Medição de 2026-08-04 (tarde): 1.343 verificações numeradas**, somando a contagem que
+**Medição de 2026-08-05: 1.492 verificações numeradas** (soma da contagem que
+cada um dos 28 scripts numerados imprime no fim). O que mudou nesta rodada:
+**+88** do `testar_ortografia` (ORT-1, novo), **+63** do `testar_dicionario`
+(ORT-2, novo), **+28** do `testar_imagem` (novo), **+11** no `testar_falhas`
+(watchdog por silêncio e a rota do print nas duas origens), **+6** no
+`testar_e2e`, **+3** no `testar_renderizador` (a ordem dos passos da CI) e **+2**
+no `testar_visual`. Anterior: **1.343 medidos em 2026-08-04 (tarde)**, somando a contagem que
 cada um dos 25 scripts numerados imprime no fim. Mais quatro passos que travam sem contar:
 `verificar_nomes`, `verificar_js`, `verificar_html_seguro` (89 interpolações conferidas) e
 `verificar_docs`.
@@ -1076,6 +1226,9 @@ foi recontado retroativamente — servem para ordem de grandeza, não para aritm
 | `testar_edicao.py` (24) | RF-035b — o que pode ser gravado no pacote do cliente |
 | `testar_integridade.py` (23) | P6.2 — metade confere o que **não** deve ser apontado |
 | `testar_marca.py` (37) | RF-050 — normalização de cor no fonte |
+| `testar_ortografia.py` (88) | **ORT-1** — as grafias que o Acordo aboliu. **Mais da metade confere o que NÃO deve ser apontado**, e a proporção é deliberada: em 2026-08-05 era o primeiro verificador estático cuja saída é `objetivo=True`, logo ela é ESCRITA no arquivo do cliente. `pôde`, `pôr` e `fôrma` têm verificação própria — uma regra por padrão as escreveria erradas. A última seção planta um representante de cada família: família que para de ser varrida imprime verde |
+| `testar_dicionario.py` (63) | **ORT-2** — o VERO como veto. Trava que `suggest()` continua FORA (devolve "Revivo" para "Revvo"; custou 1.948 s para 20 palavras) e que a conferência da IA funciona nos **dois** sentidos: rebaixar tudo destruiria a aplicação automática, e um teste só do caso positivo ficaria verde com esse defeito. A §6 é a **validação cruzada** entre as camadas, nascida de `fôrma` |
+| `testar_imagem.py` (28) | **VIS-1** — a conta de blocos de token (já foi feita errada uma vez: o custo é por resolução, não por tamanho de arquivo) e o PNG com transparência, que é o formato dos prints do Storyline e levanta `OSError` como JPEG sem conversão — sem isso a análise visual morreria no melhor caso de uso do produto |
 | `testar_auth.py` (97) | A.3/S.3 — login, token, sessão, rate limit e cabeçalhos: o portão de entrada |
 | `testar_admin.py` (172) | RF-002 — cadastro, permissão e auditoria |
 | `testar_legendas.py` (26) | Fase 1 — sincronia do `.srt` (linha em branco e `-->` recusados) |
@@ -1229,7 +1382,13 @@ documento dizendo para que serve e para quem.
   igual na raiz); **não foram consolidados num só de propósito** — o valor deles é serem
   imutáveis e datados, e juntar tudo daria 3.000 linhas sem a cronologia, que é a parte
   útil quando alguém pergunta "por que isso é assim?".
-  A **v2.6 é a vigente** (2026-08-04, tarde): registra o **P0.8 no navegador** (teclado
+  A **v2.8 é a vigente** (2026-08-05): a rodada mais longa da série — as duas
+  camadas de ortografia (ORT-1 determinística e ORT-2 por dicionário), o print do
+  SCORM que passou a existir, a análise visual a 1/3 do custo, o watchdog que
+  matava a revisão trabalhando, o achado visual sem print e a CI que verificava 11
+  de 39 passos. Fecha com o padrão da rodada: sete defeitos com a mesma forma —
+  **algo que afirmava mais do que sabia**.
+  A v2.6 (2026-08-04, tarde): registra o **P0.8 no navegador** (teclado
   ponta a ponta, reflow em 320 px e zoom 200% no Edge headless), os **seis defeitos reais de
   WCAG AA** que a medição achou, os **três defeitos do próprio medidor** — um deles um falso
   negativo, o sexto tropeço da mesma família e o segundo seguido de quem estava medindo — e
