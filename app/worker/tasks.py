@@ -94,6 +94,7 @@ from app.services import andragogia as svc_andragogia
 from app.services import ia as svc_ia
 from app.services import integridade as svc_integridade
 from app.services import marca as svc_marca
+from app.services import ortografia as svc_ortografia
 from app.services import renderizador as svc_render
 from app.services import traducao as svc_traducao
 from app.services.criterios import _obter_criterios_ativos
@@ -2740,6 +2741,44 @@ def processar_scorm_task(self, tarefa_id: int) -> dict:
                     "RF-042: %d apontamento(s) descartado(s) por virem de "
                     "categoria desativada neste projeto.",
                     antes - len(apontamentos),
+                )
+
+        # ------------------- 5a. Ortografia deterministica (ORT-1)
+        # Custo zero, e o unico verificador estatico do projeto cuja saida e
+        # `objetivo=True` — ou seja, ela ENTRA no pacote do cliente. Pode,
+        # porque aqui existe uma resposta certa: "freqüência" nao e escolha de
+        # estilo, o trema deixou de existir no portugues.
+        #
+        # Roda sobre os FRAGMENTOS (nao sobre os arquivos, como paleta e
+        # integridade) para herdar a ancoragem e a reexpansao de ocorrencias.
+        # Sobre arquivos o apontamento sairia sem ancora, e sem ancora ele nao
+        # e aplicavel — o que anularia a razao de existir do modulo.
+        #
+        # Segue a caixa "Texto" mesmo sendo gratis: quem desmarcou texto pediu
+        # para nao revisar texto, e "nao pedi" nao e "esta desligado". Paleta e
+        # integridade continuam rodando porque nao sao revisao de texto.
+        #
+        # Fica ANTES do filtro de categorias? Nao: depois, de proposito — se o
+        # projeto desativou "Ortografia" (RF-042), esta verificacao tambem tem
+        # de respeitar, senao o cliente veria de volta o que desligou.
+        if escopo["texto"]:
+            try:
+                achados_orto = svc_ortografia.verificar_fragmentos(fragmentos)
+                if ativas:
+                    achados_orto = [
+                        a for a in achados_orto if a.get("categoria") in ativas
+                    ]
+                if achados_orto:
+                    logger.info(
+                        "Revisao %s: %d apontamento(s) de ortografia "
+                        "deterministica (ORT-1, sem IA).",
+                        revisao.id, len(achados_orto),
+                    )
+                    apontamentos.extend(achados_orto)
+            except Exception:  # pragma: no cover - extra nunca derruba
+                logger.exception(
+                    "Revisao %s: falha na verificacao ortografica "
+                    "deterministica; a revisao segue com o resto.", revisao.id,
                 )
 
         # ------------------- 5b. Verificacao estatica de paleta (RF-050)

@@ -211,6 +211,17 @@ jobs:
       - name: Paleta de marca (RF-050)
         run: python -m scripts.testar_marca
 
+      # Ortografia determinística (ORT-1). Mais da metade das verificações
+      # confere o que NÃO deve ser apontado, e a proporção é deliberada: este é
+      # o único verificador estático do projeto cuja saída é `objetivo=True`,
+      # ou seja, ela é ESCRITA no arquivo entregue ao cliente. Falso positivo
+      # aqui não produz ruído — produz erro num curso publicado, introduzido
+      # por nós ao "corrigir" texto que estava certo. As três exceções do
+      # acento diferencial (`pôde`, `pôr`, `fôrma`) têm verificação própria,
+      # porque uma regra por padrão as escreveria erradas.
+      - name: Ortografia determinística (ORT-1)
+        run: python -m scripts.testar_ortografia
+
       # Portão de entrada (SEG-3/TST-1, achado A.3). Vem ANTES do cadastro de
       # propósito: primeiro quem entra, depois o que pode fazer. Era o módulo
       # menos exercitado do projeto justamente porque toda a suíte roda com a

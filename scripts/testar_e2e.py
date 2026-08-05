@@ -197,6 +197,16 @@ def secao(titulo: str) -> None:
 ERRADO = "concinuacao"
 CERTO = "continuacao"
 
+# Defeito plantado para o ORT-1 (2026-08-05), e a escolha tem criterio proprio:
+# a dubla de IA NAO conhece esta palavra — ela so procura `ERRADO`. Entao um
+# apontamento sobre `ORTO_ERRADO` prova que a camada DETERMINISTICA de
+# ortografia rodou, entrou no mesmo caminho de persistencia e chegou ao pacote,
+# sem nenhuma chamada de IA. Provar o modulo isolado nao provaria isso: o
+# `testar_ortografia` exercita a funcao, e o encaixe e outra coisa — foi
+# exatamente onde viveram os dois defeitos silenciosos de 2026-08-02.
+ORTO_ERRADO = "idéia"
+ORTO_CERTO = "ideia"
+
 
 class ProvedorDubla:
     """
@@ -335,7 +345,10 @@ def montar_pptx(caminho: str) -> None:
         )
         zf.writestr(
             "ppt/slides/slide2.xml",
-            _slide_xml(f"Damos {ERRADO} ao modulo anterior", "Ate a proxima tela"),
+            _slide_xml(
+                f"Damos {ERRADO} ao modulo anterior",
+                f"Uma boa {ORTO_ERRADO} para a proxima tela",
+            ),
         )
         # Arquivo que NAO deve ser tocado: serve de testemunha de que a
         # remontagem preserva o que nao foi corrigido.
@@ -540,12 +553,53 @@ def teste_pptx(db, cli, projeto, dubla, tarefa_processar, tarefa_aplicar) -> Non
     checar(r.status_code == 200, "a tela de revisao responde 200", r.text[:150])
     dados = r.json()
     itens = dados["apontamentos"] if isinstance(dados, dict) else dados
+    # Separados pelo trecho, e nao pela categoria: a dubla tambem responde
+    # "Ortografia", entao categoria nao distingue as duas origens.
+    itens_ia = [i for i in itens if ERRADO in (i["trecho_original"] or "")]
+    itens_orto = [i for i in itens if ORTO_ERRADO in (i["trecho_original"] or "")]
+
     checar(
-        len(itens) == 2,
+        len(itens_ia) == 2,
         "1 apontamento da IA virou 2 linhas — uma por ocorrencia real "
         "(reexpansao por ancora)",
-        f"linhas={len(itens)}",
+        f"linhas da IA={len(itens_ia)} de {len(itens)} totais",
     )
+
+    # --- ORT-1: a camada deterministica no pipeline de verdade -------------
+    # A dubla de IA nunca viu `ORTO_ERRADO` (ela so responde sobre `ERRADO`),
+    # entao este apontamento so pode ter vindo da verificacao deterministica.
+    # E o que prova o ENCAIXE, e nao o modulo: `testar_ortografia` exercita a
+    # funcao com 88 verificacoes e nao diria nada sobre ela estar ligada.
+    checar(
+        len(itens_orto) == 1,
+        f"ORT-1: {ORTO_ERRADO!r} foi apontado sem NENHUMA chamada de IA "
+        "(a dubla nao conhece esta palavra)",
+        f"linhas de ortografia={len(itens_orto)} — se 0, o modulo existe e nao "
+        "esta ligado ao worker",
+    )
+    if itens_orto:
+        orto = itens_orto[0]
+        checar(
+            orto["sugestao"] == ORTO_CERTO,
+            f"e a sugestao e {ORTO_CERTO!r}, pronta para ser aplicada",
+            f"veio {orto['sugestao']!r}",
+        )
+        checar(
+            orto["categoria"] == "Ortografia" and orto["objetivo"] is True,
+            "nasce Ortografia e objetivo=True — o que o RF-035 aplica sozinho",
+            f"categoria={orto['categoria']!r} objetivo={orto['objetivo']!r}",
+        )
+        checar(
+            "Acordo" in (orto["justificativa"] or ""),
+            "a justificativa cita a REGRA, nao um palpite de modelo",
+            f"veio {orto['justificativa']!r}",
+        )
+        checar(
+            orto["arquivo"] == "ppt/slides/slide2.xml",
+            "e aponta o slide certo (ancoragem funcionou sobre o fragmento)",
+            f"veio {orto['arquivo']!r}",
+        )
+
     arquivos = sorted({i["arquivo"] for i in itens})
     checar(
         arquivos == ["ppt/slides/slide1.xml", "ppt/slides/slide2.xml"],
@@ -591,8 +645,9 @@ def teste_pptx(db, cli, projeto, dubla, tarefa_processar, tarefa_aplicar) -> Non
     )
     checar(r.status_code == 200, "triagem em lote aceita", r.text[:150])
     checar(
-        r.json().get("atualizados") == 2,
-        "os 2 apontamentos foram aceitos numa chamada",
+        r.json().get("atualizados") == 3,
+        "os 3 apontamentos foram aceitos numa chamada (2 da IA reexpandidos "
+        "+ 1 da ortografia deterministica)",
         r.text[:150],
     )
 
@@ -613,8 +668,8 @@ def teste_pptx(db, cli, projeto, dubla, tarefa_processar, tarefa_aplicar) -> Non
     )
     resumo = json.loads(rev.resumo_aplicacao or "{}")
     checar(
-        resumo.get("aplicados") == 2,
-        "o resumo declara 2 ajustes aplicados — nao '1 de 1'",
+        resumo.get("aplicados") == 3,
+        "o resumo declara 3 ajustes aplicados — nao '1 de 1'",
         f"{resumo}",
     )
 
@@ -646,6 +701,15 @@ def teste_pptx(db, cli, projeto, dubla, tarefa_processar, tarefa_aplicar) -> Non
     checar(
         "Bem-vindo ao curso" in s1,
         "texto sem apontamento ficou intacto (nada de reformatar o arquivo)",
+    )
+    # A prova que fecha o ORT-1: a correcao deterministica chegou ao ARQUIVO,
+    # nao so ao relatorio. Este e o unico verificador estatico do projeto que
+    # escreve no pacote do cliente, e escrever e a razao de ele existir.
+    checar(
+        ORTO_CERTO in s2 and ORTO_ERRADO not in s2,
+        f"ORT-1 no arquivo entregue: {ORTO_ERRADO!r} virou {ORTO_CERTO!r} sem "
+        "IA nenhuma no caminho",
+        s2[:250],
     )
     checar(testemunha == "testemunha", "arquivo nao relacionado preservado byte a byte")
     checar(
