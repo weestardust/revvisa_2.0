@@ -339,6 +339,75 @@ duas justificativas escritas antes de mutar estavam erradas e foram corrigidas.
 Robustez subiriam, e mexer na nota na mesma sessão que escreveu o código seria a
 pior forma do conflito de interesse que a §14.0 declara.
 
+## 11. Ortografia com base verificável (2026-08-05) — dimensão nova, a pedido
+
+Pedido do responsável, com a palavra **crítico**: a revisão ortográfica deve ter o
+**VOLP** como base. A pergunta que abriu a rodada foi *"de onde vem essa revisão?"*,
+e a resposta medida no código é desconfortável:
+
+> A base da revisão ortográfica é **uma frase** no system prompt
+> (`tasks.py:1941` — *"grafia conforme o acordo ortografico vigente"*) e o
+> conhecimento do modelo que estiver configurado. **Zero** dependência lexical no
+> `requirements.txt`; **zero** ocorrência de "VOLP" na árvore. E `ORTOGRAFIA` está
+> em `CATEGORIAS_OBJETIVAS`, ou seja: **é auto-aplicável — escreve direto no
+> pacote do cliente**, sem segunda fonte. São 131 apontamentos de Ortografia no
+> histórico, nenhum com precisão medida.
+
+Hoje o provedor de texto é o **Gemini 3.5 Flash** (`.env`), então a autoridade
+ortográfica do sistema é, na prática, a do Gemini — e trocar de provedor troca essa
+base **sem que nada no sistema meça a diferença**.
+
+### O que foi apurado sobre o acesso ao VOLP (2026-08-05)
+
+| Fonte | Resultado |
+|---|---|
+| `academia.org.br/nossa-lingua/lingua-portuguesa` | **HTTP 403** para acesso automatizado |
+| `servbib.academia.org.br/dlp/` | é o **DLP (Dicionário da Língua Portuguesa)** e a própria página diz que **não é o VOLP**. Meta de ~200 mil verbetes com **só os iniciais publicados** — dicionário incompleto usado como autoridade acusa palavra correta como erro |
+| VOLP oficial (`busca-no-vocabulario`) | edição digital **2025-2026, +380 mil entradas**. **Sem API pública e sem download em massa**; o app oficial baixa a base uma vez |
+
+**Conclusão registrada: não há caminho legítimo para consultar o VOLP em runtime.**
+Raspar 380 mil verbetes de um site que devolve 403 é frágil e é problema de termos
+de uso. O substituto é o **VERO / hunspell pt_BR** (LibreOffice, LGPLv3 + MPL,
+3.2.15), **derivado do VOLP e não o VOLP** — e essa distinção tem de estar escrita
+no relatório executivo, senão o produto promete conformidade normativa que não tem.
+
+### Os itens
+
+| ID | Item | Por quê | Esforço |
+|---|---|---|---|
+| **ORT-1** ⬜ | **Camada determinística do Acordo Ortográfico**: lista **fechada** de grafias abolidas em 2009 (para, pela/pelo, polo, pera, coa + hiatos `ee`/`oo`: creem, leem, veem, deem, voo, enjoo, zoo, perdoo), junções (`tal vez`, `em bora`) e compostos hifenizados por **lista**, não por padrão | É a metade da ortografia que **não** precisa de IA nem de dicionário: é regra com resposta única. Custo zero, auditável, e sustenta `objetivo=true` sem depender de julgamento de ninguém | M |
+| **ORT-2** ⬜ | **Camada de dicionário (VERO/hunspell) como VETO, não como gerador**: palavra desconhecida vira apontamento `objetivo=false`; só é objetiva com distância **≤1** e **uma única** sugestão; lista branca por cliente. E, principalmente, **confere a IA**: correção que o VERO aceita perde o direito de ser auto-aplicável | Ataca o problema de origem — as 131 correções ortográficas do histórico foram escritas no pacote do cliente **sem segunda fonte** | M–G |
+| **ORT-3** ⬜ | **`pra`/`né`/`tá` saem de Ortografia**: são registro, não grafia. Vão para `criterios_qualidade.tom` / `TipoRegra.PADRAO_ESCRITA`, com `objetivo=false`, e ligadas **por origem** (`.srt` da Fase 1, transcrição da Fase 4) | Curso com tom informal deliberado teria a voz reescrita sem ninguém pedir; depoimento e fala de personagem, destruídos. E como Ortografia isso seria **auto-aplicado** | P |
+| **ORT-4** ⬜ | **Frase do resumo executivo**: *"É um revisor ortográfico e gramatical, sim"* (§ do `RESUMO-E-CUSTOS.md`) evoca corretor de Word — base fechada e determinística. Não é mentira (a linha seguinte diz que a revisão sai da IA), mas é a frase que sustentaria mal a pergunta de um cliente | P |
+| **IA-2** ⬜ 💰 | **Anthropic × Gemini medido, não escolhido por intuição**: mesma revisão nos dois provedores, comparada contra gabarito. ~US$ 0,30 o experimento | O responsável perguntou se deve trocar. **Não há medição** — e a partir de **01/09/2026** o Sonnet 5 vai de US$ 2/10 para US$ 3/15, então a escolha passa a ser de dinheiro, não só de qualidade | P (rodar) — **bloqueado pelo P2.7** |
+
+### Três armadilhas encontradas na proposta original, antes de escrever código
+
+A arquitetura proposta pelo responsável (duas camadas, hunspell via Typo.js,
+download na primeira revisão, "aplica a melhor sugestão com distância ≤3") está
+certa no desenho e tem três pontos que **introduziriam defeito**:
+
+1. **Acento diferencial abolido tem exceções que ficaram** — `pôde` (≠ pode),
+   `pôr` (≠ por), `fôrma` (facultativo). A regra aplicada como *padrão* escreve
+   `pôr`→`por`: **introduz erro em texto correto**. Daí a lista fechada do ORT-1.
+2. **`por tanto→portanto` é falso positivo garantido** (*"trabalhou por tanto
+   tempo"*), e **`mal + palavra` também** — `mal-entendido` (substantivo) e *"foi
+   mal entendido"* (particípio) coexistem com sentidos diferentes. Compostos por
+   lista, nunca por padrão.
+3. **"Aplica a melhor sugestão, distância ≤3" somado a `CATEGORIAS_OBJETIVAS`
+   destrói texto**: o dicionário não conhece Revvo, SCORM, Storyline, LMS, CAIXA
+   nem nome de pessoa, e distância 3 numa palavra de 6 letras é metade dela.
+
+E dois ajustes de implementação: **Typo.js é JavaScript** e o pipeline é Python
+(o equivalente é `spylls`, Python puro, que lê `.aff`/`.dic` sem compilar nada —
+o que importa no Windows); e **"baixa na primeira revisão" deve ser recusado** —
+download em runtime sem hash fixado quebra a comparabilidade histórica e, se
+falhar, *"nenhum erro ortográfico"* fica **indistinguível de "não verifiquei"**,
+que é a família de defeito que este plano já persegue sete vezes. Dicionário
+versionado no repositório, e ausência dele **falha alto**.
+
+---
+
 ## Cronograma
 
 ### O que a proposta original previa para segunda e terça — e por que ela venceu
