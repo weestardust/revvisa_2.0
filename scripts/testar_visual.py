@@ -516,6 +516,33 @@ def main() -> int:
     checar("titulo no topo" in ap["justificativa"], "a justificativa diz ONDE na tela")
     checar("VISUAL" in ap["justificativa"], "declara que e analise visual")
 
+    # --- O campo que faz o print aparecer (2026-08-05) -------------------
+    # Medido na revisao #43: 49 de 49 achados visuais com `tela_estimada` e
+    # `captura_ref` NULOS, enquanto os de texto tinham 59 de 61 com print. A
+    # causa era esta chave faltando: achado visual nao tem trecho para ancorar,
+    # entao cai no ramo "sem ancoragem" da persistencia, que gravava
+    # `tela=None` — e `captura_ref` sai do mapa {nome da tela: membro} usando
+    # justamente esse nome. Sem ele, o apontamento que FALA da imagem era o
+    # unico que nao deixava ver a imagem.
+    checar(ap.get("tela") == "Slide 3 - Capa",
+           "declara a tela em `tela`, e nao so em `arquivo` — e o que alimenta "
+           "`tela_estimada` e a busca do print",
+           f"veio tela={ap.get('tela')!r}: sem esta chave o revisor recebe o "
+           "achado visual sem saber em que tela ele esta e sem botao de print")
+
+    # A ligacao com a persistencia, e nao so o formato do dicionario: o ramo
+    # "sem ancoragem" de `_persistir_apontamentos` tem de LER esta chave. Uma
+    # verificacao so do dicionario ficaria verde com a persistencia ignorando
+    # o campo — que era exatamente o estado anterior.
+    fonte_tasks = open(
+        os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                     "app", "worker", "tasks.py"),
+        encoding="utf-8").read()
+    checar('{"arquivo": arquivo, "tela": ap.get("tela"), "elemento": None}'
+           in fonte_tasks,
+           "e a persistencia LE essa chave no ramo sem ancoragem",
+           "com `\"tela\": None` fixo ali, o campo acima e escrito e descartado")
+
     # ------------------------------------------------- 9. TELA x SERVIDOR
     print("\n9. AS ABAS DA TELA E O SERVIDOR CONCORDAM")
     # As abas por tipo de entrega (Fase 2) repetem, em JavaScript, a lista de

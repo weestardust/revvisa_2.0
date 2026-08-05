@@ -1506,6 +1506,11 @@ def _converter_achado_visual(achado: dict) -> dict:
         # O "arquivo" de um achado visual e a TELA: e assim que o revisor a
         # localiza, e nao ha caminho de arquivo que faca sentido aqui.
         "arquivo": tela,
+        # E a tela vai TAMBEM neste campo, que e o que alimenta `tela_estimada`
+        # e a busca do print em `capturas` na persistencia. Sem ele, o achado
+        # visual chegava a tela sem dizer onde estava e sem botao de print —
+        # medido na #43: 49 de 49 sem nenhum dos dois (2026-08-05).
+        "tela": tela,
         "trecho_original": "",
         "sugestao": "",
         "justificativa": (
@@ -2469,7 +2474,21 @@ def _persistir_apontamentos(
 
         if not ocorrencias:
             # Sem ancoragem: grava uma linha so, com o que a IA informou.
-            ocorrencias = [{"arquivo": arquivo, "tela": None, "elemento": None}]
+            #
+            # `ap.get("tela")` e o conserto de 2026-08-05, e o efeito dele e
+            # maior do que o tamanho sugere. Achado VISUAL nao tem trecho para
+            # ancorar, logo caia sempre aqui com `tela=None` — e o resultado
+            # medido na revisao #43 foi 49 achados visuais com `tela_estimada`
+            # e `captura_ref` NULOS: os unicos apontamentos que falam da
+            # imagem eram os unicos sem coluna "Tela" e sem botao de ver o
+            # print. Os de texto, na mesma revisao, tinham 59 de 61.
+            #
+            # Nao ha mapa novo: `capturas` ja e {nome da tela: membro do
+            # print}, e o achado visual ja sabia o nome da tela. Faltava
+            # dizer o nome aqui.
+            ocorrencias = [
+                {"arquivo": arquivo, "tela": ap.get("tela"), "elemento": None}
+            ]
 
         for frag in ocorrencias:
             # A IA raramente aponta o fragmento inteiro: devolve a palavra
