@@ -537,6 +537,57 @@ valor **global** (`no-cache, private`), não excetuando a rota: **toda** respost
 deste sistema é conteúdo de cliente. E a rota deixou de declarar o que não
 controla, porque política sobrescrita **mente para quem lê o código**.
 
+## Sair da tela deixou de custar uma revisão (✅ 2026-08-05, noite)
+
+Relato do responsável: *"saí e voltei e perdi uma revisão"*. **Nada havia se
+perdido.** A #44 estava íntegra no banco — `Concluido`, **176 apontamentos**
+(175 com print), **US$ 1,60** já pagos, material em disco, retenção até
+**04/09**. O que não existia era **como chegar até ela**: `revisaoAtual` é uma
+variável em memória do JavaScript, e fechar a página a zera.
+
+**`GET /api/v1/revisoes` (RF-022) estava no backend desde o início e a tela
+nunca o chamava.** É a família do FEAT-13 (`progresso.tocar()` sem chamador) e
+do `REVISAO_REPROCESSAR` no enum sem uso: **capacidade construída sem consumidor
+escapa de toda asserção de API** — mil verificações ficam verdes com ela
+inalcançável, porque cada uma testa a peça e o que falta é a ligação. Por isso a
+verificação decisiva desta rodada **lê o `app.js`**, não a resposta HTTP.
+
+Bloco **"Revisões recentes"** na tela de upload, com **o prazo em cada linha** —
+a pergunta de quem chega ali não é "quais existem?", é *"a minha ainda dá?"*, e
+um "sim" sem data não responde. Traz também **quantos faltam triar**
+(`total_pendentes`, campo novo), que distingue as duas linhas idênticas de fora:
+a já triada e a **interrompida no meio**, que é a procurada. Linha expirada
+continua aparecendo dizendo "expirada" — sumir sem explicação é o problema que o
+bloco existe para resolver. **Reabrir não ganhou caminho próprio:** chama
+`iniciarProcessamento`, que já consulta o status e cai em `carregarResultados`;
+duas montagens da tela de resultados divergiriam em silêncio.
+
+**Segundo defeito, no mesmo caminho:** a inicialização por **token salvo** — a de
+quem fecha e volta — montava a tela **pela metade**. Sem `montarAbasEntrada` (as
+abas Roteiro/Curso publicado/SCORM saíam vazias e o `accept` do campo não era
+definido), sem o menu Cadastro, sem o painel de custo, sem o e-mail no
+cabeçalho. **Duas inicializações divergem em silêncio:** quem testa entrando pelo
+login nunca vê o que falta na outra. Agora as duas chamam `iniciarApp()`.
+
+**Terceiro defeito, pré-existente e exposto pela medição:** a tela de resultados
+rolava de lado em **320 px** (WCAG 1.4.10, Must da RNF-014) — `468 px` medidos,
+causados pelo **nome do arquivo do cliente**, palavra única de 58 caracteres como
+`396801_CAIXA_SB_Assessment_RelacionamentoPJATACADO_V02.pptx`. Passava
+despercebido porque `semear_banco` usava `curso-acessibilidade.zip`, nome curto
+que nenhum cliente manda — **fixture bonito demais mede a tela com o único dado
+que não a estressa**, a mesma lição do fixture de DOCX do ROB-1. A correção
+exigiu `break-words` **e** `min-w-0`: item de flex nasce com `min-width:auto` e
+recusa encolher abaixo do conteúdo, então o navegador nunca chega a tentar
+quebrar a palavra. Por mutação, **as duas sustentam o critério** — diferente do
+`truncate` do cabeçalho (2026-08-04), que era cosmético.
+
+`testar_e2e` §5 (**+20**, de 68 para 88), validado por mutação: filtro de status
+removido → 2 vermelhas; chamada da tela removida (o defeito original) → 1
+vermelha. A asserção da tela usa regex exigindo `/api/v1/revisoes` **não seguido
+de `/`** (a sub-rota `/{id}/status` sempre existiu) e **não** exige `?limite=20`
+literal, que ficaria vermelho num refactor legítimo — alarme falso ensina a
+desligar a verificação. Decisões na [v2.9](docs/requisitos/REQUISITOS-v2.9.md).
+
 ## A revisão que morria trabalhando (ROB-6/ROB-7 — ✅ 2026-08-05)
 
 - **O watchdog media DURAÇÃO, não silêncio.** Medido na revisão #43: criada
@@ -1217,7 +1268,7 @@ foi recontado retroativamente — servem para ordem de grandeza, não para aritm
 | imports + `alembic heads` + `gerar_css --conferir` | sintaxe, cabeça única de migração, CSS em dia |
 | `testar_banco.py` (30) | BD-1/BD-2 — `PRAGMA foreign_keys` ligado, FK órfã recusada, índices na ordem certa |
 | `verificar_acessibilidade.py` (15) | contraste calculado, rótulo, foco — o que se vê no fonte |
-| `verificar_acessibilidade_navegador.py` (57) | **P0.8** — teclado ponta a ponta, reflow em 320 px e zoom 200% no **Edge headless**, sobre a API no ar, nas 3 telas; login **sem mouse**; o modal do print leva, prende e devolve o foco. Cada detector se autotesta contra defeito plantado antes de medir. **Na CI é pulado por DECISÃO (2026-08-05), e ele diz que foi**: o runner TEM Edge, mas reflow e zoom são medidos em pixel e pixel depende da fonte — as do Linux não são as do usuário final |
+| `verificar_acessibilidade_navegador.py` (57) | **P0.8** — teclado ponta a ponta, reflow em 320 px e zoom 200% no **Edge headless**, sobre a API no ar, nas 3 telas; login **sem mouse**; o modal do print leva, prende e devolve o foco. Cada detector se autotesta contra defeito plantado antes de medir. **A semeadura usa um nome de arquivo REAL desde 2026-08-05** (58 caracteres, sem espaço): com o nome curto anterior, o reflow da tela de resultados ficava verde sobre um defeito de 468 px. **Na CI é pulado por DECISÃO (2026-08-05), e ele diz que foi**: o runner TEM Edge, mas reflow e zoom são medidos em pixel e pixel depende da fonte — as do Linux não são as do usuário final |
 | `testar_aplicacao.py` (89) | RF-035 — aplica ajuste real e confere byte a byte; a **seção 9 é o ROB-2**: casos de borda da ancoragem (primeiro/último byte, multibyte, âncora duplicada, as duas recusas do `.srt`, a aspa simples do V.1) que levaram `ancoragem.py` de 47,7% para 96,6% |
 | `testar_regras.py` (59) | RF-013/014/041/042/051 — precedência e trava do system prompt |
 | `testar_guias.py` (56) | RF-011 — candidata **nunca** vira regra sozinha (dublê da API) |
@@ -1240,7 +1291,7 @@ foi recontado retroativamente — servem para ordem de grandeza, não para aritm
 | `testar_escopo.py` (18) | quem envia escolhe o que revisar; "não pedi" ≠ "está desligado" |
 | `testar_cobertura.py` (40) | a tela **declara o que NÃO foi revisado**; rótulo de tela preenchido; reexpansão de ocorrências por âncora |
 | `testar_gabarito.py` | **MED-1** — o arnês que mede recall e precisão: planilha escrita e lida de volta (o comparador acha as colunas pelo nome, e um rename silencioso viraria "precisão não medida"), branco nunca contado como "sem erro", e o caractere de controle que o XLSX proíbe |
-| `testar_e2e.py` (68) | **ROB-1 — o caminho inteiro**: upload → worker em processo → apontamentos → triagem → aplicação → download, conferindo o arquivo entregue byte a byte, em PPTX, DOCX e SRT. Dublê de IA, sem Celery e sem Redis. **Validado por mutação** (4 mutações no cabeçalho do script) |
+| `testar_e2e.py` (88) | **ROB-1 — o caminho inteiro**: upload → worker em processo → apontamentos → triagem → aplicação → download, conferindo o arquivo entregue byte a byte, em PPTX, DOCX e SRT. Dublê de IA, sem Celery e sem Redis. **Validado por mutação** (4 mutações no cabeçalho do script). A **§5 é o caminho de volta** (2026-08-05): triagem parcial reaberta só a partir da lista, `total_pendentes` menor que o total (senão o filtro poderia estar desligado) e — a que pega o defeito real — **a TELA chama o endpoint**, conferido no `app.js`, porque endpoint sem chamador não aparece em asserção de API nenhuma |
 | `verificar_env.py` (3) | **OPS-6** — o `.env.example` documenta **toda** variável que `app/` lê, e nenhuma que ele ignora. Achado de 2026-08-03: o código lia 58 e o exemplo documentava 31; faltavam blocos inteiros (`RENDER_*`, `IA_VISUAL_*`, os limites que contêm o SSRF) |
 | `medir_cobertura.py` | **TST-2** — cobertura de linha de `app/` com **piso que falha**: 75% no total (medido 83,3% em 2026-08-04) e pisos por módulo onde uma linha não exercitada custa algo a alguém (`ancoragem.py` ≥90%, `pacote.py` ≥75%, `progresso.py` ≥85%). Roda os scripts de novo, um processo por script, com `sys.monitoring` — **não** `settrace`, que é por thread e fez a auditoria descartar uma medição inteira |
 | `verificar_docs.py` | link quebrado entre os `.md` (não falha em lugar nenhum sozinho), **contagem de verificação sem data** (DOC-2) e, desde 2026-08-03, **afirmação de capacidade sem data** (DOC-4: "não está ligado", "é a única", "hoje só") — autotesta as duas regras antes de varrer |
