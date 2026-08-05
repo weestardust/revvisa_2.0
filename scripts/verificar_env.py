@@ -103,6 +103,26 @@ def checar(condicao: bool, descricao: str, detalhe: str = "") -> None:
                 print(f"          {linha}")
 
 
+# Variaveis que o AMBIENTE define, e que nao sao configuracao deste sistema.
+# Documenta-las no `.env.example` seria pior que omiti-las: o arquivo e um modelo
+# para alguem PREENCHER, e uma linha `GITHUB_ACTIONS=` ali convida a definir na
+# mao uma variavel cujo unico dono legitimo e o runner — e quem definisse faria o
+# codigo acreditar que esta na CI.
+#
+# Entrou em 2026-08-05, com o conserto da CI: o renderizador passou a consultar
+# `GITHUB_ACTIONS` para decidir se desliga o sandbox do Chromium (que nao inicia
+# naquele ambiente), e este lint acusou -- corretamente pela regra que tinha, e
+# errado para o caso. A regra e "toda variavel de CONFIGURACAO esta documentada",
+# nao "toda chamada a getenv".
+_DO_AMBIENTE = frozenset({
+    "GITHUB_ACTIONS",   # definida pelo runner do GitHub Actions
+    "PATH",
+    "TEMP", "TMP", "TMPDIR",
+    "USERPROFILE", "HOME",
+    "PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA", "APPDATA",
+})
+
+
 def variaveis_lidas() -> dict[str, tuple[object, str]]:
     """
     Toda variavel de ambiente lida no codigo -> (padrao, arquivo onde aparece).
@@ -130,7 +150,7 @@ def variaveis_lidas() -> dict[str, tuple[object, str]]:
                 rel = os.path.relpath(caminho, RAIZ).replace(os.sep, "/")
                 for no in ast.walk(arvore):
                     nome = _nome_da_leitura(no)
-                    if nome and nome not in achadas:
+                    if nome and nome not in achadas and nome not in _DO_AMBIENTE:
                         achadas[nome] = (_padrao_da_leitura(no), rel)
     return achadas
 

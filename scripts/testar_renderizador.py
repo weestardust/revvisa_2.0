@@ -13,14 +13,23 @@ Cobre o que se verifica sem navegador: deteccao do executavel, contrato com a
 camada de IA, limites de configuracao, e — quando o Edge existe na maquina —
 uma captura de verdade de uma pagina local controlada.
 
-**Na CI (ubuntu-latest) nao ha Edge.** Entao as secoes que exigem navegador
-sao PULADAS la, e isso e dito em voz alta na saida, com contagem separada.
-Isso contraria a regra do `verificar_js.py` ("sem Node ele FALHA, nao pula"), e
-a diferenca e deliberada: o Node e ferramenta de build, presente em qualquer
-runner; o Edge e o navegador do usuario final, e exigi-lo na CI significaria
-instalar um navegador a cada push para verificar um caminho que hoje e
-opcional no produto. O que NAO se pode e fingir que rodou — daí a contagem
-separada e o aviso.
+**O runner `ubuntu-latest` TEM Edge** — o cabecalho aqui dizia o contrario ate
+2026-08-05, e a frase envelheceu junto com a imagem do runner. Entao as secoes
+que exigem navegador RODAM na CI, e o que faltava para elas funcionarem era o
+`--no-sandbox`: o Chromium nao inicia como root, e o processo morre em silencio
+(stderr vai para DEVNULL), chegando como "Connection refused" no CDP.
+
+As secoes seguem sendo puladas onde nao ha navegador nenhum, com contagem
+separada e aviso em voz alta. Isso contraria a regra do `verificar_js.py` ("sem
+Node ele FALHA, nao pula"), e a diferenca continua deliberada: o Node e
+ferramenta de build, presente em qualquer runner; o Edge e o navegador do
+usuario final. O que NAO se pode e fingir que rodou — dai a contagem separada.
+
+Diferente do `verificar_acessibilidade_navegador`, que e pulado na CI por
+decisao: o que ELE mede (reflow em pixel, zoom) depende da fonte instalada, e as
+do runner nao sao as do usuario. O que se mede AQUI — que a captura tem
+conteudo, que endereco invalido e pulado, que tela com rolagem e descartada —
+nao depende de fonte.
 
 Por que este modulo existe
 --------------------------
@@ -70,10 +79,73 @@ font:700 64px sans-serif;display:grid;place-items:center;height:100vh}</style>
 </head><body>TELA DE TESTE</body></html>"""
 
 
+def teste_ordem_na_ci() -> None:
+    """
+    Os passos de navegador tem de ser os ULTIMOS do workflow.
+
+    Isto nao e arrumacao: e a trava do dano que aconteceu em 2026-08-05. O passo
+    de acessibilidade com navegador era o 12o de 38, comecou a falhar (o runner
+    ganhou Edge e o Chromium nao inicia sem `--no-sandbox` naquele ambiente) e
+    **abortou os 26 passos seguintes**. Passo que nao roda aparece CINZA, nao
+    vermelho, e ninguem olha o cinza: por cinco execucoes, tres commits foram
+    para o master com ~1.300 verificacoes sem rodar no remoto — inclusive o
+    teste do proprio commit que estava sendo empurrado.
+
+    A CI dizia "vermelho no item 12". O que ela nao dizia era "nao verifiquei
+    mais nada".
+
+    Com os passos frageis no fim, uma falha de ambiente de navegador deixa de
+    esconder a suite: tudo que da para verificar de graca ja rodou e ja apareceu
+    quando o vermelho chega.
+    """
+    print("\n0. Ordem dos passos na CI (a trava do dano de 2026-08-05)")
+
+    caminho = os.path.join(
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+        ".github", "workflows", "verificacao.yml",
+    )
+    if not os.path.isfile(caminho):
+        checar(False, "o workflow da CI existe", caminho)
+        return
+
+    # Lido por texto, e nao por parser de YAML, de proposito: o `pyyaml` nao e
+    # dependencia deste projeto, e acrescentar uma biblioteca para conferir a
+    # ordem de uma lista seria custo maior que o problema.
+    nomes = [
+        linha.split("- name:", 1)[1].strip()
+        for linha in open(caminho, encoding="utf-8").read().splitlines()
+        if linha.strip().startswith("- name:")
+    ]
+    checar(len(nomes) > 20,
+           f"o workflow foi lido ({len(nomes)} passos)",
+           "leitura vazia faria as verificacoes abaixo passarem sem olhar nada")
+    if len(nomes) <= 20:
+        return
+
+    de_navegador = [i for i, n in enumerate(nomes) if "navegador" in n.lower()]
+    checar(len(de_navegador) >= 2,
+           f"os passos de navegador foram encontrados ({len(de_navegador)})",
+           "se o nome deles mudou, esta verificacao para de olhar o que importa "
+           "e fica verde sem verificar — que e pior que nao existir")
+    if not de_navegador:
+        return
+
+    primeiro_frag = min(de_navegador)
+    depois = [n for i, n in enumerate(nomes) if i > primeiro_frag
+              and "navegador" not in n.lower()]
+    checar(not depois,
+           "nenhum passo comum vem DEPOIS de um passo de navegador",
+           f"{len(depois)} passo(s) ficariam escondidos se o de navegador "
+           f"falhasse: {depois[:6]}... — foi exatamente isso que custou "
+           "~1.300 verificacoes nao executadas em 5 execucoes de 2026-08-05")
+
+
 def main() -> int:
     print("=" * 70)
     print("CAPTURA DE TELA POR NAVEGADOR HEADLESS (P3)")
     print("=" * 70)
+
+    teste_ordem_na_ci()
 
     # --- 1. Configuracao ---------------------------------------------------
     print("\n1. Configuracao e limites")

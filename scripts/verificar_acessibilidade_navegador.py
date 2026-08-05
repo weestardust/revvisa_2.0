@@ -93,12 +93,28 @@ Como ele nao toca em nada de quem roda
   a CI nao tem.
 * Nenhuma chamada de IA, de nenhum provedor. Custo zero.
 
-Na CI nao ha Edge
------------------
-As secoes que exigem navegador sao **PULADAS**, com contagem separada e aviso em
-voz alta — a mesma decisao (e o mesmo motivo) do `testar_renderizador.py`: o
-Node e ferramenta de build e existe em qualquer runner, o Edge e o navegador do
-usuario final. O que nao se pode e imprimir verde fingindo que rodou.
+Na CI as medicoes sao PULADAS, e o motivo mudou em 2026-08-05
+------------------------------------------------------------
+Ate essa data o motivo era **"nao ha Edge no runner"**, e o mecanismo era achar
+o executavel. O runner `ubuntu-latest` PASSOU A TER Edge: `caminho_do_edge()`
+comecou a encontrar `/usr/bin/microsoft-edge`, o script decidia medir, o Edge
+morria por rodar como root sem `--no-sandbox` — e este passo virou FALHA DURA em
+cinco execucoes seguidas, abortando os 26 passos que vinham depois dele.
+
+O motivo NOVO nao caduca: reflow em 320 px e zoom 200% sao medidos em PIXEL, e
+pixel depende da fonte que renderiza o texto. As fontes do runner Linux nao sao
+as do usuario final (Windows + Edge), entao o numero medido la descreveria uma
+tela que ninguem ve. Medicao que nao descreve o usuario e pior que medicao
+nenhuma, porque tem cara de evidencia.
+
+A licao, e ela e generalizavel: **premissa sobre ambiente de terceiros nao
+serve de condicao de pulo.** "Nao ha a ferramenta" e uma afirmacao sobre a
+maquina de outra pessoa, e ela muda sem avisar ninguem. `GITHUB_ACTIONS=true`
+e uma afirmacao sobre ONDE estamos, que e o que a decisao realmente depende.
+
+Ligar de verdade na CI ficou possivel (o `--no-sandbox` condicional a root, que
+este commit acrescentou, era o que faltava) e e decisao ABERTA: exige calibrar
+os limiares para as fontes do runner, o que e uma rodada de trabalho.
 """
 
 from __future__ import annotations
@@ -281,6 +297,30 @@ class _Navegador:
                 "--no-first-run",
                 "--no-default-browser-check",
                 "--disable-extensions",
+                # Sandbox desligado SO onde ele nao inicia, e a condicao importa:
+                # `--no-sandbox` remove uma camada de isolamento real, e este
+                # navegador abre CONTEUDO DE CLIENTE — inclusive material baixado
+                # da internet pela entrada por endereco. Desligar sempre seria
+                # trocar seguranca por conveniencia num lugar em que o conteudo
+                # nao e nosso, e no Windows (onde o sistema roda hoje) o sandbox
+                # funciona.
+                #
+                # Onde ele NAO inicia: como root, e em runner/container Linux sem
+                # namespace de usuario disponivel. Nos dois casos o processo morre
+                # em SILENCIO (stderr vai para DEVNULL) e o sintoma que chega e
+                # "Connection refused" no CDP — que parece problema de porta.
+                # Foi o que derrubou a CI em 5 execucoes seguidas (2026-08-05), e
+                # o que derrubaria o renderizador no primeiro deploy em container
+                # Linux, que e o plano da secao 6c do plano de evolucao.
+                #
+                # `GITHUB_ACTIONS` entra na condicao junto do root porque no
+                # `ubuntu-latest` os passos NAO rodam como root (o usuario e
+                # `runner`), e so a checagem de uid deixaria a CI quebrada pelo
+                # mesmo motivo com um conserto que parecia feito.
+                *(["--no-sandbox", "--disable-dev-shm-usage"]
+                  if (hasattr(os, "geteuid")
+                      and (os.geteuid() == 0
+                           or os.getenv("GITHUB_ACTIONS") == "true")) else []),
                 "about:blank",
             ],
             stdout=subprocess.DEVNULL,
@@ -1156,11 +1196,44 @@ def main(argv=None) -> int:
     secao("1. Ambiente")
     edge = renderizador.caminho_do_edge()
     checar(True, f"pasta temporaria: {_TMP}")
+
+    # --- Por que pular na CI, e por que o motivo ANTERIOR ficou falso ------
+    # Este bloco dizia "Na CI isto e esperado: nao ha Edge no runner", e o
+    # `if not edge` acima era o mecanismo. O runner `ubuntu-latest` do GitHub
+    # PASSOU A TER Edge, e a partir dai `caminho_do_edge()` achava
+    # `/usr/bin/microsoft-edge`, o script decidia medir, o Edge morria por rodar
+    # como root sem `--no-sandbox` e o passo virava FALHA DURA — em 5 execucoes
+    # seguidas (2026-08-05).
+    #
+    # E a setima repeticao da familia que este projeto persegue, com uma volta
+    # nova: aqui o pular nao parou de provar que pulou — o MOTIVO dele caducou.
+    # "Nao ha a ferramenta" e uma afirmacao sobre o ambiente de terceiros, e
+    # ambiente de terceiros muda sem avisar.
+    #
+    # O motivo novo NAO e a ausencia do navegador, e nao caduca: reflow em
+    # 320 px e zoom 200% sao medidos em PIXEL, e pixel depende da fonte que
+    # renderiza o texto. As fontes do runner Linux nao sao as do usuario final
+    # (Windows + Edge), entao o numero medido ali descreveria uma tela que
+    # ninguem ve. Medicao que nao descreve o usuario e pior que medicao
+    # nenhuma, porque tem cara de evidencia — e vermelho intermitente por
+    # diferenca de fonte ensina o time a ignorar a CI.
+    #
+    # Ligar de verdade na CI continua possivel (o `--no-sandbox` condicional
+    # que este commit acrescentou e o que faltava) e fica como decisao ABERTA:
+    # exige calibrar os limiares para as fontes do runner, o que e uma rodada
+    # de trabalho, nao um ajuste de tres linhas.
+    if os.getenv("GITHUB_ACTIONS") == "true":
+        pular("tudo que exige navegador",
+              "rodando na CI (GITHUB_ACTIONS=true). O runner TEM Edge, mas "
+              "reflow e zoom sao medidos em pixel e pixel depende da fonte — "
+              "as do runner Linux nao sao as do usuario final. Rode na maquina "
+              "de quem programa, que e onde a medicao descreve alguem.")
+        return relatorio()
+
     if not edge:
         pular("tudo que exige navegador",
-              "Edge/Chrome nao encontrado. Na CI isto e esperado — a mesma "
-              "decisao do testar_renderizador.py. Na maquina de quem programa, "
-              "instale o Edge para exercitar este caminho.")
+              "Edge/Chrome nao encontrado nesta maquina. Instale o Edge para "
+              "exercitar este caminho — ele mede o que o fonte nao mostra.")
         return relatorio()
 
     print(f"  [OK]    navegador em {edge}")
@@ -1415,7 +1488,12 @@ def relatorio(nav: _Navegador | None = None) -> int:
         return 1
     print(f"{_ok} verificacoes OK.")
     if _pulados:
-        print(f"\n{len(_pulados)} PULADA(S) por falta de navegador nesta maquina:")
+        # NAO afirma a causa aqui. Ate 2026-08-05 esta linha dizia "por falta de
+        # navegador nesta maquina", e na CI isso passou a ser FALSO: o runner tem
+        # Edge, e o pulo e por decisao (fonte diferente da do usuario final). O
+        # motivo de cada pulo vem impresso junto dele, onde e verdade; repetir um
+        # motivo generico no resumo e como se afirma o que nao se sabe.
+        print(f"\n{len(_pulados)} PULADA(S) — motivo em cada linha acima:")
         for p in _pulados:
             print(f"   - {p}")
         print("Isto NAO e um verde completo: nada que exige navegador foi")

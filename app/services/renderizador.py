@@ -180,6 +180,30 @@ class _Navegador:
                 "--no-first-run",
                 "--no-default-browser-check",
                 "--disable-extensions",
+                # Sandbox desligado SO onde ele nao inicia, e a condicao importa:
+                # `--no-sandbox` remove uma camada de isolamento real, e este
+                # navegador abre CONTEUDO DE CLIENTE — inclusive material baixado
+                # da internet pela entrada por endereco. Desligar sempre seria
+                # trocar seguranca por conveniencia num lugar em que o conteudo
+                # nao e nosso, e no Windows (onde o sistema roda hoje) o sandbox
+                # funciona.
+                #
+                # Onde ele NAO inicia: como root, e em runner/container Linux sem
+                # namespace de usuario disponivel. Nos dois casos o processo morre
+                # em SILENCIO (stderr vai para DEVNULL) e o sintoma que chega e
+                # "Connection refused" no CDP — que parece problema de porta.
+                # Foi o que derrubou a CI em 5 execucoes seguidas (2026-08-05), e
+                # o que derrubaria o renderizador no primeiro deploy em container
+                # Linux, que e o plano da secao 6c do plano de evolucao.
+                #
+                # `GITHUB_ACTIONS` entra na condicao junto do root porque no
+                # `ubuntu-latest` os passos NAO rodam como root (o usuario e
+                # `runner`), e so a checagem de uid deixaria a CI quebrada pelo
+                # mesmo motivo com um conserto que parecia feito.
+                *(["--no-sandbox", "--disable-dev-shm-usage"]
+                  if (hasattr(os, "geteuid")
+                      and (os.geteuid() == 0
+                           or os.getenv("GITHUB_ACTIONS") == "true")) else []),
                 # O curso pode estar em `file://` e buscar arquivos ao lado.
                 "--allow-file-access-from-files",
                 "about:blank",

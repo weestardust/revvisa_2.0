@@ -136,25 +136,6 @@ jobs:
       - name: Acessibilidade (análise estática)
         run: python -m scripts.verificar_acessibilidade
 
-      # Acessibilidade COM NAVEGADOR (P0.8). O passo anterior lê HTML e CSS, e o
-      # próprio cabeçalho dele diz desde 2026-07-26 que teclado ponta a ponta,
-      # reflow em 320 px e zoom 200% ficavam de fora — nenhuma das três aparece
-      # no fonte: são resultado do navegador resolvendo cascata, `tabindex` e
-      # layout calculado.
-      #
-      # Na CI não há Edge, então tudo aqui é PULADO com contagem separada e aviso
-      # em voz alta — mesma decisão do `testar_renderizador`, e pelo mesmo
-      # motivo: Node é ferramenta de build e existe em qualquer runner, o Edge é
-      # o navegador do usuário final. Rode na máquina de quem programa.
-      #
-      # A primeira execução (2026-08-04) achou seis defeitos reais: o cabeçalho
-      # rolava de lado em 320 px em TODAS as telas pós-login, e o modal do print
-      # não levava o foco para dentro, não o prendia e não o devolvia. Também
-      # achou três defeitos do próprio medidor — daí a seção 2, que exige que
-      # cada detector acuse um defeito plantado antes de medir a tela real.
-      - name: Acessibilidade com navegador — teclado, reflow 320px, zoom 200% (P0.8)
-        run: python -m scripts.verificar_acessibilidade_navegador
-
       # A verificação mais importante do lote: exercita o RF-035 de verdade
       # (aplica ajuste real no pacote e confere byte a byte), incluindo os
       # casos que DEVEM ser recusados. Custo zero — não chama IA.
@@ -306,15 +287,6 @@ jobs:
       - name: Entrada por endereço web e SSRF (Fase 2)
         run: python -m scripts.testar_baixador
 
-      # Captura de tela por navegador headless (P3, fatia 1). Na CI não há
-      # Edge, então as verificações que exigem navegador são PULADAS e o
-      # script diz isso em voz alta, com contagem separada — diferente do
-      # `verificar_js`, que FALHA sem Node. A diferença é deliberada e está
-      # explicada no cabeçalho do script: Node é ferramenta de build, o Edge
-      # é o navegador do usuário final.
-      - name: Captura de tela por navegador headless (P3)
-        run: python -m scripts.testar_renderizador
-
       # Escolha do que revisar (2026-08-02). O que se protege aqui é a
       # distinção entre "não pedi" e "está desligado": mandar o revisor mexer
       # no `.env` por causa de uma caixa que ele mesmo desmarcou é enviá-lo
@@ -405,3 +377,57 @@ jobs:
       # inclusive num comentário em cima da chamada que renderiza.
       - name: Links, contagem sem data e afirmação de capacidade sem data
         run: python -m scripts.verificar_docs
+
+      # ======================================================================
+      # OS PASSOS QUE DEPENDEM DE NAVEGADOR FICAM NO FIM, e a ordem e politica
+      # de risco — nao arrumacao.
+      #
+      # Em 2026-08-05 o passo de acessibilidade com navegador era o 12o de 38 e
+      # comecou a FALHAR (o runner ganhou Edge, e o Chromium nao inicia como
+      # root sem `--no-sandbox`). Um passo que falha ABORTA o job, entao os 26
+      # seguintes nao rodaram — e passo que nao roda aparece CINZA, nao
+      # vermelho. Ninguem olha o cinza.
+      #
+      # Custo real: por cinco execucoes, tres commits foram para o master com
+      # ~1.300 verificacoes sem rodar no remoto, inclusive o teste do proprio
+      # commit que estava sendo empurrado. A CI dizia "vermelho no item 12" e o
+      # que ela nao dizia era "nao verifiquei mais nada".
+      #
+      # Com os dois no fim, uma falha de ambiente de navegador deixa de esconder
+      # a suite inteira: tudo que da para verificar de graca ja rodou e ja
+      # apareceu quando o vermelho chega.
+      # ======================================================================
+      # Acessibilidade COM NAVEGADOR (P0.8). O passo anterior lê HTML e CSS, e o
+      # próprio cabeçalho dele diz desde 2026-07-26 que teclado ponta a ponta,
+      # reflow em 320 px e zoom 200% ficavam de fora — nenhuma das três aparece
+      # no fonte: são resultado do navegador resolvendo cascata, `tabindex` e
+      # layout calculado.
+      #
+      # Na CI é PULADO por DECISÃO, e não por ausência: o runner TEM Edge desde
+      # ~2026-08-04, e a condição antiga ("não achei o executável") virou falha
+      # dura. O que este passo mede — reflow em 320 px, zoom 200% — é medido em
+      # PIXEL, e pixel depende da fonte; as do runner Linux não são as do usuário
+      # final. Ligar de verdade aqui é decisão aberta e exige recalibrar limiares.
+      # Tudo é PULADO com contagem separada e aviso
+      # em voz alta — mesma decisão do `testar_renderizador`, e pelo mesmo
+      # motivo: Node é ferramenta de build e existe em qualquer runner, o Edge é
+      # o navegador do usuário final. Rode na máquina de quem programa.
+      #
+      # A primeira execução (2026-08-04) achou seis defeitos reais: o cabeçalho
+      # rolava de lado em 320 px em TODAS as telas pós-login, e o modal do print
+      # não levava o foco para dentro, não o prendia e não o devolvia. Também
+      # achou três defeitos do próprio medidor — daí a seção 2, que exige que
+      # cada detector acuse um defeito plantado antes de medir a tela real.
+      - name: Acessibilidade com navegador — teclado, reflow 320px, zoom 200% (P0.8)
+        run: python -m scripts.verificar_acessibilidade_navegador
+
+      # Captura de tela por navegador headless (P3, fatia 1). Na CI não há
+      # Edge — e desde 2026-08-05 este passo RODA de verdade na CI: o que faltava
+      # era `--no-sandbox` (o Chromium não inicia como root). Onde não houver
+      # navegador nenhum, as verificações que exigem navegador são PULADAS e o
+      # script diz isso em voz alta, com contagem separada — diferente do
+      # `verificar_js`, que FALHA sem Node. A diferença é deliberada e está
+      # explicada no cabeçalho do script: Node é ferramenta de build, o Edge
+      # é o navegador do usuário final.
+      - name: Captura de tela por navegador headless (P3)
+        run: python -m scripts.testar_renderizador
