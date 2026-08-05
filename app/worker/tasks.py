@@ -1490,7 +1490,9 @@ _IA_VISUAL_ATIVA: bool = os.getenv("IA_VISUAL_ATIVA", "").strip().lower() in (
 _MAX_TELAS_VISUAL: int = int(os.getenv("IA_VISUAL_MAX_TELAS", "60"))
 
 
-def _converter_achado_visual(achado: dict) -> dict:
+def _converter_achado_visual(
+    achado: dict, telas_do_lote: "list[svc_ia.Tela] | None" = None
+) -> dict:
     """
     Traduz um achado visual para o formato de apontamento que o resto do
     sistema ja grava — o mesmo caminho de `marca.py` e `integridade.py`.
@@ -1501,6 +1503,25 @@ def _converter_achado_visual(achado: dict) -> dict:
     das duas coisas se faz reescrevendo um texto.
     """
     tela = (achado.get("tela") or "").strip() or "(tela nao identificada)"
+
+    # A referencia do print vem da TELA QUE A IA OLHOU, casada dentro do lote —
+    # nao de um mapa por nome. Com nomes repetidos (173 telas, 73 nomes no
+    # material real) o mapa devolvia o print de uma homonima em 37 dos 49
+    # achados. Aqui a tela e o objeto que carregava a imagem enviada: nao ha
+    # como confundir.
+    #
+    # Se nao casar (a IA reescreveu o rotulo), fica vazio e a persistencia cai
+    # no mapa por nome, que e o comportamento anterior — pior que exato, melhor
+    # que nada. Lote de UMA tela nao precisa casar: e ela.
+    ref = ""
+    for t in (telas_do_lote or []):
+        if t.identificador == tela:
+            ref = t.captura_ref
+            break
+    else:
+        if telas_do_lote and len(telas_do_lote) == 1:
+            ref = telas_do_lote[0].captura_ref
+
     onde = (achado.get("onde") or "").strip()
     problema = (achado.get("problema") or "").strip()
     justificativa = (achado.get("justificativa") or "").strip()
@@ -1515,6 +1536,8 @@ def _converter_achado_visual(achado: dict) -> dict:
         # visual chegava a tela sem dizer onde estava e sem botao de print —
         # medido na #43: 49 de 49 sem nenhum dos dois (2026-08-05).
         "tela": tela,
+        # Vazio = "resolva pelo mapa de nomes", que e o caminho antigo.
+        "captura_ref": ref,
         "trecho_original": "",
         "sugestao": "",
         "justificativa": (
@@ -1527,6 +1550,37 @@ def _converter_achado_visual(achado: dict) -> dict:
         "regra_origem": "",
         "escopo": EscopoApontamento.VISUAL.value,
     }
+
+
+def _identificador_unico(nome: str, vistos: dict[str, int]) -> str:
+    """
+    Nome de tela que identifica UMA tela, numerando as homonimas.
+
+    Medido no material real (revisao #43, `Textos.docx` de 187 telas): 173 telas
+    com print e apenas **73 nomes distintos**. Onze nomes cobrem 111 telas, e o
+    campeao — `Slide Layer: dica` — aparece **20 vezes**. O Storyline nomeia as
+    camadas de quiz de forma genérica, e o mesmo rotulo se repete em cada slide.
+
+    Isso quebrava duas coisas ao mesmo tempo:
+
+    1. **O print.** A referencia era buscada num mapa `{nome: membro}`, que so
+       guarda a PRIMEIRA tela de cada nome — entao 37 dos 49 achados visuais da
+       #43 apontariam para a imagem de outra tela homonima, e o revisor
+       conferiria o achado olhando a tela errada.
+    2. **A localizacao.** Vinte apontamentos dizendo `Slide Layer: dica` nao
+       dizem a qual dos vinte slides se referem. Numerar resolve para o revisor
+       tambem, e e por isso que o sufixo aparece no rotulo em vez de ficar num
+       campo interno.
+
+    O primeiro de cada nome fica **intocado** — `1.5 Missão` continua
+    `1.5 Missão`. So a repeticao ganha sufixo, entao material sem homonimo sai
+    exatamente como antes.
+    """
+    limpo = (nome or "").strip() or "(tela sem nome)"
+    vistos[limpo] = vistos.get(limpo, 0) + 1
+    if vistos[limpo] == 1:
+        return limpo
+    return f"{limpo} ({vistos[limpo]})"
 
 
 def _montar_telas(
@@ -1565,6 +1619,10 @@ def _montar_telas(
             return []
         telas: list[svc_ia.Tela] = []
         antes = depois = 0
+        # Contador de nomes repetidos — ver `_identificador_unico`. O Storyline
+        # nomeia camada de quiz genericamente, e no material real "Slide Layer:
+        # dica" aparece 20 vezes.
+        vistos: dict[str, int] = {}
         for t in telas_doc:
             # `with`: sem ele sao 173 descritores abertos ate o coletor passar.
             with open(t.caminho_imagem, "rb") as fh:
@@ -1576,8 +1634,16 @@ def _montar_telas(
             dados, mime = svc_imagem.preparar(dados, t.mime)
             depois += len(dados)
             telas.append(svc_ia.Tela(
-                identificador=t.nome, imagem=dados, mime=mime,
+                identificador=_identificador_unico(t.nome, vistos),
+                imagem=dados, mime=mime,
                 textos=tuple(t.textos),
+                # A referencia do print vem JUNTO da tela, e nao e mais buscada
+                # por nome no mapa (2026-08-05). Medido no material real: 173
+                # telas com print e so **73 nomes distintos** — 11 nomes cobrem
+                # 111 telas. Resolver por nome fazia **37 dos 49** achados
+                # visuais da revisao #43 apontarem para o print de uma tela
+                # HOMONIMA, e o revisor conferiria o achado olhando outra tela.
+                captura_ref=t.membro,
             ))
         logger.info(
             "Revisao %s: %d tela(s) com print no proprio material "
@@ -1745,7 +1811,7 @@ def _analisar_telas_por_ia(
                         revisao_id,
                         f"Analisando telas: lote {concluidos} de {total_lotes}",
                     )
-                return [_converter_achado_visual(a) for a in achados]
+                return [_converter_achado_visual(a, lote) for a in achados]
 
             resultados: dict[int, list[dict]] = {}
             with ThreadPoolExecutor(max_workers=_PARALELISMO_VISUAL) as pool:
@@ -2569,7 +2635,11 @@ def _persistir_apontamentos(
             # real seria +150 MB por revisao, uma terceira copia dos mesmos
             # bytes e um novo tipo de arquivo orfao para alguem limpar.
             tela_do_frag = frag.get("tela")
-            captura = (capturas or {}).get(tela_do_frag or "")
+            # A ref que veio COM o achado vence o mapa por nome: ela sabe qual
+            # das telas homonimas a IA olhou, e o mapa nao (2026-08-05).
+            captura = ap.get("captura_ref") or (capturas or {}).get(
+                tela_do_frag or ""
+            )
 
             registros.append(
                 Apontamento(

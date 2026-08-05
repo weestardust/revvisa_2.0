@@ -543,6 +543,55 @@ def main() -> int:
            "e a persistencia LE essa chave no ramo sem ancoragem",
            "com `\"tela\": None` fixo ali, o campo acima e escrito e descartado")
 
+    # --- Tela HOMONIMA: o print tem de ser o da tela certa (2026-08-05) ---
+    # Medido no material real (`Textos.docx`, 187 telas): 173 telas com print e
+    # apenas **73 nomes distintos**. `Slide Layer: dica` aparece 20 vezes. Com a
+    # referencia resolvida por NOME num mapa (que guarda so a primeira de cada),
+    # 37 dos 49 achados visuais da revisao #43 apontariam para a imagem de outra
+    # tela homonima — e o revisor conferiria o achado olhando a tela errada.
+    from app.worker.tasks import _identificador_unico
+
+    vistos: dict[str, int] = {}
+    rotulos = [_identificador_unico("Slide Layer: dica", vistos) for _ in range(4)]
+    checar(rotulos[0] == "Slide Layer: dica",
+           "o PRIMEIRO de cada nome fica intocado (material sem homonimo sai "
+           "exatamente como antes)", f"veio {rotulos[0]!r}")
+    checar(len(set(rotulos)) == 4,
+           "e as repeticoes ganham sufixo, virando identificadores distintos",
+           f"veio {rotulos!r}")
+    checar(_identificador_unico("", {}) == "(tela sem nome)",
+           "tela sem nome nao vira string vazia (que casaria com qualquer coisa)")
+
+    # A referencia viaja COM a tela do lote, e nao e buscada por nome.
+    lote = [
+        Tela(identificador="Slide Layer: dica", imagem=b"\x89PNG", mime="image/png",
+             captura_ref="media/image10.bin"),
+        Tela(identificador="Slide Layer: dica (2)", imagem=b"\x89PNG",
+             mime="image/png", captura_ref="media/image77.bin"),
+    ]
+    ap2 = _converter_achado_visual(
+        {"tela": "Slide Layer: dica (2)", "problema": "texto cortado"}, lote,
+    )
+    checar(ap2["captura_ref"] == "media/image77.bin",
+           "o achado carrega a ref da tela que a IA REALMENTE olhou, nao a da "
+           "primeira homonima",
+           f"veio {ap2['captura_ref']!r} — se veio image10, o revisor abriria o "
+           "print da tela errada e conferiria um problema que nao esta ali")
+
+    ap3 = _converter_achado_visual(
+        {"tela": "rotulo que a IA reescreveu", "problema": "x"}, lote,
+    )
+    checar(ap3["captura_ref"] == "",
+           "rotulo que nao casa deixa a ref vazia e cai no mapa por nome — "
+           "pior que exato, melhor que nada",
+           f"veio {ap3['captura_ref']!r}")
+
+    ap4 = _converter_achado_visual({"tela": "qualquer coisa", "problema": "x"},
+                                   [lote[1]])
+    checar(ap4["captura_ref"] == "media/image77.bin",
+           "lote de UMA tela nao precisa casar rotulo: e ela",
+           f"veio {ap4['captura_ref']!r}")
+
     # ------------------------------------------------- 9. TELA x SERVIDOR
     print("\n9. AS ABAS DA TELA E O SERVIDOR CONCORDAM")
     # As abas por tipo de entrega (Fase 2) repetem, em JavaScript, a lista de
