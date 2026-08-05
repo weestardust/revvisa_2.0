@@ -52,8 +52,8 @@ de ser auto-aplicavel e passa a esperar decisao humana. Antes disto, 131
 correcoes ortograficas do historico foram escritas no pacote do cliente sem
 nenhuma segunda fonte.
 
-Tres filtros contra o alarme falso
-----------------------------------
+Quatro filtros contra o alarme falso
+------------------------------------
 Palavra desconhecida **nao e** erro: pode ser nome proprio, termo tecnico,
 estrangeirismo ou neologismo. Ferramenta que grita demais e ferramenta
 desligada, entao antes de apontar:
@@ -64,6 +64,41 @@ desligada, entao antes de apontar:
 3. **Frequencia no proprio material**: palavra que aparece muitas vezes e
    vocabulario do curso, nao erro de digitacao. Erro de digitacao aparece uma
    ou duas vezes; o nome do produto aparece cinquenta.
+4. **Palavra que existe em INGLES** — o filtro de 2026-08-06, abaixo.
+
+Estrangeirismo escrito certo nao e erro de ortografia (2026-08-06)
+------------------------------------------------------------------
+Regra do responsavel, depois de ler a revisao #45: *"palavras estrangeiras nao
+devem ser mapeadas, a nao ser que estejam escritas erradamente mesmo na outra
+lingua"*. Aquela revisao produziu **7 suspeitas de vocabulario e as 7 eram
+ingles correto** — `Storyboard`, `Cross`, `selling`, `cross-selling`, `Badges`,
+`rating`, `looping`. Nenhuma delas e erro; nenhuma delas tem correcao possivel;
+e cada uma custou uma linha de triagem.
+
+A regra e implementada literalmente: a palavra que o **pt_BR recusa mas o
+en_US aceita** deixa de virar suspeita. `feddback` continua sendo apontado,
+porque nao existe em ingles tambem — que e exatamente o caso que a regra manda
+manter.
+
+Medido nos quatro materiais que ainda estavam em disco em 2026-08-06:
+
+    #45 storyboard PPTX   8 suspeitas -> 1   (as 7 vetadas eram ingles)
+    #42 SCORM            75 suspeitas -> 34  (41 vetadas: banking, broker...)
+    #43 e #44 DOCX        2 suspeitas -> 2   (MICAO e recomendacao: erro real)
+
+**Zero erro real perdido nos quatro.**
+
+**So ingles, e a recusa do espanhol e medida, nao preguica.** Espanhol e
+portugues compartilham a forma de palavras que sao ERRO em portugues:
+`profesor`, `necesario`, `comun`, `oficina` sao espanhol perfeito e erro de
+grafia num curso em pt-BR. Um veto por espanhol esconderia justamente a familia
+de erro mais comum em material traduzido. Se um dia entrar outra lingua, ela
+precisa da mesma medicao que esta teve.
+
+**Limite declarado:** um erro de digitacao em portugues que por acaso resulte
+numa palavra inglesa valida passa a nao ser apontado por esta camada. E o preco
+da regra, e ele e menor que o de 7 linhas de ruido para cada palavra estrangeira
+de um curso corporativo — que usa dezenas delas.
 """
 
 from __future__ import annotations
@@ -86,10 +121,24 @@ logger = logging.getLogger(__name__)
 _BASE = os.path.join(os.path.dirname(os.path.dirname(__file__)), "data", "hunspell")
 CAMINHO_DICIONARIO = os.path.join(_BASE, "pt_BR")
 
+# Dicionario de INGLES, usado so como VETO (ver o bloco sobre estrangeirismo no
+# topo do modulo). SCOWL/Hunspell en_US, o mesmo que o LibreOffice distribui:
+# 551 KB, Copyright 2000-2018 Kevin Atkinson, licenca permissiva com atribuicao
+# ("permission to use, copy, modify, distribute and sell... provided that the
+# above copyright notice appears in all copies") — a atribuicao esta em
+# `app/data/hunspell/README_en_US.txt`, versionado junto de proposito.
+#
+# Versionado, e nao baixado em tempo de execucao, pela mesma razao do pt_BR: um
+# download que falhasse em silencio faria o veto parar de existir sem ninguem
+# perceber, e o efeito seria o RUIDO VOLTAR — que e visivel — e nao um falso
+# "sem erros", que nao e. Mesmo assim o modulo LOGA quando ele nao carrega.
+CAMINHO_DICIONARIO_EN = os.path.join(_BASE, "en_US")
+
 # Versao declarada no README do proprio dicionario. Vai na justificativa do
 # apontamento: sem versao, "o dicionario nao conhece" e uma afirmacao que nao
 # se pode conferir depois.
 VERSAO_VERO = "3.2"
+VERSAO_EN = "2020.12.07"
 
 # Minimo de ocorrencias no material para a palavra ser tratada como vocabulario
 # do curso em vez de erro. Tres, e nao duas: um erro de digitacao copiado e
@@ -122,6 +171,10 @@ _LISTA_BASE = frozenset({
 _dicionario = None
 _trava = threading.Lock()
 _indisponivel = False
+
+_dicionario_en = None
+_trava_en = threading.Lock()
+_indisponivel_en = False
 
 
 def _carregar():
@@ -160,6 +213,62 @@ def _carregar():
                 CAMINHO_DICIONARIO,
             )
     return _dicionario
+
+
+def _carregar_en():
+    """
+    Carrega o dicionario de INGLES, uma vez por processo (medido: 0,2 s).
+
+    Separado de `_carregar` de proposito: os dois tem papeis opostos. O pt_BR
+    e a FONTE da suspeita — sem ele o ORT-2 nao roda. O en_US e so um VETO;
+    sem ele o ORT-2 roda igual e apenas volta a apontar estrangeirismo, que e
+    ruido visivel, nao silencio.
+
+    Por isso a falha dele **nao** desliga a camada — mas e logada como aviso,
+    porque "o ruido voltou" precisa ter explicacao em algum lugar.
+    """
+    global _dicionario_en, _indisponivel_en
+    if _dicionario_en is not None or _indisponivel_en:
+        return _dicionario_en
+
+    with _trava_en:
+        if _dicionario_en is not None or _indisponivel_en:
+            return _dicionario_en
+        try:
+            from spylls.hunspell import Dictionary
+            _dicionario_en = Dictionary.from_files(CAMINHO_DICIONARIO_EN)
+            logger.info(
+                "Dicionario en_US %s carregado de %s (veto de estrangeirismo).",
+                VERSAO_EN, CAMINHO_DICIONARIO_EN,
+            )
+        except Exception:
+            _indisponivel_en = True
+            logger.warning(
+                "DICIONARIO DE INGLES INDISPONIVEL (%s): o veto de "
+                "estrangeirismo NAO vai rodar. A revisao segue, mas palavra "
+                "inglesa escrita corretamente voltara a aparecer como suspeita "
+                "de vocabulario.",
+                CAMINHO_DICIONARIO_EN, exc_info=True,
+            )
+    return _dicionario_en
+
+
+def conhece_em_ingles(palavra: str) -> bool:
+    """
+    A palavra existe no dicionario de ingles?
+
+    `False` tambem quando o dicionario de ingles nao carregou — e aqui isso e a
+    resposta segura: sem veto, a palavra segue para os outros filtros e no pior
+    caso vira uma suspeita a mais. O inverso (devolver `True` na duvida)
+    silenciaria a camada inteira por causa de um arquivo ausente.
+    """
+    d = _carregar_en()
+    if d is None:
+        return False
+    try:
+        return bool(d.lookup(palavra) or d.lookup(palavra.lower()))
+    except Exception:  # pragma: no cover - spylls levanta em entrada exotica
+        return False
 
 
 def disponivel() -> bool:
@@ -361,6 +470,10 @@ def verificar_fragmentos(
 
     # 2a passada: julgar, uma vez por palavra distinta.
     vistas: set[str] = set()
+    # Quantas suspeitas o veto de ingles engoliu. Contado para ir ao log: veto
+    # que nao diz quanto vetou e indistinguivel de material sem estrangeirismo,
+    # e a diferenca entre os dois e o que permite calibrar a regra depois.
+    ingles = 0
     for frag in fragmentos:
         texto = (frag.get("texto") or "").strip()
         arquivo = frag.get("arquivo") or ""
@@ -392,14 +505,22 @@ def verificar_fragmentos(
                 continue
             if conhece(palavra) or conhece(chave):
                 continue
+            # Estrangeirismo escrito CERTO nao e erro de ortografia (regra do
+            # responsavel, 2026-08-06). Fica por ultimo entre os filtros: e o
+            # mais caro dos baratos, e so faz sentido perguntar "sera ingles?"
+            # depois de o portugues ter dito que nao conhece.
+            if conhece_em_ingles(palavra):
+                ingles += 1
+                continue
             vistas.add(chave)
             achados.append(_apontamento(arquivo, palavra))
 
-    if achados:
+    if achados or ingles:
         logger.info(
             "Vocabulario (ORT-2, VERO %s): %d palavra(s) distinta(s) fora do "
-            "dicionario, em %d fragmento(s).",
-            VERSAO_VERO, len(achados), len(fragmentos),
+            "dicionario, em %d fragmento(s). %d nao foi(ram) apontada(s) por "
+            "existir(em) em ingles (en_US %s).",
+            VERSAO_VERO, len(achados), len(fragmentos), ingles, VERSAO_EN,
         )
     return achados
 
@@ -432,16 +553,32 @@ def revisar_apontamentos_da_ia(apontamentos: list[dict]) -> int:
         trecho = (ap.get("trecho_original") or "").strip()
         if not trecho or _RE_PALAVRA.fullmatch(trecho) is None:
             continue
-        if not conhece(trecho):
-            continue  # a IA tem razao: a palavra nao existe mesmo
+
+        if conhece(trecho):
+            fonte = (
+                f"EXISTE no dicionario pt_BR (VERO {VERSAO_VERO})"
+            )
+        elif conhece_em_ingles(trecho):
+            # O outro lado da regra de 2026-08-06: nao basta o sistema parar de
+            # APONTAR estrangeirismo — ele tambem nao pode deixar a IA REESCREVER
+            # um em silencio. Sem esta linha, "selling" -> "vendas" continuaria
+            # sendo gravado direto no pacote do cliente, que e o efeito que a
+            # regra existe para impedir.
+            fonte = (
+                f"e palavra valida em INGLES (en_US {VERSAO_EN}), ou seja, "
+                "estrangeirismo escrito corretamente"
+            )
+        else:
+            continue  # a IA tem razao: a palavra nao existe em lingua nenhuma
+
         ap["objetivo"] = False
         ap["justificativa"] = (
             (ap.get("justificativa") or "").rstrip()
-            + f" [Conferido no dicionario] '{trecho}' EXISTE no dicionario "
-              f"pt_BR (VERO {VERSAO_VERO}), entao esta correcao deixou de ser "
-              "aplicada automaticamente e aguarda sua decisao. A IA pode estar "
-              "certa por contexto (homonimo, concordancia), mas o sistema nao "
-              "escreve no arquivo do cliente sem uma segunda fonte."
+            + f" [Conferido no dicionario] '{trecho}' {fonte}, entao esta "
+              "correcao deixou de ser aplicada automaticamente e aguarda sua "
+              "decisao. A IA pode estar certa por contexto (homonimo, "
+              "concordancia), mas o sistema nao escreve no arquivo do cliente "
+              "sem uma segunda fonte."
         )
         rebaixados += 1
 

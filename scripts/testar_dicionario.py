@@ -292,6 +292,100 @@ def teste_confere_ia() -> None:
 
 
 # ---------------------------------------------------------------------------
+# 4b. Estrangeirismo escrito certo nao e erro (2026-08-06)
+# ---------------------------------------------------------------------------
+def teste_veto_ingles() -> None:
+    """
+    A regra do responsavel, medida na revisao #45: *"palavras estrangeiras nao
+    devem ser mapeadas, a nao ser que estejam escritas erradamente mesmo na
+    outra lingua"*.
+
+    Aquela revisao produziu 7 suspeitas de vocabulario e as 7 eram ingles
+    correto. Este bloco planta as 7 e exige que nenhuma sobreviva — e, no mesmo
+    conjunto, planta erros que NAO existem em ingles e exige que sobrevivam.
+
+    A metade negativa e a que importa: um veto implementado como "ignore tudo
+    que o pt_BR nao conhece" tambem faria as 7 sumirem, e passaria neste teste
+    se ele so olhasse para elas. Ele tem de derrubar `feddback` e `corrrentista`
+    junto, e ai o unico desenho que passa e o que consulta o ingles de verdade.
+    """
+    secao("4b. Estrangeirismo escrito certo nao e erro de ortografia")
+
+    checar(dic.conhece_em_ingles("storyboard"),
+           "o dicionario de ingles carregou e reconhece 'storyboard'",
+           "sem ele o veto nao existe e as 7 falsas da #45 voltam; "
+           f"esperado em {dic.CAMINHO_DICIONARIO_EN}")
+
+    # As 7 da revisao #45, uma a uma.
+    for p in ("Storyboard", "Cross", "selling", "cross-selling", "Badges",
+              "rating", "looping"):
+        checar(dic.conhece_em_ingles(p),
+               f"'{p}' (suspeita real da #45) e reconhecida como ingles")
+
+    # E o outro lado: o que NAO e ingles continua sendo suspeita.
+    for p in ("feddback", "corrrentista", "recomendacao", "MICAO"):
+        checar(not dic.conhece_em_ingles(p),
+               f"'{p}' NAO passa por ingles — erro continua sendo erro",
+               "se passasse, o veto estaria engolindo o que existe para achar")
+
+    # Errado em ingles TAMBEM e apontado: e a segunda metade literal da regra.
+    for p in ("managment", "recieve", "buisness"):
+        checar(not dic.conhece_em_ingles(p),
+               f"'{p}' e ingles ESCRITO ERRADO e segue apontavel")
+
+    # Ponta a ponta, sobre fragmentos: o veto tem de estar LIGADO na varredura,
+    # e nao so disponivel como funcao. Sem esta verificacao, `conhece_em_ingles`
+    # poderia existir sem nenhum chamador — a familia do `progresso.tocar()`.
+    #
+    # As palavras vao em MINUSCULA de proposito. A primeira versao usava
+    # "um Storyboard completo" e passava verde com o veto desligado: maiuscula
+    # depois de "um" e sinal de NOME PROPRIO, e o filtro anterior ja engolia a
+    # palavra. O teste media outro filtro e dizia medir este — foi a mutacao
+    # que revelou. Em minuscula, o veto de ingles e o unico que pode barrar.
+    frags = [
+        {"arquivo": "s1.xml", "texto": "A equipe montou o storyboard e o "
+                                       "cross-selling do curso para o cliente."},
+        {"arquivo": "s2.xml", "texto": "O aluno recebe um feddback ao final de "
+                                       "cada uma das etapas propostas aqui."},
+    ]
+    achados = _palavras(dic.verificar_fragmentos(frags))
+    checar("storyboard" not in achados,
+           "na varredura, 'storyboard' em minuscula NAO vira apontamento",
+           f"achados: {achados}")
+    checar("cross-selling" not in achados,
+           "nem 'cross-selling', que tem hifen e nao existe em portugues",
+           f"achados: {achados}")
+    checar("feddback" in achados,
+           "e 'feddback', no mesmo material, VIRA — o veto nao desligou a camada",
+           f"achados: {achados}")
+
+    # A IA tambem nao pode reescrever estrangeirismo sozinha. Sem esta trava,
+    # o sistema pararia de APONTAR "selling" e continuaria gravando
+    # "selling" -> "vendas" direto no pacote do cliente.
+    aps = [
+        {"categoria": "Ortografia", "objetivo": True,
+         "trecho_original": "selling", "sugestao": "vendas",
+         "justificativa": "A IA achou."},
+        {"categoria": "Ortografia", "objetivo": True,
+         "trecho_original": "feddback", "sugestao": "feedback",
+         "justificativa": "A IA achou."},
+    ]
+    dic.revisar_apontamentos_da_ia(aps)
+    checar(aps[0]["objetivo"] is False,
+           "a IA perde a auto-aplicacao ao querer reescrever 'selling', que e "
+           "ingles valido",
+           "parar de apontar sem parar de reescrever deixaria o pedido pela "
+           "metade, e a metade que sobra e a que escreve no arquivo")
+    checar("ingl" in aps[0]["justificativa"].lower(),
+           "e a justificativa diz que o motivo foi ser estrangeirismo, nao "
+           "outra coisa")
+    checar(aps[1]["objetivo"] is True,
+           "a correcao de 'feddback' -> 'feedback' continua auto-aplicavel",
+           "rebaixar as duas passaria numa verificacao que so olhasse a "
+           "primeira, e mataria a correcao de erro real em ingles")
+
+
+# ---------------------------------------------------------------------------
 # 5. As duas decisoes de desenho, travadas no fonte
 # ---------------------------------------------------------------------------
 def teste_desenho() -> None:
@@ -472,6 +566,7 @@ def main() -> int:
     teste_deteccao()
     teste_filtros()
     teste_confere_ia()
+    teste_veto_ingles()
     teste_desenho()
     teste_ruido_medido()
     teste_duas_camadas()
@@ -489,6 +584,10 @@ def main() -> int:
     print(f"Dicionario VERO {dic.VERSAO_VERO} (LibreOffice, LGPLv3+MPL),")
     print("DERIVADO do VOLP e nao o VOLP. A frase honesta para o cliente e")
     print('"dicionario oficial do LibreOffice, construido a partir do VOLP".')
+    print()
+    print(f"Veto de estrangeirismo: en_US {dic.VERSAO_EN} (SCOWL/Hunspell,")
+    print("Copyright 2000-2018 Kevin Atkinson, licenca permissiva com")
+    print("atribuicao). Usado SO como veto, nunca como fonte de correcao.")
     return 0
 
 
