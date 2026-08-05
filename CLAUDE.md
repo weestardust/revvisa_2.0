@@ -29,7 +29,77 @@ link chegou a ser escrita**.
 
 Decisões e medições de cada fase em `docs/requisitos/REQUISITOS-v2.0.md`.
 
-## Estado atual (última atualização: 2026-08-05)
+## A revisão supunha material publicado, em português (ORT-3 + PROD-1 — ✅ 2026-08-06)
+
+Duas frases do responsável depois de triar a **#45** (storyboard em PPTX da
+CAIXA — o `SB` do nome é *storyboard*): *"palavras estrangeiras não devem ser
+mapeadas, a não ser que estejam escritas erradamente mesmo na outra língua"* e
+*"instruções como `Nº Tela: xxxxx | Nível:` e `DG, usar uma foto...` não
+precisam trazer revisão. Assim temos menos custo"*.
+
+As duas apontam para a mesma suposição: **todo material que chega é o produto
+final, em português**. A #45 não é nenhum dos dois. Das 239 linhas de triagem,
+**70 (29%) eram ruído** — e ela tem só **44 trechos distintos**.
+
+**A IA não errou.** O bloco `Qualidade Instrucional` do system prompt manda
+*"reporte SEMPRE"* conteúdo não finalizado — regra certa para curso publicado,
+errada para roteiro, onde a instrução de produção **é** o documento. Por isso o
+**system prompt não foi tocado** (está travado byte a byte na CI desde o P1.5):
+a correção tira o texto do caminho antes da IA, que é também a única forma de
+atender o *"menos custo"*.
+
+- **ORT-3 (`dicionario.py`)** — vetar a suspeita quando a palavra existe no
+  **en_US** (SCOWL/Hunspell, o mesmo do LibreOffice, 551 KB, licença permissiva
+  com atribuição, versionado em `app/data/hunspell/`). Medido nos 4 materiais
+  em disco: **#45 8→1, #42 75→34, #43/#44 2→2 — 48 falsas vetadas e ZERO erro
+  real perdido**. `feddback` continua sendo apontado, que é exatamente o caso
+  que a regra manda manter. **Duas ligações, não uma:** além de parar de
+  apontar, correção da IA sobre palavra inglesa válida **perde a
+  auto-aplicação** — senão o sistema pararia de apontar `selling` e continuaria
+  gravando `selling → vendas` no pacote do cliente.
+  **Espanhol foi recusado por medição:** `profesor`, `necesario`, `comun`,
+  `oficina` são espanhol perfeito e erro em pt-BR — vetá-los esconderia a
+  família de erro mais comum em material traduzido.
+- **PROD-1 (`app/services/producao.py`)** — dois padrões, ancorados em `^`:
+  cabeçalho de roteiro (`Nº Tela: … | Nível:`, **33 variantes** de escrita no
+  mesmo arquivo) e recado ao Designer Gráfico (`DG, …`). Roda **antes da IA, do
+  ORT-1 e do ORT-2**, e a ordem é verificada. Medido na #45: **1.602 → 1.474
+  fragmentos, 635 → 605 distintos (−4,7% de token de entrada), 63 dos 239
+  apontamentos (26%) deixam de existir**. Nos outros três materiais: **zero
+  descartado** — nenhum é roteiro.
+- **Vale SEMPRE, e o preço foi aceito de olhos abertos** (decisão do
+  responsável): se um dia uma instrução vazar para um SCORM publicado, ela não
+  vira apontamento. O que impede isso de virar *"ausência de achado = ausência
+  de verificação"* é o acordo que veio junto — **descartar pode, sumir não**. A
+  cobertura declara quantos saíram, **com exemplos**: um número sem exemplo
+  ninguém consegue conferir. Coluna `ignorados_json` (migração `854aec10ba9d`),
+  **a primeira exceção à regra de "tudo derivado" do `cobertura.py`** — o filtro
+  roda sobre os fragmentos, e o material morre na retenção de 30 dias.
+- **Colchete ficou de fora por decisão, não esquecimento** (trava própria no
+  teste): `[Percepção Inicial]` e `[BOM]` são 84 dos 239, mas `[Nome]` em
+  `2. [Nome],` é personalização em tempo de execução — texto que o aluno lê.
+- **Padrão da casa, no código:** `DG` é convenção da Revvo, não de cliente. Se
+  aparecer jargão de cliente, o caminho é um `TipoRegra` novo (*"Trecho
+  Ignorado"*) com os 4 níveis do P1.5.
+
+**Nove mutações, três verdes — e as três eram falhas do meu próprio teste**
+(oitava vez desta família, terceira seguida em que o tropeço é de quem mede):
+o fragmento `"um Storyboard completo"` passava pelo filtro de **nome próprio**
+antes de chegar ao veto de inglês, então a verificação media outra coisa; a
+asserção sobre a cobertura era **grep de fonte**, e a mutação não apagou a
+string, só fez a leitura nunca acontecer; e o caso da âncora `^` não casava o
+padrão nem com nem sem ela. Decisões na
+[v3.0](docs/requisitos/REQUISITOS-v3.0.md).
+
+**Achado de lado:** `medir_cobertura.py` dizia rodar *"os mesmos scripts da
+CI"* e não rodava — faltavam `testar_ortografia`, `testar_dicionario` e
+`testar_imagem` desde 2026-08-05. Efeito medido pequeno (83,3% → 83,7%, porque
+`testar_e2e` roda o worker em processo e já tocava esses módulos); o defeito é
+a lista à mão divergir em silêncio.
+
+**Nada disto rodou com IA real** — a economia é calculada sobre os fragmentos.
+
+## Estado atual (última atualização: 2026-08-06)
 
 - **Pasta do projeto foi movida** de `OneDrive\Desktop\...` para
   `C:\Users\igor_\Documents\Dev\sistema-revisao-ia` — de propósito, para sair da
@@ -487,6 +557,10 @@ na saída do teste.
   três filtros novos → **2 suspeitas, ambas erro real**. Leitura honesta: os 2
   **a IA já havia achado**, então naquela amostra o ORT-2 não achou nada que ela
   perdeu — o valor está na conferência, e medir recall é o gabarito (P2.7).
+  **Ganhou um quarto filtro em 2026-08-06** — o veto por dicionário de inglês
+  (ORT-3, seção no topo deste arquivo): a calibração acima foi feita num DOCX de
+  Storyline, e num PPTX de assessment corporativo o estrangeirismo voltou como
+  **7 de 7 suspeitas falsas**.
 - **As duas camadas se contradiziam sobre `fôrma`**: o VERO **não a conhece**, e
   o ORT-2 acusaria justamente a palavra que o ORT-1 protege. Corrigido com
   `EXCECOES_PROTEGIDAS` (uma lista, dois leitores) mais a **validação cruzada**:
@@ -1240,14 +1314,22 @@ passos da CI **deixaram de trazer número**: quatro estavam errados ao mesmo tem
 `verificar_docs.py` passou a **recusar contagem sem data** nos documentos vivos — número de
 verificação envelhece mais rápido que qualquer outra afirmação deste projeto.
 
-**Medição de 2026-08-05: 1.492 verificações numeradas** (soma da contagem que
+**Medição de 2026-08-06: 1.615 verificações numeradas** (soma da contagem que
 cada um dos 28 scripts numerados imprime no fim). O que mudou nesta rodada:
-**+88** do `testar_ortografia` (ORT-1, novo), **+63** do `testar_dicionario`
-(ORT-2, novo), **+28** do `testar_imagem` (novo), **+11** no `testar_falhas`
-(watchdog por silêncio e a rota do print nas duas origens), **+6** no
-`testar_e2e`, **+3** no `testar_renderizador` (a ordem dos passos da CI) e **+2**
-no `testar_visual`. Anterior: **1.343 medidos em 2026-08-04 (tarde)**, somando a contagem que
-cada um dos 25 scripts numerados imprime no fim. Mais quatro passos que travam sem contar:
+**+82** do `testar_producao` (PROD-1, novo) e **+21** no `testar_dicionario`
+(ORT-3, o veto por dicionário de inglês).
+
+**Ao recontar, quatro números da tabela abaixo estavam desatualizados** e foram
+corrigidos com o valor medido: `testar_visual` 53 → **61**, `testar_falhas`
+95 → **111**, `testar_renderizador` 29 → **32**, `testar_dicionario` 63 → **84**.
+É a deriva que o DOC-2 previu — número de verificação envelhece sozinho, e a
+tabela só é conferida quando alguém vai somar. Os rótulos dos passos da CI não
+têm número justamente por isso; a tabela aqui tem porque serve de mapa, e o
+preço é este acerto periódico.
+
+Anterior: **1.492 medidos em 2026-08-05**, somando a contagem que
+cada um dos 28 scripts numerados imprime no fim. Antes disso, **1.343 em
+2026-08-04 (tarde)**, com 25 scripts. Mais quatro passos que travam sem contar:
 `verificar_nomes`, `verificar_js`, `verificar_html_seguro` (89 interpolações conferidas) e
 `verificar_docs`.
 
@@ -1278,16 +1360,17 @@ foi recontado retroativamente — servem para ordem de grandeza, não para aritm
 | `testar_integridade.py` (23) | P6.2 — metade confere o que **não** deve ser apontado |
 | `testar_marca.py` (37) | RF-050 — normalização de cor no fonte |
 | `testar_ortografia.py` (88) | **ORT-1** — as grafias que o Acordo aboliu. **Mais da metade confere o que NÃO deve ser apontado**, e a proporção é deliberada: em 2026-08-05 era o primeiro verificador estático cuja saída é `objetivo=True`, logo ela é ESCRITA no arquivo do cliente. `pôde`, `pôr` e `fôrma` têm verificação própria — uma regra por padrão as escreveria erradas. A última seção planta um representante de cada família: família que para de ser varrida imprime verde |
-| `testar_dicionario.py` (63) | **ORT-2** — o VERO como veto. Trava que `suggest()` continua FORA (devolve "Revivo" para "Revvo"; custou 1.948 s para 20 palavras) e que a conferência da IA funciona nos **dois** sentidos: rebaixar tudo destruiria a aplicação automática, e um teste só do caso positivo ficaria verde com esse defeito. A §6 é a **validação cruzada** entre as camadas, nascida de `fôrma` |
+| `testar_dicionario.py` (84) | **ORT-2 e ORT-3** — o VERO como veto. Trava que `suggest()` continua FORA (devolve "Revivo" para "Revvo"; custou 1.948 s para 20 palavras) e que a conferência da IA funciona nos **dois** sentidos: rebaixar tudo destruiria a aplicação automática, e um teste só do caso positivo ficaria verde com esse defeito. A §6 é a **validação cruzada** entre as camadas, nascida de `fôrma`. A **§4b é o ORT-3** (2026-08-06): as 7 falsas da #45 uma a uma, mais `feddback`/`managment`, que NÃO existem em inglês e seguem apontáveis. As palavras vão em **minúscula de propósito** — com `Storyboard` maiúsculo o filtro de nome próprio engolia a palavra antes, e o teste passava medindo outra coisa |
+| `testar_producao.py` (82) | **PROD-1** — o único filtro que DESCARTA material antes de qualquer verificação. Padrão largo demais aqui não levanta erro nem aparece na tela: faz o curso ser revisado pela metade com a revisão dizendo que terminou. **Mais da metade confere o que NÃO deve ser filtrado**; o colchete tem trava própria (é decisão, não esquecimento — `[Nome]` é personalização que o aluno lê); a §6 exige que o worker **chame** o filtro **e** que ele rode **antes** da IA, do ORT-1 e do ORT-2; e a §7 imprime tudo que cada padrão descarta, que é o procedimento de quem for acrescentar padrão |
 | `testar_imagem.py` (28) | **VIS-1** — a conta de blocos de token (já foi feita errada uma vez: o custo é por resolução, não por tamanho de arquivo) e o PNG com transparência, que é o formato dos prints do Storyline e levanta `OSError` como JPEG sem conversão — sem isso a análise visual morreria no melhor caso de uso do produto |
 | `testar_auth.py` (97) | A.3/S.3 — login, token, sessão, rate limit e cabeçalhos: o portão de entrada |
 | `testar_admin.py` (172) | RF-002 — cadastro, permissão e auditoria |
 | `testar_legendas.py` (26) | Fase 1 — sincronia do `.srt` (linha em branco e `-->` recusados) |
-| `testar_visual.py` (53) | Fase 2 — imagem nos dois dialetos + export de tradução |
+| `testar_visual.py` (61) | Fase 2 — imagem nos dois dialetos + export de tradução |
 | `testar_parecer.py` (54) | parecer — critério não respondido não vira "atende"; `evidencia` obrigatória |
-| `testar_falhas.py` (95) | a causa da falha chega à tela; **todos os lotes perdidos = Falha**, não "Parcial"; o **watchdog do ROB-4** com dublê do sinal de vida — inclusive o caso que proíbe o falso positivo (revisão de 40 min com batida de 12 s **não** avisa); a **§8 é o N.3** (`/status` não pode afirmar `status` terminal com `terminal: false`, conferido pela rota com o watchdog disparando, para os 10 valores do enum) e a **§9 é o N.4** (o módulo do sinal de vida inteiro, com dublê de Redis — inclusive o Redis fora do ar, em que nenhuma das 7 funções pode levantar) |
+| `testar_falhas.py` (111) | a causa da falha chega à tela; **todos os lotes perdidos = Falha**, não "Parcial"; o **watchdog do ROB-4** com dublê do sinal de vida — inclusive o caso que proíbe o falso positivo (revisão de 40 min com batida de 12 s **não** avisa); a **§8 é o N.3** (`/status` não pode afirmar `status` terminal com `terminal: false`, conferido pela rota com o watchdog disparando, para os 10 valores do enum) e a **§9 é o N.4** (o módulo do sinal de vida inteiro, com dublê de Redis — inclusive o Redis fora do ar, em que nenhuma das 7 funções pode levantar) |
 | `testar_baixador.py` (37) | Fase 2 — **SSRF**: o servidor busca endereço que o usuário deu |
-| `testar_renderizador.py` (29) | P3 — captura por navegador, pacote extraído, sondagem por `#N`; tela com rolagem é descartada; **na CI as que exigem Edge RODAM desde 2026-08-05** — o runner tem Edge e o que faltava era `--no-sandbox` (o Chromium não inicia como root); onde não há navegador, são puladas e ele diz que foram |
+| `testar_renderizador.py` (32) | P3 — captura por navegador, pacote extraído, sondagem por `#N`; tela com rolagem é descartada; **na CI as que exigem Edge RODAM desde 2026-08-05** — o runner tem Edge e o que faltava era `--no-sandbox` (o Chromium não inicia como root); onde não há navegador, são puladas e ele diz que foram |
 | `testar_escopo.py` (18) | quem envia escolhe o que revisar; "não pedi" ≠ "está desligado" |
 | `testar_cobertura.py` (40) | a tela **declara o que NÃO foi revisado**; rótulo de tela preenchido; reexpansão de ocorrências por âncora |
 | `testar_gabarito.py` | **MED-1** — o arnês que mede recall e precisão: planilha escrita e lida de volta (o comparador acha as colunas pelo nome, e um rename silencioso viraria "precisão não medida"), branco nunca contado como "sem erro", e o caractere de controle que o XLSX proíbe |
@@ -1433,7 +1516,17 @@ documento dizendo para que serve e para quem.
   igual na raiz); **não foram consolidados num só de propósito** — o valor deles é serem
   imutáveis e datados, e juntar tudo daria 3.000 linhas sem a cronologia, que é a parte
   útil quando alguém pergunta "por que isso é assim?".
-  A **v2.8 é a vigente** (2026-08-05): a rodada mais longa da série — as duas
+  A **v3.0 é a vigente** (2026-08-06): a revisão supunha que todo material é o
+  produto final, em português — e a #45 (storyboard PPTX) não é nenhum dos dois,
+  com 70 dos 239 apontamentos sendo ruído. Registra o **ORT-3** (estrangeirismo
+  escrito certo deixa de ser erro, por dicionário en_US; espanhol recusado por
+  medição), o **PROD-1** (instrução de produção sai antes da IA, com o descarte
+  declarado) e as **três mutações que passaram verdes** — todas falhas do meu
+  próprio teste.
+  A v2.9 (2026-08-05, noite): "saí e voltei e perdi uma revisão", e nada havia se
+  perdido — faltava o caminho de volta, um endpoint que existia desde o início e a
+  tela nunca chamou.
+  A v2.8 (2026-08-05): a rodada mais longa da série — as duas
   camadas de ortografia (ORT-1 determinística e ORT-2 por dicionário), o print do
   SCORM que passou a existir, a análise visual a 1/3 do custo, o watchdog que
   matava a revisão trabalhando, o achado visual sem print e a CI que verificava 11

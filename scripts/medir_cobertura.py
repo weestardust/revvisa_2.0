@@ -109,10 +109,27 @@ PISOS_POR_MODULO = {
 # ficaria dependente da maquina, e o piso — que e um portao — deixaria de
 # significar a mesma coisa nos dois lugares. Cobertura de graca so vale se for a
 # mesma para todos.
+#
+# `testar_ortografia`, `testar_dicionario` e `testar_imagem` FALTAVAM aqui ate
+# 2026-08-06 — entraram na CI em 2026-08-05 e ninguem os acrescentou nesta
+# tupla, entao o comentario acima ("os mesmos scripts da CI") era falso havia
+# um dia.
+#
+# **O efeito medido foi pequeno: 83,3% -> 83,7%.** E vale dizer por que, para
+# nao registrar um susto que nao houve: `testar_e2e` roda o worker EM PROCESSO,
+# e o worker chama ortografia e dicionario — os modulos ja estavam sendo
+# exercitados de lado. Sozinhos, os tres scripts cobrem `ortografia.py` a 96,9%
+# e `dicionario.py` a 90,1%.
+#
+# O defeito, entao, nao e o percentual: e a lista mantida a mao divergir da CI
+# em silencio. Desta vez o modulo faltante ja tinha cobertura por outro
+# caminho; na proxima pode nao ter, e o piso continuaria verde sobre um modulo
+# que ninguem exercita. So apareceu porque um script novo foi somado.
 SCRIPTS = (
     "verificar_nomes", "testar_rotas", "testar_banco", "testar_aplicacao",
     "testar_regras", "testar_guias", "testar_ia", "testar_custos",
-    "testar_edicao", "testar_integridade", "testar_marca", "testar_auth",
+    "testar_edicao", "testar_integridade", "testar_marca", "testar_ortografia",
+    "testar_dicionario", "testar_imagem", "testar_producao", "testar_auth",
     "testar_admin", "testar_legendas", "testar_visual", "testar_parecer",
     "testar_falhas", "testar_baixador", "testar_renderizador", "testar_escopo",
     "testar_cobertura", "testar_e2e", "testar_gabarito",
