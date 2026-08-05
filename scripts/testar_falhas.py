@@ -48,7 +48,9 @@ responder — e o usuario conclui que "nao aconteceu nada".
 
 import os
 import re
+import shutil
 import sys
+import tempfile
 import time
 from datetime import datetime, timedelta, timezone
 
@@ -147,7 +149,8 @@ def teste_rota_captura(db, usuario, projeto) -> None:
     from fastapi.testclient import TestClient
 
     from app.api.dependencies import get_current_active_user
-    from app.core.armazenamento import PREFIXO_CAPTURA_SALVA, SCORM_TEMP_DIR
+    from app.api.routers import revisoes as mod_rev
+    from app.core.armazenamento import PREFIXO_CAPTURA_SALVA
     from app.db.database import get_db
     from app.db.models import (
         Apontamento,
@@ -165,9 +168,28 @@ def teste_rota_captura(db, usuario, projeto) -> None:
     # JPEG minimo de verdade: a rota confere a ASSINATURA e recusa o que nao e
     # imagem, para a referencia nao virar caminho de exfiltrar membro qualquer.
     jpeg = bytes.fromhex("ffd8ff") + b"\x00" * 40
+
+    # --- Pasta TEMPORARIA, e nao a real (corrigido em 2026-08-05) ---------
+    # A primeira versao usava o `SCORM_TEMP_DIR` do `.env` de quem roda, e o
+    # efeito apareceu na pasta de producao: `capturas_1/` e `capturas_17/`
+    # criadas por execucao de teste. As revisoes 1 e 17 EXISTEM no banco real —
+    # os ids do banco em memoria comecam em 1 e colidem com os de verdade.
+    #
+    # Nao houve dano (nenhuma daquelas revisoes tem `captura_ref` gravada, entao
+    # a rota nao serviria nada), mas o padrao e inaceitavel: teste que escreve na
+    # pasta de DADOS DE CLIENTE, com id que colide, esta a um passo de
+    # sobrescrever o print de uma revisao real. Mesma familia do `testar_parecer`:
+    # teste nao toca o ambiente de quem roda.
+    #
+    # Substitui `mod_rev.SCORM_TEMP_DIR`, e nao a variavel do modulo de
+    # armazenamento: `revisoes.py` faz `from ... import SCORM_TEMP_DIR`, o que
+    # COPIA o valor para o namespace dele — mexer na origem nao teria efeito.
+    tmp_capturas = tempfile.mkdtemp(prefix="teste_capturas_")
+    scorm_dir_original = mod_rev.SCORM_TEMP_DIR
+    mod_rev.SCORM_TEMP_DIR = tmp_capturas
     try:
         rev = nova_revisao(db, usuario, projeto, StatusRevisao.CONCLUIDO)
-        pasta = _os.path.join(SCORM_TEMP_DIR, f"capturas_{rev.id}")
+        pasta = _os.path.join(tmp_capturas, f"capturas_{rev.id}")
         _os.makedirs(pasta, exist_ok=True)
         with open(_os.path.join(pasta, "tela-001.jpg"), "wb") as fh:
             fh.write(jpeg)
@@ -232,6 +254,8 @@ def teste_rota_captura(db, usuario, projeto) -> None:
                "e o motivo diz que foi removido (nao 'nao encontrado', que "
                "sugere defeito nosso)", r.text[:120])
     finally:
+        mod_rev.SCORM_TEMP_DIR = scorm_dir_original
+        shutil.rmtree(tmp_capturas, ignore_errors=True)
         app.dependency_overrides.clear()
 
 
