@@ -1242,6 +1242,26 @@ class RevisaoSCORM(Base):
     # revisao que nao falhou.
     erro: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
 
+    # --- O que saiu da revisao por ser instrucao de producao (2026-08-06) --
+    # `{"total": 213, "distintos": 41, "exemplos": [...], "motivos": {...}}`,
+    # montado por `app.services.producao.resumir`.
+    #
+    # E a UNICA coisa do quadro de cobertura que nao da para derivar depois: ela
+    # depende dos FRAGMENTOS, e o material do cliente e apagado na retencao de
+    # 30 dias. Sem esta coluna, o descarte so existiria no log do worker — que e
+    # exatamente onde o motivo da falha morava antes da coluna `erro`, e pelo
+    # mesmo motivo nao servia: quem clicou nao le o terminal.
+    #
+    # Coluna JSON e nao tabela, pela mesma razao do `parecer_json`: e documento
+    # fechado sobre uma revisao, lido sempre inteiro e nunca consultado por
+    # pedaco.
+    #
+    # NULO = nada foi ignorado, OU a revisao e anterior a esta coluna. Os dois
+    # casos levam a tela a nao mostrar a secao, que e o comportamento certo para
+    # ambos — e por isso, aqui, nao valeu a pena distingui-los com uma terceira
+    # forma de vazio.
+    ignorados_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+
     # --- Relacionamentos -------------------------------------------------
     usuario: Mapped["Usuario"] = relationship(back_populates="revisoes")
     projeto: Mapped["ProjetoCurso"] = relationship(back_populates="revisoes")

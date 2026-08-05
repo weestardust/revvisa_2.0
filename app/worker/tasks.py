@@ -98,6 +98,7 @@ from app.services import imagem as svc_imagem
 from app.services import marca as svc_marca
 from app.services import dicionario as svc_dicionario
 from app.services import ortografia as svc_ortografia
+from app.services import producao as svc_producao
 from app.services import renderizador as svc_render
 from app.services import traducao as svc_traducao
 from app.services.criterios import _obter_criterios_ativos
@@ -2787,6 +2788,27 @@ def processar_scorm_task(self, tarefa_id: int) -> dict:
             "Revisao %s: %d fragmentos extraidos de '%s'.",
             revisao.id, len(fragmentos), revisao.nome_arquivo_original,
         )
+
+        # Instrucao interna de producao sai ANTES de tudo que custa (2026-08-06).
+        # "No Tela: 24 | Nivel:" e "DG, usar uma foto..." sao o roteiro falando
+        # com a equipe, nao com o aluno — e a IA os reportava como "conteudo nao
+        # finalizado", que e a regra certa para curso publicado e a errada para
+        # roteiro. Filtrar aqui, e nao depois, e o que faz o pedido valer nos
+        # dois sentidos: menos ruido na triagem E menos token gasto.
+        #
+        # O descarte e GRAVADO e vai para a tela. Filtro silencioso aqui seria a
+        # mesma familia de "Concluido Parcial com zero apontamentos": material
+        # que ninguem olhou, indistinguivel de material sem problema.
+        fragmentos, ignorados = svc_producao.separar(fragmentos)
+        resumo_ignorados = svc_producao.resumir(ignorados)
+        if resumo_ignorados:
+            revisao.ignorados_json = json.dumps(resumo_ignorados, ensure_ascii=False)
+            db.commit()
+            logger.info(
+                "Revisao %s: %d fragmento(s) de instrucao de producao fora da "
+                "revisao; %d restantes.",
+                revisao.id, resumo_ignorados["total"], len(fragmentos),
+            )
 
         # ---------------------------------- 5. Revisao linguistica por IA
         _atualizar_status(db, revisao, StatusRevisao.REVISANDO_IA)

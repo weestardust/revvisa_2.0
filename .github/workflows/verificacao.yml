@@ -224,6 +224,18 @@ jobs:
       - name: Preparo de imagem para a IA (ORT/visual)
         run: python -m scripts.testar_imagem
 
+      # Instrução interna de produção. É o ÚNICO filtro do sistema que descarta
+      # material antes de qualquer verificação — tudo o mais aqui acrescenta
+      # apontamento, este tira texto do caminho. Um padrão largo demais não
+      # levanta erro, não aparece na tela e não deixa rastro: faz o curso ser
+      # revisado pela metade com a revisão dizendo que terminou. Por isso mais
+      # da metade das verificações confere o que NÃO deve ser filtrado, o
+      # colchete tem trava própria (é decisão, não esquecimento) e a seção 6
+      # exige que o worker CHAME o filtro — capacidade sem consumidor já
+      # escapou de tudo três vezes neste projeto.
+      - name: Instrução interna de produção
+        run: python -m scripts.testar_producao
+
       # Portão de entrada (SEG-3/TST-1, achado A.3). Vem ANTES do cadastro de
       # propósito: primeiro quem entra, depois o que pode fazer. Era o módulo
       # menos exercitado do projeto justamente porque toda a suíte roda com a

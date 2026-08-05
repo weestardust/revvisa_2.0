@@ -30,8 +30,8 @@ sistema pode induzir, porque aprova material que ninguem olhou.
 
 Como e apurado
 --------------
-Tudo aqui e DERIVADO do que ja esta gravado — nao ha coluna nova e nao ha flag
-nova para alguem esquecer de preencher:
+Quase tudo aqui e DERIVADO do que ja esta gravado — sem flag nova para alguem
+esquecer de preencher:
 
 - o formato vem da extensao do arquivo enviado;
 - "e export de traducao do Storyline?" vem de existir apontamento com
@@ -42,6 +42,13 @@ nova para alguem esquecer de preencher:
 Consequencia boa de derivar: vale RETROATIVAMENTE, para as revisoes que ja
 estao no banco — inclusive as duas que geraram os relatos acima.
 
+**A unica excecao e `revisoes_scorm.ignorados_json`** (2026-08-06), e a excecao
+tem motivo: o filtro de instrucao de producao roda sobre os FRAGMENTOS, e o
+material do cliente e apagado na retencao de 30 dias. Nao ha de onde derivar
+depois. Ou o worker grava o resumo na hora, ou o descarte so existe no log —
+que e onde o motivo da falha morava antes da coluna `erro`, e nao servia pelo
+mesmo motivo: quem clicou nao le o terminal do worker.
+
 O que este modulo NAO faz
 -------------------------
 Nao afirma que o que foi revisado esta correto. Ele responde "isto foi olhado,
@@ -50,6 +57,7 @@ aquilo nao foi", que e outra pergunta — e a que estava sem resposta.
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 
@@ -150,6 +158,42 @@ def _telas_pedidas(revisao: RevisaoSCORM) -> bool:
     unico dado disponivel e ja vem com a ressalva de `_visual_ligado`.
     """
     return bool(revisao.escopo_pedido({"telas": _visual_ligado()})["telas"])
+
+
+def _linha_de_instrucao_de_producao(revisao: RevisaoSCORM) -> str | None:
+    """
+    A frase que declara o que o filtro de instrucao de producao descartou.
+
+    Existe porque o filtro **vale sempre**, inclusive em curso publicado, onde
+    instrucao vazada seria defeito de verdade (decisao do responsavel,
+    2026-08-06). O acordo que tornou isso seguro foi este: descartar pode, sumir
+    nao. A frase traz o numero E os exemplos, para que quem le decida se aquilo
+    devia mesmo estar fora — sem os exemplos, "213 trechos ignorados" e um numero
+    que ninguem consegue conferir.
+
+    Devolve `None` quando nada foi ignorado ou quando a revisao e anterior a
+    coluna: nos dois casos nao ha o que declarar.
+    """
+    if not revisao.ignorados_json:
+        return None
+    try:
+        dados = json.loads(revisao.ignorados_json)
+    except (ValueError, TypeError):
+        return None
+    if not isinstance(dados, dict) or not dados.get("total"):
+        return None
+
+    exemplos = [str(e) for e in (dados.get("exemplos") or [])][:3]
+    amostra = "; ".join(f"“{e}”" for e in exemplos)
+    return (
+        f"{dados['total']} trecho(s) reconhecidos como INSTRUÇÃO INTERNA DE "
+        f"PRODUÇÃO — cabeçalho de roteiro (\"Nº Tela: … | Nível:\") e recado "
+        f"para o design (\"DG, …\"). Eles não foram enviados para revisão, "
+        f"porque no roteiro esse texto é para a equipe, não para o aluno. "
+        + (f"Exemplos: {amostra}. " if amostra else "")
+        + "Se algum deles for texto de tela de verdade, avise — o filtro é "
+        "padrão da casa e pode ser ajustado."
+    )
 
 
 def descrever(db: Session, revisao: RevisaoSCORM) -> dict:
@@ -344,6 +388,17 @@ def descrever(db: Session, revisao: RevisaoSCORM) -> dict:
                 "cadastrada para este cliente/projeto."
             )
         onde = "Nos arquivos de texto do pacote."
+
+    # Vale para todo formato, entao fica fora da cadeia de if/elif — e no fim,
+    # porque e um recorte do que foi revisado e nao um formato a parte.
+    #
+    # So aparece quando o texto FOI pedido: sem isso, uma revisao "so telas"
+    # diria "213 trechos de instrucao ficaram de fora", o que sugere que os
+    # outros entraram. Nenhum entrou, e a linha logo acima ja diz isso.
+    if escopo["texto"]:
+        linha = _linha_de_instrucao_de_producao(revisao)
+        if linha:
+            nao_revisado.append(linha)
 
     return {
         "formato": formato,
