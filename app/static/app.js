@@ -24,6 +24,7 @@
    ========================================================================= */
 const API = '';                       // mesma origem: o FastAPI serve esta pagina
 const CHAVE_TOKEN = 'scorm_token';    // nome da entrada no localStorage
+const CHAVE_EMAIL = 'scorm_email';    // so para rotular o cabecalho na volta
 let arquivoEscolhido = null;
 let revisaoAtual = null;
 let timerPolling = null;
@@ -37,7 +38,17 @@ const mostrar = (id, visivel = true) => { el(id).hidden = !visivel; };
    a XSS. Em producao o padrao mais seguro e cookie httpOnly + SameSite. */
 const pegarToken = () => localStorage.getItem(CHAVE_TOKEN);
 const salvarToken = (t) => localStorage.setItem(CHAVE_TOKEN, t);
-const limparToken = () => localStorage.removeItem(CHAVE_TOKEN);
+const limparToken = () => {
+  localStorage.removeItem(CHAVE_TOKEN);
+  localStorage.removeItem(CHAVE_EMAIL);
+};
+
+/* O e-mail fica ao lado do token porque a volta por token salvo nao passa
+   pelo formulario de login, e `el('email').value` esta vazio ali. Nao e
+   segredo novo no localStorage: o token, que ja estava la, autentica; o
+   e-mail so rotula o cabecalho. Sai junto com o token no `sair()`. */
+const pegarEmail = () => localStorage.getItem(CHAVE_EMAIL) || '';
+const salvarEmail = (e) => localStorage.setItem(CHAVE_EMAIL, e);
 
 /* =========================================================================
    Renovacao automatica da sessao
@@ -161,6 +172,7 @@ el('form-login').addEventListener('submit', async (ev) => {
 
     const dados = await resposta.json();
     salvarToken(dados.access_token);
+    salvarEmail(el('email').value.trim());
     el('senha').value = '';
     await iniciarApp();
   } catch (erro) {
@@ -190,12 +202,13 @@ el('btn-sair').addEventListener('click', () => sair(false));
 async function iniciarApp() {
   mostrar('tela-login', false);
   mostrar('app', true);
-  el('rotulo-usuario').textContent = el('email').value.trim();
+  el('rotulo-usuario').textContent = pegarEmail();
   irPara('tela-upload');
   montarAbasEntrada();      // antes dos projetos: define o `accept` do campo
   await carregarProjetos();
   carregarPainelCustos();   // sem await: painel do admin nao atrasa o upload
   carregarCadastro();
+  carregarHistorico();      // idem: a lista e atalho, o upload e a tela
 }
 
 /* =========================================================================
@@ -1347,6 +1360,111 @@ async function carregarProjetos() {
   }
   seletor.addEventListener('change', avaliarBotaoEnviar);
 }
+
+/* =========================================================================
+   Revisões recentes · o caminho de volta (2026-08-05)
+   =========================================================================
+   Relato de uso: "saí e voltei e perdi uma revisão". Nada tinha se perdido —
+   a revisão #44 estava inteira no banco, `Concluido`, 176 apontamentos, US$
+   1,60 já gastos. O que faltava era como chegar até ela: `revisaoAtual` mora
+   em memória (linha 28) e sair da página a zera. `GET /api/v1/revisoes`
+   (RF-022) existia no backend desde o início e NENHUMA linha desta tela o
+   chamava — endpoint sem chamador, a mesma família do FEAT-13.
+
+   Reabrir uma revisão é `iniciarProcessamento`, sem caminho novo: ele já
+   consulta o status na hora e, sendo terminal, para o polling e chama
+   `carregarResultados`. Duplicar a montagem da tela de resultados aqui daria
+   duas telas de resultado que divergem em silêncio — o mesmo motivo que levou
+   a precedência de regras para `services/regras.py` e que faz os botões do
+   rodapé acionarem os do topo. */
+const CORES_STATUS_REVISAO = {
+  'Concluido':          'bg-emerald-100 text-emerald-700',
+  'Concluido Parcial':  'bg-amber-100 text-amber-700',
+  'Falha':              'bg-red-100 text-red-700',
+};
+
+/* Data curta e legível. `pt-BR` explícito: o padrão vem da configuração do
+   navegador, e um relatório que mostra 08/05 para uns e 05/08 para outros é
+   pior que um formato feio. */
+function dataCurta(iso) {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  if (isNaN(d)) return '—';
+  return d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric' })
+       + ' ' + d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+}
+
+/* Quantos dias ainda restam para reabrir. Devolve texto pronto, e diz
+   "expirado" em vez de um número negativo — a linha continua na lista porque o
+   arquivo pode já ter sido removido sem que o registro tenha sumido, e sumir
+   sem explicação é o problema que este bloco inteiro existe para resolver. */
+function prazoDeRecuperacao(iso) {
+  if (!iso) return { texto: 'sem prazo registrado', vencido: false };
+  const fim = new Date(iso);
+  if (isNaN(fim)) return { texto: 'sem prazo registrado', vencido: false };
+  const dias = Math.ceil((fim - new Date()) / 86400000);
+  if (dias < 0) return { texto: 'expirada', vencido: true };
+  if (dias === 0) return { texto: 'expira hoje', vencido: false };
+  if (dias === 1) return { texto: 'expira amanhã', vencido: false };
+  return { texto: 'até ' + fim.toLocaleDateString('pt-BR'), vencido: false };
+}
+
+async function carregarHistorico() {
+  const lista = el('lista-historico');
+  mostrar('historico-erro', false);
+  try {
+    const revisoes = await apiJson('/api/v1/revisoes?limite=20');
+    mostrar('bloco-historico', true);
+    mostrar('historico-vazio', !revisoes.length);
+
+    lista.innerHTML = revisoes.map((r) => {
+      const prazo = prazoDeRecuperacao(r.data_expiracao);
+      return `
+        <li class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-3">
+          <div class="min-w-0">
+            <p class="text-sm font-medium text-slate-800 break-words">
+              <span class="text-slate-400">#${Number(r.id)}</span>
+              ${esc(r.nome_arquivo_original)}
+            </p>
+            <p class="text-xs text-slate-500 mt-0.5">
+              <span class="inline-block rounded px-1.5 py-0.5 ${CORES_STATUS_REVISAO[r.status] || 'bg-slate-100 text-slate-600'}">${esc(r.status)}</span>
+              · ${esc(r.projeto_nome)}
+              · ${esc(dataCurta(r.data_criacao))}
+              · ${Number(r.total_apontamentos)} apontamento(s)
+            </p>
+            <p class="text-xs text-slate-500 mt-0.5">
+              ${Number(r.total_pendentes) > 0
+                ? `<span class="text-amber-700 font-medium">${Number(r.total_pendentes)} por triar</span> · `
+                : ''}reabrir ${esc(prazo.texto)}
+            </p>
+          </div>
+          <button type="button" data-abrir="${Number(r.id)}" data-nome="${esc(r.nome_arquivo_original)}"
+                  class="shrink-0 rounded-lg border border-traco px-3 py-1.5 text-sm text-slate-700 hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-marca-100 transition">
+            Abrir
+          </button>
+        </li>`;
+    }).join('');
+  } catch (erro) {
+    /* Falhar aqui não pode atrapalhar quem veio enviar um arquivo: a lista é
+       um atalho, o upload é a tela. */
+    el('historico-erro').textContent = 'Não foi possível carregar as revisões: ' + erro.message;
+    mostrar('historico-erro', true);
+    mostrar('bloco-historico', true);
+  }
+}
+
+/* Delegação em vez de um ouvinte por linha: a lista é remontada a cada
+   atualização, e ouvintes presos aos <li> antigos vazariam a cada remontagem. */
+el('lista-historico').addEventListener('click', (ev) => {
+  const botao = ev.target.closest('[data-abrir]');
+  if (!botao) return;
+  const id = Number(botao.dataset.abrir);
+  revisaoAtual = id;
+  apontamentosCache = [];
+  iniciarProcessamento(id, botao.dataset.nome || '');
+});
+
+el('btn-atualizar-historico').addEventListener('click', carregarHistorico);
 
 /* --- Drag and drop ------------------------------------------------------ */
 const area = el('area-solta');
@@ -2912,6 +3030,10 @@ el('btn-nova').addEventListener('click', () => {
   el('btn-gerar-pacote').textContent = 'Gerar pacote revisado';
   avaliarBotaoEnviar();
   irPara('tela-upload');
+  // A revisão que acabou de ser triada precisa aparecer na lista já com a
+  // contagem de pendentes atualizada — senão o atalho de volta mostra o
+  // estado de antes do trabalho que a pessoa acabou de fazer.
+  carregarHistorico();
 });
 
 /* =========================================================================
@@ -2922,11 +3044,17 @@ el('btn-nova').addEventListener('click', () => {
   try {
     // Chamada leve so para validar o token antes de trocar de tela.
     await apiJson('/api/v1/meus-projetos');
-    mostrar('tela-login', false);
-    mostrar('app', true);
-    irPara('tela-upload');
-    await carregarProjetos();
   } catch (_) {
     limparToken();   // token invalido ou expirado: segue no login
+    return;
   }
+  /* Uma unica montagem da tela, compartilhada com o login (2026-08-05).
+     Antes esta volta montava a tela PELA METADE — sem `montarAbasEntrada`
+     (as abas Roteiro/Curso publicado/SCORM saiam vazias e o `accept` do campo
+     de arquivo nao era definido), sem o menu Cadastro, sem o painel de custo e
+     sem o e-mail no cabecalho. E este e justamente o caminho de quem fecha a
+     pagina e volta: o mesmo caminho do relato que originou as "Revisões
+     recentes". Duas inicializacoes divergem em silencio — quem testa entrando
+     pelo login nunca ve o que falta na outra. */
+  await iniciarApp();
 })();

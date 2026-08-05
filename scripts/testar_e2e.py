@@ -135,6 +135,7 @@ _ANTERIOR = {k: os.environ.get(k) for k in _AMBIENTE}
 os.environ.update(_AMBIENTE)
 
 import json  # noqa: E402
+import re  # noqa: E402
 import shutil  # noqa: E402
 import traceback  # noqa: E402
 import zipfile  # noqa: E402
@@ -1015,6 +1016,142 @@ def teste_todos_os_lotes_perdidos(db, cli, projeto) -> None:
 
 
 # ---------------------------------------------------------------------------
+# 5. O caminho de volta (2026-08-05)
+# ---------------------------------------------------------------------------
+def teste_caminho_de_volta(db, cli, projeto) -> None:
+    """
+    Fechar a pagina nao pode custar uma revisao.
+
+    Nasceu de um relato de uso: *"sai e voltei e perdi uma revisao"*. Nada
+    havia se perdido — a revisao #44 estava inteira no banco, `Concluido`, com
+    176 apontamentos e US$ 1,60 ja pagos. O que faltava era o **caminho de
+    volta**: `revisaoAtual` mora em memoria no JavaScript, e sair da pagina a
+    zera. `GET /api/v1/revisoes` (RF-022) existia no backend **desde o inicio**
+    e nenhuma linha da tela o chamava.
+
+    Isto e a familia do FEAT-13 (`progresso.tocar()` criado sem chamador) e a
+    razao de a **ultima** verificacao daqui olhar o JavaScript: um teste que so
+    exercitasse o endpoint ficaria **verde** com a tela sem nenhum caminho ate
+    ele — que e exatamente o estado em que o defeito viveu.
+
+    Triagem PARCIAL de proposito. Se todos os apontamentos fossem decididos,
+    `total_pendentes` seria 0 e um campo constantemente zero passa em qualquer
+    assercao — a mesma armadilha do fixture de DOCX do ROB-1, em que a mutacao
+    passou verde porque o formato exercitado nao continha o caso.
+    """
+    secao("5. O caminho de volta: fechar a pagina nao perde a revisao")
+
+    caminho = os.path.join(_TMP, "voltar.pptx")
+    montar_pptx(caminho)
+    codigo, corpo = revisar(
+        cli, projeto.id, caminho,
+        "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    )
+    if not checar(codigo == 202, "upload aceito", f"{codigo}: {corpo}"):
+        return
+    revisao_id = corpo["revisao_id"]
+
+    r = cli.get(f"/api/v1/revisoes/{revisao_id}/apontamentos")
+    itens = r.json().get("apontamentos", [])
+    if not checar(len(itens) >= 2, "a revisao produziu apontamentos", str(len(itens))):
+        return
+
+    # Decide UM so: e o estado de quem foi interrompido no meio da triagem.
+    r = cli.post(
+        f"/api/v1/revisoes/{revisao_id}/triagem",
+        json={"ids": [itens[0]["id"]], "status": StatusApontamento.ACEITO.value},
+    )
+    checar(r.status_code == 200, "um apontamento decidido, os demais pendentes",
+           r.text[:150])
+    esperado_pendentes = len(itens) - 1
+
+    # --- "Saiu e voltou": a tela remonta a partir da LISTA, sem nenhum id em
+    #     memoria. E o unico caminho que existe depois de um F5.
+    r = cli.get("/api/v1/revisoes?limite=20")
+    if not checar(r.status_code == 200, "a lista de revisoes responde", r.text[:150]):
+        return
+    linhas = r.json()
+
+    linha = next((x for x in linhas if x["id"] == revisao_id), None)
+    if not checar(linha is not None, "a revisao recem-criada aparece na lista"):
+        return
+
+    checar(
+        linha["nome_arquivo_original"] == "voltar.pptx",
+        "a linha traz o nome do arquivo — e por ele que a pessoa reconhece "
+        "qual revisao e a dela",
+        repr(linha.get("nome_arquivo_original")),
+    )
+    checar(
+        linha["total_pendentes"] == esperado_pendentes,
+        f"a lista diz quantos faltam triar ({esperado_pendentes}), nao so o total",
+        f"total_pendentes={linha['total_pendentes']} de "
+        f"total_apontamentos={linha['total_apontamentos']}",
+    )
+    # A trava contra o campo constante: se `total_pendentes` fosse uma copia de
+    # `total_apontamentos` (filtro de status desligado), a verificacao acima
+    # continuaria passando em toda revisao nao triada.
+    checar(
+        linha["total_pendentes"] < linha["total_apontamentos"],
+        "pendentes e MENOR que o total — prova que o filtro por status filtra, "
+        "e nao que os dois campos sao o mesmo numero",
+        f"{linha['total_pendentes']} vs {linha['total_apontamentos']}",
+    )
+    checar(
+        bool(linha.get("data_expiracao")),
+        "a linha diz ATE QUANDO da para reabrir — a pergunta de quem perdeu "
+        "uma revisao nao e 'quais existem?', e 'a minha ainda da?'",
+        repr(linha.get("data_expiracao")),
+    )
+
+    # --- Reabrir: e o mesmo caminho do fim do processamento (status -> ...
+    #     -> apontamentos), e por isso a tela nao precisou de tela nova.
+    r = cli.get(f"/api/v1/revisoes/{revisao_id}/status")
+    checar(
+        r.status_code == 200 and r.json().get("terminal") is True,
+        "reabrir cai em estado terminal e a tela vai direto aos resultados",
+        r.text[:200],
+    )
+
+    r = cli.get(f"/api/v1/revisoes/{revisao_id}/apontamentos")
+    devolvidos = r.json().get("apontamentos", [])
+    checar(
+        len(devolvidos) == len(itens),
+        "todos os apontamentos voltam",
+        f"{len(devolvidos)} de {len(itens)}",
+    )
+    aceitos = [a for a in devolvidos if a["status"] == StatusApontamento.ACEITO.value]
+    checar(
+        len(aceitos) == 1 and aceitos[0]["id"] == itens[0]["id"],
+        "a triagem ja feita volta COMO ESTAVA — reabrir nao pode significar "
+        "recomecar a decidir",
+        f"aceitos={[a['id'] for a in aceitos]}",
+    )
+
+    # --- A tela chama o endpoint (a verificacao que pega o defeito real) ----
+    raiz = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    js = os.path.join(raiz, "app", "static", "app.js")
+    with open(js, encoding="utf-8") as fh:
+        fonte = fh.read()
+    # A LISTA, nao uma sub-rota: `/api/v1/revisoes/{id}/status` e outra coisa e
+    # sempre existiu. Por isso o proximo caractere nao pode ser `/` — e por isso
+    # tambem nao se exige `?limite=20` literal, que tornaria a verificacao
+    # vermelha num refactor legitimo do parametro. Alarme falso ensina a
+    # desligar a verificacao, e a proxima seria a verdadeira.
+    chama_a_lista = re.search(r"""["']/api/v1/revisoes(?![/\w])""", fonte)
+    checar(
+        bool(chama_a_lista),
+        "a TELA chama a lista de revisoes — endpoint sem chamador foi o "
+        "defeito de verdade, e ele nao aparece em nenhuma assercao de API",
+        "nenhuma chamada a /api/v1/revisoes (a lista) em app/static/app.js",
+    )
+    checar(
+        "carregarHistorico()" in fonte and "data-abrir" in fonte,
+        "e existe o botao que reabre a revisao a partir da lista",
+    )
+
+
+# ---------------------------------------------------------------------------
 def main() -> int:
     print("=" * 70)
     print("CAMINHO INTEIRO COM DUBLA DE IA - CUSTO ZERO (ROB-1)")
@@ -1048,6 +1185,10 @@ def main() -> int:
 
         teste_sem_achado(db, cli, projeto)
         teste_todos_os_lotes_perdidos(db, cli, projeto)
+
+        dubla_volta = ProvedorDubla()
+        tasks.criar_provedor = lambda *a, **k: dubla_volta
+        teste_caminho_de_volta(db, cli, projeto)
     finally:
         tasks.criar_provedor = criar_provedor_real
         tasks.aplicar_ajustes_task = tarefa_aplicar._tarefa

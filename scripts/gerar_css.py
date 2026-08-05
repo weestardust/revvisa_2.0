@@ -180,6 +180,11 @@ def regra(classe: str) -> str | None:
     fixas = {
         "flex": "display:flex", "inline-flex": "display:inline-flex",
         "grid": "display:grid", "block": "display:block",
+        # Selo de status do historico: um <span> inline aceita padding
+        # horizontal, mas o vertical vaza sobre a linha de cima em vez de
+        # empurra-la. Sem isto o selo colide com o texto acima quando a linha
+        # quebra — que e o caso normal em 320 px.
+        "inline-block": "display:inline-block",
         "hidden": "display:none",
         "flex-col": "flex-direction:column", "flex-wrap": "flex-wrap:wrap",
         "flex-1": "flex:1 1 0%", "shrink-0": "flex-shrink:0",
@@ -223,6 +228,13 @@ def regra(classe: str) -> str | None:
         "leading-tight": "line-height:1.25",
         "truncate": "overflow:hidden;text-overflow:ellipsis;white-space:nowrap",
         "whitespace-nowrap": "white-space:nowrap",
+        # O oposto do `truncate`, para o historico de revisoes: nome de arquivo
+        # de cliente passa fácil de 60 caracteres sem um unico espaco
+        # (`396801_CAIXA_SB_Assessment_RelacionamentoPJATACADO_V02.pptx`), e sem
+        # isto ele empurra a largura da pagina e quebra o reflow de 320 px, que
+        # e criterio Must da RNF-014. Cortar com reticencias seria pior aqui:
+        # e por esse nome que a pessoa reconhece a revisao que esta procurando.
+        "break-words": "overflow-wrap:break-word",
         "line-through": "text-decoration-line:line-through",
         # Citacao do material dentro do parecer: marca o texto como sendo do
         # curso, nao da avaliacao. Vem acompanhada de `border-l-2`, porque

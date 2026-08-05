@@ -44,6 +44,7 @@ from app.db.models import (
     ProjetoCurso,
     RevisaoSCORM,
     RoleUsuario,
+    StatusApontamento,
     StatusRevisao,
     Usuario,
     UsuarioProjeto,
@@ -112,6 +113,17 @@ class RevisaoResumoOut(BaseModel):
     projeto_nome: str
     data_criacao: datetime
     total_apontamentos: int
+
+    # Ate quando o relatorio pode ser reaberto. Existe na resposta porque a
+    # pergunta que traz o usuario a esta lista e "perdi a revisao, da para
+    # recuperar?" — e a resposta util nao e "sim", e "sim, ate tal dia". Nulo
+    # em revisao que nao chegou a receber prazo.
+    data_expiracao: Optional[datetime] = None
+
+    # Quantos apontamentos ainda esperam decisao. Distingue as duas linhas que
+    # de fora parecem iguais: a revisao ja triada e a que foi interrompida no
+    # meio da triagem — que e exatamente a que alguem esta procurando.
+    total_pendentes: int = 0
 
 
 class StatusOut(BaseModel):
@@ -432,9 +444,17 @@ def listar_revisoes(
         .where(Apontamento.revisao_id == RevisaoSCORM.id)
         .scalar_subquery()
     )
+    total_pendentes = (
+        select(func.count(Apontamento.id))
+        .where(
+            Apontamento.revisao_id == RevisaoSCORM.id,
+            Apontamento.status == StatusApontamento.PENDENTE,
+        )
+        .scalar_subquery()
+    )
 
     stmt = (
-        select(RevisaoSCORM, ProjetoCurso.nome, total_apontamentos)
+        select(RevisaoSCORM, ProjetoCurso.nome, total_apontamentos, total_pendentes)
         .join(ProjetoCurso, ProjetoCurso.id == RevisaoSCORM.projeto_id)
     )
 
@@ -450,8 +470,10 @@ def listar_revisoes(
             projeto_nome=projeto_nome,
             data_criacao=rev.data_criacao,
             total_apontamentos=qtd or 0,
+            data_expiracao=rev.data_expiracao,
+            total_pendentes=pendentes or 0,
         )
-        for rev, projeto_nome, qtd in db.execute(stmt).all()
+        for rev, projeto_nome, qtd, pendentes in db.execute(stmt).all()
     ]
 
 

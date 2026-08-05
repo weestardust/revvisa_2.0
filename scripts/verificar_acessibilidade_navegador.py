@@ -817,10 +817,19 @@ def semear_banco() -> None:
         db.flush()
         db.add(UsuarioProjeto(usuario_id=usuario.id, projeto_id=projeto.id))
 
+        # Nome LONGO e sem espaco, de proposito (2026-08-05). E o formato real
+        # dos arquivos que chegam — este veio do material da CAIXA — e ele so
+        # passou a importar quando a lista "Revisoes recentes" nasceu: uma
+        # palavra unica de 58 caracteres nao tem onde quebrar e empurra a
+        # largura da pagina, derrubando o reflow de 320 px (WCAG 1.4.10, Must
+        # da RNF-014). Semear um nome curto mediria a lista com o unico dado
+        # que nao a estressa, e o verde nao diria nada sobre o caso real.
         revisao = RevisaoSCORM(
             usuario_id=usuario.id,
             projeto_id=projeto.id,
-            nome_arquivo_original="curso-acessibilidade.zip",
+            nome_arquivo_original=(
+                "396801_CAIXA_SB_Assessment_RelacionamentoPJATACADO_V02.pptx"
+            ),
             caminho_arquivo_temp=os.path.join(_TMP, "curso.zip"),
             status=StatusRevisao.CONCLUIDO,
         )

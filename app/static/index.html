@@ -620,6 +620,40 @@
           Iniciar revisão
         </button>
       </div>
+
+      <!-- ---------- Revisões recentes (2026-08-05) ----------
+           Nasceu de um relato de uso: "saí e voltei e perdi uma revisão".
+           Nada tinha se perdido — a revisão estava inteira no banco, com 176
+           apontamentos e US$ 1,60 já pagos. O que não existia era o CAMINHO DE
+           VOLTA: `revisaoAtual` é uma variável em memória do JavaScript, e sair
+           da página a zera. O endpoint `GET /api/v1/revisoes` (RF-022) existia
+           desde sempre e a tela nunca o chamava.
+
+           Por isso a lista diz o PRAZO com todas as letras: a pergunta de quem
+           chega aqui não é "quais revisões existem?", é "ainda dá para
+           recuperar a minha?". -->
+      <div id="bloco-historico" hidden
+           class="bg-white rounded-2xl border border-slate-200 shadow-sm p-6">
+        <div class="flex flex-wrap items-baseline justify-between gap-2 mb-1">
+          <h2 class="font-semibold text-slate-900">Revisões recentes</h2>
+          <button id="btn-atualizar-historico" type="button"
+                  class="text-xs text-marca-700 hover:text-marca-900 underline rounded focus:outline-none focus:ring-2 focus:ring-marca-100">
+            Atualizar
+          </button>
+        </div>
+        <p class="text-sm text-slate-500 mb-4">
+          Fechar a página não descarta nada. Toda revisão continua disponível
+          para reabrir até a data indicada em cada linha — a triagem já feita
+          volta como estava.
+        </p>
+        <ul id="lista-historico" class="divide-y divide-slate-100"></ul>
+        <p id="historico-vazio" hidden role="status"
+           class="text-sm text-slate-500 py-2">
+          Nenhuma revisão ainda. A primeira que você enviar aparece aqui.
+        </p>
+        <p id="historico-erro" hidden role="alert"
+           class="text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2"></p>
+      </div>
     </section>
 
     <!-- ---------- PROCESSAMENTO ---------- -->
@@ -675,7 +709,13 @@
       <!-- Cabeçalho e ações -->
       <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-6">
         <div class="flex flex-wrap items-start justify-between gap-4">
-          <div>
+          <!-- `min-w-0` acompanha o `break-words` do subtítulo, e um sem o
+               outro não resolve: item de flex nasce com `min-width:auto`, ou
+               seja, RECUSA encolher abaixo da largura do próprio conteúdo. Com
+               um nome de arquivo de 58 caracteres sem espaço, o navegador nunca
+               chega a tentar quebrar a palavra — ele alarga o item, e a página
+               inteira vai junto. Mesmo par já usado no cabeçalho (linha ~94). -->
+          <div class="min-w-0">
             <div class="flex items-center gap-2">
               <span class="inline-flex h-6 w-6 items-center justify-center rounded-full bg-emerald-100 text-emerald-700">
                 <svg aria-hidden="true" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
@@ -684,7 +724,14 @@
               </span>
               <h2 class="font-semibold text-slate-900">Revisão concluída</h2>
             </div>
-            <p id="res-subtitulo" class="text-sm text-slate-500 mt-1"></p>
+            <!-- `break-words` (2026-08-05): aqui vai o nome do arquivo do
+                 cliente, e ele e uma palavra unica de 58 caracteres com
+                 frequencia (`396801_CAIXA_SB_Assessment_...`). Sem isto a
+                 pagina inteira ia a 468 px num viewport de 320 — rolagem
+                 horizontal, que a WCAG 1.4.10 proibe. O defeito era anterior a
+                 este bloco e passava despercebido porque a medicao semeava um
+                 nome curto e amigavel, que nenhum cliente manda. -->
+            <p id="res-subtitulo" class="text-sm text-slate-500 mt-1 break-words"></p>
           </div>
           <div class="flex gap-2">
             <button id="btn-nova"
