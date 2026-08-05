@@ -19,7 +19,7 @@ import logging
 import os
 import re
 import zipfile
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
@@ -231,6 +231,48 @@ MINUTOS_ABANDONO = int(os.getenv("REVISAO_MINUTOS_ABANDONO", "45"))
 MINUTOS_SILENCIO_AVISO = int(os.getenv("REVISAO_MINUTOS_SILENCIO", "5"))
 
 
+def _silencio_segundos(revisao: RevisaoSCORM) -> tuple[Optional[float], str]:
+    """
+    Segundos desde o ultimo sinal de vida do worker, e de ONDE o numero saiu.
+
+    Extraida em 2026-08-05 porque o aviso (5 min) e o encerramento (45 min)
+    mediam coisas DIFERENTES, e o encerramento media a errada: ele olhava a
+    idade da revisao, nao o silencio. Efeito medido na revisao #43 — 55 min de
+    trabalho legitimo, US$ 1,02 gastos, 111 apontamentos produzidos, e aos 45
+    min o watchdog a declarou abandonada dizendo "o worker nao esta em
+    execucao, envie o arquivo de novo". O worker estava vivo e batendo por lote.
+
+    Agora as duas decisoes leem o MESMO numero, pela mesma razao que levou a
+    precedencia de regras para `services/regras.py`: duas leituras da mesma
+    pergunta divergem em silencio, e a divergencia aparece como contradicao na
+    cara de quem esta esperando.
+
+    Duas fontes, nesta ordem:
+
+    1. **Batida do worker** (`progresso.segundos_de_silencio`), gravada a cada
+       `definir_detalhe` e a cada `tocar`. E a medida boa: diz que o worker
+       estava vivo naquele instante.
+    2. **A criacao da revisao**, quando nao houve batida nenhuma. Cobre o caso
+       mais comum de todos — o worker fora do ar, tarefa parada em `Pendente`,
+       nada gravado no Redis.
+
+    Returns:
+        (segundos, fonte) — `(None, ...)` quando nao ha como medir.
+    """
+    silencio = segundos_de_silencio(revisao.id)
+    if silencio is not None:
+        return silencio, "sem avanco"
+
+    criada = revisao.data_criacao
+    if criada is None:
+        return None, "sem sinal do processamento"
+    # SQLite devolve datetime sem fuso; normalizamos para comparar.
+    if criada.tzinfo is None:
+        criada = criada.replace(tzinfo=timezone.utc)
+    idade = (datetime.now(timezone.utc) - criada).total_seconds()
+    return idade, "sem sinal do processamento"
+
+
 def _aviso_de_parada(revisao: RevisaoSCORM, terminal: bool) -> Optional[str]:
     """
     Aviso de "possivelmente travada" antes do encerramento por abandono (ROB-4).
@@ -258,17 +300,9 @@ def _aviso_de_parada(revisao: RevisaoSCORM, terminal: bool) -> Optional[str]:
     if terminal or revisao.status not in _ESTADOS_EM_ANDAMENTO:
         return None
 
-    silencio = segundos_de_silencio(revisao.id)
-    fonte = "sem avanco"
+    silencio, fonte = _silencio_segundos(revisao)
     if silencio is None:
-        # Nenhuma batida: mede desde a criacao. E o caso "worker fora do ar".
-        criada = revisao.data_criacao
-        if criada is None:
-            return None
-        if criada.tzinfo is None:
-            criada = criada.replace(tzinfo=timezone.utc)
-        silencio = (datetime.now(timezone.utc) - criada).total_seconds()
-        fonte = "sem sinal do processamento"
+        return None
 
     if silencio < MINUTOS_SILENCIO_AVISO * 60:
         return None
@@ -291,30 +325,42 @@ def _encerrar_se_abandonada(db: Session, revisao: RevisaoSCORM) -> bool:
     interface faz polling indefinidamente — problema observado em uso real,
     cuja unica saida era intervencao manual no banco.
 
+    **Mede SILENCIO, nao duracao (corrigido em 2026-08-05).** Ate aqui a conta
+    era `agora - data_criacao`, o que confunde duas coisas opostas: "ninguem
+    esta trabalhando nisto" e "isto da trabalho". Toda revisao legitimamente
+    longa era executada — a #43 gastou US$ 1,02, produziu 111 apontamentos e
+    recebeu, aos 45 min, a mensagem "o worker nao esta em execucao, envie o
+    arquivo de novo". Seguir aquela instrucao gastaria o dobro.
+
     Returns:
         True se encerrou agora.
     """
     if revisao.status not in _ESTADOS_EM_ANDAMENTO:
         return False
 
-    criada = revisao.data_criacao
-    if criada is None:
-        return False
-    # SQLite devolve datetime sem fuso; normalizamos para comparar.
-    if criada.tzinfo is None:
-        criada = criada.replace(tzinfo=timezone.utc)
-
-    if datetime.now(timezone.utc) - criada < timedelta(minutes=MINUTOS_ABANDONO):
+    silencio, fonte = _silencio_segundos(revisao)
+    if silencio is None or silencio < MINUTOS_ABANDONO * 60:
         return False
 
     revisao.status = StatusRevisao.FALHA
-    # A causa quase sempre e uma so, e e acionavel: o worker nao esta no ar.
-    # Dizer isso poupa a investigacao que a mensagem generica obrigava.
-    revisao.erro = (
-        f"A revisao ficou {MINUTOS_ABANDONO} minutos sem avancar e foi "
-        "encerrada. A causa mais comum e o worker nao estar em execucao — "
-        "rode iniciar-worker.bat e envie o arquivo de novo."
-    )
+    minutos = int(silencio // 60)
+    if fonte == "sem avanco":
+        # Houve batida: o worker chegou a rodar e parou depois. Mandar "rode o
+        # iniciar-worker.bat" aqui seria mandar procurar problema que nao
+        # existe — a janela pode estar aberta e o processo morto no meio.
+        revisao.erro = (
+            f"A revisao passou {minutos} minutos sem nenhum avanco e foi "
+            "encerrada. O processamento comecou e parou no meio: confira a "
+            "janela do worker, que deve ter registrado o motivo."
+        )
+    else:
+        # Nenhuma batida em momento nenhum: o caso comum e o worker fora do ar.
+        revisao.erro = (
+            f"A revisao ficou {minutos} minutos sem nenhum sinal de "
+            "processamento e foi encerrada. A causa mais comum e o worker nao "
+            "estar em execucao — rode iniciar-worker.bat e envie o arquivo de "
+            "novo."
+        )
     db.commit()
     logger.warning(
         "Revisao %s encerrada por abandono: %d min em '%s' sem concluir.",

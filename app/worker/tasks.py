@@ -1621,10 +1621,22 @@ def _analisar_telas_por_ia(
     dos lotes de texto: quem decide tamanho de lote e teto e o worker; o
     provedor so sabe falar com um fornecedor.
 
-    Sequencial de proposito, diferente dos lotes de texto: cada chamada leva
-    varias imagens e ja e pesada, e disparar varias em paralelo multiplica o
-    pico de memoria (as imagens vao em base64) sem ganho claro. Se virar
-    gargalo, medir antes de paralelizar.
+    **Paralelo desde 2026-08-05, e a medicao que o comentario anterior pedia
+    chegou pelo pior caminho.** Este bloco dizia "sequencial de proposito (...)
+    se virar gargalo, medir antes de paralelizar". Virou: a revisao #43
+    (`Textos.docx`, 173 telas, texto+telas+parecer) levou **55 min 43 s**, com
+    ~44 chamadas visuais em fila indiana enquanto os 6 lotes de texto corriam
+    juntos no pool ao lado. Passou dos 45 min do watchdog e foi declarada
+    abandonada no meio do proprio trabalho.
+
+    O paralelismo visual e MENOR que o de texto (`IA_VISUAL_PARALELISMO`,
+    padrao 4, contra 6) e isso e deliberado: a preocupacao registrada antes —
+    varias imagens em base64 ao mesmo tempo — e real, so nao justificava fila
+    de um. Com 4 lotes de 4 telas ha 16 imagens em voo, nao 173.
+
+    Os achados sao remontados na ORDEM DOS LOTES, nao na ordem de chegada: o
+    relatorio nao pode mudar de ordem entre duas execucoes iguais, senao
+    comparar duas revisoes do mesmo material deixa de ser possivel.
     """
     if not telas:
         return [], False
@@ -1641,48 +1653,79 @@ def _analisar_telas_por_ia(
     modelo = svc_ia.modelo_visual_configurado(provedor_nome)
     apontamentos: list[dict] = []
 
+    passo = svc_ia.TELAS_POR_CHAMADA
+    lotes = [telas[i:i + passo] for i in range(0, len(telas), passo)]
+    total_lotes = len(lotes)
+    concluidos = 0
+    trava = threading.Lock()
+    cancelada = False
+
     with svc_ia.criar_provedor(provedor_nome, modelo) as provedor:
         try:
-            passo = svc_ia.TELAS_POR_CHAMADA
-            for numero, inicio in enumerate(range(0, len(telas), passo), start=1):
+            def executar(item: tuple[int, list]) -> list[dict]:
+                numero, lote = item
+                # Verificacao no INICIO da thread, nao no envio: as tarefas sao
+                # enfileiradas de uma vez e so `_PARALELISMO_VISUAL` correm
+                # juntas. Quem ainda espera ve o cancelamento ao acordar e
+                # desiste sem gastar — e por isso que cancelar economiza.
                 _abortar_se_cancelada(revisao_id, f"antes do lote visual {numero}")
-                # Detalhe por LOTE, nao uma vez para a etapa inteira (ROB-4).
-                # Antes, "Analisando as telas" era gravado uma unica vez para uma
-                # etapa que em 173 telas leva ~15 minutos: quem olhava a tela nao
-                # tinha como distinguir "trabalhando" de "travada", e o watchdog
-                # acusaria a revisao mais ocupada do sistema.
-                total_lotes = (len(telas) + passo - 1) // passo
-                definir_detalhe(
-                    revisao_id, f"Analisando telas: lote {numero} de {total_lotes}"
+                achados = provedor.analisar_telas(
+                    _montar_system_prompt_visual(), lote, numero
                 )
-                lote = telas[inicio:inicio + passo]
-                try:
-                    achados = provedor.analisar_telas(
-                        _montar_system_prompt_visual(), lote, numero
+                nonlocal concluidos
+                with trava:
+                    concluidos += 1
+                    # Detalhe por LOTE, nao uma vez para a etapa inteira (ROB-4).
+                    # Antes, "Analisando as telas" era gravado uma unica vez para
+                    # uma etapa que em 173 telas leva minutos: quem olhava a tela
+                    # nao distinguia "trabalhando" de "travada", e o watchdog
+                    # acusaria a revisao mais ocupada do sistema.
+                    definir_detalhe(
+                        revisao_id,
+                        f"Analisando telas: lote {concluidos} de {total_lotes}",
                     )
-                except RevisaoCancelada:
-                    raise
-                except Exception as e:
-                    # UM lote que falha nao pode levar junto os que ja foram
-                    # pagos. Medido na revisao #40 (2026-08-02): seis lotes
-                    # completaram, produziram 14 achados e custaram US$ 0,17;
-                    # o setimo levou um HTTP 503 transiente do fornecedor e a
-                    # excecao subiu ate o `except` do worker, que descartou a
-                    # analise visual INTEIRA. O dinheiro tinha sido gasto e o
-                    # resultado foi para o lixo.
-                    #
-                    # Perder um lote vira `parcial=True`, que a tela ja sabe
-                    # declarar — mesma regra do texto: relatorio parcial existe
-                    # e vale; relatorio nenhum, nao.
-                    parcial = True
-                    logger.warning(
-                        "Revisao %s: lote visual %d falhou (%s). Os %d achado(s) "
-                        "dos lotes anteriores sao mantidos e a revisao segue "
-                        "como parcial.",
-                        revisao_id, numero, e, len(apontamentos),
-                    )
-                    continue
-                apontamentos.extend(_converter_achado_visual(a) for a in achados)
+                return [_converter_achado_visual(a) for a in achados]
+
+            resultados: dict[int, list[dict]] = {}
+            with ThreadPoolExecutor(max_workers=_PARALELISMO_VISUAL) as pool:
+                futuros = {
+                    pool.submit(executar, (i + 1, lote)): i + 1
+                    for i, lote in enumerate(lotes)
+                }
+                for futuro, numero in futuros.items():
+                    try:
+                        resultados[numero] = futuro.result()
+                    except RevisaoCancelada:
+                        # Antes de `Exception`, senao o cancelamento contaria
+                        # como lote perdido e a revisao viraria PARCIAL.
+                        cancelada = True
+                    except Exception as e:
+                        # UM lote que falha nao pode levar junto os que ja foram
+                        # pagos. Medido na revisao #40 (2026-08-02): seis lotes
+                        # completaram, produziram 14 achados e custaram US$ 0,17;
+                        # o setimo levou um HTTP 503 transiente do fornecedor e a
+                        # excecao subiu ate o `except` do worker, que descartou a
+                        # analise visual INTEIRA. O dinheiro tinha sido gasto e o
+                        # resultado foi para o lixo.
+                        #
+                        # Perder um lote vira `parcial=True`, que a tela ja sabe
+                        # declarar — mesma regra do texto: relatorio parcial
+                        # existe e vale; relatorio nenhum, nao.
+                        parcial = True
+                        logger.warning(
+                            "Revisao %s: lote visual %d falhou (%s). Os demais "
+                            "lotes sao mantidos e a revisao segue como parcial.",
+                            revisao_id, numero, e,
+                        )
+
+            if cancelada:
+                # Levantado depois do pool para nenhuma thread ficar orfa.
+                raise RevisaoCancelada(
+                    f"Revisao {revisao_id} cancelada durante a analise visual."
+                )
+
+            for numero in sorted(resultados):
+                apontamentos.extend(resultados[numero])
         finally:
             # Mesmo tratamento do texto (P0.12): o que ja foi consumido conta,
             # inclusive quando a revisao falha ou e cancelada no meio — aquelas
@@ -1794,6 +1837,13 @@ _MAX_LOTES_IA: int = int(os.getenv("IA_MAX_LOTES", "40"))
 # ja retenta com backoff, entao o efeito de exagerar e ficar mais lento, nao
 # quebrar.
 _PARALELISMO_IA: int = max(1, int(os.getenv("IA_PARALELISMO", "6")))
+
+# Lotes VISUAIS simultaneos. Menor que o de texto de proposito: cada lote leva
+# `IA_VISUAL_TELAS_POR_CHAMADA` imagens em base64, entao o pico de memoria
+# cresce com os dois numeros multiplicados (4 x 4 = 16 imagens em voo).
+# Ate 2026-08-05 a analise visual era uma fila de um, e a revisao #43 levou
+# 55 min — mais que o teto de abandono do watchdog, que a matou trabalhando.
+_PARALELISMO_VISUAL: int = max(1, int(os.getenv("IA_VISUAL_PARALELISMO", "4")))
 
 # O teto de saida por chamada (`MAX_TOKENS_IA`) e o SCHEMA da resposta
 # (`SCHEMA_APONTAMENTOS`) sairam daqui no P7.1: sao contrato de chamada de

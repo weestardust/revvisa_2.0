@@ -212,8 +212,15 @@ def teste_status_coerente(db, usuario, projeto) -> None:
         checar(s["aviso_parada"] is None,
                "nao avisa 'possivelmente travada' sobre uma revisao que ACABOU "
                "de ser encerrada — seria pedir para esperar o que ja terminou")
-        checar(s["erro"] and str(mod_rev.MINUTOS_ABANDONO) in s["erro"],
-               "o motivo do encerramento vem junto, na mesma resposta",
+        minutos_medidos = mod_rev.MINUTOS_ABANDONO + 5
+        checar(s["erro"] and str(minutos_medidos) in s["erro"],
+               "o motivo traz os minutos de silencio MEDIDOS, nao o limiar",
+               f"veio erro={s['erro']!r} — esperava {minutos_medidos} min. "
+               "Dizer '45' numa revisao parada ha 50 esconde ha quanto tempo "
+               "aquilo esta assim")
+        checar(s["erro"] and "iniciar-worker" in s["erro"],
+               "sem batida nenhuma, a mensagem manda conferir o worker — e o "
+               "caso comum (worker fora do ar, tarefa parada em Pendente)",
                f"veio erro={s['erro']!r}")
 
         # --- A invariante, e nao um caso ------------------------------------
@@ -231,6 +238,60 @@ def teste_status_coerente(db, usuario, projeto) -> None:
     finally:
         mod_rev.segundos_de_silencio = original
         mod_rev.obter_detalhe = original_detalhe
+        app.dependency_overrides.clear()
+
+    # --- O watchdog mede SILENCIO, nao duracao (2026-08-05) -----------------
+    # Este e o caso que a revisao #43 sofreu: 55 min de trabalho legitimo,
+    # US$ 1,02 gastos, 111 apontamentos produzidos, e aos 45 min o watchdog a
+    # declarou abandonada mandando "envie o arquivo de novo" — o que gastaria
+    # o dobro. A verificacao de cima (sem batida -> encerra) NAO pega isso:
+    # ela fica verde tanto medindo silencio quanto medindo idade. Sem o par
+    # abaixo, trocar de volta para `agora - data_criacao` passa despercebido.
+    app.dependency_overrides[get_db] = lambda: db
+    app.dependency_overrides[get_current_active_user] = lambda: usuario
+    original = mod_rev.segundos_de_silencio
+    try:
+        # Revisao VELHA (o dobro do teto) mas com batida de 12 s: trabalhando.
+        trabalhando = nova_revisao(db, usuario, projeto,
+                                   StatusRevisao.REVISANDO_VISUAL)
+        trabalhando.data_criacao = datetime.now(timezone.utc) - timedelta(
+            minutes=mod_rev.MINUTOS_ABANDONO * 2
+        )
+        db.commit()
+        mod_rev.segundos_de_silencio = lambda _id: 12.0
+
+        s = cliente.get(f"/api/v1/revisoes/{trabalhando.id}/status").json()
+        checar(s["status"] == StatusRevisao.REVISANDO_VISUAL.value,
+               "revisao de 90 min COM batida de 12 s nao e encerrada: o "
+               "watchdog mede silencio, nao duracao",
+               f"veio status={s['status']!r} erro={s['erro']!r} — este e o "
+               "defeito da revisao #43: analise visual de 173 telas morta no "
+               "meio do proprio trabalho, com o dinheiro ja gasto")
+        checar(s["erro"] is None and s["aviso_parada"] is None,
+               "e ela nao ganha nem erro nem aviso — esta saudavel, so demora",
+               f"veio erro={s['erro']!r} aviso={s['aviso_parada']!r}")
+
+        # Mesma revisao velha, agora com silencio real acima do teto: encerra,
+        # e a mensagem e a OUTRA — comecou e parou, nao 'worker fora do ar'.
+        parada = nova_revisao(db, usuario, projeto, StatusRevisao.REVISANDO_IA)
+        parada.data_criacao = datetime.now(timezone.utc) - timedelta(
+            minutes=mod_rev.MINUTOS_ABANDONO * 2
+        )
+        db.commit()
+        mod_rev.segundos_de_silencio = lambda _id: (
+            mod_rev.MINUTOS_ABANDONO + 3) * 60.0
+
+        s = cliente.get(f"/api/v1/revisoes/{parada.id}/status").json()
+        checar(s["status"] == StatusRevisao.FALHA.value,
+               "com batida ANTIGA (acima do teto), encerra normalmente",
+               f"veio status={s['status']!r}")
+        checar(s["erro"] and "iniciar-worker" not in s["erro"],
+               "e a mensagem NAO manda rodar o iniciar-worker: houve batida, "
+               "logo o worker rodou e parou depois — mandar procurar processo "
+               "que esta no ar e mandar atras de problema que nao existe",
+               f"veio erro={s['erro']!r}")
+    finally:
+        mod_rev.segundos_de_silencio = original
         app.dependency_overrides.clear()
 
     # A ordem dentro do endpoint E o conserto: derivar antes de encerrar era o
