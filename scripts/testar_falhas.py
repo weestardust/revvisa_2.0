@@ -125,6 +125,117 @@ def nova_revisao(db, usuario, projeto, status=StatusRevisao.REVISANDO_IA):
 
 
 # ---------------------------------------------------------------------------
+# 10. A rota que serve o print, nas DUAS origens (2026-08-05)
+# ---------------------------------------------------------------------------
+def teste_rota_captura(db, usuario, projeto) -> None:
+    """
+    O print chega ao revisor, venha do container ou do disco.
+
+    Contexto: ate 2026-08-05 o renderizador capturava a tela, mandava para a IA
+    e **descartava a imagem**. A revisao #42 (SCORM real) produziu 7 achados
+    visuais legitimos — "contraste extremamente baixo no botao", "botao
+    sobreposto ao losango azul" — e ZERO print, nem na tela nem no relatorio.
+    Achado sobre a imagem sem a imagem e inacionavel.
+
+    Agora ha duas origens de `captura_ref`, e a rota precisa atender as duas:
+    `render:<arquivo>` (guardado por nos) e sem prefixo (membro do container).
+    """
+    print("\n10. A rota do print serve as duas origens, e barra travessia")
+
+    import os as _os
+
+    from fastapi.testclient import TestClient
+
+    from app.api.dependencies import get_current_active_user
+    from app.core.armazenamento import PREFIXO_CAPTURA_SALVA, SCORM_TEMP_DIR
+    from app.db.database import get_db
+    from app.db.models import (
+        Apontamento,
+        CategoriaApontamento,
+        EscopoApontamento,
+        SeveridadeApontamento,
+        StatusApontamento,
+    )
+    from app.main import app
+
+    app.dependency_overrides[get_db] = lambda: db
+    app.dependency_overrides[get_current_active_user] = lambda: usuario
+    cliente = TestClient(app)
+
+    # JPEG minimo de verdade: a rota confere a ASSINATURA e recusa o que nao e
+    # imagem, para a referencia nao virar caminho de exfiltrar membro qualquer.
+    jpeg = bytes.fromhex("ffd8ff") + b"\x00" * 40
+    try:
+        rev = nova_revisao(db, usuario, projeto, StatusRevisao.CONCLUIDO)
+        pasta = _os.path.join(SCORM_TEMP_DIR, f"capturas_{rev.id}")
+        _os.makedirs(pasta, exist_ok=True)
+        with open(_os.path.join(pasta, "tela-001.jpg"), "wb") as fh:
+            fh.write(jpeg)
+
+        ref = f"{PREFIXO_CAPTURA_SALVA}tela-001.jpg"
+        db.add(Apontamento(
+            revisao_id=rev.id, arquivo="Tela 1", tela_estimada="Tela 1",
+            captura_ref=ref, trecho_original="", sugestao="",
+            justificativa="achado visual de teste",
+            categoria=CategoriaApontamento.QUALIDADE_INSTRUCIONAL,
+            severidade=SeveridadeApontamento.MEDIA,
+            escopo=EscopoApontamento.VISUAL, objetivo=False,
+            #  e NOT NULL: e a chave que agrupa as ocorrencias
+            # do mesmo achado para a triagem em massa.
+            grupo_ocorrencia="grupo-teste",
+            status=StatusApontamento.PENDENTE,
+        ))
+        db.commit()
+
+        r = cliente.get(f"/api/v1/revisoes/{rev.id}/captura", params={"ref": ref})
+        checar(r.status_code == 200,
+               "o print GUARDADO por nos e servido (SCORM, .zip de web, link)",
+               f"{r.status_code}: {r.text[:120]} — sem isto o achado visual de "
+               "SCORM chega sem imagem, que foi o caso da revisao #42")
+        checar(r.content == jpeg,
+               "e sao os bytes exatos do arquivo em disco")
+        checar("image/jpeg" in r.headers.get("content-type", ""),
+               "com o tipo de imagem correto",
+               r.headers.get("content-type", ""))
+        checar("private" in r.headers.get("cache-control", ""),
+               "e `private` no cache: e a tela do curso do cliente, e um proxy "
+               "corporativo nao pode guarda-la e servir para outra pessoa",
+               r.headers.get("cache-control", ""))
+
+        # --- Travessia de caminho -----------------------------------------
+        # A defesa NAO e sanitizar a string: e exigir que a referencia esteja
+        # gravada em `captura_ref` desta revisao. Nenhuma string inventada
+        # passa, com prefixo ou sem.
+        for malicioso in (
+            f"{PREFIXO_CAPTURA_SALVA}../../.env",
+            f"{PREFIXO_CAPTURA_SALVA}..%2f..%2f.env",
+            f"{PREFIXO_CAPTURA_SALVA}C:\\Windows\\win.ini",
+            "../../.env",
+            "word/document.xml",
+        ):
+            r = cliente.get(
+                f"/api/v1/revisoes/{rev.id}/captura", params={"ref": malicioso}
+            )
+            checar(r.status_code == 404,
+                   f"referencia nao gravada e recusada: {malicioso[:34]!r}",
+                   f"veio {r.status_code} — a trava e o SELECT por "
+                   "`captura_ref` desta revisao, nao a limpeza da string")
+
+        # Arquivo apagado pela limpeza: 404 com motivo proprio, e a tela trata
+        # como "sem print" em vez de erro. O relatorio continua util.
+        _os.remove(_os.path.join(pasta, "tela-001.jpg"))
+        r = cliente.get(f"/api/v1/revisoes/{rev.id}/captura", params={"ref": ref})
+        checar(r.status_code == 404,
+               "print ja removido pela limpeza devolve 404, nao 500",
+               f"veio {r.status_code}")
+        checar("limpeza" in r.text.lower() or "removid" in r.text.lower(),
+               "e o motivo diz que foi removido (nao 'nao encontrado', que "
+               "sugere defeito nosso)", r.text[:120])
+    finally:
+        app.dependency_overrides.clear()
+
+
+# ---------------------------------------------------------------------------
 # 8. `/status` nao pode afirmar duas coisas incompativeis (achado N.3)
 # ---------------------------------------------------------------------------
 def teste_status_coerente(db, usuario, projeto) -> None:
@@ -907,6 +1018,7 @@ def main() -> int:
            "para nada")
 
     teste_status_coerente(db, usuario, projeto)
+    teste_rota_captura(db, usuario, projeto)
     teste_progresso_com_duble()
 
     db.close()

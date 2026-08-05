@@ -79,6 +79,7 @@ import httpx
 from bs4 import BeautifulSoup
 
 from app.core.celery_app import celery_app
+from app.core.armazenamento import PREFIXO_CAPTURA_SALVA, SCORM_TEMP_DIR
 from app.core.erros import (
     ErroProcessamento,
     RevisaoCancelada,
@@ -93,6 +94,7 @@ from app.core.progresso import (
 from app.services import andragogia as svc_andragogia
 from app.services import ia as svc_ia
 from app.services import integridade as svc_integridade
+from app.services import imagem as svc_imagem
 from app.services import marca as svc_marca
 from app.services import dicionario as svc_dicionario
 from app.services import ortografia as svc_ortografia
@@ -146,9 +148,9 @@ logger = logging.getLogger(__name__)
 # Constantes de extracao
 # ---------------------------------------------------------------------------
 # Onde os SCORMs sao descompactados (mesma raiz configuravel do upload).
-SCORM_TEMP_DIR: str = os.getenv(
-    "SCORM_TEMP_DIR", os.path.join(tempfile.gettempdir(), "scorms")
-)
+# `SCORM_TEMP_DIR` e `PREFIXO_CAPTURA_SALVA` vem de `core/armazenamento.py`:
+# a rota que SERVE as capturas precisa dos mesmos valores, e dois `os.getenv`
+# com padroes diferentes fariam gravar num lugar e procurar em outro.
 
 # Protecao zip-bomb: tamanho maximo DESCOMPACTADO aceito (default 5GB).
 # Um .zip de 1GB com taxa de compressao anomala (ex.: 100:1) e rejeitado.
@@ -1562,16 +1564,26 @@ def _montar_telas(
         if not telas_doc:
             return []
         telas: list[svc_ia.Tela] = []
+        antes = depois = 0
         for t in telas_doc:
             # `with`: sem ele sao 173 descritores abertos ate o coletor passar.
             with open(t.caminho_imagem, "rb") as fh:
                 dados = fh.read()
+            antes += len(dados)
+            # Reduz para `IA_VISUAL_LARGURA_MAX` ANTES de enviar: o custo de
+            # token e por resolucao, e os prints do Storyline sao 1920x1080
+            # (6 blocos de 768 = 1.548 tokens cada). Em 1280x720 sao 2 blocos.
+            dados, mime = svc_imagem.preparar(dados, t.mime)
+            depois += len(dados)
             telas.append(svc_ia.Tela(
-                identificador=t.nome, imagem=dados, mime=t.mime,
+                identificador=t.nome, imagem=dados, mime=mime,
                 textos=tuple(t.textos),
             ))
-        logger.info("Revisao %s: %d tela(s) com print no proprio material.",
-                    revisao_id, len(telas))
+        logger.info(
+            "Revisao %s: %d tela(s) com print no proprio material "
+            "(%.1f MB -> %.1f MB depois do preparo).",
+            revisao_id, len(telas), antes / 1048576, depois / 1048576,
+        )
         return telas
 
     # --- 2. Renderizacao do pacote ---------------------------------------
@@ -1610,10 +1622,52 @@ def _montar_telas(
 
     logger.info("Revisao %s: %d tela(s) renderizada(s) do pacote.",
                 revisao_id, len(capturas))
-    return [
-        svc_ia.Tela(identificador=rotulo, imagem=jpeg, mime="image/jpeg")
-        for rotulo, jpeg in capturas
-    ]
+
+    # As capturas sao GUARDADAS em disco desde 2026-08-05, e isso conserta uma
+    # capacidade que nunca existiu para SCORM: o renderizador capturava, mandava
+    # para a IA e **descartava a imagem**. Efeito medido na revisao #42 (SCORM
+    # real): 7 achados visuais legitimos — "contraste extremamente baixo no
+    # botao", "botao sobreposto ao losango azul" — e ZERO print para o revisor
+    # olhar, nem na tela nem no relatorio. Um achado sobre a imagem sem a
+    # imagem e inacionavel.
+    #
+    # Por que aqui pode copiar e no DOCX nao: sao ~150 KB por tela em JPEG
+    # reduzido (2,5 a 10 MB por revisao), contra os 150 MB dos 173 prints PNG
+    # do Storyline — que continuam sendo lidos do container sob demanda. E aqui
+    # nao ha alternativa: a imagem renderizada nao existe em lugar nenhum senao
+    # na memoria do worker.
+    pasta_capturas = os.path.join(SCORM_TEMP_DIR, f"capturas_{revisao_id}")
+    telas: list[svc_ia.Tela] = []
+    for indice, (rotulo, jpeg) in enumerate(capturas, start=1):
+        # Preparo antes de tudo: a imagem que a IA analisa e a MESMA que o
+        # revisor ve. Guardar a grande e mandar a pequena faria o revisor
+        # conferir um achado sobre uma imagem que o modelo nao olhou.
+        jpeg, _ = svc_imagem.preparar(jpeg, "image/jpeg")
+        ref = ""
+        try:
+            os.makedirs(pasta_capturas, exist_ok=True)
+            # Nome derivado do INDICE, nao do rotulo: rotulo vem do pacote do
+            # cliente e iria para o sistema de arquivos.
+            nome = f"tela-{indice:03d}.jpg"
+            with open(os.path.join(pasta_capturas, nome), "wb") as fh:
+                fh.write(jpeg)
+            # Prefixo que distingue as duas origens de `captura_ref`: membro de
+            # container (DOCX) x arquivo salvo por nos. A rota le o prefixo para
+            # saber onde procurar, e a trava contra travessia de caminho segue
+            # sendo a mesma — a ref tem de estar gravada nesta revisao.
+            ref = f"{PREFIXO_CAPTURA_SALVA}{nome}"
+        except OSError:
+            # Sem print o achado ainda vale; sem revisao nao ha nada. Segue.
+            logger.warning(
+                "Revisao %s: nao foi possivel guardar a captura da tela %r; o "
+                "achado visual dela vai sair sem print.", revisao_id, rotulo,
+                exc_info=True,
+            )
+        telas.append(svc_ia.Tela(
+            identificador=rotulo, imagem=jpeg, mime="image/jpeg",
+            captura_ref=ref,
+        ))
+    return telas
 
 
 def _analisar_telas_por_ia(
@@ -2901,6 +2955,12 @@ def processar_scorm_task(self, tarefa_id: int) -> dict:
         #
         # Desde 2026-08-02 quem decide e QUEM ENVIOU (`escopo_json`), com a
         # variavel de ambiente servindo de padrao para quem nao escolheu.
+        # Inicializada FORA do `if`: ela e lida de novo no bloco 6, para levar
+        # as refs das capturas ao mapa de prints. Sem isto, uma revisao com a
+        # caixa "Telas" desmarcada levantaria `NameError` na gravacao do
+        # relatorio — exatamente a familia do achado de 2026-07-31, e o
+        # `verificar_nomes` nao a pega porque a variavel EXISTE num dos ramos.
+        telas_ia: "list[svc_ia.Tela]" = []
         if escopo["telas"]:
             try:
                 telas_ia = _montar_telas(pasta_extracao, formato, revisao.id)
@@ -2983,6 +3043,15 @@ def processar_scorm_task(self, tarefa_id: int) -> dict:
                     "Revisao %s: falha ao mapear os prints das telas; o "
                     "relatorio segue sem miniatura.", revisao.id,
                 )
+
+        # As telas RENDERIZADAS entram no mesmo mapa `{nome da tela: ref}`, e e
+        # por isso que nada muda na persistencia: ela ja procurava o print por
+        # nome de tela desde 2026-08-02, e so o DOCX preenchia esse mapa.
+        # Agora SCORM, `.zip` de web e link tambem — que era o buraco da
+        # revisao #42 (7 achados visuais, nenhum print).
+        for tela in telas_ia or []:
+            if tela.captura_ref and tela.identificador:
+                capturas.setdefault(tela.identificador, tela.captura_ref)
 
         total = _persistir_apontamentos(
             db, revisao, apontamentos, fragmentos, regras, capturas

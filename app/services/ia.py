@@ -432,6 +432,14 @@ class Tela:
     mime: str
     textos: tuple[str, ...] = ()
 
+    # Onde o print desta tela ficou guardado, quando ele foi guardado. Vazio
+    # para as telas que vem DENTRO do material (o export de traducao do
+    # Storyline), porque ali a imagem continua viva no container e a referencia
+    # e o membro — ver `traducao.mapa_de_capturas`. Preenchido para as telas
+    # RENDERIZADAS, que antes de 2026-08-05 eram descartadas depois de ir para
+    # a IA e por isso nunca chegavam ao revisor.
+    captura_ref: str = ""
+
     def rotulo(self) -> str:
         """Bloco de texto que acompanha a imagem na requisicao."""
         linhas = [f"Tela: {self.identificador}"]

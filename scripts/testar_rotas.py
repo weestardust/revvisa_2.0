@@ -87,7 +87,12 @@ _CABECALHOS_ESPERADOS: tuple[tuple[str, str | None], ...] = (
     # navegador pode servir do cache SEM revalidar, e a combinacao "HTML novo com
     # JS velho" falha em silencio — funcao que "nao existe", campo que a tela
     # ignora, botao que nao responde, nada no servidor.
-    ("Cache-Control", "no-cache"),
+    # `private` acrescentado em 2026-08-05: este middleware SOBRESCREVE o
+    # cabecalho, e a rota que serve o print das telas declarava
+    # `private, max-age=3600` -- que estava sendo apagado em silencio desde a
+    # entrada do `no-cache`. Toda resposta deste sistema e conteudo de cliente,
+    # entao a correcao foi no valor global e nao em excetuar aquela rota.
+    ("Cache-Control", "no-cache, private"),
 )
 
 # Valores plausiveis para os parametros de caminho. Precisam existir no banco

@@ -233,6 +233,16 @@ jobs:
       - name: Vocabulário por dicionário (ORT-2)
         run: python -m scripts.testar_dicionario
 
+      # Preparo de imagem para a IA de visão. O que se trava aqui é uma CONTA
+      # que já foi feita errada uma vez: o custo de imagem é por RESOLUÇÃO
+      # (blocos de 768x768), não por tamanho de arquivo — comprimir PNG para
+      # JPEG na mesma resolução economiza rede e nenhum centavo. Mais o PNG com
+      # transparência, que é o formato dos prints do Storyline e levanta
+      # `OSError` ao ser salvo como JPEG sem conversão: sem isso a análise
+      # visual morreria no melhor caso de uso do produto.
+      - name: Preparo de imagem para a IA (ORT/visual)
+        run: python -m scripts.testar_imagem
+
       # Portão de entrada (SEG-3/TST-1, achado A.3). Vem ANTES do cadastro de
       # propósito: primeiro quem entra, depois o que pode fazer. Era o módulo
       # menos exercitado do projeto justamente porque toda a suíte roda com a

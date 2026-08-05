@@ -87,6 +87,30 @@ def _remover_arquivo(caminho: str, aplicar: bool) -> int:
     return tamanho
 
 
+def _remover_pasta_capturas(revisao_id: int, aplicar: bool) -> int:
+    """
+    Apaga os prints guardados de uma revisao e devolve os bytes liberados.
+
+    Existem desde 2026-08-05: o renderizador antes capturava a tela, mandava
+    para a IA e descartava a imagem, entao nao havia nada para limpar. Agora ha
+    ~150 KB por tela (2,5 a 10 MB por revisao), e sao imagem do curso do
+    cliente — mesma retencao do relatorio, mesmo tratamento.
+    """
+    pasta = os.path.join(SCORM_TEMP_DIR, f"capturas_{revisao_id}")
+    if not os.path.isdir(pasta):
+        return 0
+    total = 0
+    for raiz, _, arquivos in os.walk(pasta):
+        for arq in arquivos:
+            try:
+                total += os.path.getsize(os.path.join(raiz, arq))
+            except OSError:
+                pass
+    if aplicar:
+        shutil.rmtree(pasta, ignore_errors=True)
+    return total
+
+
 def limpar_falhas(db, aplicar: bool) -> tuple[int, int]:
     """Politica 1: .zip de revisoes falhadas ha mais de N horas."""
     limite = _agora() - timedelta(hours=HORAS_RETENCAO_FALHA)
@@ -103,6 +127,7 @@ def limpar_falhas(db, aplicar: bool) -> tuple[int, int]:
         # O pacote REVISADO tambem sai: uma revisao falhada nao tem relatorio
         # valido, logo um pacote gerado a partir dela nao deve ser publicavel.
         liberado += _remover_arquivo(rev.caminho_pacote_revisado or "", aplicar)
+        liberado += _remover_pasta_capturas(rev.id, aplicar)
         if liberado:
             print(f"    revisao #{rev.id} (falha) -> {rev.caminho_arquivo_temp}")
             qtd += 1
@@ -125,6 +150,12 @@ def limpar_expirados(db, aplicar: bool) -> tuple[int, int]:
         # Retencao de 30 dias vale para o relatorio E para o pacote gerado a
         # partir dele (RNF-009): sao os dois conteudo do cliente.
         bytes_liberados += _remover_arquivo(rev.caminho_pacote_revisado or "", aplicar)
+        # Capturas guardadas em disco (2026-08-05): sao imagem das telas do
+        # curso do cliente, entao seguem a MESMA retencao do relatorio. Sem esta
+        # linha elas ficariam residentes para sempre — e a revisao expirada seria
+        # apagada do banco, deixando a pasta sem nada que a referencie: orfa que
+        # nenhuma das tres politicas conhece.
+        bytes_liberados += _remover_pasta_capturas(rev.id, aplicar)
         print(
             f"    revisao #{rev.id} expirou em {expira:%Y-%m-%d} "
             f"({len(rev.apontamentos)} apontamentos)"
@@ -144,8 +175,13 @@ def limpar_pastas_orfas(aplicar: bool) -> tuple[int, int]:
     Politica 3: pastas de trabalho deixadas por um worker interrompido.
 
     `extract_*` vem do processamento; `aplicar_*` vem da geracao do pacote
-    revisado. As duas guardam conteudo descompactado do cliente e nao podem
-    ficar residentes em disco (RNF-006).
+    revisado; `capturas_*` guarda os prints das telas (2026-08-05). As tres
+    guardam conteudo do cliente e nao podem ficar residentes em disco
+    (RNF-006).
+
+    ATENCAO ao ler: aqui a pasta so e removida quando esta ORFA e velha. As
+    capturas de uma revisao VIVA sao apagadas por `limpar_expirados`, junto do
+    relatorio a que pertencem.
     """
     if not os.path.isdir(SCORM_TEMP_DIR):
         return 0, 0
@@ -153,7 +189,7 @@ def limpar_pastas_orfas(aplicar: bool) -> tuple[int, int]:
     qtd = bytes_liberados = 0
     limite = _agora() - timedelta(minutes=IDADE_MINIMA_PASTA_ORFA_MINUTOS)
     for nome in os.listdir(SCORM_TEMP_DIR):
-        if not nome.startswith(("extract_", "aplicar_")):
+        if not nome.startswith(("extract_", "aplicar_", "capturas_")):
             continue
         caminho = os.path.join(SCORM_TEMP_DIR, nome)
         if not os.path.isdir(caminho):

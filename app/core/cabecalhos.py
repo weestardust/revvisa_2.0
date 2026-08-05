@@ -257,7 +257,25 @@ def cabecalhos_de_seguranca(caminho: str, esquema: str = "http") -> dict[str, st
         # O sintoma de uma divergencia dessas e o pior possivel para diagnosticar:
         # uma funcao que "nao existe", um campo da API que a tela ignora, um botao
         # que nao responde — tudo isso sem erro visivel e sem nada no servidor.
-        "Cache-Control": "no-cache",
+        #
+        # `private` entrou em 2026-08-05, e a razao e um defeito que este proprio
+        # middleware havia criado. Ele SOBRESCREVE o cabecalho (`cabecalhos[nome]
+        # = valor`, nao `setdefault`), e a rota que serve o print das telas
+        # definia `private, max-age=3600` com um comentario explicando o motivo:
+        # e a tela do curso do cliente, e sem `private` um proxy corporativo pode
+        # guardar a imagem e servi-la para outra pessoa. Desde a entrada do
+        # `no-cache` esse `private` estava sendo apagado em silencio — a rota
+        # declarava uma politica que nunca chegava ao navegador.
+        #
+        # A correcao e no valor GLOBAL, e nao em deixar a rota vencer: **toda**
+        # resposta deste sistema e conteudo de cliente (o relatorio XLSX, o
+        # pacote ZIP, os apontamentos em JSON, os prints das telas). Nao havia
+        # uma rota a excetuar — havia um padrao errado.
+        #
+        # `no-cache` (revalide sempre) + `private` (nenhum cache COMPARTILHADO
+        # guarda) resolvem coisas diferentes e nao competem: o primeiro impede a
+        # divergencia HTML/JS do SEG-7, o segundo e confidencialidade.
+        "Cache-Control": "no-cache, private",
     }
 
     if esquema == "https":

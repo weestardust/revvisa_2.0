@@ -35,6 +35,7 @@ from app.core.progresso import (
     pedir_cancelamento,
     segundos_de_silencio,
 )
+from app.core.armazenamento import PREFIXO_CAPTURA_SALVA, SCORM_TEMP_DIR
 from app.db.database import get_db
 from app.db.models import (
     AcaoAuditoria,
@@ -862,24 +863,56 @@ def baixar_captura(
             detail="Nenhuma captura com essa referencia nesta revisao.",
         )
 
-    caminho = revisao.caminho_arquivo_temp
-    if not caminho or not os.path.isfile(caminho):
-        # O material foi removido pela limpeza, mas os apontamentos seguem
-        # validos. 404 aqui e a resposta certa, e a tela trata como "sem
-        # print" em vez de erro — o relatorio continua util sem a miniatura.
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="O material original ja foi removido; a captura nao esta mais disponivel.",
+    # --- Duas origens de captura, desde 2026-08-05 ----------------------
+    # 1. `render:<arquivo>` — print que NOS geramos e guardamos (SCORM, .zip de
+    #    web, link). Antes desta data o renderizador capturava, mandava para a
+    #    IA e descartava a imagem: a revisao #42 produziu 7 achados visuais
+    #    legitimos e ZERO print, e um achado sobre a imagem sem a imagem e
+    #    inacionavel.
+    # 2. Sem prefixo — membro do container que o cliente enviou (o export de
+    #    traducao do Storyline ja traz um print por tela).
+    #
+    # A trava contra travessia de caminho e a MESMA nos dois casos, e ela nao
+    # esta em sanitizar `ref`: e o `SELECT` acima, que exige a referencia
+    # gravada por nos nesta revisao. `basename` abaixo e cinto de seguranca
+    # sobre um valor que ja foi validado, nao a defesa.
+    if ref.startswith(PREFIXO_CAPTURA_SALVA):
+        nome = os.path.basename(ref[len(PREFIXO_CAPTURA_SALVA):])
+        caminho_img = os.path.join(
+            SCORM_TEMP_DIR, f"capturas_{revisao_id}", nome
         )
+        if not os.path.isfile(caminho_img):
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="A captura desta tela ja foi removida pela limpeza.",
+            )
+        try:
+            with open(caminho_img, "rb") as fh:
+                dados = fh.read()
+        except OSError:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Nao foi possivel ler a captura desta tela.",
+            )
+    else:
+        caminho = revisao.caminho_arquivo_temp
+        if not caminho or not os.path.isfile(caminho):
+            # O material foi removido pela limpeza, mas os apontamentos seguem
+            # validos. 404 aqui e a resposta certa, e a tela trata como "sem
+            # print" em vez de erro — o relatorio continua util sem a miniatura.
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="O material original ja foi removido; a captura nao esta mais disponivel.",
+            )
 
-    try:
-        with zipfile.ZipFile(caminho) as zf:
-            dados = zf.read(ref)
-    except (KeyError, zipfile.BadZipFile, OSError):
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Captura nao encontrada no material original.",
-        )
+        try:
+            with zipfile.ZipFile(caminho) as zf:
+                dados = zf.read(ref)
+        except (KeyError, zipfile.BadZipFile, OSError):
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Captura nao encontrada no material original.",
+            )
 
     mime = _tipo_da_imagem(dados)
     if mime is None:
@@ -892,12 +925,14 @@ def baixar_captura(
             detail="A referencia nao aponta para uma imagem.",
         )
 
-    # `private`: e conteudo do cliente. Sem isso um proxy corporativo pode
-    # guardar o print do curso e servi-lo para outra pessoa.
+    # O `Cache-Control` vem do middleware de seguranca (`no-cache, private`), e
+    # NAO e declarado aqui de proposito: o middleware sobrescreve o cabecalho, e
+    # ate 2026-08-05 esta rota pedia `private, max-age=3600` que era apagado em
+    # silencio. Declarar politica que nao chega ao navegador e pior que nao
+    # declarar nada — mente para quem le o codigo.
     return Response(
         content=dados,
         media_type=mime,
-        headers={"Cache-Control": "private, max-age=3600"},
     )
 
 

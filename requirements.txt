@@ -45,3 +45,14 @@ python-dotenv>=1.0
 # 2026-08-05: devolve "Revivo" para "Revvo" (trocaria o nome do cliente dentro
 # do curso) e custa mais de 200 s numa palavra longa sem acento.
 spylls>=0.1.7
+
+# --- Preparo de imagem para a IA de visao ----------------------------------
+# Reduz a resolucao das telas ANTES de enviar. Nao e cosmetico: o fornecedor
+# cobra imagem por RESOLUCAO (blocos de 768x768), nao por tamanho de arquivo --
+# medido nos prints reais do Storyline, 1920x1080 custa 1.548 tokens e 1280x720
+# custa 516. Comprimir sem reduzir economizaria rede e nenhum centavo.
+#
+# Tambem e o que permite GUARDAR as capturas do renderizador em disco sem
+# desperdicio: antes de 2026-08-05 elas iam para a IA e eram descartadas, e o
+# revisor recebia achado visual sem print.
+Pillow>=10.0
