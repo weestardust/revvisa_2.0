@@ -14,11 +14,31 @@ pontuação, clareza, coerência, terminologia —, apresenta os apontamentos pa
 aprovar, rejeitar ou **reescrever**, e **devolve o pacote corrigido pronto para subir no
 LMS**.
 
-É um revisor ortográfico e gramatical, sim — e mais que isso: a revisão sai da IA, e o que
-vocês configuram como direcionamento (regras do cliente, tom, público-alvo, termos
-proibidos) **calibra** essa revisão, não a substitui. Sem nenhuma configuração, ele já
-revisa segundo a norma do português; com configuração, revisa segundo a norma **e** o
-padrão editorial da Revvo e do cliente.
+**Sim, ele corrige ortografia e gramática — e vale saber de onde vem cada
+correção**, porque são três fontes com graus de certeza diferentes:
+
+1. **Regra do Acordo Ortográfico** (desde 2026-08-05): grafias que o Acordo de
+   1990 aboliu — "freqüência", "vôo", "idéia", "anti-social". Lista fechada,
+   sempre igual, sem julgamento nenhum envolvido — é a fonte de maior certeza
+   das três, e o sistema a aplica no arquivo sem reservas.
+2. **Dicionário oficial do LibreOffice para português do Brasil** (o VERO,
+   312.368 palavras, construído a partir do VOLP): confere se a palavra existe.
+   Ele **não corrige** — sinaliza suspeita, e ainda serve de segunda opinião
+   sobre a IA: se ela quiser trocar uma palavra que o dicionário aceita, aquela
+   correção **para de ser automática** e espera decisão de uma pessoa.
+3. **A IA**, para tudo que depende de contexto: concordância, regência, crase,
+   clareza, coerência, tom. É onde está a maior parte do valor e também a única
+   fonte que envolve julgamento.
+
+Uma precisão que vale fazer: o VERO é **derivado do VOLP, não é o VOLP** — a
+Academia Brasileira de Letras não distribui a base do Vocabulário Ortográfico
+para uso em sistemas. Dizer "usamos o VOLP" seria impreciso; "usamos o dicionário
+oficial do LibreOffice, construído a partir do VOLP" é o que se pode afirmar.
+
+O que vocês configuram como direcionamento (regras do cliente, tom, público-alvo,
+termos proibidos) **calibra** a revisão, não a substitui. Sem nenhuma
+configuração, o sistema já aplica as três fontes acima; com configuração, aplica
+as três **e** o padrão editorial da Revvo e do cliente.
 
 ## 2. Como funciona, passo a passo
 
