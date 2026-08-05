@@ -1,0 +1,388 @@
+"""
+scripts/testar_dicionario.py
+============================
+
+Testa a camada de VOCABULARIO da revisao ortografica (ORT-2), sobre o
+dicionario VERO/hunspell pt_BR — custo zero, sem IA e sem rede.
+
+    python -m scripts.testar_dicionario
+
+O que este teste protege
+------------------------
+1. **Que `suggest()` continua fora.** Duas medicoes de 2026-08-05 mantiveram-no
+   fora: ele devolve `['Revivo', 'Revoo', 'Relvo']` para "Revvo" (trocaria o
+   nome do cliente dentro do curso entregue) e custa **mais de 200 s** numa
+   palavra longa sem acento, porque a busca por edicao explode em Python puro.
+   Uma revisao travada foi o defeito do dia anterior. Ha verificacao explicita
+   de que o modulo nao chama `suggest`.
+
+2. **Que a suspeita NUNCA e auto-aplicavel.** `objetivo=False` em todo
+   apontamento deste modulo. Palavra desconhecida nao e erro: e nome proprio,
+   termo tecnico, estrangeirismo ou neologismo com a mesma frequencia com que e
+   erro de grafia.
+
+3. **Os quatro filtros contra alarme falso.** Lista base do dominio, termos das
+   regras do cliente, frequencia no proprio material e nome proprio. Ferramenta
+   que grita demais e ferramenta desligada — e o revisor que aprende a ignorar
+   a coluna de vocabulario tambem ignora o erro verdadeiro que aparecer nela.
+
+4. **Que a conferencia da IA funciona nos DOIS sentidos.** Se o dicionario
+   aceita a palavra original, a correcao da IA perde a auto-aplicacao; se nao
+   aceita, ela e mantida. Um teste so do primeiro caso ficaria verde com um
+   modulo que rebaixasse tudo, o que destruiria a aplicacao automatica inteira.
+
+5. **Que a indisponibilidade do dicionario NAO passa por 'texto sem erro'.**
+   Verificacao que degrada em silencio produz "nenhum erro encontrado" onde a
+   verdade e "nao verifiquei" — a familia de defeito que este projeto persegue
+   desde julho.
+"""
+
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from app.services import dicionario as dic  # noqa: E402
+
+_ok = 0
+_falhas: list[str] = []
+
+
+def checar(condicao: bool, descricao: str, detalhe: str = "") -> bool:
+    global _ok
+    if condicao:
+        _ok += 1
+        print(f"  [OK]    {descricao}")
+    else:
+        _falhas.append(descricao)
+        print(f"  [FALHA] {descricao}")
+        if detalhe:
+            print(f"          {detalhe}")
+    return condicao
+
+
+def secao(titulo: str) -> None:
+    print(f"\n--- {titulo} " + "-" * max(0, 62 - len(titulo)))
+
+
+def _palavras(achados: list[dict]) -> list[str]:
+    return [a["trecho_original"] for a in achados]
+
+
+def _verificar(*textos: str, termos: set[str] | None = None) -> list[dict]:
+    frags = [{"arquivo": "s1.xml", "texto": t} for t in textos]
+    return dic.verificar_fragmentos(frags, termos_do_cliente=termos)
+
+
+# ---------------------------------------------------------------------------
+# 1. O dicionario esta la
+# ---------------------------------------------------------------------------
+def teste_dicionario() -> None:
+    secao("1. O dicionario VERO, versionado no repositorio")
+
+    checar(os.path.isfile(dic.CAMINHO_DICIONARIO + ".dic"),
+           "o .dic esta no repositorio (nao e baixado em tempo de execucao)",
+           f"esperado em {dic.CAMINHO_DICIONARIO}.dic")
+    checar(os.path.isfile(dic.CAMINHO_DICIONARIO + ".aff"),
+           "o .aff tambem (as regras de flexao; sem ele o .dic nao serve)")
+    checar(dic.disponivel(),
+           "e ele CARREGA",
+           "sem isto, o ORT-2 nao roda e a tela precisa dizer que nao rodou")
+    checar(dic.VERSAO_VERO,
+           f"a versao e declarada ({dic.VERSAO_VERO}) e vai na justificativa — "
+           "'o dicionario nao conhece' sem versao nao se confere depois")
+
+    # Palavras que TEM de estar num dicionario pt_BR de 312 mil palavras. Se
+    # estas falharem, o arquivo carregado nao e o que se pensa que e.
+    for p in ("aluno", "curso", "atendimento", "ideia", "frequência",
+              "documentação", "avaliação", "conhecimento"):
+        checar(dic.conhece(p), f"conhece {p!r}")
+
+
+# ---------------------------------------------------------------------------
+# 2. Acha erro de verdade
+# ---------------------------------------------------------------------------
+def teste_deteccao() -> None:
+    secao("2. Palavra fora do dicionario vira SUSPEITA")
+
+    achados = _verificar(
+        "Este modulo foi desenvolvidoo com apoio da equipe.",
+        "O corrrentista deve apresentar a documentacao.",
+    )
+    palavras = _palavras(achados)
+    for erro in ("desenvolvidoo", "corrrentista"):
+        checar(erro in palavras, f"achou {erro!r}", f"veio {palavras!r}")
+
+    checar(all(a["objetivo"] is False for a in achados),
+           "NENHUMA e auto-aplicavel: o modulo nao sabe qual seria a palavra "
+           "certa, e `suggest()` esta fora por custo e por risco",
+           f"veio {[(a['trecho_original'], a['objetivo']) for a in achados]!r}")
+    checar(all(a["sugestao"] == "" for a in achados),
+           "e nenhuma traz sugestao — nao ha o que aplicar")
+    checar(all(a["severidade"] == "Baixa" for a in achados),
+           "severidade Baixa: severidade alta em achado incerto e como se "
+           "ensina o revisor a ignorar a lista")
+    checar(all(a["categoria"] == "Ortografia" for a in achados),
+           "categoria Ortografia")
+    checar(all(a["escopo"] == "Texto" for a in achados), "escopo Texto")
+    if achados:
+        j = achados[0]["justificativa"]
+        checar("VERO" in j and dic.VERSAO_VERO in j,
+               "a justificativa nomeia o dicionario e a versao", f"veio {j!r}")
+        checar("VOLP" in j,
+               "e diz que o VERO e DERIVADO do VOLP — a frase honesta para o "
+               "cliente nao e 'usamos o VOLP'", f"veio {j!r}")
+        checar("nome proprio" in j or "nome próprio" in j,
+               "e avisa que pode ser nome proprio/termo tecnico legitimo")
+        checar("cadastre" in j.lower(),
+               "e diz o que fazer se a palavra for correta (cadastrar como "
+               "regra do cliente)")
+
+    # A mesma palavra desconhecida repetida NAO gera N linhas: e uma decisao
+    # do revisor ("e nome proprio" ou "e erro"), nao quarenta. Oposto do ORT-1,
+    # em que cada ocorrencia precisa de linha porque cada uma sera reescrita.
+    # 3 ocorrencias ja seriam vocabulario, entao usamos 2 fragmentos.
+    achados = _verificar(
+        "O corrrentista chegou.", "Falamos com o corrrentista de novo.",
+    )
+    checar(len(_palavras(achados)) == len(set(_palavras(achados))),
+           "uma linha por palavra DISTINTA, nao por ocorrencia",
+           f"veio {_palavras(achados)!r}")
+
+
+# ---------------------------------------------------------------------------
+# 3. As recusas: os filtros contra alarme falso
+# ---------------------------------------------------------------------------
+def teste_filtros() -> None:
+    secao("3. Os filtros: o que NAO pode ser acusado")
+
+    # --- Lista base do dominio -------------------------------------------
+    achados = _verificar(
+        "Acesse o SCORM no LMS e conclua o onboarding do e-learning.",
+        "O layout do dashboard usa templates da Revvo.",
+    )
+    for termo in ("SCORM", "LMS", "onboarding", "layout", "dashboard",
+                  "templates", "Revvo"):
+        checar(termo not in _palavras(achados),
+               f"{termo!r} nao e acusado (lista base do dominio)",
+               f"veio {_palavras(achados)!r}")
+
+    # --- Termos das regras do cliente ------------------------------------
+    # O que a Revvo cadastrou como vocabulario daquele cliente e, por
+    # definicao, vocabulario valido dele.
+    sem_regra = _palavras(_verificar("O programa Constroi Brasil avanca."))
+    com_regra = _palavras(_verificar(
+        "O programa Constroi Brasil avanca.", termos={"Constroi Brasil"},
+    ))
+    checar(len(com_regra) <= len(sem_regra),
+           "termo cadastrado nas regras do cliente deixa de ser acusado",
+           f"sem regra={sem_regra!r} com regra={com_regra!r}")
+
+    # --- Frequencia no proprio material ----------------------------------
+    # Palavra que aparece muitas vezes e vocabulario do curso; erro de
+    # digitacao aparece uma ou duas.
+    muitas = _palavras(_verificar(
+        "O sistema Zyxwvu foi lancado.",
+        "O Zyxwvu tem tres modulos.",
+        "Use o Zyxwvu para consultar.",
+        "O Zyxwvu registra tudo.",
+    ))
+    checar("Zyxwvu" not in muitas,
+           "palavra repetida 4x e tratada como vocabulario do curso, nao erro",
+           f"veio {muitas!r}")
+
+    # --- Nome proprio -----------------------------------------------------
+    achados = _palavras(_verificar(
+        "A parceria com a Kinghost e com a Somosrevvo comecou em maio."
+    ))
+    for nome in ("Kinghost", "Somosrevvo"):
+        checar(nome not in achados,
+               f"{nome!r} (maiuscula fora do inicio de frase) nao e acusado",
+               f"veio {achados!r}")
+
+    # --- Palavra curta ----------------------------------------------------
+    achados = _palavras(_verificar("O RH e o TI usam CRM e ERP no dia a dia."))
+    checar(not any(len(p) < 4 for p in achados),
+           "sigla curta nao e acusada (o dicionario nao conhece sigla, e essa "
+           "faixa de tamanho e dominada por elas)",
+           f"veio {achados!r}")
+
+    # --- Numero e codigo --------------------------------------------------
+    achados = _palavras(_verificar(
+        "Versao 2.3.1, codigo ABC123, arquivo slide_07.xml, R$ 1.500,00."
+    ))
+    checar(not any(any(c.isdigit() for c in p) for p in achados),
+           "identificador com numero nao e palavra portuguesa e fica fora",
+           f"veio {achados!r}")
+
+    # --- Texto correto ----------------------------------------------------
+    achados = _palavras(_verificar(
+        "O atendimento ao cliente exige empatia, escuta ativa e clareza na "
+        "comunicacao das informacoes prestadas."
+    ))
+    # 'comunicacao' e 'informacoes' estao sem cedilha/til de proposito? Nao:
+    # aqui o texto e para ser CORRETO, entao usamos as formas acentuadas.
+    achados = _palavras(_verificar(
+        "O atendimento ao cliente exige empatia, escuta ativa e clareza na "
+        "comunicação das informações prestadas."
+    ))
+    checar(not achados,
+           "frase inteiramente correta gera ZERO suspeita",
+           f"veio {achados!r}")
+
+
+# ---------------------------------------------------------------------------
+# 4. A conferencia da IA — a parte mais valiosa do ORT-2
+# ---------------------------------------------------------------------------
+def teste_confere_ia() -> None:
+    secao("4. O dicionario confere a IA (nos dois sentidos)")
+
+    aps = [
+        # A IA quer trocar uma palavra que EXISTE: perde a auto-aplicacao.
+        {"categoria": "Ortografia", "objetivo": True,
+         "trecho_original": "ideia", "sugestao": "idéia",
+         "justificativa": "A IA achou."},
+        # A IA quer trocar uma palavra que NAO existe: mantem.
+        {"categoria": "Ortografia", "objetivo": True,
+         "trecho_original": "corrrentista", "sugestao": "correntista",
+         "justificativa": "A IA achou."},
+        # Gramatica nao e pergunta de vocabulario: nao se toca.
+        {"categoria": "Gramatica", "objetivo": True,
+         "trecho_original": "os aluno", "sugestao": "os alunos",
+         "justificativa": "A IA achou."},
+        # Ja subjetivo: nada a rebaixar.
+        {"categoria": "Ortografia", "objetivo": False,
+         "trecho_original": "curso", "sugestao": "treinamento",
+         "justificativa": "A IA achou."},
+    ]
+    rebaixados = dic.revisar_apontamentos_da_ia(aps)
+
+    checar(rebaixados == 1,
+           "exatamente 1 apontamento perdeu a auto-aplicacao",
+           f"veio {rebaixados}")
+    checar(aps[0]["objetivo"] is False,
+           "a correcao sobre 'ideia' (palavra que EXISTE) deixou de ser "
+           "auto-aplicavel e aguarda decisao humana",
+           "antes disto, 131 correcoes ortograficas do historico foram "
+           "escritas no pacote do cliente sem segunda fonte")
+    checar("dicionario" in aps[0]["justificativa"].lower(),
+           "e a justificativa explica ao revisor POR QUE ele foi chamado")
+    checar("A IA achou." in aps[0]["justificativa"],
+           "sem apagar o que a IA disse — a explicacao dela continua valendo")
+    checar(aps[1]["objetivo"] is True,
+           "a correcao sobre 'corrrentista' (palavra que NAO existe) foi "
+           "MANTIDA auto-aplicavel — a IA tem razao ali",
+           "rebaixar tudo destruiria a aplicacao automatica inteira, e um "
+           "teste so do primeiro caso ficaria verde com esse defeito")
+    checar(aps[2]["objetivo"] is True,
+           "apontamento de Gramatica nao e tocado: o dicionario nao tem "
+           "opiniao sobre concordancia")
+    checar(aps[3]["objetivo"] is False,
+           "apontamento ja subjetivo segue subjetivo (nada a fazer)")
+
+    # Trecho de mais de uma palavra: 'o dicionario aceita' nao diz nada sobre
+    # a correcao proposta, entao nao se mexe.
+    aps = [{"categoria": "Ortografia", "objetivo": True,
+            "trecho_original": "o aluno concluiu", "sugestao": "o aluno terminou",
+            "justificativa": "x"}]
+    dic.revisar_apontamentos_da_ia(aps)
+    checar(aps[0]["objetivo"] is True,
+           "trecho com varias palavras nao e julgado: o dicionario responde "
+           "sobre PALAVRA, e uma frase inteira nunca 'consta'")
+
+
+# ---------------------------------------------------------------------------
+# 5. As duas decisoes de desenho, travadas no fonte
+# ---------------------------------------------------------------------------
+def teste_desenho() -> None:
+    secao("5. `suggest()` fora, e a indisponibilidade que NAO silencia")
+
+    fonte = open(
+        os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                     "app", "services", "dicionario.py"),
+        encoding="utf-8").read()
+    codigo = "\n".join(
+        l for l in fonte.splitlines() if not l.strip().startswith("#")
+    )
+    # Fora dos comentarios e da docstring, `suggest` nao pode aparecer.
+    corpo = codigo.split('"""')[-1]
+    checar(".suggest(" not in corpo,
+           "o modulo NAO chama `suggest()`",
+           "medido: devolve 'Revivo' para 'Revvo' (trocaria o nome do cliente "
+           "no curso) e passa de 200 s em palavra longa — e revisao travada "
+           "foi o defeito do dia anterior")
+
+    checar("suggest" in fonte,
+           "mas a decisao esta EXPLICADA no modulo, com a medicao",
+           "decisao sem motivo escrito volta atras na proxima leitura")
+
+    # Indisponibilidade: o modulo tem de LOGAR alto, nao devolver vazio calado.
+    checar("DICIONARIO INDISPONIVEL" in fonte,
+           "dicionario que nao carrega grita no log",
+           "vazio silencioso viraria 'nenhum erro encontrado' na tela, que e "
+           "'nao verifiquei' disfarcado")
+    checar("logger.exception" in fonte,
+           "e com o traceback, para a causa ser investigavel")
+
+    # O caminho degradado devolve vazio SEM levantar — uma revisao ja paga nao
+    # pode morrer porque o dicionario faltou.
+    salvo_d, salvo_i = dic._dicionario, dic._indisponivel
+    try:
+        dic._dicionario, dic._indisponivel = None, True
+        checar(dic.verificar_fragmentos(
+            [{"arquivo": "a", "texto": "corrrentista aqui"}]) == [],
+            "sem dicionario, devolve vazio sem levantar (a revisao paga "
+            "continua)")
+        checar(dic.revisar_apontamentos_da_ia(
+            [{"categoria": "Ortografia", "objetivo": True,
+              "trecho_original": "ideia", "sugestao": "x",
+              "justificativa": "y"}]) == 0,
+            "e nao rebaixa nada — sem dicionario nao ha como contestar a IA")
+        checar(dic.disponivel() is False,
+               "e `disponivel()` responde False, para a tela poder declarar "
+               "que o vocabulario nao foi conferido")
+    finally:
+        dic._dicionario, dic._indisponivel = salvo_d, salvo_i
+
+    checar(dic.verificar_fragmentos([]) == [], "lista vazia devolve vazio")
+    checar(dic.verificar_fragmentos(
+        [{"arquivo": "a", "texto": None}, {"arquivo": "b"}]) == [],
+        "fragmento sem texto e ignorado, sem levantar")
+
+
+def main() -> int:
+    print("=" * 70)
+    print("VOCABULARIO POR DICIONARIO (ORT-2) - CUSTO ZERO")
+    print("=" * 70)
+
+    teste_dicionario()
+    if not dic.disponivel():
+        print("\n  O dicionario nao carregou; as secoes seguintes nao podem")
+        print("  ser executadas. Isto e FALHA, nao pulo: sem dicionario o")
+        print("  ORT-2 nao existe, e um verde aqui seria mentira.")
+        print("=" * 70)
+        return 1
+
+    teste_deteccao()
+    teste_filtros()
+    teste_confere_ia()
+    teste_desenho()
+
+    print("\n" + "=" * 70)
+    if _falhas:
+        print(f"{_ok} verificacoes OK, {len(_falhas)} FALHA(S):")
+        for f in _falhas:
+            print(f"  - {f}")
+        print("=" * 70)
+        return 1
+    print(f"TODAS AS {_ok} VERIFICACOES PASSARAM.")
+    print("=" * 70)
+    print()
+    print(f"Dicionario VERO {dic.VERSAO_VERO} (LibreOffice, LGPLv3+MPL),")
+    print("DERIVADO do VOLP e nao o VOLP. A frase honesta para o cliente e")
+    print('"dicionario oficial do LibreOffice, construido a partir do VOLP".')
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

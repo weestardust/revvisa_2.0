@@ -32,3 +32,16 @@ openpyxl>=3.1
 
 # --- Configuracao por arquivo .env ---------------------------------------
 python-dotenv>=1.0
+
+# --- Ortografia por dicionario (ORT-2) ------------------------------------
+# spylls e o Hunspell reimplementado em Python PURO: le .aff/.dic sem compilar
+# nada, o que importa no Windows (o binding C do hunspell exige toolchain de
+# C++). O DICIONARIO em si (VERO pt_BR, LGPLv3 + MPL, 312.368 palavras) e
+# versionado em app/data/hunspell/ -- baixar em tempo de execucao tornaria a
+# versao desconhecida e, pior, um download que falhasse em silencio faria
+# "nenhum erro de ortografia" ficar indistinguivel de "nao verifiquei".
+#
+# ATENCAO: `Dictionary.suggest()` NAO e usado, e nao e esquecimento. Medido em
+# 2026-08-05: devolve "Revivo" para "Revvo" (trocaria o nome do cliente dentro
+# do curso) e custa mais de 200 s numa palavra longa sem acento.
+spylls>=0.1.7

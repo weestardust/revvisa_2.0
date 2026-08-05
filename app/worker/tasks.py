@@ -94,6 +94,7 @@ from app.services import andragogia as svc_andragogia
 from app.services import ia as svc_ia
 from app.services import integridade as svc_integridade
 from app.services import marca as svc_marca
+from app.services import dicionario as svc_dicionario
 from app.services import ortografia as svc_ortografia
 from app.services import renderizador as svc_render
 from app.services import traducao as svc_traducao
@@ -1849,7 +1850,12 @@ _PARALELISMO_IA: int = max(1, int(os.getenv("IA_PARALELISMO", "6")))
 # cresce com os dois numeros multiplicados (4 x 4 = 16 imagens em voo).
 # Ate 2026-08-05 a analise visual era uma fila de um, e a revisao #43 levou
 # 55 min — mais que o teto de abandono do watchdog, que a matou trabalhando.
-_PARALELISMO_VISUAL: int = max(1, int(os.getenv("IA_VISUAL_PARALELISMO", "4")))
+#
+# Padrao subiu de 4 para 6 no mesmo dia, a pedido do responsavel ("a analise
+# visual sera rotina"): iguala o paralelismo do texto e leva os ~44 lotes de um
+# curso de 173 telas de 11 rodadas para 8. Se o fornecedor comecar a devolver
+# 429, o numero desce por variavel de ambiente, sem tocar codigo.
+_PARALELISMO_VISUAL: int = max(1, int(os.getenv("IA_VISUAL_PARALELISMO", "6")))
 
 # O teto de saida por chamada (`MAX_TOKENS_IA`) e o SCHEMA da resposta
 # (`SCHEMA_APONTAMENTOS`) sairam daqui no P7.1: sao contrato de chamada de
@@ -2779,6 +2785,57 @@ def processar_scorm_task(self, tarefa_id: int) -> dict:
                 logger.exception(
                     "Revisao %s: falha na verificacao ortografica "
                     "deterministica; a revisao segue com o resto.", revisao.id,
+                )
+
+            # ---------------- 5a-bis. Vocabulario (ORT-2, dicionario VERO)
+            # Duas coisas, e a SEGUNDA e a que mais importa:
+            #
+            # 1. aponta palavra que nao consta no dicionario, como SUSPEITA
+            #    (`objetivo=False`) — nunca como correcao, porque o modulo nao
+            #    chama `suggest()` (medido: devolve "Revivo" para "Revvo", e
+            #    custa mais de 200 s em palavra longa);
+            #
+            # 2. RETIRA a auto-aplicacao das correcoes ortograficas da IA cuja
+            #    palavra original o dicionario ACEITA. Antes disto, 131
+            #    correcoes de ortografia do historico foram escritas no pacote
+            #    do cliente sem nenhuma segunda fonte. Roda sobre a lista
+            #    inteira, incluindo o que o ORT-1 acrescentou — e o ORT-1 passa
+            #    intacto por construcao, porque as formas dele foram abolidas e
+            #    nao constam no dicionario.
+            try:
+                termos_cliente = {
+                    r["termo"] for r in (regras or []) if r.get("termo")
+                }
+                rebaixados = svc_dicionario.revisar_apontamentos_da_ia(
+                    apontamentos
+                )
+                if rebaixados:
+                    logger.info(
+                        "Revisao %s: %d correcao(oes) da IA deixaram de ser "
+                        "auto-aplicaveis (o dicionario aceita a palavra "
+                        "original).", revisao.id, rebaixados,
+                    )
+                # As palavras que a IA e o ORT-1 ja apontaram saem da varredura:
+                # sem isto, "idéia" chegava duas vezes na tela — uma do ORT-1,
+                # com a correcao pronta, e outra daqui, sem correcao nenhuma.
+                # Por isso este bloco vem DEPOIS de tudo que aponta texto.
+                achados_vocab = svc_dicionario.verificar_fragmentos(
+                    fragmentos,
+                    termos_do_cliente=termos_cliente,
+                    ja_apontadas={
+                        (a.get("trecho_original") or "") for a in apontamentos
+                    },
+                )
+                if ativas:
+                    achados_vocab = [
+                        a for a in achados_vocab if a.get("categoria") in ativas
+                    ]
+                if achados_vocab:
+                    apontamentos.extend(achados_vocab)
+            except Exception:  # pragma: no cover - extra nunca derruba
+                logger.exception(
+                    "Revisao %s: falha na verificacao de vocabulario (ORT-2); "
+                    "a revisao segue com o resto.", revisao.id,
                 )
 
         # ------------------- 5b. Verificacao estatica de paleta (RF-050)

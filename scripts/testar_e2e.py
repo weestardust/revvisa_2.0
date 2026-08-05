@@ -347,7 +347,7 @@ def montar_pptx(caminho: str) -> None:
             "ppt/slides/slide2.xml",
             _slide_xml(
                 f"Damos {ERRADO} ao modulo anterior",
-                f"Uma boa {ORTO_ERRADO} para a proxima tela",
+                f"Uma boa {ORTO_ERRADO} para a próxima tela",
             ),
         )
         # Arquivo que NAO deve ser tocado: serve de testemunha de que a
@@ -410,7 +410,7 @@ SRT_ORIGINAL = (
     "\r\n"
     "3\r\n"
     "00:00:09,000 --> 00:00:12,000\r\n"
-    "Ate a proxima aula.\r\n"
+    "Até a próxima aula.\r\n"
 )
 
 

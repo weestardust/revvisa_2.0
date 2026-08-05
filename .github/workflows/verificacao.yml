@@ -222,6 +222,17 @@ jobs:
       - name: Ortografia determinística (ORT-1)
         run: python -m scripts.testar_ortografia
 
+      # Vocabulário por dicionário (ORT-2), sobre o VERO/hunspell pt_BR
+      # versionado em `app/data/hunspell/`. Duas coisas travadas aqui, e as
+      # duas vieram de medição: que `suggest()` continua FORA (devolve
+      # "Revivo" para "Revvo" — trocaria o nome do cliente dentro do curso —
+      # e passa de 200 s numa palavra longa) e que a suspeita nunca é
+      # auto-aplicável. Mais a conferência da IA nos DOIS sentidos: rebaixar
+      # tudo destruiria a aplicação automática, e um teste só do caso positivo
+      # ficaria verde com esse defeito.
+      - name: Vocabulário por dicionário (ORT-2)
+        run: python -m scripts.testar_dicionario
+
       # Portão de entrada (SEG-3/TST-1, achado A.3). Vem ANTES do cadastro de
       # propósito: primeiro quem entra, depois o que pode fazer. Era o módulo
       # menos exercitado do projeto justamente porque toda a suíte roda com a
