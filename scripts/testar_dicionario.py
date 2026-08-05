@@ -350,6 +350,58 @@ def teste_desenho() -> None:
         "fragmento sem texto e ignorado, sem levantar")
 
 
+def teste_ruido_medido() -> None:
+    """
+    Os filtros calibrados sobre material REAL (revisao #43, 778 fragmentos).
+
+    A primeira versao produziu 9 suspeitas, das quais 7 eram falsas. Cada caso
+    abaixo e um daqueles 7, e o ultimo bloco e o defeito que a correcao
+    introduziu — e que so apareceu porque o teste existia.
+    """
+    secao("7. O ruido medido no material real, caso por caso")
+
+    # `%Project.ScenesViewed%/14` — variavel que o Storyline escreve no slide.
+    acusadas = _palavras(_verificar("Total de cenas: %Project.ScenesViewed%/14"))
+    checar("ScenesViewed" not in acusadas,
+           "identificador em CamelCase nao e acusado (nenhuma convencao do "
+           "portugues poe maiuscula no meio da palavra)",
+           f"veio {acusadas!r}")
+
+    # `3780_financas_video02_v2_compact.mp4` — gerava DUAS suspeitas.
+    acusadas = _palavras(_verificar("3780_financas_video02_v2_compact.mp4"))
+    checar(not acusadas,
+           "fragmento que e NOME DE ARQUIVO e descartado inteiro: ninguem "
+           "corrige nome de arquivo por ortografia",
+           f"veio {acusadas!r}")
+
+    # "Here are some useful links and documents:" — gerava DUAS suspeitas.
+    acusadas = _palavras(_verificar("Here are some useful links and documents:"))
+    checar(not acusadas,
+           "frase em ingles nao e revisada como portugues",
+           f"veio {acusadas!r}")
+
+    # --- O DEFEITO QUE A CORRECAO INTRODUZIU (e o teste pegou) -----------
+    # A primeira tentativa decidia o idioma pela FRACAO de palavras
+    # desconhecidas (acima de 40% = nao e portugues). A frase abaixo tem DOIS
+    # erros em quatro palavras longas, bateu 50% e foi descartada INTEIRA:
+    # quanto mais erros o material tivesse, menos ele seria verificado — o
+    # inverso exato do que a verificacao existe para fazer, e um defeito que
+    # so aparece no material ruim, que e justamente o que precisa de revisao.
+    acusadas = _palavras(_verificar(
+        "O corrrentista deve apresentar a documentacao."
+    ))
+    checar(len(acusadas) >= 2,
+           "frase portuguesa com DOIS erros continua sendo verificada — "
+           "material pior nao pode ser MENOS verificado",
+           f"veio {acusadas!r}: o filtro de idioma esta agressivo demais e "
+           "descarta a frase justamente por ela ter muitos erros")
+
+    # E o oposto: fragmento curto sem palavra funcional segue sendo portugues.
+    checar(_palavras(_verificar("Bem-vindo!")) == [],
+           "fragmento curto nao e julgado pelo idioma (nao ha amostra), e "
+           "'Bem-vindo!' nao tem palavra funcional nenhuma")
+
+
 def teste_duas_camadas() -> None:
     """
     As duas camadas nao podem se contradizer na mesma tela.
@@ -421,6 +473,7 @@ def main() -> int:
     teste_filtros()
     teste_confere_ia()
     teste_desenho()
+    teste_ruido_medido()
     teste_duas_camadas()
 
     print("\n" + "=" * 70)

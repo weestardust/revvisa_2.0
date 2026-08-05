@@ -114,6 +114,9 @@ _LISTA_BASE = frozenset({
     "hard", "startup", "startups", "marketing", "branding", "design",
     "designer", "app", "apps", "software", "hardware", "backup", "login",
     "logout", "e-learning", "e-mail", "web", "internet", "intranet",
+    # Estrangeirismos que aparecem soltos em frase portuguesa, medidos no
+    # material real (revisao #43): "call center", "teste html".
+    "call", "center", "html", "outlet", "call-center",
 })
 
 _dicionario = None
@@ -185,6 +188,72 @@ def conhece(palavra: str) -> bool:
 # Numero, codigo e identificador ficam fora — nao sao portugues e o dicionario
 # nao tem opiniao sobre eles.
 _RE_PALAVRA = re.compile(r"[^\W\d_]+(?:['-][^\W\d_]+)*", re.UNICODE)
+
+
+# Fragmento que e NOME DE ARQUIVO: sem espaco e com extensao de midia/documento
+# no fim. Medido no material real (revisao #43): `3780_financas_video02_v2_
+# compact.mp4` gerava DUAS suspeitas ("financas", "compact") — e nome de arquivo
+# nao e portugues, nao e revisavel e ninguem vai corrigi-lo por causa de
+# ortografia.
+_RE_NOME_ARQUIVO = re.compile(
+    r"^\S+\.(?:mp4|mp3|wav|png|jpe?g|gif|svg|webm|mov|avi|pdf|docx?|pptx?|"
+    r"xlsx?|zip|html?|js|json|css|xml|bin|ttf|woff2?)$",
+    re.IGNORECASE,
+)
+
+# Palavras funcionais do portugues. Frase em portugues quase sempre traz alguma
+# — artigo, preposicao, conjuncao. Frase em ingles nao traz nenhuma.
+#
+# ESTE sinal, e nao a fracao de palavras desconhecidas, e o que decide se o
+# fragmento esta em portugues. A primeira versao usava a fracao (acima de 40%
+# desconhecidas = nao e portugues) e ela falhou do pior jeito possivel: a frase
+# "O corrrentista deve apresentar a documentacao." tem DOIS erros em quatro
+# palavras longas, bateu 50% e foi descartada INTEIRA. Ou seja, quanto mais
+# erros o material tivesse, MENOS ele seria verificado — o inverso exato do que
+# a verificacao existe para fazer, e um defeito que so aparece no material ruim,
+# que e justamente o que precisa de revisao.
+_FUNCIONAIS_PT = frozenset({
+    "de", "da", "do", "das", "dos", "a", "o", "as", "os", "e", "ou", "que",
+    "para", "com", "em", "no", "na", "nos", "nas", "por", "um", "uma", "uns",
+    "umas", "se", "ao", "aos", "à", "às", "é", "são", "ser", "não", "mais",
+    "como", "quando", "seu", "sua", "seus", "suas", "este", "esta", "esse",
+    "essa", "isso", "pelo", "pela", "ja", "já", "mas", "voce", "você", "sao",
+})
+
+# Minimo de palavras longas para valer a pena decidir o idioma do fragmento.
+# Abaixo disso nao ha amostra: "Bem-vindo!" nao tem funcional nenhuma e esta em
+# portugues.
+_MIN_PALAVRAS_PARA_IDIOMA = 4
+
+
+def _parece_identificador(palavra: str) -> bool:
+    """
+    Palavra com maiuscula NO MEIO e identificador tecnico, nao portugues.
+
+    `ScenesViewed`, `getUserName`, `HTMLElement`. Medido no material real: o
+    Storyline escreve `%Project.ScenesViewed%/14` no texto do slide, e nenhuma
+    convencao de escrita do portugues produz maiuscula no meio da palavra.
+    """
+    return any(c.isupper() for c in palavra[1:]) and not palavra.isupper()
+
+
+def _fragmento_e_portugues(palavras: list[str]) -> bool:
+    """
+    Este fragmento esta em portugues?
+
+    Decidido por PALAVRA FUNCIONAL, nao por quantas palavras o dicionario
+    desconhece — ver a nota em `_FUNCIONAIS_PT` para o defeito que a segunda
+    abordagem produzia (frase com dois erros era descartada inteira, e o
+    material pior ficava menos verificado).
+
+    Conservador em dois pontos: fragmento curto responde True (nao ha amostra, e
+    "Bem-vindo!" nao tem funcional nenhuma), e a duvida sempre resolve por
+    "e portugues, verifique" — deixar de verificar e mais caro que uma suspeita
+    a mais, porque a suspeita aparece e a nao-verificacao nao.
+    """
+    if len([p for p in palavras if len(p) >= _MIN_TAMANHO]) < _MIN_PALAVRAS_PARA_IDIOMA:
+        return True
+    return any(p.lower() in _FUNCIONAIS_PT for p in palavras)
 
 
 def _e_nome_proprio(palavra: str, texto: str) -> bool:
@@ -293,15 +362,29 @@ def verificar_fragmentos(
     # 2a passada: julgar, uma vez por palavra distinta.
     vistas: set[str] = set()
     for frag in fragmentos:
-        texto = frag.get("texto") or ""
+        texto = (frag.get("texto") or "").strip()
         arquivo = frag.get("arquivo") or ""
-        for palavra in _RE_PALAVRA.findall(texto):
+
+        # Fragmento que e nome de arquivo nao e texto revisavel. Descartado
+        # inteiro: julgar palavra a palavra ali produz suspeita sobre um nome
+        # que ninguem vai trocar por causa de ortografia.
+        if _RE_NOME_ARQUIVO.match(texto):
+            continue
+
+        palavras = _RE_PALAVRA.findall(texto)
+        # Fragmento que nao esta em portugues nao se revisa como portugues.
+        if not _fragmento_e_portugues(palavras):
+            continue
+
+        for palavra in palavras:
             chave = palavra.lower()
             if chave in vistas:
                 continue
             if len(palavra) < _MIN_TAMANHO:
                 continue
             if chave in permitidas:
+                continue
+            if _parece_identificador(palavra):
                 continue
             if contagem[chave] >= _MIN_OCORRENCIAS_VOCABULARIO:
                 continue
