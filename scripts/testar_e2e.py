@@ -1172,6 +1172,86 @@ def teste_caminho_de_volta(db, cli, projeto) -> None:
 
 
 # ---------------------------------------------------------------------------
+# 6. A configuracao escolhida na tela CHEGA ao worker (CFG-1, 2026-08-06)
+# ---------------------------------------------------------------------------
+def teste_config_ia_chega_ao_worker(db, cli, projeto) -> None:
+    """
+    Nasceu de uma mutacao que passou VERDE.
+
+    Apagar a consulta a configuracao no worker — deixando `criar_provedor()`
+    seco, como era antes — nao deixava nada vermelho. O `testar_ia` conferia a
+    ligacao por GREP DE FONTE (`"svc_config_ia.resolver(" in fonte`), e o
+    arquivo continha a string em outros dois pontos (visual e parecer): a
+    string sobrevivia, a leitura do texto nao acontecia mais. E o mesmo tropeço
+    registrado na v3.0 — "a mutacao nao apagou a string, so fez a leitura nunca
+    acontecer".
+
+    A verificacao certa e COMPORTAMENTAL: gravar a configuracao como a tela
+    grava e capturar o que o worker PEDE a fabrica. Se a escolha da plataforma
+    nao chegar, a tela de Cadastro salva uma preferencia que o worker ignora —
+    e ninguem descobre antes da fatura.
+    """
+    from app.db.models import ConfiguracaoIA
+
+    secao("6. A escolha da tela chega ao worker (nao so ao banco)")
+
+    # Como a tela grava: par completo, provedor e modelo juntos.
+    db.add(ConfiguracaoIA(tipo="texto", provedor="gemini",
+                          modelo="gemini-3.5-flash"))
+    db.commit()
+
+    pedidos: list[tuple] = []
+    dubla = ProvedorDubla()
+
+    def fabrica_espia(*args, **kwargs):
+        pedidos.append((args, kwargs))
+        return dubla
+
+    tasks.criar_provedor = fabrica_espia
+
+    caminho = os.path.join(_TMP, "config.srt")
+    with open(caminho, "wb") as f:
+        f.write(b"1\r\n00:00:01,000 --> 00:00:03,000\r\nBem vindo ao curso.\r\n")
+
+    codigo, corpo = revisar(cli, projeto.id, caminho, "text/plain")
+    if not checar(codigo == 202, "upload aceito", f"{codigo}: {corpo}"):
+        return
+
+    checar(bool(pedidos),
+           "o worker pediu um provedor a fabrica", f"{len(pedidos)} pedido(s)")
+    if not pedidos:
+        return
+
+    args, _kwargs = pedidos[0]
+    checar(len(args) >= 2,
+           "e pediu com PROVEDOR E MODELO explicitos — `criar_provedor()` seco "
+           "ignoraria a escolha da tela e cairia no .env",
+           f"argumentos: {args!r}")
+    checar(args[:2] == ("gemini", "gemini-3.5-flash"),
+           "com exatamente o par gravado na plataforma", f"{args[:2]!r}")
+
+    # E o inverso: sem configuracao, volta a herdar o `.env` fixado no topo
+    # deste script (`IA_TEXTO_PROVEDOR=anthropic`). Sem esta metade, uma
+    # implementacao que chumbasse "gemini" passaria na verificacao de cima.
+    db.query(ConfiguracaoIA).filter(ConfiguracaoIA.tipo == "texto").delete()
+    db.commit()
+    pedidos.clear()
+
+    caminho2 = os.path.join(_TMP, "config2.srt")
+    with open(caminho2, "wb") as f:
+        f.write(b"1\r\n00:00:01,000 --> 00:00:03,000\r\nBem vindo de novo.\r\n")
+    codigo, corpo = revisar(cli, projeto.id, caminho2, "text/plain")
+    checar(codigo == 202, "segundo upload aceito", f"{codigo}: {corpo}")
+    if pedidos:
+        args, _ = pedidos[0]
+        checar(args[0] == "anthropic",
+               "sem linha no banco, o worker volta a herdar o .env — a "
+               "configuracao da tela e um degrau ACIMA do arquivo, nao um "
+               "substituto que apaga o piso",
+               f"{args[:2]!r}")
+
+
+# ---------------------------------------------------------------------------
 def main() -> int:
     print("=" * 70)
     print("CAMINHO INTEIRO COM DUBLA DE IA - CUSTO ZERO (ROB-1)")
@@ -1209,6 +1289,11 @@ def main() -> int:
         dubla_volta = ProvedorDubla()
         tasks.criar_provedor = lambda *a, **k: dubla_volta
         teste_caminho_de_volta(db, cli, projeto)
+
+        # Por ultimo: esta secao instala uma fabrica-espia propria e mexe na
+        # tabela de configuracao. Vindo antes, deixaria a configuracao gravada
+        # atras de si para as demais.
+        teste_config_ia_chega_ao_worker(db, cli, projeto)
     finally:
         tasks.criar_provedor = criar_provedor_real
         tasks.aplicar_ajustes_task = tarefa_aplicar._tarefa

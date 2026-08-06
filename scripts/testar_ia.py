@@ -676,9 +676,16 @@ def teste_worker() -> None:
     # usar a fabrica E respeitar a configuracao escolhida na plataforma.
     checar("criar_provedor(" in fonte,
            "tasks.py obtem o provedor pela FABRICA (nao pelo SDK)")
+    # ATENCAO a quem confiar nesta linha: ela e GREP DE FONTE, e por isso NAO
+    # e a trava do CFG-1. Medido por mutacao — apagar a resolucao do bloco de
+    # TEXTO deixa esta assercao verde, porque a string continua existindo nos
+    # blocos visual e de parecer: a string sobrevive, a leitura nao acontece.
+    # Mesmo tropeco da v3.0. Quem trava e a §6 do `testar_e2e`, que grava a
+    # configuracao e captura o que o worker PEDE a fabrica. Aqui fica o valor
+    # menor de documentar a ligacao e pegar a remocao total.
     checar("svc_config_ia.resolver(" in fonte,
-           "e resolve provedor/modelo pela configuracao da plataforma — sem "
-           "isto a tela de Cadastro salvaria uma escolha que o worker ignora")
+           "e resolve provedor/modelo pela configuracao da plataforma "
+           "(documental; a trava comportamental e a §6 do testar_e2e)")
     checar("svc_config_ia.TIPO_VISUAL" in fonte and "svc_config_ia.TIPO_TEXTO" in fonte,
            "com tipos SEPARADOS para texto e telas (foi o pedido: um provedor "
            "para cada)")

@@ -1067,6 +1067,40 @@ def teste_config_ia(db, cli, admin, comum) -> None:
         else:
             os.environ["IA_TEXTO_MODELO"] = antes_env
 
+    # --- 16.4b Linha com PROVEDOR e sem MODELO --------------------------
+    # Descoberto por mutacao: trocar o padrao-do-provedor por "herda o modelo
+    # do .env" AQUI passava VERDE, porque o endpoint sempre grava modelo
+    # preenchido — este ramo do resolvedor e defensivo (banco editado a mao,
+    # versao futura da API) e nenhum caminho de producao o alcancava. Codigo
+    # defensivo nao exercitado e codigo que ninguem sabe se funciona.
+    #
+    # Usa `visual`, e nao `texto`: o tipo de texto carrega estado que a §16.7
+    # ainda vai limpar, e apagar a linha aqui faria o PUT de limpeza nao
+    # encontrar nada para remover — logo, nao auditar, e a §16.8 (que conta
+    # registros) quebraria por um motivo que nao tem a ver com o que ela mede.
+    from app.db.models import ConfiguracaoIA
+
+    antes_visual = os.environ.get("IA_VISUAL_MODELO")
+    os.environ["IA_VISUAL_MODELO"] = "gemini-3.5-flash"
+    try:
+        db.add(ConfiguracaoIA(tipo="visual", provedor="anthropic", modelo=None))
+        db.commit()
+        prov, mod = svc_config_ia.resolver("visual", db=db)
+        checar(prov == "anthropic",
+               "linha com provedor e sem modelo: o provedor do banco vale")
+        checar(mod != "gemini-3.5-flash",
+               "e o modelo NAO vem do .env do outro provedor nem nesse ramo — "
+               "vem do padrao do provedor escolhido", mod)
+        checar(svc_ia.provedor_dono_do_modelo(mod) == "anthropic",
+               "o padrao usado pertence ao provedor do banco", mod)
+    finally:
+        db.query(ConfiguracaoIA).filter(ConfiguracaoIA.tipo == "visual").delete()
+        db.commit()
+        if antes_visual is None:
+            os.environ.pop("IA_VISUAL_MODELO", None)
+        else:
+            os.environ["IA_VISUAL_MODELO"] = antes_visual
+
     # --- 16.5 Avisos que nao bloqueiam ----------------------------------
     r = cli.put("/api/v1/admin/config-ia/guia",
                 json={"provedor": "anthropic", "modelo": "claude-modelo-sem-preco"})

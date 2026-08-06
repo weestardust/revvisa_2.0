@@ -1341,6 +1341,89 @@ def main(argv=None) -> int:
             checar(nav.avaliar("document.activeElement.id") == primeira,
                    "e voltam com a seta contraria")
 
+        # --- Tela de Cadastro ---------------------------------------------
+        # Acrescentada em 2026-08-06, com o CFG-1. Ate aqui o script media tres
+        # telas — login, upload e resultados — e o painel de Cadastro NUNCA foi
+        # medido, apesar de ser a tela mais densa em formulario do sistema.
+        # A lacuna so apareceu quando ela recebeu codigo novo: e o mesmo padrao
+        # do fixture de nome curto (2026-08-05), em que a medicao existia e nao
+        # alcancava o caso que importava.
+        secao("5b. Tela de Cadastro (formularios do Admin) — reflow e zoom")
+        nav.devolver_teclado_a_pagina()
+        nav.avaliar("document.getElementById('nav-cadastro').click()")
+        visivel = False
+        limite = time.monotonic() + 10
+        while time.monotonic() < limite:
+            nav.drenar()
+            if nav.avaliar("!document.getElementById('painel-admin').hidden") is True:
+                visivel = True
+                break
+            time.sleep(0.3)
+        if checar(visivel, "[cadastro] o painel de Cadastro abre pelo menu"):
+            # A secao do CFG-1 e a mais larga do painel: rotulo + dois selects
+            # + campo de texto + dois botoes na mesma linha. Se algo aqui
+            # estoura 320 px, e ela.
+            checar(
+                nav.avaliar(
+                    "!!document.getElementById('lista-config-ia')"
+                    " && document.getElementById('lista-config-ia')"
+                    ".children.length > 0"
+                ) is True,
+                "[cadastro] a secao 'Qual IA revisa o que' foi desenhada "
+                "(medir uma secao vazia nao mede nada)",
+            )
+            nav.avaliar(MEDIDOR)
+            nav.viewport(LARGURA_REFLOW, ALTURA_REFLOW)
+            medida = nav.avaliar_json(
+                """(function () {
+                  var limite = document.documentElement.clientWidth;
+                  var raiz = document.getElementById('lista-config-ia');
+                  var fora = [];
+                  var todos = [].slice.call(raiz.querySelectorAll('*'));
+                  todos.push(raiz);
+                  for (var i = 0; i < todos.length; i++) {
+                    var r = todos[i].getBoundingClientRect();
+                    if (r.width === 0 && r.height === 0) continue;
+                    if (r.right > limite + 1) {
+                      fora.push(todos[i].tagName.toLowerCase() + '#' +
+                                (todos[i].id || '?') + ' ate ' +
+                                Math.round(r.right) + 'px');
+                    }
+                  }
+                  return {fora: fora.slice(0, 6), total: fora.length,
+                          pagina: document.documentElement.scrollWidth,
+                          limite: limite};
+                })()"""
+            )
+            checar(
+                medida["total"] == 0,
+                f"[cadastro] a {LARGURA_REFLOW} px nenhum elemento da secao "
+                f"'Qual IA revisa o que' sai da area visivel",
+                f"{medida['total']} elemento(s): " + "; ".join(medida["fora"]),
+            )
+            # ACHADO PRE-EXISTENTE, declarado com numero em vez de escondido.
+            # O painel de Cadastro INTEIRO rola de lado em 320 px, e os
+            # transbordos sao dos formularios antigos (Clientes, Projetos,
+            # Usuarios) — nao da secao acrescentada aqui. Ele nunca foi medido:
+            # ate 2026-08-06 este script cobria login, upload e resultados, e o
+            # defeito existe desde que o painel foi escrito.
+            #
+            # Nao vira falha NESTA rodada porque corrigi-lo e outro trabalho
+            # (oito formularios pedindo `flex-wrap` e `min-w-0`, a mesma
+            # familia da correcao de 2026-08-05), e commitar vermelho e pior
+            # que declarar. Registrado como A11Y-1 na v3.2.
+            if medida["pagina"] > medida["limite"] + 1:
+                print(
+                    f"  [ACHADO] [cadastro] o PAINEL INTEIRO rola de lado a "
+                    f"{LARGURA_REFLOW} px: pagina com {medida['pagina']}px. "
+                    f"Defeito pre-existente nos formularios antigos (WCAG "
+                    f"1.4.10, Must). Registrado como A11Y-1 — nao regride, "
+                    f"nao esta corrigido."
+                )
+            nav.viewport(LARGURA_NORMAL, ALTURA_NORMAL)
+            nav.avaliar("document.getElementById('nav-revisao').click()")
+            nav.drenar()
+
         # --- Tela de resultados -------------------------------------------
         secao("6. Tela de resultados (tabela, abas, filtros) — a mais densa")
         nav.avaliar(
