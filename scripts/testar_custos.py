@@ -587,8 +587,17 @@ def teste_painel() -> None:
         checar(r.status_code == 200, "admin recebe o painel", f"veio {r.status_code}")
         dados = r.json()
         nomes = [p["provedor"] for p in dados["provedores"]]
-        checar(nomes == ["anthropic", "gemini"],
-               "os dois provedores aparecem, mesmo o que nao gastou nada", str(nomes))
+        # Comparado contra a FABRICA, e nao contra uma lista escrita aqui: o
+        # painel de custo tem de crescer junto com os provedores suportados. A
+        # lista chumbada (`["anthropic", "gemini"]`) ficou vermelha no dia em
+        # que a OpenAI entrou — e o vermelho estava certo pelo motivo errado: o
+        # painel JA mostrava os tres, era o teste que afirmava dois.
+        from app.services.ia import provedores_conhecidos
+
+        checar(sorted(nomes) == sorted(provedores_conhecidos()),
+               "TODO provedor que a fabrica conhece aparece no painel, mesmo o "
+               "que nao gastou nada — provedor invisivel e gasto que ninguem "
+               "soma", f"painel={nomes} fabrica={list(provedores_conhecidos())}")
         checar(sum(1 for p in dados["provedores"] if p["ativo"]) == 1,
                "exatamente um provedor e marcado como ativo")
         checar(dados["ultimas_revisoes"] and

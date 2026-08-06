@@ -542,6 +542,68 @@ Não foi corrigido junto porque é outro trabalho e commitar vermelho é pior qu
 declarar. Hoje o script imprime `[ACHADO]` com o número medido: não regride em
 silêncio, e não finge estar resolvido.
 
+## 11. Rodada de 2026-08-06 (noite) — ruído de extração e o terceiro provedor
+
+| ID | Item | Situação |
+|---|---|---|
+| **MARC-1** ✅ | Marcação de código que o extrator de JS entrega como texto. Era **51% do relatório** naquele curso | ✅ 2026-08-06, `testar_marcacao` |
+| **PROV-1** ✅ | **OpenAI como terceiro provedor** da camada, via Responses API e sem dependência nova | ✅ 2026-08-06, `testar_ia` §12 |
+| **MED-3** ⬜ | Rodar a revisão com o MARC-1 ligado e medir recall contra as 13 correções do ChatGPT | ⬜ **próximo passo, 1 revisão paga** |
+| **A11Y-1** ⬜ | Painel de Cadastro rola de lado em 320 px (§10) | ⬜ aberto |
+
+### PROV-1 — o papel da OpenAI, e o que decide a promoção
+
+Decisão do responsável (2026-08-06), registrada porque muda o critério de
+sucesso: a OpenAI entra **como segunda opinião especializada e mensurável**, não
+como revisora principal. A promoção a principal — e **por tipo de análise**, não
+em bloco — depende de o gabarito mostrar que ela ganha *naquele tipo*.
+
+Consequências que já valem:
+
+- ela é **escolhível por tipo de tarefa** (texto / telas / guia) na tela do
+  CFG-1, então "segunda opinião" não pede código novo: é configuração;
+- `revisoes_scorm.ia_provedor` / `ia_modelo` já congelam o que valeu em cada
+  revisão, então a comparação depois do fato é possível sem instrumentação nova;
+- o modelo padrão é o **intermediário** (`gpt-5.6-terra`, US$ 2/12), e não o topo
+  de linha: comparar contra Sonnet 5 (US$ 2/10) e Gemini 3.5 Flash (US$ 1,50/9)
+  exige faixa de preço parecida, senão a comparação mede orçamento e não
+  qualidade.
+
+**O que falta para promover:** o gabarito (P2.7, do Igor) ou, como ponte, as 13
+correções textuais do ChatGPT já disponíveis (MED-3). Sem número, "promover"
+seria trocar de fornecedor por impressão — exatamente o que o MED-2 mostrou não
+funcionar.
+
+**Limite declarado:** a OpenAI **não envia documento (PDF)** neste adaptador — o
+formato não foi confirmado na documentação pública, e chutar o campo produziria
+400 na primeira execução paga. Escolher `openai` para *leitura de guia* levanta
+`NotImplementedError` com a mensagem dizendo qual provedor usar. Texto e telas
+funcionam.
+
+### A navegação funcional é módulo separado — diretriz
+
+Decisão do responsável na mesma conversa: **a navegação funcional permanece um
+módulo separado, com escopo e aprovação próprios.** Ela não entra na camada de
+provedor nem no pipeline de revisão.
+
+O motivo é o que a comparação de três revisões mostrou: os quatro bloqueadores
+que só o ChatGPT achou (progresso volta a 05/48, patente regride, conclusão
+prematura, modal preso) são **estado da aplicação**, não texto. Misturar isso na
+revisão linguística teria três efeitos ruins:
+
+1. **custo de outra ordem** — navegar 47 telas custa capturas e tempo de
+   navegador, não tokens de texto; embutir isso na revisão faria toda revisão
+   pagar por uma capacidade que a maioria não pede;
+2. **aprovação diferente** — apontamento de texto tem sugestão aplicável ao
+   pacote; bug funcional tem correção que exige CSS, JS ou lógica do curso, e o
+   revisor de texto não é quem decide;
+3. **o veredito não é o mesmo** — "REPROVADO PARA PUBLICAÇÃO" fala de release, e
+   o nosso relatório fala de redação. Um relatório único misturaria as duas
+   autoridades.
+
+Continua sendo o **P6.4**, decisão de produto ainda não tomada — com a diferença
+de que agora existe demonstração de valor, e não só hipótese.
+
 ## Regras que continuam valendo durante o plano
 
 1. **Nenhuma chamada paga sem pedido explícito** — os itens 💰 são executados por você

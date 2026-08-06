@@ -1119,10 +1119,21 @@ def teste_config_ia(db, cli, admin, comum) -> None:
     checar(r.status_code == 404,
            "tipo de tarefa que nao existe devolve 404, nao cria linha solta que "
            "ninguem leria", f"{r.status_code}: {r.text[:120]}")
-    r = cli.put("/api/v1/admin/config-ia/texto", json={"provedor": "openai"})
+    # O nome usado aqui era `openai` — e em 2026-08-06 a OpenAI virou provedor
+    # de verdade, deixando esta verificacao vermelha. Trocado por um nome que
+    # nao vai existir: exemplo de "invalido" tem de ser invalido POR
+    # CONSTRUCAO, e nao por ainda nao termos chegado la.
+    r = cli.put("/api/v1/admin/config-ia/texto",
+                json={"provedor": "provedor-que-nao-existe"})
     checar(r.status_code == 400,
            "provedor que a fabrica nao conhece e recusado aqui — senao a "
            "revisao morreria depois do upload",
+           f"{r.status_code}: {r.text[:120]}")
+    # E o inverso: um provedor que a fabrica CONHECE e aceito, sem lista
+    # paralela na API que envelheceria a cada provedor novo.
+    r = cli.put("/api/v1/admin/config-ia/texto", json={"provedor": "openai"})
+    checar(r.status_code == 200,
+           "e provedor novo da fabrica e aceito sem tocar na API",
            f"{r.status_code}: {r.text[:120]}")
 
     # --- 16.7 Limpar volta a herdar -------------------------------------

@@ -99,6 +99,64 @@ a lista à mão divergir em silêncio.
 
 **Nada disto rodou com IA real** — a economia é calculada sobre os fragmentos.
 
+## OpenAI entra como terceiro provedor (PROV-1 — ✅ 2026-08-06, fim da noite)
+
+Pedido do responsável: *"adicionar a OpenAI como terceiro provedor compatível
+com a camada existente, inicialmente como segunda opinião especializada e
+mensurável; depois, se o gabarito justificar, promovê-la a revisora principal
+para determinados tipos de análise"*.
+
+- **`ProvedorOpenAI` em `ia.py`, sem dependência nova** (`httpx`, mesma decisão
+  do Gemini). Usa a **Responses API** (`POST /v1/responses`), que difere do
+  Chat Completions em três pontos e cada um é um jeito diferente de errar: o
+  turno vai em **`input`** (não `messages`), o schema em **`text.format`** (não
+  `response_format`) e a resposta vem em **`output[]`**. O leitor **percorre**
+  o array procurando o item `message` — pegar `output[0]` quebraria no primeiro
+  modelo que devolve raciocínio antes, e o dublê do teste planta exatamente
+  isso.
+- **Modo strict:** exige `additionalProperties: false` e **todos** os campos em
+  `required`, em todo objeto. Os nossos schemas já nascem assim, então
+  `schema_para_openai` é idempotente hoje — ela existe para o dia em que alguém
+  acrescentar campo opcional e a API recusar a requisição inteira com 400 na
+  primeira revisão paga.
+- **Recusa PDF em vez de fingir:** o formato de documento na Responses API não
+  foi confirmado na documentação pública, e chutar o campo daria 400 pago.
+  Escolher `openai` para leitura de guia levanta `NotImplementedError` dizendo
+  qual provedor usar. Ignorar o documento faria a IA "ler" um guia que nunca
+  recebeu e devolver regras inventadas — família do "Concluído Parcial com zero
+  apontamentos".
+- **`usage` foi o único campo do contrato que a documentação não mostrou por
+  extenso.** Se vier com outro nome, o consumo fica **zero e o log avisa alto**
+  — zero silencioso é o defeito que o P0.12 existe para impedir, porque é esse
+  número que o teto mensal soma.
+- **Entrou de graça na camada:** a tela do CFG-1 lista os provedores da
+  **fábrica**, o teto `IA_TETO_USD_<PROVEDOR>` já era genérico, e o MOD-1 só
+  precisou do prefixo `gpt-`. **`o` sozinho NÃO entrou** — uma letra casaria com
+  modelo de qualquer fornecedor futuro.
+- **Modelo padrão é o INTERMEDIÁRIO** (`gpt-5.6-terra`, US$ 2/12), não o topo de
+  linha: comparar contra Sonnet 5 (US$ 2/10) e Gemini Flash (US$ 1,50/9) exige
+  faixa de preço parecida, senão a medição diz qual orçamento é maior. Nome
+  completo e não alias — alias muda de destino sem aviso.
+
+**O papel é segunda opinião, e promover exige número.** Não precisa de código:
+a OpenAI já é escolhível **por tipo** (texto/telas/guia) na tela, e
+`ia_provedor`/`ia_modelo` congelam o que valeu em cada revisão. O que falta para
+promovê-la a principal é o gabarito (P2.7) ou, como ponte, as 13 correções do
+ChatGPT (MED-3) — sem isso seria trocar de fornecedor por impressão, que é o que
+o MED-2 mostrou não funcionar.
+
+**A navegação funcional fica em módulo separado** (diretriz do responsável, e
+não limitação): custo de outra ordem, aprovação diferente e **autoridade
+diferente** — "reprovado para publicação" fala de release, o nosso relatório
+fala de redação. Continua sendo o P6.4.
+
+**Dois testes afirmavam o mundo com dois provedores:** o `testar_custos` exigia
+`["anthropic", "gemini"]` (o painel já mostrava três — era o teste que errava,
+e passou a comparar contra a fábrica) e o `testar_admin` usava `openai` como
+exemplo de *provedor inexistente*, escrito no dia anterior. **Exemplo de
+inválido tem de ser inválido por construção**, não por ainda não termos chegado
+lá. Decisões na [v3.4](docs/requisitos/REQUISITOS-v3.4.md).
+
 ## Metade do relatório era código (MARC-1 — ✅ 2026-08-06, noite)
 
 Pedido do responsável: *"fiz uma revisão usando o Gemini, outra usando a
@@ -1507,10 +1565,11 @@ passos da CI **deixaram de trazer número**: quatro estavam errados ao mesmo tem
 `verificar_docs.py` passou a **recusar contagem sem data** nos documentos vivos — número de
 verificação envelhece mais rápido que qualquer outra afirmação deste projeto.
 
-**Medição de 2026-08-06 (noite): 1.743 verificações numeradas** (soma da
+**Medição de 2026-08-06 (fim da noite): 1.783 verificações numeradas** (soma da
 contagem que cada um dos **29** scripts numerados imprime no fim). O que mudou
-nesta rodada (MARC-1): **+53** do `testar_marcacao` (novo) e **+3** no
-`testar_producao` (o padrão de node do Figma e as duas recusas conservadoras).
+nesta rodada (PROV-1): **+39** no `testar_ia` (as cinco seções da OpenAI) e
+**+1** no `testar_admin`. Antes, na mesma noite (MARC-1): **+53** do
+`testar_marcacao` (novo) e **+3** no `testar_producao`.
 O `verificar_acessibilidade_navegador` (60) não entra nesta soma — é pulado na
 CI por decisão.
 
@@ -1552,7 +1611,7 @@ foi recontado retroativamente — servem para ordem de grandeza, não para aritm
 | `testar_aplicacao.py` (89) | RF-035 — aplica ajuste real e confere byte a byte; a **seção 9 é o ROB-2**: casos de borda da ancoragem (primeiro/último byte, multibyte, âncora duplicada, as duas recusas do `.srt`, a aspa simples do V.1) que levaram `ancoragem.py` de 47,7% para 96,6% |
 | `testar_regras.py` (59) | RF-013/014/041/042/051 — precedência e trava do system prompt |
 | `testar_guias.py` (56) | RF-011 — candidata **nunca** vira regra sozinha (dublê da API) |
-| `testar_ia.py` (113) | RF-052 — requisição campo a campo, Anthropic e Gemini (dublê). **A §1 é o MOD-1** (2026-08-06): modelo de um provedor com o outro ligado é recusado **nos dois sentidos** — regra escrita de um lado só ficaria verde deixando passar o caso simétrico —, e o modelo de nome **desconhecido passa**, porque lista de modelos válidos envelhece e bloqueia modelo novo legítimo |
+| `testar_ia.py` (152) | RF-052 — requisição campo a campo, Anthropic, Gemini e **OpenAI** (dublê). A **§12 é o PROV-1** (2026-08-06): Responses API com `input`/`text.format`/`output[]`, o dublê plantando um item de **raciocínio antes** da mensagem (quem pegar `output[0]` fica vermelho), o schema strict, o consumo que **não pode sair zero em silêncio** e a recusa explícita de PDF. **A §1 é o MOD-1** (2026-08-06): modelo de um provedor com o outro ligado é recusado **nos dois sentidos** — regra escrita de um lado só ficaria verde deixando passar o caso simétrico —, e o modelo de nome **desconhecido passa**, porque lista de modelos válidos envelhece e bloqueia modelo novo legítimo |
 | `testar_custos.py` (58) | P0.12 — aritmética, limiares, recusa no upload e **as etapas somam** |
 | `testar_edicao.py` (24) | RF-035b — o que pode ser gravado no pacote do cliente |
 | `testar_integridade.py` (23) | P6.2 — metade confere o que **não** deve ser apontado |
@@ -1563,7 +1622,7 @@ foi recontado retroativamente — servem para ordem de grandeza, não para aritm
 | `testar_producao.py` (85) | **PROD-1** — o único filtro que DESCARTA material antes de qualquer verificação. Padrão largo demais aqui não levanta erro nem aparece na tela: faz o curso ser revisado pela metade com a revisão dizendo que terminou. **Mais da metade confere o que NÃO deve ser filtrado**; o colchete tem trava própria (é decisão, não esquecimento — `[Nome]` é personalização que o aluno lê); a §6 exige que o worker **chame** o filtro **e** que ele rode **antes** da IA, do ORT-1 e do ORT-2; e a §7 imprime tudo que cada padrão descarta, que é o procedimento de quem for acrescentar padrão |
 | `testar_imagem.py` (28) | **VIS-1** — a conta de blocos de token (já foi feita errada uma vez: o custo é por resolução, não por tamanho de arquivo) e o PNG com transparência, que é o formato dos prints do Storyline e levanta `OSError` como JPEG sem conversão — sem isso a análise visual morreria no melhor caso de uso do produto |
 | `testar_auth.py` (97) | A.3/S.3 — login, token, sessão, rate limit e cabeçalhos: o portão de entrada |
-| `testar_admin.py` (211) | RF-002 — cadastro, permissão e auditoria. **A §16 é o CFG-1** (2026-08-06): provedor e modelo por tipo de tarefa escolhidos na tela — precedência banco → `.env`, o cruzamento recusado **no campo** (400) e não na revisão, o aviso de modelo sem preço (que ficaria fora do teto do OPS-1), e a leitura do `app.js` provando que a **tela** chama o endpoint |
+| `testar_admin.py` (212) | RF-002 — cadastro, permissão e auditoria. **A §16 é o CFG-1** (2026-08-06): provedor e modelo por tipo de tarefa escolhidos na tela — precedência banco → `.env`, o cruzamento recusado **no campo** (400) e não na revisão, o aviso de modelo sem preço (que ficaria fora do teto do OPS-1), e a leitura do `app.js` provando que a **tela** chama o endpoint |
 | `testar_legendas.py` (26) | Fase 1 — sincronia do `.srt` (linha em branco e `-->` recusados) |
 | `testar_visual.py` (61) | Fase 2 — imagem nos dois dialetos + export de tradução |
 | `testar_parecer.py` (54) | parecer — critério não respondido não vira "atende"; `evidencia` obrigatória |
@@ -1715,7 +1774,11 @@ documento dizendo para que serve e para quem.
   igual na raiz); **não foram consolidados num só de propósito** — o valor deles é serem
   imutáveis e datados, e juntar tudo daria 3.000 linhas sem a cronologia, que é a parte
   útil quando alguém pergunta "por que isso é assim?".
-  A **v3.3 é a vigente** (2026-08-06, noite): a comparação de três revisões do
+  A **v3.4 é a vigente** (2026-08-06, fim da noite): OpenAI como terceiro
+  provedor, no papel de segunda opinião mensurável — a promoção a principal é
+  por tipo de análise e depende do gabarito. Registra também a diretriz de
+  manter a navegação funcional como módulo separado.
+  A v3.3 (2026-08-06, noite): a comparação de três revisões do
   mesmo curso — metade do nosso relatório era identificador de código, e sete
   erros de concordância chegaram à IA sem virar apontamento. Registra o
   **MARC-1** e o recall medido.

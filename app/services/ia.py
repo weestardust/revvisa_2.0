@@ -72,6 +72,15 @@ MODELOS_PADRAO: dict[str, str] = {
     # projetos criados agora, e os `-preview` mudam sem aviso (o que
     # inviabilizaria medicao comparavel).
     "gemini": "gemini-3.5-flash",
+    # Escolhido em 2026-08-06 na pagina oficial de modelos. `gpt-5.6-terra` e a
+    # opcao INTERMEDIARIA (US$ 2/12 por milhao), e nao a topo de linha
+    # (`gpt-5.6-sol`, US$ 5/30): o papel inicial da OpenAI aqui e segunda
+    # opiniao mensuravel, e comparar contra Claude Sonnet 5 (US$ 2/10) e Gemini
+    # 3.5 Flash (US$ 1,50/9) exige faixa de preco parecida — senao a comparacao
+    # mede orcamento, nao qualidade. O alias `gpt-5.6` tambem funciona; o nome
+    # completo esta aqui porque alias muda de destino sem aviso, e isso
+    # invalidaria a comparabilidade que o P2.7 depende.
+    "openai": "gpt-5.6-terra",
 }
 
 # Prefixo publicado do nome de modelo, por provedor. Serve para UMA coisa so:
@@ -92,6 +101,10 @@ MODELOS_PADRAO: dict[str, str] = {
 _PREFIXOS_DE_MODELO: dict[str, tuple[str, ...]] = {
     "anthropic": ("claude",),
     "gemini": ("gemini",),
+    # `gpt-` cobre a familia atual; `o` sozinho NAO entra, porque prefixo de uma
+    # letra casaria com qualquer nome de modelo futuro de outro fornecedor — e a
+    # regra aqui so afirma o que se sabe.
+    "openai": ("gpt-",),
 }
 
 
@@ -1253,9 +1266,356 @@ class ProvedorGemini(ProvedorIA):
             fechar()
 
 
+def schema_para_openai(schema: dict) -> dict:
+    """
+    Ajusta o schema para o modo `strict` da OpenAI, recursivamente.
+
+    O modo strict exige, em TODO objeto: `additionalProperties: false` e
+    `required` listando **todos** os campos. Os nossos schemas ja nascem assim
+    (conferido em 2026-08-06), entao hoje esta funcao e idempotente — ela existe
+    para o dia em que alguem acrescentar um campo opcional e a API passar a
+    recusar a requisicao inteira com 400. Preferir a recusa aqui, previsivel e
+    testavel, a descobrir na primeira revisao paga.
+
+    Nao traduz tipo nenhum: diferente do Gemini, o dialeto de schema da OpenAI e
+    JSON Schema padrao. Copia em vez de mutar — `SCHEMA_APONTAMENTOS` e uma
+    constante de modulo compartilhada com os outros provedores.
+    """
+    if not isinstance(schema, dict):
+        return schema
+
+    novo = {k: v for k, v in schema.items()}
+    if novo.get("type") == "object":
+        props = {
+            nome: schema_para_openai(sub)
+            for nome, sub in (novo.get("properties") or {}).items()
+        }
+        novo["properties"] = props
+        novo["additionalProperties"] = False
+        novo["required"] = list(props)
+    if novo.get("type") == "array" and isinstance(novo.get("items"), dict):
+        novo["items"] = schema_para_openai(novo["items"])
+    return novo
+
+
+class ProvedorOpenAI(ProvedorIA):
+    """
+    Provedor OpenAI, falado por HTTP cru — SEM dependencia nova.
+
+    Mesma decisao do Gemini, pelo mesmo motivo: a chamada de que precisamos e um
+    POST com JSON, e `httpx` ja existe no projeto. Dependencia nova entra quando
+    paga a propria conta.
+
+    Usa a **Responses API** (`POST /v1/responses`), que e a interface atual — e
+    nao `/v1/chat/completions`. Consequencias que aparecem no codigo:
+        - o turno vai em `input`, nao em `messages`;
+        - o schema vai em `text.format`, nao em `response_format`;
+        - a resposta vem em `output[]`, e o texto esta num item `message` com
+          `content[].type == "output_text"`.
+
+    Diferencas de comportamento registradas de proposito, porque afetam medicao:
+        - `IA_EFFORT`/`IA_THINKING` sao IGNORADOS aqui, como no Gemini. Mapear
+          no chute produziria comparacao invalida entre provedores, que e
+          justamente o que o gabarito (P2.7) existe para tornar possivel;
+        - a retentativa e NOSSA (`ErroTransienteIA`): sem SDK, ninguem retenta
+          429/503 por baixo;
+        - nao ha cache de prefixo explicito equivalente a `cache_control`.
+
+    ATENCAO: nunca exercitado contra a API real — so contra dublê, e verificado
+    contra o contrato **documentado** em 2026-08-06 (endpoint, formato de
+    `text.format`, forma de `output[]`, header `Authorization: Bearer`). A
+    primeira chamada real e do responsavel, por decisao de custo. O campo de
+    consumo (`usage`) foi o unico que a documentacao publica nao mostrou por
+    extenso: se ele vier com outro nome, o consumo sai ZERO e o log avisa —
+    ver `_somar_uso_da_resposta`.
+    """
+
+    nome = "openai"
+    ERROS_TRANSIENTES = (
+        ErroTransienteIA,
+        httpx.RemoteProtocolError,
+        httpx.ReadError,
+        httpx.ReadTimeout,
+        httpx.WriteError,
+        httpx.ConnectError,
+    )
+
+    _STATUS_TRANSIENTES = (429, 500, 502, 503, 504)
+
+    BASE_URL = "https://api.openai.com/v1"
+
+    def __init__(
+        self,
+        modelo: str,
+        cliente_http: Any | None = None,
+        chave: str | None = None,
+    ):
+        super().__init__(modelo)
+        self._chave = chave if chave is not None else os.getenv("OPENAI_API_KEY", "")
+        self._http = cliente_http or httpx.Client(timeout=600.0)
+        self._avisou_controles = False
+        self._avisou_uso = False
+
+    def _url(self) -> str:
+        return f"{self.BASE_URL}/responses"
+
+    def _cabecalhos(self) -> dict:
+        return {
+            "Authorization": f"Bearer {self._chave}",
+            "Content-Type": "application/json",
+        }
+
+    def _conferir_status(self, resposta: Any, contexto: str) -> None:
+        """Traduz o HTTP da OpenAI em erro nosso. Igual ao do Gemini."""
+        status = resposta.status_code
+        if status in self._STATUS_TRANSIENTES:
+            raise ErroTransienteIA(
+                f"{contexto}: openai respondeu HTTP {status} (transiente)."
+            )
+        if status >= 400:
+            # Mensagem sem o corpo da resposta, para nao vazar conteudo de
+            # cliente no log — mesma regra do Gemini.
+            raise ErroProvedorIA(
+                f"{contexto}: openai respondeu HTTP {status} "
+                f"para o modelo {self.modelo}.",
+                provedor=self.nome,
+                status=status,
+            )
+
+    def _texto_da_resposta(self, dados: dict, contexto: str) -> str:
+        """
+        Extrai o texto do `output[]`.
+
+        Percorre procurando o item `message` e, dentro dele, o bloco
+        `output_text`. Nao pega `output[0]` direto: a Responses API intercala
+        itens de outros tipos (raciocinio, chamada de ferramenta), e assumir a
+        posicao quebraria no dia em que um deles aparecer.
+        """
+        for item in dados.get("output") or []:
+            if item.get("type") != "message":
+                continue
+            for bloco in item.get("content") or []:
+                if bloco.get("type") == "output_text" and bloco.get("text"):
+                    return bloco["text"]
+
+        # Truncagem e o caso comum de resposta sem texto, e tem acao propria.
+        if dados.get("status") == "incomplete":
+            motivo = (dados.get("incomplete_details") or {}).get("reason", "?")
+            raise ErroProcessamento(
+                f"{contexto}: resposta da openai incompleta ({motivo}). "
+                f"Reduza IA_TAMANHO_LOTE."
+            )
+        raise ErroProcessamento(
+            f"{contexto}: resposta da openai sem bloco de texto."
+        )
+
+    def _somar_uso_da_resposta(self, dados: dict, contexto: str) -> None:
+        """
+        Contabiliza o consumo.
+
+        Se `usage` nao vier, o consumo fica ZERO — e zero silencioso e o defeito
+        que o P0.12 existe para impedir, porque e o numero que o teto mensal
+        soma para decidir se bloqueia o upload. Por isso o aviso alto e uma
+        unica vez por provedor: repetir a cada lote encheria o log sem
+        acrescentar informacao.
+        """
+        uso = dados.get("usage") or {}
+        if not uso:
+            if not self._avisou_uso:
+                logger.warning(
+                    "%s: resposta da openai sem bloco `usage`. O consumo desta "
+                    "revisao ficara SUBESTIMADO e o teto mensal (OPS-1) nao vai "
+                    "conta-lo. Conferir o nome do campo na API.", contexto,
+                )
+                self._avisou_uso = True
+            return
+
+        detalhes = uso.get("input_tokens_details") or {}
+        self._somar_uso(
+            Uso(
+                entrada=uso.get("input_tokens", 0) or 0,
+                saida=uso.get("output_tokens", 0) or 0,
+                cache_leitura=detalhes.get("cached_tokens", 0) or 0,
+            )
+        )
+
+    def _avisar_controles(self) -> None:
+        if (_IA_EFFORT or _IA_THINKING) and not self._avisou_controles:
+            logger.warning(
+                "IA_EFFORT/IA_THINKING estao definidos mas sao ignorados pelo "
+                "provedor openai — os controles nao tem equivalente 1:1. "
+                "A medicao entre provedores nao e comparavel por esses campos."
+            )
+            self._avisou_controles = True
+
+    def _formato(self, nome_schema: str, schema: dict) -> dict:
+        """`text.format` com o schema em modo strict."""
+        return {
+            "format": {
+                "type": "json_schema",
+                "name": nome_schema,
+                "strict": True,
+                "schema": schema_para_openai(schema),
+            }
+        }
+
+    def montar_corpo(self, system_prompt: str, lote: list[dict]) -> dict:
+        """Corpo do POST. Separado para o dublê poder conferi-lo sem rede."""
+        return {
+            "model": self.modelo,
+            "input": [
+                {"role": "system", "content": system_prompt},
+                {
+                    "role": "user",
+                    "content": INSTRUCAO_USUARIO
+                    + json.dumps(lote, ensure_ascii=False),
+                },
+            ],
+            "text": self._formato("apontamentos", SCHEMA_APONTAMENTOS),
+            "max_output_tokens": MAX_TOKENS_IA,
+        }
+
+    def revisar_lote(
+        self, system_prompt: str, lote: list[dict], numero_lote: int
+    ) -> list[dict]:
+        self._avisar_controles()
+        contexto = f"Lote {numero_lote}"
+
+        resposta = self._http.post(
+            self._url(),
+            headers=self._cabecalhos(),
+            json=self.montar_corpo(system_prompt, lote),
+        )
+        self._conferir_status(resposta, contexto)
+        dados = resposta.json()
+
+        texto = self._texto_da_resposta(dados, contexto)
+        apontamentos: list[dict] = json.loads(texto)["apontamentos"]
+        self._somar_uso_da_resposta(dados, contexto)
+
+        logger.info(
+            "Lote %d: %d fragmentos -> %d apontamentos (openai/%s).",
+            numero_lote, len(lote), len(apontamentos), self.modelo,
+        )
+        return apontamentos
+
+    def montar_corpo_visual(self, system_prompt: str, telas: "list[Tela]") -> dict:
+        """
+        Corpo da analise visual. A imagem vai como data URI em `input_image`.
+
+        O texto de cada tela acompanha a imagem no MESMO turno, pelo motivo
+        registrado em `Tela`: metade dos defeitos visuais so existe na relacao
+        entre os dois.
+        """
+        conteudo: list[dict] = []
+        for tela in telas:
+            conteudo.append(
+                {"type": "input_text", "text": f"Tela: {tela.identificador}"}
+            )
+            conteudo.append(
+                {
+                    "type": "input_image",
+                    "image_url": (
+                        f"data:{tela.mime};base64,"
+                        + base64.b64encode(tela.imagem).decode("ascii")
+                    ),
+                }
+            )
+            if tela.textos:
+                conteudo.append(
+                    {
+                        "type": "input_text",
+                        "text": "Textos desta tela: "
+                        + json.dumps(tela.textos, ensure_ascii=False),
+                    }
+                )
+
+        return {
+            "model": self.modelo,
+            "input": [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": conteudo},
+            ],
+            "text": self._formato("achados_visuais", SCHEMA_ACHADOS_VISUAIS),
+            "max_output_tokens": MAX_TOKENS_IA,
+        }
+
+    def analisar_telas(
+        self, system_prompt: str, telas: "list[Tela]", numero_lote: int
+    ) -> list[dict]:
+        validar_telas(telas)
+        self._avisar_controles()
+        contexto = f"Lote visual {numero_lote}"
+
+        resposta = self._http.post(
+            self._url(),
+            headers=self._cabecalhos(),
+            json=self.montar_corpo_visual(system_prompt, telas),
+        )
+        self._conferir_status(resposta, contexto)
+        dados = resposta.json()
+
+        texto = self._texto_da_resposta(dados, contexto)
+        achados: list[dict] = json.loads(texto)["achados"]
+        self._somar_uso_da_resposta(dados, contexto)
+
+        logger.info(
+            "Lote visual %d: %d telas -> %d achados (openai/%s).",
+            numero_lote, len(telas), len(achados), self.modelo,
+        )
+        return achados
+
+    def responder_json(
+        self,
+        system_prompt: str,
+        pergunta: str,
+        schema: dict,
+        rotulo: str,
+        documento: "Documento | None" = None,
+    ) -> dict:
+        if documento is not None:
+            # Levanta em vez de ignorar o documento: mandar so a pergunta faria
+            # a IA "ler" um guia que nunca recebeu e devolver regras inventadas
+            # com cara de extracao legitima. O formato de PDF na Responses API
+            # nao foi confirmado na documentacao publica em 2026-08-06, e chutar
+            # o campo produziria 400 na primeira execucao paga.
+            raise NotImplementedError(
+                "O provedor openai ainda nao envia documento (PDF). Use "
+                "IA_GUIA_PROVEDOR=anthropic ou gemini para a leitura de guia, "
+                "ou escolha outro provedor no Cadastro > Qual IA revisa o que."
+            )
+
+        self._avisar_controles()
+        corpo = {
+            "model": self.modelo,
+            "input": [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": pergunta},
+            ],
+            "text": self._formato("resposta", schema),
+            "max_output_tokens": MAX_TOKENS_IA,
+        }
+        resposta = self._http.post(
+            self._url(), headers=self._cabecalhos(), json=corpo
+        )
+        self._conferir_status(resposta, rotulo)
+        dados = resposta.json()
+
+        texto = self._texto_da_resposta(dados, rotulo)
+        self._somar_uso_da_resposta(dados, rotulo)
+        logger.info("%s: resposta estruturada (openai/%s).", rotulo, self.modelo)
+        return json.loads(texto)
+
+    def fechar(self) -> None:
+        fechar = getattr(self._http, "close", None)
+        if callable(fechar):
+            fechar()
+
+
 _FABRICAS: dict[str, type[ProvedorIA]] = {
     "anthropic": ProvedorAnthropic,
     "gemini": ProvedorGemini,
+    "openai": ProvedorOpenAI,
 }
 
 

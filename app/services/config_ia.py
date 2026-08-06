@@ -74,6 +74,7 @@ _FALLBACK = {
 _VAR_CHAVE = {
     "anthropic": "ANTHROPIC_API_KEY",
     "gemini": "GEMINI_API_KEY",
+    "openai": "OPENAI_API_KEY",
 }
 
 

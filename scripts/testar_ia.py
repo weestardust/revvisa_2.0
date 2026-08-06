@@ -842,6 +842,266 @@ def teste_roteamento_do_guia() -> None:
 
 
 # ---------------------------------------------------------------------------
+# 12. OpenAI: terceiro provedor da camada (2026-08-06)
+# ---------------------------------------------------------------------------
+def resposta_openai_ok(texto: str | None = None, **extra) -> _RespostaHTTP:
+    corpo = {
+        "output": [
+            # Item de outro tipo ANTES da mensagem, de proposito: a Responses
+            # API intercala raciocinio e chamadas de ferramenta, e um leitor que
+            # pegasse `output[0]` quebraria no primeiro modelo que pensa.
+            {"type": "reasoning", "summary": []},
+            {
+                "type": "message",
+                "role": "assistant",
+                "content": [
+                    {
+                        "type": "output_text",
+                        "text": texto if texto is not None
+                        else json.dumps(RESPOSTA_APONTAMENTOS),
+                    }
+                ],
+            },
+        ],
+        "usage": {
+            "input_tokens": 11,
+            "output_tokens": 22,
+            "input_tokens_details": {"cached_tokens": 3},
+        },
+    }
+    corpo.update(extra)
+    return _RespostaHTTP(200, corpo)
+
+
+def teste_requisicao_openai() -> None:
+    secao("12. OpenAI: a requisicao campo a campo (Responses API)")
+
+    http = ClienteHTTPFalso([resposta_openai_ok()])
+    p = ia.ProvedorOpenAI("gpt-5.6-terra", cliente_http=http, chave="sk-teste")
+    # `try` em volta: um leitor que assumisse `output[0]` LEVANTA aqui (o dublê
+    # põe um item de raciocínio antes da mensagem, como a API faz). Sem isto o
+    # script morre com stack em vez de dizer qual verificação quebrou — vermelho
+    # nos dois casos, mas só um deles diz o que aconteceu.
+    try:
+        saida = p.revisar_lote(PROMPT, LOTE, 1)
+    except Exception as e:  # noqa: BLE001
+        checar(False, "os apontamentos saem da resposta, mesmo com item de "
+                      "raciocinio antes", f"{type(e).__name__}: {e}")
+        return
+
+    checar(saida == RESPOSTA_APONTAMENTOS["apontamentos"],
+           "os apontamentos saem da resposta, mesmo com item de raciocinio antes")
+
+    chamada = http.chamadas[0]
+    checar(chamada["url"] == "https://api.openai.com/v1/responses",
+           "vai para a Responses API, nao para /chat/completions", chamada["url"])
+    checar(chamada["headers"].get("Authorization") == "Bearer sk-teste",
+           "a chave vai no header Authorization: Bearer")
+    corpo = chamada["json"]
+    checar(corpo["model"] == "gpt-5.6-terra", "o modelo vai no corpo")
+    checar([m["role"] for m in corpo["input"]] == ["system", "user"],
+           "o turno vai em `input` (system + user), nao em `messages`")
+    checar(corpo["input"][0]["content"] == PROMPT,
+           "o system prompt vai INTEIRO, byte a byte — a comparabilidade entre "
+           "provedores depende disto")
+    checar(corpo["input"][1]["content"].startswith(ia.INSTRUCAO_USUARIO),
+           "e a instrucao de usuario e a MESMA dos outros provedores")
+
+    fmt = corpo["text"]["format"]
+    checar(fmt["type"] == "json_schema" and fmt["strict"] is True,
+           "o schema vai em `text.format`, em modo strict")
+    checar("name" in fmt, "com `name`, que a API exige no modo strict")
+    checar(corpo.get("max_output_tokens") == ia.MAX_TOKENS_IA,
+           "e o teto de saida e o mesmo dos outros provedores")
+
+    # Consumo: o teto mensal (OPS-1) soma este numero para decidir se bloqueia.
+    checar(p.uso.entrada == 11 and p.uso.saida == 22 and p.uso.cache_leitura == 3,
+           "o consumo e contabilizado a partir de `usage`",
+           f"{p.uso}")
+
+
+def teste_schema_openai() -> None:
+    secao("12b. O schema em modo strict")
+
+    convertido = ia.schema_para_openai(ia.SCHEMA_APONTAMENTOS)
+    item = convertido["properties"]["apontamentos"]["items"]
+    checar(item["additionalProperties"] is False,
+           "todo objeto sai com additionalProperties=false (exigencia do strict)")
+    checar(set(item["required"]) == set(item["properties"]),
+           "e com TODOS os campos em `required` — a API recusa a requisicao "
+           "inteira se faltar um")
+
+    # Idempotencia: os nossos schemas ja nascem compativeis, entao a conversao
+    # nao pode mudar nada hoje. Se um dia mudar, e porque alguem acrescentou
+    # campo opcional — e a conversao esta ali justamente para isso.
+    checar(ia.schema_para_openai(convertido) == convertido,
+           "converter duas vezes da o mesmo resultado")
+
+    # O caso que a funcao existe para pegar: campo opcional acrescentado depois.
+    frouxo = {
+        "type": "object",
+        "properties": {"a": {"type": "string"}, "b": {"type": "string"}},
+        "required": ["a"],
+    }
+    ajustado = ia.schema_para_openai(frouxo)
+    checar(set(ajustado["required"]) == {"a", "b"}
+           and ajustado["additionalProperties"] is False,
+           "campo opcional acrescentado depois e corrigido, nao vira 400 na "
+           "primeira revisao paga")
+    checar(frouxo.get("additionalProperties") is None,
+           "e o schema ORIGINAL nao e mutado — e constante de modulo, "
+           "compartilhada com os outros provedores")
+
+
+def teste_erros_openai() -> None:
+    secao("12c. OpenAI: o que fazer quando a resposta nao serve")
+
+    # Transiente -> a camada de retentativa repete o MESMO lote.
+    for status in (429, 500, 502, 503, 504):
+        http = ClienteHTTPFalso([_RespostaHTTP(status, {})])
+        p = ia.ProvedorOpenAI("gpt-5.6-terra", cliente_http=http, chave="x")
+        try:
+            p.revisar_lote(PROMPT, LOTE, 1)
+            checar(False, f"HTTP {status} vira erro transiente")
+        except ia.ErroTransienteIA:
+            checar(True, f"HTTP {status} vira erro transiente (vale repetir)")
+        except Exception as e:
+            checar(False, f"HTTP {status} vira erro transiente", repr(e))
+
+    # 404 (modelo inexistente) NAO e transiente: repetir 3x nao conserta.
+    http = ClienteHTTPFalso([_RespostaHTTP(404, {})])
+    p = ia.ProvedorOpenAI("gpt-nao-existe", cliente_http=http, chave="x")
+    try:
+        p.revisar_lote(PROMPT, LOTE, 1)
+        checar(False, "HTTP 404 nao e transiente")
+    except ia.ErroProvedorIA as e:
+        checar(e.status == 404 and e.provedor == "openai",
+               "HTTP 404 vira ErroProvedorIA (nao adianta repetir)")
+        checar("gpt-nao-existe" in str(e) and "modelo" in str(e).lower(),
+               "e a mensagem diz QUAL modelo o fornecedor recusou", str(e))
+        checar("openai" in classificar_erro_de_ia(e).mensagem.lower()
+               or "modelo" in classificar_erro_de_ia(e).mensagem.lower(),
+               "e `erros.py` traduz isso para quem clicou",
+               classificar_erro_de_ia(e).mensagem)
+
+    # Resposta truncada tem acao propria, diferente de "sem texto".
+    http = ClienteHTTPFalso([_RespostaHTTP(200, {
+        "output": [], "status": "incomplete",
+        "incomplete_details": {"reason": "max_output_tokens"},
+    })])
+    p = ia.ProvedorOpenAI("gpt-5.6-terra", cliente_http=http, chave="x")
+    try:
+        p.revisar_lote(PROMPT, LOTE, 1)
+        checar(False, "resposta truncada e recusada")
+    except ErroProcessamento as e:
+        checar("IA_TAMANHO_LOTE" in str(e),
+               "resposta truncada diz o que ajustar, nao so que falhou", str(e))
+
+    # Sem `usage`: o consumo fica zero, e isso PRECISA aparecer no log — e o
+    # numero que o teto mensal soma.
+    http = ClienteHTTPFalso([_RespostaHTTP(200, {
+        "output": [{"type": "message", "content": [
+            {"type": "output_text", "text": json.dumps(RESPOSTA_APONTAMENTOS)}]}],
+    })])
+    p = ia.ProvedorOpenAI("gpt-5.6-terra", cliente_http=http, chave="x")
+    p.revisar_lote(PROMPT, LOTE, 1)
+    checar(p.uso.entrada == 0 and p.uso.saida == 0,
+           "sem `usage`, o consumo fica zero (e o log avisa) — nao inventa numero")
+
+
+def teste_openai_na_camada() -> None:
+    secao("12d. OpenAI integrada a camada, sem caso especial")
+
+    checar("openai" in ia.provedores_conhecidos(),
+           "a fabrica conhece o provedor — e a tela do CFG-1 o oferece sozinha")
+    p = ia.criar_provedor("openai", modelo="gpt-5.6-terra",
+                          cliente_http=ClienteHTTPFalso([]), chave="x")
+    checar(isinstance(p, ia.ProvedorOpenAI), "criar_provedor('openai') funciona")
+
+    # MOD-1 vale para o provedor novo, nos dois sentidos. Os `extras` sao os de
+    # cada provedor: passar os de todos juntos faria a construcao explodir com
+    # TypeError se a trava fosse removida, e o teste ficaria vermelho pelo
+    # motivo errado (foi o que a mutacao mostrou).
+    extras_de = {
+        "openai": {"cliente_http": ClienteHTTPFalso([]), "chave": "x"},
+        "gemini": {"cliente_http": ClienteHTTPFalso([]), "chave": "x"},
+        "anthropic": {"client": ClienteAnthropicFalso()},
+    }
+    for provedor, modelo, dono in (
+        ("openai", "claude-sonnet-5", "anthropic"),
+        ("openai", "gemini-3.5-flash", "gemini"),
+        ("anthropic", "gpt-5.6-terra", "openai"),
+        ("gemini", "gpt-5.6-luna", "openai"),
+    ):
+        try:
+            ia.criar_provedor(provedor, modelo=modelo, **extras_de[provedor])
+            checar(False, f"MOD-1 vale para openai: '{modelo}' com "
+                          f"'{provedor}' e recusado nomeando os dois lados",
+                   "a construcao foi aceita")
+        except ErroProcessamento as e:
+            checar(dono in str(e) and provedor in str(e),
+                   f"MOD-1 vale para openai: '{modelo}' com '{provedor}' "
+                   f"e recusado nomeando os dois lados", str(e))
+
+    checar(ia.provedor_dono_do_modelo("gpt-5.6-sol") == "openai",
+           "o dono de `gpt-*` e a openai")
+    checar(ia.provedor_dono_do_modelo("o-alguma-coisa") is None,
+           "e prefixo de uma letra NAO entra: casaria com nome de qualquer "
+           "fornecedor futuro")
+
+    # Credencial e teto: os dois sao genericos por provedor, e o openai entra
+    # sem tocar em nenhum dos dois modulos.
+    from app.services import config_ia, custos
+    checar(config_ia.variavel_de_chave("openai") == "OPENAI_API_KEY",
+           "a tela sabe QUAL variavel cobrar quando falta credencial")
+    antes = os.environ.get("IA_TETO_USD_OPENAI")
+    os.environ["IA_TETO_USD_OPENAI"] = "40"
+    try:
+        checar(custos.teto_do_provedor("openai") == 40.0,
+               "e o teto mensal do OPS-1 funciona para o provedor novo "
+               "sem tocar em custos.py")
+    finally:
+        if antes is None:
+            os.environ.pop("IA_TETO_USD_OPENAI", None)
+        else:
+            os.environ["IA_TETO_USD_OPENAI"] = antes
+
+
+def teste_openai_guia_recusa() -> None:
+    secao("12e. Leitura de guia: recusa explicita, nunca silenciosa")
+
+    http = ClienteHTTPFalso([resposta_openai_ok(texto='{"ok": true}')])
+    p = ia.ProvedorOpenAI("gpt-5.6-terra", cliente_http=http, chave="x")
+
+    # Sem documento, `responder_json` funciona normalmente (parecer, etc).
+    saida = p.responder_json("sys", "pergunta", {"type": "object",
+                                                 "properties": {"ok": {"type": "boolean"}}},
+                             "rotulo")
+    checar(saida == {"ok": True}, "responder_json sem documento funciona")
+
+    # Com documento, LEVANTA. Ignorar o PDF faria a IA "ler" um guia que nunca
+    # recebeu e devolver regras inventadas com cara de extracao legitima.
+    doc = ia.Documento(dados=b"%PDF-1.4", mime="application/pdf")
+    try:
+        p.responder_json("sys", "p", {"type": "object", "properties": {}},
+                         "guia 1", documento=doc)
+        checar(False, "com documento, RECUSA explicita — a alternativa seria a "
+                      "IA inventar regras a partir de um guia que nunca recebeu",
+               "a chamada foi aceita e o PDF foi IGNORADO em silencio")
+    except NotImplementedError as e:
+        checar("documento" in str(e).lower() or "pdf" in str(e).lower(),
+               "com documento, RECUSA explicita — a alternativa seria a IA "
+               "inventar regras a partir de um guia que nunca recebeu",
+               str(e))
+        checar("anthropic" in str(e) or "gemini" in str(e),
+               "e a mensagem diz qual provedor usar no lugar", str(e))
+    except Exception as e:  # noqa: BLE001
+        checar(False, "com documento, a recusa e NotImplementedError (e nao "
+                      "um erro qualquer que a tela nao sabe traduzir)",
+               f"{type(e).__name__}: {e}")
+
+
+# ---------------------------------------------------------------------------
 def main() -> int:
     print("=" * 70)
     print("TESTE DA CAMADA DE PROVEDOR DE IA (P7.1 / RF-052) — CUSTO ZERO")
@@ -858,6 +1118,11 @@ def main() -> int:
     teste_worker()
     teste_documento()
     teste_roteamento_do_guia()
+    teste_requisicao_openai()
+    teste_schema_openai()
+    teste_erros_openai()
+    teste_openai_na_camada()
+    teste_openai_guia_recusa()
 
     print("\n" + "=" * 70)
     if _falhas:
@@ -870,9 +1135,12 @@ def main() -> int:
     print(f"TODAS AS {_ok} VERIFICACOES PASSARAM.")
     print("=" * 70)
     print()
-    print("Nenhuma chamada paga foi feita. O adaptador do Gemini foi verificado")
-    print("contra o contrato documentado da API, NAO contra a API real — a")
-    print("primeira execucao real segue pendente, por decisao de custo.")
+    print("Nenhuma chamada paga foi feita. Os adaptadores do Gemini e da OpenAI")
+    print("foram verificados contra o contrato DOCUMENTADO da API, nao contra a")
+    print("API real. Para a OpenAI, o unico campo que a documentacao publica nao")
+    print("mostrou por extenso foi o bloco `usage`: se ele vier com outro nome, o")
+    print("consumo sai ZERO e o log avisa (verificado na secao 12c). A primeira")
+    print("execucao real segue pendente, por decisao de custo.")
     return 0
 
 
