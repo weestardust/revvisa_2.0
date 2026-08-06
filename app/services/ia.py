@@ -74,6 +74,39 @@ MODELOS_PADRAO: dict[str, str] = {
     "gemini": "gemini-3.5-flash",
 }
 
+# Prefixo publicado do nome de modelo, por provedor. Serve para UMA coisa so:
+# recusar o cruzamento provedor x modelo.
+#
+# Por que existe (achado de 2026-08-06, em uso real): o responsavel trocou
+# `IA_TEXTO_PROVEDOR=gemini` por `anthropic` e o `IA_TEXTO_MODELO` ficou como
+# estava. O sistema mandou `model: "gemini-3.5-flash"` para a API da Anthropic,
+# que respondeu 404 em TODOS os 5 lotes — a revisao #47 morreu com 0 token e a
+# tela disse apenas "a IA recusou ou nao respondeu". Trocar de provedor sao
+# duas linhas, e esquecer a segunda nao acusava nada antes da primeira chamada.
+#
+# A regra e deliberadamente ASSIMETRICA: recusa apenas o modelo cujo prefixo
+# pertence, comprovadamente, a OUTRO provedor conhecido. Nome que nao casa com
+# prefixo nenhum PASSA — uma lista de modelos validos envelheceria e recusaria
+# modelo novo e legitimo, que e o defeito oposto e pior (bloquear trabalho que
+# funciona). Aqui so se afirma o que se sabe: `claude-*` nao e do Google.
+_PREFIXOS_DE_MODELO: dict[str, tuple[str, ...]] = {
+    "anthropic": ("claude",),
+    "gemini": ("gemini",),
+}
+
+
+def provedor_dono_do_modelo(modelo: str) -> str | None:
+    """
+    Provedor a que o nome do modelo pertence, ou None se nao se sabe.
+
+    None significa "nao reconheco este nome", NAO "modelo invalido".
+    """
+    baixo = modelo.strip().lower()
+    for nome, prefixos in _PREFIXOS_DE_MODELO.items():
+        if baixo.startswith(prefixos):
+            return nome
+    return None
+
 # Teto de saida por chamada. Mesmo valor de antes do P7.1.
 MAX_TOKENS_IA: int = 64000
 
@@ -1252,6 +1285,23 @@ def criar_provedor(
             f"Nenhum modelo definido para o provedor '{nome}'. "
             "Defina IA_TEXTO_MODELO."
         )
+
+    # Cruzamento provedor x modelo (2026-08-06). Recusar aqui e o unico ponto
+    # que serve aos TRES caminhos de IA — texto, visual e guia resolvem nome e
+    # modelo por conta propria, mas todos constroem por esta fabrica.
+    # A frase "pertence ao provedor" e catalogada em `app/core/erros.py`: sem
+    # isso a recusa viraria 500 no caminho de guia, que responde a um clique.
+    dono = provedor_dono_do_modelo(escolhido)
+    if dono is not None and dono != nome:
+        raise ErroProcessamento(
+            f"O modelo '{escolhido}' pertence ao provedor '{dono}', mas o "
+            f"provedor configurado e '{nome}'. Trocar de provedor exige "
+            f"trocar o modelo junto: ajuste IA_TEXTO_MODELO (ou "
+            f"IA_VISUAL_MODELO / IA_GUIA_MODELO) no arquivo .env e reinicie a "
+            f"API e o worker. Modelo padrao de '{nome}': "
+            f"{MODELOS_PADRAO.get(nome, '(nenhum)')}."
+        )
+
     return fabrica(escolhido, **extras)
 
 

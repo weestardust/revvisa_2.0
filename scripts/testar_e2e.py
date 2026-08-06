@@ -979,8 +979,16 @@ def teste_todos_os_lotes_perdidos(db, cli, projeto) -> None:
         def revisar_lote(self, system_prompt, lote, numero_lote):
             from app.core.erros import ErroFornecedorIA
 
+            # `status_http`, e nao `status` (2026-08-06). Este dubla nasceu com
+            # `status=400` e levantava um `TypeError` na propria construcao da
+            # excecao: por mais de tres dias esta secao ficou VERDE provando
+            # que "lote que quebra vira Falha" com um lote que quebrava pelo
+            # defeito do dubla, nao pela recusa de credito que ele simula. O
+            # que o revelou foi passar a exigir a CAUSA no texto entregue —
+            # `bool(rev.erro)` era verdadeiro para os dois mundos.
             raise ErroFornecedorIA(
-                "Your credit balance is too low to access the API.", status=400
+                "Your credit balance is too low to access the API.",
+                status_http=400,
             )
 
     dubla = SempreQuebra()
@@ -1005,6 +1013,18 @@ def teste_todos_os_lotes_perdidos(db, cli, projeto) -> None:
     checar(
         bool(rev.erro),
         "o motivo ficou gravado na revisao, nao so no terminal do worker",
+        f"erro={rev.erro!r}",
+    )
+    # A CAUSA, e nao so "algo deu errado" (2026-08-06). Ate esta data a
+    # mensagem de todos-os-lotes-perdidos era fixa — "a IA recusou ou nao
+    # respondeu" mais um "verifique o provedor" vago —, e a causa real de cada
+    # lote morria no `logger.exception`. Aqui o dubla levanta uma recusa por
+    # falta de credito: se o texto entregue nao disser "credito", a causa nao
+    # atravessou o caminho (worker -> banco -> rota) e o revisor volta a nao
+    # ter o que fazer com a falha.
+    checar(
+        "credito" in (rev.erro or "").lower(),
+        "e a causa REAL do lote atravessa ate o banco (nao so 'a IA recusou')",
         f"erro={rev.erro!r}",
     )
     r = cli.get(f"/api/v1/revisoes/{corpo['revisao_id']}/status")

@@ -2262,7 +2262,7 @@ def _revisar_fragmentos(
     )
 
     try:
-        apontamentos, lotes_perdidos, total = _executar_lotes(
+        apontamentos, lotes_perdidos, total, causas = _executar_lotes(
             provedor, system_prompt, lotes, revisao_id
         )
     finally:
@@ -2297,10 +2297,26 @@ def _revisar_fragmentos(
     # nao achamos nada", que e a leitura mais perigosa possivel: o revisor
     # aprova um material que ninguem revisou.
     if total and lotes_perdidos == total:
+        # A CAUSA vem junto (2026-08-06). Antes esta mensagem era tudo o que
+        # existia, e ela nao distingue "conta sem credito" de "modelo de outro
+        # provedor" de "lote grande demais" — as tres viram o mesmo texto, com
+        # a mesma instrucao vaga de "verifique o provedor". Na revisao #47 a
+        # verdade era um HTTP 404 de modelo, escrita em UM lugar: o log do
+        # worker, terminal a que quem clicou quase nunca tem acesso (a mesma
+        # forma de falha de 2026-08-01). Cada lote perdido e engolido de
+        # proposito para nao descartar os outros, e o preco disso era a causa
+        # morrer no `logger.exception`.
+        #
+        # `classificar_erro_de_ia` e o mesmo tradutor que o nivel da tarefa usa
+        # — aqui a excecao NAO subiu, entao ninguem a traduziria.
+        if causas:
+            detalhe = " " + classificar_erro_de_ia(causas[0]).mensagem
+        else:
+            detalhe = (" Verifique o provedor de IA configurado e tente de "
+                       "novo.")
         raise ErroProcessamento(
             f"Nenhum dos {total} lote(s) pode ser revisado — a IA recusou ou "
-            "nao respondeu a todas as chamadas. Verifique o provedor de IA "
-            "configurado e tente de novo."
+            f"nao respondeu a nenhuma das chamadas.{detalhe}"
         )
 
     return apontamentos, parcial
@@ -2321,12 +2337,21 @@ def _executar_lotes(
     do prompt) e o tratamento de lote perdido dos achados W.2.
 
     Returns:
-        (apontamentos, lotes_perdidos, total_de_lotes)
+        (apontamentos, lotes_perdidos, total_de_lotes, causas)
+
+    `causas` traz a excecao de cada lote perdido, na ordem em que falharam. Ela
+    existe porque o `except` de cada lote e deliberadamente largo — um lote
+    perdido nao pode descartar os outros — e, sem guardar nada, a unica pista
+    do motivo ficava no log do worker. Quem chama usa a PRIMEIRA para dizer a
+    causa quando todos se perdem.
     """
     inicio = time.monotonic()
     apontamentos: list[dict] = []
     total = len(lotes)
     lotes_perdidos = 0
+    # Sem trava: os dois `except` que a alimentam rodam na thread principal (o
+    # lote 1 antes do pool, os demais em `futuro.result()`), nunca nas threads.
+    causas: list[Exception] = []
 
     # --- Lote 1 sozinho: ele GRAVA o cache do prompt ----------------------
     # Ordem deliberada. Se todos os lotes saissem juntos, nenhum conseguiria
@@ -2342,7 +2367,7 @@ def _executar_lotes(
     except RevisaoCancelada:
         # Pedido explicito do usuario: propaga, igual aos lotes 2+ abaixo.
         raise
-    except Exception:
+    except Exception as e:
         # Mesmo tratamento dos lotes 2+ (auditoria tecnica, achado W.2): antes,
         # uma excecao aqui (ex.: resposta da IA sem bloco de texto, JSON
         # malformado) abortava a revisao INTEIRA com zero apontamentos, mesmo
@@ -2357,6 +2382,7 @@ def _executar_lotes(
             "com os demais lotes."
         )
         lotes_perdidos += 1
+        causas.append(e)
 
     # --- Lotes restantes em paralelo --------------------------------------
     # Os lotes sao independentes: nenhum precisa do resultado do outro. Em
@@ -2399,7 +2425,7 @@ def _executar_lotes(
                     # Antes de `Exception`, senao o cancelamento seria contado
                     # como lote perdido e a revisao terminaria como PARCIAL.
                     cancelada = True
-                except Exception:
+                except Exception as e:
                     # Um lote perdido nao pode descartar os outros. Antes,
                     # qualquer falha abortava a revisao inteira e jogava fora
                     # o resultado — e o custo — de todos os lotes concluidos.
@@ -2410,6 +2436,7 @@ def _executar_lotes(
                         "PARCIAL com os demais lotes.", numero,
                     )
                     lotes_perdidos += 1
+                    causas.append(e)
 
     if cancelada:
         # Levantado depois do pool para que nenhuma thread fique orfa. Os
@@ -2422,7 +2449,7 @@ def _executar_lotes(
         "Revisao por IA concluida em %.1fs (%d de %d lote(s), %d apontamentos).",
         time.monotonic() - inicio, total - lotes_perdidos, total, len(apontamentos),
     )
-    return apontamentos, lotes_perdidos, total
+    return apontamentos, lotes_perdidos, total, causas
 
 
 # ---------------------------------------------------------------------------

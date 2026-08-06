@@ -813,9 +813,9 @@ def main() -> int:
     print("\n4b. Todos os lotes perdidos = Falha, nao 'Parcial'")
     import app.worker.tasks as tasks
 
-    def executar_falso(perdidos, total):
+    def executar_falso(perdidos, total, causas=()):
         """Substitui `_executar_lotes` para simular N lotes perdidos."""
-        return lambda *a, **kw: ([], perdidos, total)
+        return lambda *a, **kw: ([], perdidos, total, list(causas))
 
     original = tasks._executar_lotes
     try:
@@ -830,12 +830,53 @@ def main() -> int:
             checar("Nenhum dos 3 lote" in str(e),
                    "3 de 3 lotes perdidos levanta ErroProcessamento", str(e))
             checar("provedor de IA" in str(e),
-                   "e a mensagem aponta para onde olhar")
+                   "sem causa registrada, a mensagem ao menos diz onde olhar")
+
+        # --- 4c. E quando HA causa, ela vai junto (2026-08-06) -------------
+        # Achado em uso real: o responsavel trocou o provedor para `anthropic`
+        # e deixou `IA_TEXTO_MODELO=gemini-3.5-flash`. Os 5 lotes da revisao
+        # #47 levaram HTTP 404, e a tela disse so "a IA recusou ou nao
+        # respondeu" — a causa existia unicamente no log do worker. O `except`
+        # de cada lote e largo de proposito (um lote perdido nao pode
+        # descartar os outros), e o preco era a causa morrer ali.
+        #
+        # Duas causas DIFERENTES no mesmo teste, porque a assercao que importa
+        # nao e "tem texto a mais": e que o texto MUDA com o motivo. Uma causa
+        # so ficaria verde com a mensagem chumbada.
+        print("\n4c. Com todos os lotes perdidos, a CAUSA chega a quem clicou")
+        from app.services.ia import ErroProvedorIA
+
+        casos = [
+            (ErroProvedorIA("gemini respondeu HTTP 404 para o modelo x",
+                            provedor="gemini", status=404),
+             "IA_TEXTO_MODELO", "modelo inexistente vira instrucao de .env"),
+            (Exception("Your credit balance is too low to access the API."),
+             "credito", "conta sem credito vira 'sem credito', nao 404"),
+        ]
+        mensagens = []
+        for causa, esperado, descricao in casos:
+            tasks._executar_lotes = executar_falso(2, 2, [causa])
+            try:
+                tasks._revisar_fragmentos(
+                    [{"id": 1, "arquivo": "a.html", "texto": "x"}],
+                    [], 1, criterios=None, ao_consumir=None,
+                )
+                checar(False, descricao, "nao levantou")
+            except ErroProcessamento as e:
+                mensagens.append(str(e))
+                checar(esperado in str(e), descricao, str(e))
+                checar("Nenhum dos 2 lote" in str(e),
+                       f"{descricao}: a contagem de lotes continua na mensagem")
+
+        checar(len(mensagens) == 2 and mensagens[0] != mensagens[1],
+               "causas diferentes produzem mensagens diferentes "
+               "(sem isto, texto chumbado passaria)")
 
         # Perda PARCIAL continua sendo parcial: o relatorio existe e vale,
         # so nao cobre tudo. Transformar isso em falha jogaria fora trabalho
-        # ja pago.
-        tasks._executar_lotes = executar_falso(1, 3)
+        # ja pago. Causa registrada NAO muda isso — ha relatorio a entregar.
+        tasks._executar_lotes = executar_falso(
+            1, 3, [Exception("Your credit balance is too low.")])
         _apont, parcial = tasks._revisar_fragmentos(
             [{"id": 1, "arquivo": "a.html", "texto": "x"}],
             [], 1, criterios=None, ao_consumir=None,
@@ -844,6 +885,51 @@ def main() -> int:
                "1 de 3 lotes perdidos continua sendo PARCIAL (nao vira falha)")
     finally:
         tasks._executar_lotes = original
+
+    # --- 4d. Quem COLETA as causas, com mais de um lote ------------------
+    # As verificacoes 4b/4c acima substituem `_executar_lotes` por um dubla:
+    # elas provam o CONSUMIDOR (a mensagem usa a causa) e nao podem, por
+    # construcao, provar o PRODUTOR. Descoberto por mutacao — apagar os dois
+    # `causas.append(e)` deixava esta secao inteira VERDE.
+    #
+    # Os dois ramos importam, e sao codigo diferente: o lote 1 roda sozinho
+    # antes do pool (para gravar o cache do prompt) e os demais no
+    # ThreadPoolExecutor. A revisao #47 tinha CINCO lotes — exercitar so o
+    # primeiro deixaria sem cobertura justamente o caminho do caso real.
+    print("\n4d. `_executar_lotes` coleta a causa de CADA lote perdido")
+
+    class ProvedorQueSempreQuebra:
+        nome = "dubla"
+        modelo = "dubla-1"
+        ERROS_TRANSIENTES: tuple = ()  # nao transiente: sobe na 1a tentativa
+
+        def __init__(self):
+            self.chamadas = 0
+
+        def revisar_lote(self, system_prompt, lote, numero_lote):
+            self.chamadas += 1
+            raise RuntimeError(f"lote {numero_lote} quebrou de proposito")
+
+        def fechar(self):
+            pass
+
+    prov = ProvedorQueSempreQuebra()
+    lotes_falsos = [[{"id": i, "arquivo": "a.html", "texto": "x"}]
+                    for i in range(1, 4)]
+    _ap, perdidos, total_lotes, causas_reais = tasks._executar_lotes(
+        prov, "PROMPT", lotes_falsos, 1
+    )
+    checar(perdidos == 3 and total_lotes == 3,
+           "os 3 lotes sao contados como perdidos", f"{perdidos}/{total_lotes}")
+    checar(len(causas_reais) == 3,
+           "e a causa de CADA um foi guardada (nao so a do primeiro)",
+           f"{len(causas_reais)} causa(s)")
+    textos = " | ".join(str(c) for c in causas_reais)
+    for numero in (1, 2, 3):
+        checar(f"lote {numero} quebrou" in textos,
+               f"a causa do lote {numero} esta entre as guardadas "
+               f"({'antes do pool' if numero == 1 else 'dentro do pool'})",
+               textos)
 
     # --- 5. O campo sai no /status ---------------------------------------
     print("\n5. O motivo sai no endpoint que a tela consulta")

@@ -47,7 +47,10 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from app.core.erros import ErroProcessamento  # noqa: E402
+from app.core.erros import (  # noqa: E402
+    ErroProcessamento,
+    classificar_erro_de_ia,
+)
 from app.db.models import (  # noqa: E402
     CategoriaApontamento,
     SeveridadeApontamento,
@@ -274,6 +277,63 @@ def teste_fabrica() -> None:
         except ErroProcessamento as e:
             checar("IA_TEXTO_MODELO" in str(e),
                    "modelo vazio e recusado, apontando a variavel a definir")
+
+        # --- Cruzamento provedor x modelo (2026-08-06) ---------------------
+        # Achado em uso real, na revisao #47: o responsavel trocou
+        # `IA_TEXTO_PROVEDOR=gemini` por `anthropic` e o `IA_TEXTO_MODELO`
+        # ficou `gemini-3.5-flash`. O sistema mandou nome de modelo do Google
+        # para a API da Anthropic e levou 404 nos 5 lotes — 0 token, revisao
+        # perdida, e nada acusava antes da primeira chamada.
+        #
+        # Os DOIS sentidos, sempre: uma regra escrita de um lado so ficaria
+        # verde deixando passar exatamente o caso simetrico.
+        # Os `extras` sao os de cada provedor: se a trava fosse removida, a
+        # construcao seguiria adiante e o teste ficaria vermelho na ASSERCAO,
+        # nao num TypeError de argumento trocado.
+        for provedor_nome, modelo_errado, dono, extras in (
+            ("anthropic", "gemini-3.5-flash", "gemini", {"client": cliente}),
+            ("gemini", "claude-sonnet-5", "anthropic",
+             {"cliente_http": ClienteHTTPFalso([]), "chave": "x"}),
+        ):
+            try:
+                ia.criar_provedor(provedor_nome, modelo=modelo_errado, **extras)
+                checar(False,
+                       f"'{modelo_errado}' e recusado com provedor "
+                       f"'{provedor_nome}'")
+            except ErroProcessamento as e:
+                checar(dono in str(e) and provedor_nome in str(e),
+                       f"'{modelo_errado}' com provedor '{provedor_nome}' e "
+                       f"recusado, nomeando os dois lados", str(e))
+                checar("MODELO" in str(e),
+                       f"'{modelo_errado}': a recusa diz QUAL variavel ajustar")
+                # `erros.py` tem de reconhecer a frase: sem isso a recusa vira
+                # 500 no caminho de guia, que responde a um clique de botao.
+                traduzido = classificar_erro_de_ia(e)
+                checar("OUTRO provedor" in traduzido.mensagem,
+                       f"'{modelo_errado}': a recusa e catalogada em erros.py "
+                       f"(senao viraria 500 na tela)", traduzido.mensagem)
+                checar(traduzido.status_http == 502,
+                       f"'{modelo_errado}': erro de configuracao devolve 502, "
+                       f"nunca 500")
+
+        # O par CERTO passa — a regra nao pode barrar o caminho normal.
+        checar(isinstance(
+            ia.criar_provedor("anthropic", modelo="claude-sonnet-5",
+                              client=cliente), ia.ProvedorAnthropic),
+            "o par certo (anthropic + claude-*) continua passando")
+
+        # Nome que a regra NAO conhece passa: uma lista de modelos validos
+        # envelheceria e recusaria modelo novo e legitimo — defeito pior, por
+        # bloquear trabalho que funciona. Aqui so se afirma o que se sabe.
+        checar(ia.provedor_dono_do_modelo("modelo-que-nao-existe") is None,
+               "modelo de nome desconhecido nao e atribuido a provedor nenhum")
+        checar(isinstance(
+            ia.criar_provedor("anthropic", modelo="claude-next-9",
+                              client=cliente), ia.ProvedorAnthropic),
+            "modelo Claude que ainda nao existe na tabela passa (nao ha lista "
+            "fechada de modelos validos)")
+        checar(ia.provedor_dono_do_modelo("CLAUDE-Sonnet-5") == "anthropic",
+               "a deteccao do dono ignora caixa (o .env e escrito a mao)")
     finally:
         restaurar(antes)
 

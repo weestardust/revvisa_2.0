@@ -101,6 +101,34 @@ _SINAIS: tuple[tuple[tuple[str, ...], int, str], ...] = (
         "anthropic, gemini) e reinicie a API e o worker.",
     ),
     (
+        # Tambem configuracao nossa, e a chamada nem sai: modelo de um provedor
+        # com o outro provedor ligado. Levantado por `ia.criar_provedor` (ver o
+        # comentario de `_PREFIXOS_DE_MODELO`). Pelas mesmas razoes de ordem do
+        # bloco acima, vem antes das recusas de fornecedor.
+        ("pertence ao provedor",),
+        502,
+        "O modelo de IA configurado e de OUTRO provedor. Trocar de provedor "
+        "exige trocar o modelo junto: confira IA_TEXTO_MODELO (e "
+        "IA_VISUAL_MODELO / IA_GUIA_MODELO) no arquivo .env e reinicie a API e "
+        "o worker. O detalhe tecnico abaixo diz qual modelo e qual provedor.",
+    ),
+    (
+        # Rede para o que a trava acima NAO pega: nome no formato certo e
+        # inexistente de fato (`claude-sonnet-6`, modelo aposentado, modelo nao
+        # liberado para o projeto). Aqui a chamada saiu e o fornecedor recusou.
+        # A Anthropic manda `NotFoundError` com `Error code: 404`; o Gemini,
+        # sem SDK, chega como "gemini respondeu HTTP 404 para o modelo X"
+        # (`ProvedorGemini._conferir_status`). Deliberadamente sem a marca
+        # "404" solta: numero curto casa por acidente em texto de terceiro.
+        ("not_found_error", "notfounderror", "error code: 404", "http 404",
+         "is not found for api version"),
+        502,
+        "O modelo de IA configurado nao existe no fornecedor (404). Confira "
+        "IA_TEXTO_MODELO (e IA_VISUAL_MODELO / IA_GUIA_MODELO) no arquivo .env "
+        "— nome com erro de digitacao, modelo aposentado ou nao liberado para "
+        "esta conta — e reinicie a API e o worker.",
+    ),
+    (
         ("rate_limit", "ratelimit", "resource_exhausted", "resourceexhausted",
          "too many requests", "429"),
         429,
