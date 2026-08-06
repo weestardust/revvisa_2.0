@@ -99,6 +99,64 @@ a lista à mão divergir em silêncio.
 
 **Nada disto rodou com IA real** — a economia é calculada sobre os fragmentos.
 
+## Trocar de provedor são duas linhas (MOD-1 / OBS-1 — ✅ 2026-08-06, tarde)
+
+Relato do responsável: *"alterei o provedor para antrophic e tentei fazer nova
+revisão, mas recebi esse erro"*. O `.env` estava com
+`IA_TEXTO_PROVEDOR=anthropic` e **`IA_TEXTO_MODELO=gemini-3.5-flash`** — o
+provedor foi trocado, o modelo não. O sistema mandou nome de modelo do Google
+para a API da Anthropic: **HTTP 404 nos 5 lotes da #47, 0 token, US$ 0**. A #46,
+quinze minutos antes, é o mesmo material no Gemini: `Concluido`, 54.099 tokens.
+
+- **MOD-1 (`ia.py`)** — o cruzamento é recusado em `criar_provedor`, **antes da
+  primeira chamada**, e esse é o **único** ponto que serve aos três caminhos
+  (texto, visual e guia resolvem modelo sozinhos, mas todos constroem ali). A
+  regra é **assimétrica de propósito**: recusa só o modelo cujo prefixo é
+  comprovadamente de **outro** provedor conhecido — `claude-next-9` e qualquer
+  nome desconhecido **passam**. Lista de modelos válidos seria o óbvio e seria
+  pior: envelhece e passa a bloquear modelo novo e legítimo, que é o defeito
+  oposto e mais caro. A frase é catalogada em `erros.py` porque sem isso a
+  recusa vira **500** no caminho de guia, que responde a um clique. Mais uma
+  rede para o que a trava não pega (`claude-sonnet-6` digitado errado, modelo
+  aposentado): 404 do fornecedor nas duas formas — `NotFoundError` do SDK e
+  `gemini respondeu HTTP 404`. **Sem a marca `"404"` solta**: três dígitos casam
+  por acidente numa classificação por substring.
+- **OBS-1 (`tasks.py`)** — a mensagem de "nenhum lote pôde ser revisado" era
+  **fixa**: a mesma para conta sem crédito, modelo errado e lote grande demais,
+  com um *"verifique o provedor"* vago. A causa existia num lugar só, o
+  `logger.exception` do worker. Volta nova na família de 2026-08-01: a
+  informação não deixou de ser registrada, foi **engolida por um `except` que
+  existe por um bom motivo** — um lote perdido não pode descartar os outros.
+  `_executar_lotes` passou a devolver as exceções, e a primeira é traduzida por
+  `classificar_erro_de_ia`, o mesmo tradutor que o nível da tarefa usa e que ali
+  ninguém chamaria, porque a exceção nunca sobe.
+- **Não se adivinha o modelo ao trocar de provedor** (decisão): cair no padrão
+  do provedor novo faria rodar `gemini-3.5-flash` em silêncio para quem
+  configurou `claude-opus-5` — conta e qualidade que ninguém escolheu, e a
+  comparabilidade de medição do P2.7 morrendo sem aviso. Recusar é ruidoso e
+  reversível; adivinhar é silencioso e não é.
+
+**A mutação que passou verde, e é estrutural:** apagar `causas.append(e)`
+deixava o `testar_falhas` inteiro **verde**, porque as seções 4b/4c
+**substituem `_executar_lotes`** por um dublê — elas provam o consumidor e não
+podem provar o produtor. Quem pegava a coleta era só o `testar_e2e`, e lá o
+material gera **um** lote: o `append` do **pool** — o ramo que a #47 percorreu
+quatro vezes — não era exercitado por ninguém. Daí a §4d, que chama
+`_executar_lotes` de verdade com três lotes.
+
+**E o defeito no meu próprio dublê (nona vez desta família, quarta seguida de
+quem mede):** o `testar_e2e` levantava `ErroFornecedorIA(..., status=400)` e o
+parâmetro é **`status_http`**. O dublê quebrava na **construção da exceção** —
+a seção ficou verde por três dias provando "todos os lotes perdidos = Falha"
+com um lote que falhava pelo defeito do teste, não pela recusa de crédito que
+ele simulava. `bool(rev.erro)` é verdadeiro nos dois mundos; **asserção sobre
+presença não distingue o motivo certo do errado**, e foi só ao exigir a palavra
+`credito` que ele apareceu. Decisões na
+[v3.1](docs/requisitos/REQUISITOS-v3.1.md).
+
+**Nada disto rodou com IA real.** A #47 é evidência colhida do banco. A primeira
+revisão de verdade na Anthropic segue pendente — e é o teste que falta.
+
 ## Estado atual (última atualização: 2026-08-06)
 
 - **Pasta do projeto foi movida** de `OneDrive\Desktop\...` para
@@ -479,8 +537,11 @@ a lista à mão divergir em silêncio.
   aprova-se material que ninguém revisou. Agora `lotes_perdidos == total` levanta
   `ErroProcessamento`; perda **parcial** continua parcial, porque o relatório existe e vale.
   `testar_falhas.py` (35 verificações).
-- **Tudo no Gemini (2026-08-01, a pedido do usuário — sem crédito na Anthropic)**: o
-  `.env` está com `IA_TEXTO_PROVEDOR=gemini`. Revisão de texto, análise visual e parecer já
+- **Tudo no Gemini (2026-08-01, a pedido do usuário — sem crédito na Anthropic)**:
+  na época o `.env` estava com `IA_TEXTO_PROVEDOR=gemini`. **Voltou para
+  `anthropic` em 2026-08-06** (`IA_TEXTO_MODELO=claude-sonnet-5`), a pedido do
+  responsável e depois de a conta da Anthropic voltar a ter crédito em 04/08 — a
+  troca é o que originou o MOD-1, na seção do topo. Revisão de texto, análise visual e parecer já
   seguiam essa variável; **a leitura de guia (RF-011) não** — era o **único caminho de IA
   fora da camada de provedor**, falando com o SDK da Anthropic diretamente, o que tornava a
   funcionalidade **inalcançável** para quem só tem crédito no Google. Agora ela passa pela
@@ -509,10 +570,12 @@ a lista à mão divergir em silêncio.
   `SEGURANCA-DADOS-E-IA-MULTIPROVEDOR.md`); confirmar "Tier 1" antes de qualquer teste com
   conteúdo real de cliente. **Dívida consciente:** a conta é o Gmail **pessoal** do
   responsável, não `@revvo.com.br` — decisão registrada no P7 do `BACKLOG.md`, a troca
-  fica para quando/se o Gemini deixar de ser experimento. **Desde 2026-08-01 o sistema
-  ESTÁ no Gemini** (`IA_TEXTO_PROVEDOR=gemini`, `IA_TEXTO_MODELO=gemini-3.5-flash` no
-  `.env`) — a frase anterior, "o sistema ainda não usa Gemini", envelheceu e foi
-  corrigida em 2026-08-02.
+  fica para quando/se o Gemini deixar de ser experimento. **De 2026-08-01 a
+  2026-08-06 o sistema RODOU no Gemini** (`IA_TEXTO_PROVEDOR=gemini`) — a frase
+  original aqui, "o sistema ainda não usa Gemini", envelheceu e foi corrigida em
+  2026-08-02; **em 06/08 o `.env` voltou para a Anthropic** e esta linha
+  envelheceu de novo. A chave do Gemini continua válida e o adaptador
+  exercitado; o que mudou foi qual provedor está ligado.
 
 ## A ortografia ganhou base verificável (ORT-1 e ORT-2 — ✅ 2026-08-05)
 
@@ -1314,10 +1377,15 @@ passos da CI **deixaram de trazer número**: quatro estavam errados ao mesmo tem
 `verificar_docs.py` passou a **recusar contagem sem data** nos documentos vivos — número de
 verificação envelhece mais rápido que qualquer outra afirmação deste projeto.
 
-**Medição de 2026-08-06: 1.615 verificações numeradas** (soma da contagem que
-cada um dos 28 scripts numerados imprime no fim). O que mudou nesta rodada:
-**+82** do `testar_producao` (PROD-1, novo) e **+21** no `testar_dicionario`
-(ORT-3, o veto por dicionário de inglês).
+**Medição de 2026-08-06 (tarde): 1.638 verificações numeradas** (soma da
+contagem que cada um dos 28 scripts numerados imprime no fim). O que mudou
+nesta rodada: **+12** no `testar_ia` (MOD-1, o cruzamento provedor × modelo),
+**+10** no `testar_falhas` (OBS-1, §4c e §4d) e **+1** no `testar_e2e` (a causa
+atravessando worker → banco → rota).
+
+Anterior: **1.615 medidos em 2026-08-06 (manhã)** — **+82** do
+`testar_producao` (PROD-1, novo) e **+21** no `testar_dicionario` (ORT-3, o
+veto por dicionário de inglês).
 
 **Ao recontar, quatro números da tabela abaixo estavam desatualizados** e foram
 corrigidos com o valor medido: `testar_visual` 53 → **61**, `testar_falhas`
@@ -1354,7 +1422,7 @@ foi recontado retroativamente — servem para ordem de grandeza, não para aritm
 | `testar_aplicacao.py` (89) | RF-035 — aplica ajuste real e confere byte a byte; a **seção 9 é o ROB-2**: casos de borda da ancoragem (primeiro/último byte, multibyte, âncora duplicada, as duas recusas do `.srt`, a aspa simples do V.1) que levaram `ancoragem.py` de 47,7% para 96,6% |
 | `testar_regras.py` (59) | RF-013/014/041/042/051 — precedência e trava do system prompt |
 | `testar_guias.py` (56) | RF-011 — candidata **nunca** vira regra sozinha (dublê da API) |
-| `testar_ia.py` (99) | RF-052 — requisição campo a campo, Anthropic e Gemini (dublê) |
+| `testar_ia.py` (111) | RF-052 — requisição campo a campo, Anthropic e Gemini (dublê). **A §1 é o MOD-1** (2026-08-06): modelo de um provedor com o outro ligado é recusado **nos dois sentidos** — regra escrita de um lado só ficaria verde deixando passar o caso simétrico —, e o modelo de nome **desconhecido passa**, porque lista de modelos válidos envelhece e bloqueia modelo novo legítimo |
 | `testar_custos.py` (58) | P0.12 — aritmética, limiares, recusa no upload e **as etapas somam** |
 | `testar_edicao.py` (24) | RF-035b — o que pode ser gravado no pacote do cliente |
 | `testar_integridade.py` (23) | P6.2 — metade confere o que **não** deve ser apontado |
@@ -1368,13 +1436,13 @@ foi recontado retroativamente — servem para ordem de grandeza, não para aritm
 | `testar_legendas.py` (26) | Fase 1 — sincronia do `.srt` (linha em branco e `-->` recusados) |
 | `testar_visual.py` (61) | Fase 2 — imagem nos dois dialetos + export de tradução |
 | `testar_parecer.py` (54) | parecer — critério não respondido não vira "atende"; `evidencia` obrigatória |
-| `testar_falhas.py` (111) | a causa da falha chega à tela; **todos os lotes perdidos = Falha**, não "Parcial"; o **watchdog do ROB-4** com dublê do sinal de vida — inclusive o caso que proíbe o falso positivo (revisão de 40 min com batida de 12 s **não** avisa); a **§8 é o N.3** (`/status` não pode afirmar `status` terminal com `terminal: false`, conferido pela rota com o watchdog disparando, para os 10 valores do enum) e a **§9 é o N.4** (o módulo do sinal de vida inteiro, com dublê de Redis — inclusive o Redis fora do ar, em que nenhuma das 7 funções pode levantar) |
+| `testar_falhas.py` (121) | a causa da falha chega à tela; **todos os lotes perdidos = Falha**, não "Parcial" — e desde 2026-08-06 **com a CAUSA junto** (§4c: duas causas diferentes têm de produzir mensagens diferentes, senão texto chumbado passaria; §4d: quem **coleta** as causas, exercitando os dois ramos — o lote 1 roda antes do pool e os demais dentro dele, e a mutação mostrou que só o primeiro tinha cobertura); o **watchdog do ROB-4** com dublê do sinal de vida — inclusive o caso que proíbe o falso positivo (revisão de 40 min com batida de 12 s **não** avisa); a **§8 é o N.3** (`/status` não pode afirmar `status` terminal com `terminal: false`, conferido pela rota com o watchdog disparando, para os 10 valores do enum) e a **§9 é o N.4** (o módulo do sinal de vida inteiro, com dublê de Redis — inclusive o Redis fora do ar, em que nenhuma das 7 funções pode levantar) |
 | `testar_baixador.py` (37) | Fase 2 — **SSRF**: o servidor busca endereço que o usuário deu |
 | `testar_renderizador.py` (32) | P3 — captura por navegador, pacote extraído, sondagem por `#N`; tela com rolagem é descartada; **na CI as que exigem Edge RODAM desde 2026-08-05** — o runner tem Edge e o que faltava era `--no-sandbox` (o Chromium não inicia como root); onde não há navegador, são puladas e ele diz que foram |
 | `testar_escopo.py` (18) | quem envia escolhe o que revisar; "não pedi" ≠ "está desligado" |
 | `testar_cobertura.py` (40) | a tela **declara o que NÃO foi revisado**; rótulo de tela preenchido; reexpansão de ocorrências por âncora |
 | `testar_gabarito.py` | **MED-1** — o arnês que mede recall e precisão: planilha escrita e lida de volta (o comparador acha as colunas pelo nome, e um rename silencioso viraria "precisão não medida"), branco nunca contado como "sem erro", e o caractere de controle que o XLSX proíbe |
-| `testar_e2e.py` (88) | **ROB-1 — o caminho inteiro**: upload → worker em processo → apontamentos → triagem → aplicação → download, conferindo o arquivo entregue byte a byte, em PPTX, DOCX e SRT. Dublê de IA, sem Celery e sem Redis. **Validado por mutação** (4 mutações no cabeçalho do script). A **§5 é o caminho de volta** (2026-08-05): triagem parcial reaberta só a partir da lista, `total_pendentes` menor que o total (senão o filtro poderia estar desligado) e — a que pega o defeito real — **a TELA chama o endpoint**, conferido no `app.js`, porque endpoint sem chamador não aparece em asserção de API nenhuma |
+| `testar_e2e.py` (89) | **ROB-1 — o caminho inteiro**: upload → worker em processo → apontamentos → triagem → aplicação → download, conferindo o arquivo entregue byte a byte, em PPTX, DOCX e SRT. Dublê de IA, sem Celery e sem Redis. **Validado por mutação** (4 mutações no cabeçalho do script). A **§5 é o caminho de volta** (2026-08-05): triagem parcial reaberta só a partir da lista, `total_pendentes` menor que o total (senão o filtro poderia estar desligado) e — a que pega o defeito real — **a TELA chama o endpoint**, conferido no `app.js`, porque endpoint sem chamador não aparece em asserção de API nenhuma |
 | `verificar_env.py` (3) | **OPS-6** — o `.env.example` documenta **toda** variável que `app/` lê, e nenhuma que ele ignora. Achado de 2026-08-03: o código lia 58 e o exemplo documentava 31; faltavam blocos inteiros (`RENDER_*`, `IA_VISUAL_*`, os limites que contêm o SSRF) |
 | `medir_cobertura.py` | **TST-2** — cobertura de linha de `app/` com **piso que falha**: 75% no total (medido 83,3% em 2026-08-04) e pisos por módulo onde uma linha não exercitada custa algo a alguém (`ancoragem.py` ≥90%, `pacote.py` ≥75%, `progresso.py` ≥85%). Roda os scripts de novo, um processo por script, com `sys.monitoring` — **não** `settrace`, que é por thread e fez a auditoria descartar uma medição inteira |
 | `verificar_docs.py` | link quebrado entre os `.md` (não falha em lugar nenhum sozinho), **contagem de verificação sem data** (DOC-2) e, desde 2026-08-03, **afirmação de capacidade sem data** (DOC-4: "não está ligado", "é a única", "hoje só") — autotesta as duas regras antes de varrer |
@@ -1516,7 +1584,14 @@ documento dizendo para que serve e para quem.
   igual na raiz); **não foram consolidados num só de propósito** — o valor deles é serem
   imutáveis e datados, e juntar tudo daria 3.000 linhas sem a cronologia, que é a parte
   útil quando alguém pergunta "por que isso é assim?".
-  A **v3.0 é a vigente** (2026-08-06): a revisão supunha que todo material é o
+  A **v3.1 é a vigente** (2026-08-06, tarde): trocar de provedor são duas
+  linhas e só uma foi trocada — nome de modelo do Google mandado para a API da
+  Anthropic, 404 nos 5 lotes da #47. Registra o **MOD-1** (o cruzamento
+  recusado antes da chamada, com a regra assimétrica de propósito), o **OBS-1**
+  (a causa de cada lote perdido deixa de morrer no log) e as duas lições de
+  medição: a mutação que passou verde porque o teste do consumidor não podia
+  cobrir o produtor, e o dublê que levantava `TypeError` havia três dias.
+  A v3.0 (2026-08-06, manhã): a revisão supunha que todo material é o
   produto final, em português — e a #45 (storyboard PPTX) não é nenhum dos dois,
   com 70 dos 239 apontamentos sendo ruído. Registra o **ORT-3** (estrangeirismo
   escrito certo deixa de ser erro, por dicionário en_US; espanhol recusado por
