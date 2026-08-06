@@ -92,6 +92,7 @@ from app.core.progresso import (
     limpar_detalhe,
 )
 from app.services import andragogia as svc_andragogia
+from app.services import config_ia as svc_config_ia
 from app.services import ia as svc_ia
 from app.services import integridade as svc_integridade
 from app.services import imagem as svc_imagem
@@ -1777,8 +1778,10 @@ def _analisar_telas_por_ia(
         )
         telas = telas[:_MAX_TELAS_VISUAL]
 
-    provedor_nome = svc_ia.provedor_visual_configurado()
-    modelo = svc_ia.modelo_visual_configurado(provedor_nome)
+    # CFG-1: a analise de TELAS tem provedor e modelo proprios, e eles podem
+    # ser diferentes dos do texto — imagem custa outra ordem de token, e o
+    # responsavel pediu explicitamente para poder escolher separado.
+    provedor_nome, modelo = svc_config_ia.resolver(svc_config_ia.TIPO_VISUAL)
     apontamentos: list[dict] = []
 
     passo = svc_ia.TELAS_POR_CHAMADA
@@ -2250,10 +2253,17 @@ def _revisar_fragmentos(
         lotes = lotes[:_MAX_LOTES_IA]
         parcial = True
 
-    # Provedor conforme IA_TEXTO_PROVEDOR (RF-052). Criado DEPOIS do teto de
+    # Provedor da revisao de TEXTO (RF-052 / CFG-1). Criado DEPOIS do teto de
     # lotes: se a configuracao estiver errada, o erro aparece antes de qualquer
     # chamada paga, e nao no meio da revisao.
-    provedor = criar_provedor()
+    #
+    # Desde 2026-08-06 a escolha pode vir da TELA (`configuracoes_ia`), com o
+    # `.env` como piso — `config_ia.resolver` resolve a precedencia e nunca
+    # levanta por causa do banco. A resolucao acontece AQUI, e nao dentro de
+    # `criar_provedor`, para que a camada de provedor siga sem conhecer o
+    # banco: ela recebe dois valores prontos, como sempre recebeu.
+    provedor_nome, modelo_texto = svc_config_ia.resolver(svc_config_ia.TIPO_TEXTO)
+    provedor = criar_provedor(provedor_nome, modelo_texto)
     logger.info(
         "Revisando %d textos distintos em %d lote(s) com %s/%s "
         "(paralelismo: %d).",
@@ -3117,7 +3127,14 @@ def processar_scorm_task(self, tarefa_id: int) -> dict:
             try:
                 definir_detalhe(tarefa_id, "Avaliando o material")
                 textos_material = [f["texto"] for f in fragmentos]
-                with criar_provedor() as provedor_parecer:
+                # O parecer segue a configuracao de TEXTO (CFG-1): e analise de
+                # texto, sem imagem. Nao ganhou tipo proprio para nao criar uma
+                # quarta configuracao que ninguem pediu — se um dia importar
+                # separa-la, e uma linha em `ConfiguracaoIA.TIPOS`.
+                _prov_par, _mod_par = svc_config_ia.resolver(
+                    svc_config_ia.TIPO_TEXTO, db=db
+                )
+                with criar_provedor(_prov_par, _mod_par) as provedor_parecer:
                     try:
                         parecer = svc_andragogia.avaliar(
                             provedor_parecer, textos_material, criterios

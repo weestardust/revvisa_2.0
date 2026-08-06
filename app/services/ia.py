@@ -1259,6 +1259,18 @@ _FABRICAS: dict[str, type[ProvedorIA]] = {
 }
 
 
+def provedores_conhecidos() -> tuple[str, ...]:
+    """
+    Nomes de provedor que a fabrica sabe construir, em ordem estavel.
+
+    Existe para a tela de configuracao (CFG-1) oferecer exatamente o que o
+    sistema aceita, em vez de repetir a lista num `<select>` que envelheceria
+    sozinho — foi o que aconteceu com as abas de entrada, e por isso
+    `testar_visual` compara as abas com `_EXTENSOES_ACEITAS`.
+    """
+    return tuple(sorted(_FABRICAS))
+
+
 def criar_provedor(
     provedor: str | None = None, modelo: str | None = None, **extras: Any
 ) -> ProvedorIA:

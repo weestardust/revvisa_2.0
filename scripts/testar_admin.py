@@ -31,6 +31,7 @@ falham em silencio:
 """
 
 import os
+import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -961,6 +962,203 @@ def teste_guias_auditoria_e_permissao(db, cli, admin, comum, guia_id: int) -> No
 
 
 # ---------------------------------------------------------------------------
+# CFG-1: qual IA atende cada tipo de tarefa (2026-08-06)
+# ---------------------------------------------------------------------------
+def teste_config_ia(db, cli, admin, comum) -> None:
+    """
+    Provedor e modelo escolhidos na tela, um par por tipo de tarefa.
+
+    O que esta secao protege nao e a gravacao — e o que acontece quando a
+    configuracao esta ERRADA. Duas coisas nao podem valer:
+
+      - modelo de um provedor com o outro escolhido. E o defeito da revisao
+        #47 (v3.1) chegando pela tela em vez do `.env`: se passar aqui, a
+        revisao morre depois do upload, e nao no campo onde foi digitado;
+      - linha do banco emprestando o modelo do `.env`. Se o admin escolhe
+        `anthropic` e o `.env` tem `IA_TEXTO_MODELO=gemini-3.5-flash`, herdar
+        o modelo reconstruiria o cruzamento exato que isto existe para impedir.
+    """
+    from app.services import config_ia as svc_config_ia
+    from app.services import ia as svc_ia
+
+    secao("16. CFG-1: provedor e modelo de IA por tipo de tarefa")
+
+    # --- 16.1 Sem configuracao, tudo herda do `.env` ---------------------
+    r = cli.get("/api/v1/admin/config-ia")
+    if not checar(r.status_code == 200, "o painel de IA responde", r.text[:200]):
+        return
+    painel = r.json()
+    tipos = [linha["tipo"] for linha in painel["linhas"]]
+    checar(tipos == ["texto", "visual", "guia"],
+           "os tres tipos aparecem, na ordem em que o worker os usa", str(tipos))
+    checar(all(linha["origem"] == "arquivo (.env)" for linha in painel["linhas"]),
+           "sem nada configurado, a origem declarada e o ARQUIVO — 'plataforma' "
+           "aqui mandaria o admin procurar uma escolha que ninguem fez")
+    checar(all(linha["provedor"] and linha["modelo"] for linha in painel["linhas"]),
+           "e ainda assim cada tipo tem provedor e modelo resolvidos "
+           "(nao existe 'sem IA configurada')")
+    checar(set(painel["provedores"]) == set(svc_ia.provedores_conhecidos()),
+           "a tela oferece exatamente os provedores que a FABRICA constroi — "
+           "lista repetida na tela envelheceria sozinha",
+           str(painel["provedores"]))
+
+    # --- 16.2 Escolher pela tela vence o `.env` --------------------------
+    r = cli.put("/api/v1/admin/config-ia/texto",
+                json={"provedor": "gemini", "modelo": "gemini-3.5-flash"})
+    checar(r.status_code == 200, "salvar a configuracao de texto responde 200",
+           r.text[:200])
+    linha = next(x for x in r.json()["linhas"] if x["tipo"] == "texto")
+    checar(linha["provedor"] == "gemini" and linha["modelo"] == "gemini-3.5-flash",
+           "o que foi escolhido na tela e o que passa a valer")
+    checar(linha["origem"] == "plataforma",
+           "e a origem passa a dizer PLATAFORMA, nao arquivo")
+    checar(bool(linha["atualizado_em"]),
+           "com a data da troca — 'quem trocou e quando' e a pergunta que "
+           "aparece quando a fatura vem diferente")
+
+    # Cada tipo tem par proprio, que e exatamente o que o responsavel pediu:
+    # um provedor para texto, outro para tela, outro para guia.
+    outros = [x for x in r.json()["linhas"] if x["tipo"] != "texto"]
+    checar(all(x["origem"] == "arquivo (.env)" for x in outros),
+           "trocar TEXTO nao mexe em visual nem em guia")
+
+    checar(svc_config_ia.resolver("texto", db=db) == ("gemini", "gemini-3.5-flash"),
+           "e o resolvedor que o WORKER usa devolve o mesmo par que a tela "
+           "mostra — se divergirem, a tela mente sobre o que vai rodar")
+
+    # --- 16.3 O cruzamento e recusado NO CAMPO, nao na revisao -----------
+    for provedor, modelo, dono in (
+        ("anthropic", "gemini-3.5-flash", "gemini"),
+        ("gemini", "claude-sonnet-5", "anthropic"),
+    ):
+        r = cli.put("/api/v1/admin/config-ia/visual",
+                    json={"provedor": provedor, "modelo": modelo})
+        checar(r.status_code == 400,
+               f"'{modelo}' com provedor '{provedor}' e recusado com 400",
+               f"{r.status_code}: {r.text[:160]}")
+        detalhe = r.json().get("detail", "")
+        checar(dono in detalhe and provedor in detalhe,
+               f"'{modelo}': a recusa nomeia os dois lados", detalhe)
+        checar(svc_config_ia.resolver("visual", db=db)[1] != modelo,
+               f"'{modelo}': e NADA foi gravado — 400 que grava pela metade e "
+               f"pior que 500, porque parece ter funcionado")
+
+    # --- 16.4 A regra que impede de repetir a #47 ------------------------
+    # Provedor escolhido na tela + modelo do OUTRO provedor no `.env`. O modelo
+    # tem de vir do padrao do provedor escolhido, JAMAIS do arquivo.
+    antes_env = os.environ.get("IA_TEXTO_MODELO")
+    os.environ["IA_TEXTO_MODELO"] = "gemini-3.5-flash"
+    try:
+        r = cli.put("/api/v1/admin/config-ia/texto", json={"provedor": "anthropic"})
+        checar(r.status_code == 200,
+               "escolher so o provedor, sem modelo, e aceito", r.text[:160])
+        linha = next(x for x in r.json()["linhas"] if x["tipo"] == "texto")
+        checar(linha["modelo"] != "gemini-3.5-flash",
+               "e o modelo NAO e herdado do .env do outro provedor — era assim "
+               "que a revisao #47 morria", linha["modelo"])
+        checar(svc_ia.provedor_dono_do_modelo(linha["modelo"]) == "anthropic",
+               "o modelo resolvido pertence ao provedor escolhido",
+               linha["modelo"])
+        checar(svc_config_ia.resolver("texto", db=db) == ("anthropic", linha["modelo"]),
+               "e o worker resolve o mesmo par, com o .env cruzado presente")
+    finally:
+        if antes_env is None:
+            os.environ.pop("IA_TEXTO_MODELO", None)
+        else:
+            os.environ["IA_TEXTO_MODELO"] = antes_env
+
+    # --- 16.5 Avisos que nao bloqueiam ----------------------------------
+    r = cli.put("/api/v1/admin/config-ia/guia",
+                json={"provedor": "anthropic", "modelo": "claude-modelo-sem-preco"})
+    checar(r.status_code == 200,
+           "modelo fora da tabela de precos e ACEITO (pode ser deliberado)",
+           r.text[:160])
+    linha = next(x for x in r.json()["linhas"] if x["tipo"] == "guia")
+    checar(any("IA_PRECOS_USD" in aviso for aviso in linha["avisos"]),
+           "mas vem com AVISO: sem preco, a revisao fica fora da soma do teto "
+           "mensal, e o freio de custo para de contar o que se acabou de ligar",
+           str(linha["avisos"]))
+
+    # --- 16.6 Tipo e provedor inexistentes ------------------------------
+    r = cli.put("/api/v1/admin/config-ia/transcricao",
+                json={"provedor": "anthropic"})
+    checar(r.status_code == 404,
+           "tipo de tarefa que nao existe devolve 404, nao cria linha solta que "
+           "ninguem leria", f"{r.status_code}: {r.text[:120]}")
+    r = cli.put("/api/v1/admin/config-ia/texto", json={"provedor": "openai"})
+    checar(r.status_code == 400,
+           "provedor que a fabrica nao conhece e recusado aqui — senao a "
+           "revisao morreria depois do upload",
+           f"{r.status_code}: {r.text[:120]}")
+
+    # --- 16.7 Limpar volta a herdar -------------------------------------
+    r = cli.put("/api/v1/admin/config-ia/texto", json={"provedor": None})
+    checar(r.status_code == 200, "limpar responde 200", r.text[:160])
+    linha = next(x for x in r.json()["linhas"] if x["tipo"] == "texto")
+    checar(linha["origem"] == "arquivo (.env)",
+           "limpar volta a HERDAR do .env — nao vira 'sem IA', que deixaria o "
+           "sistema sem revisar nada")
+
+    # --- 16.8 Auditoria e permissao -------------------------------------
+    registros = [
+        (a.acao.value, a.detalhe)
+        for a in db.query(LogAuditoria)
+        .filter(LogAuditoria.recurso.like("config_ia:%"))
+        .all()
+    ]
+    checar(len(registros) >= 4,
+           "cada troca deixa rastro (trocar de modelo muda o custo e a "
+           "qualidade de toda revisao seguinte)", f"{len(registros)} registro(s)")
+    checar(all(acao == "config_ia.editar" for acao, _ in registros),
+           "com vocabulario proprio, e nao emprestado de outra acao",
+           str({acao for acao, _ in registros}))
+    checar(any("->" in (detalhe or "") for _, detalhe in registros),
+           "e o detalhe guarda DE-PARA, nao so o valor novo",
+           str(registros[:2]))
+
+    como(comum)
+    try:
+        r1 = cli.get("/api/v1/admin/config-ia")
+        r2 = cli.put("/api/v1/admin/config-ia/texto", json={"provedor": "gemini"})
+        checar(r1.status_code == 403 and r2.status_code == 403,
+               "usuario comum nao le nem escreve a configuracao de IA: quem "
+               "troca o modelo troca o custo de todos",
+               f"GET {r1.status_code}, PUT {r2.status_code}")
+    finally:
+        como(admin)
+
+    # --- 16.9 A TELA chega ate aqui -------------------------------------
+    # Esta e a verificacao decisiva, e ela le o FONTE em vez da resposta HTTP.
+    # Motivo medido duas vezes neste projeto: `GET /api/v1/revisoes` existiu no
+    # backend desde o inicio sem nenhuma linha da tela chamando (2026-08-05), e
+    # `progresso.tocar()` nasceu sem chamador (FEAT-13). Capacidade construida
+    # sem consumidor passa por TODA assercao de API — cada uma testa a peca, e
+    # o que falta e a ligacao.
+    raiz = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    with open(os.path.join(raiz, "app", "static", "app.js"), encoding="utf-8") as f:
+        js = f.read()
+    with open(os.path.join(raiz, "app", "static", "index.html"), encoding="utf-8") as f:
+        html = f.read()
+
+    checar("/api/v1/admin/config-ia" in js,
+           "a TELA chama o endpoint de configuracao de IA (endpoint sem "
+           "chamador nao aparece em assercao de API nenhuma)")
+    checar("desenharConfigIA()" in js and re.search(
+        r"carregarCadastro[\s\S]{0,900}?desenharConfigIA\(\)", js) is not None,
+        "e `carregarCadastro` a desenha — funcao definida e nunca chamada e o "
+        "mesmo defeito de outro angulo")
+    checar('id="lista-config-ia"' in html,
+           "o container existe no HTML (o JS escreve nele por id)")
+    checar('id="modelos-com-preco"' in html and 'list="modelos-com-preco"' in js,
+           "e a lista de sugestao de modelos esta ligada ao campo pelo mesmo id")
+    # PUT sem chamador seria pior que GET sem chamador: a tela mostraria a
+    # configuracao e o botao Salvar nao salvaria nada.
+    checar("method: 'PUT'" in js,
+           "e a tela SALVA (nao so le) — botao que nao grava e pior que "
+           "botao ausente")
+
+
+# ---------------------------------------------------------------------------
 def main() -> int:
     print("=" * 70)
     print("TESTE DO CADASTRO ADMINISTRATIVO (P1.6 — as 5 fatias) — CUSTO ZERO")
@@ -995,6 +1193,7 @@ def main() -> int:
         teste_candidatas_decisao(db, cli, admin, guia_id)
         teste_guias_extracao_protegida(db, cli, guia_id)
         teste_guias_auditoria_e_permissao(db, cli, admin, comum, guia_id)
+        teste_config_ia(db, cli, admin, comum)
     finally:
         app.dependency_overrides.clear()
         db.close()

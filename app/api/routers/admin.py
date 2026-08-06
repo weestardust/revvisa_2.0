@@ -51,6 +51,7 @@ from app.db.models import (
     AcaoAuditoria,
     CategoriaApontamento,
     Cliente,
+    ConfiguracaoIA,
     CriterioQualidade,
     GuiaEstilo,
     PaletaMarca,
@@ -68,7 +69,9 @@ from app.db.models import (
     UsuarioProjeto,
 )
 from app.core.erros import ErroFornecedorIA
+from app.services import config_ia as svc_config_ia
 from app.services import custos
+from app.services import ia as svc_ia
 from app.services import criterios as svc_criterios
 from app.services import guias as svc_guias
 from app.services import marca as svc_marca
@@ -1864,3 +1867,194 @@ def definir_paleta(
         db.rollback()
 
     return _paleta_saida(paleta)
+
+
+# ---------------------------------------------------------------------------
+# CFG-1: qual IA atende cada tipo de tarefa (2026-08-06)
+# ---------------------------------------------------------------------------
+# Ate aqui isso era decisao de ARQUIVO: seis variaveis no `.env`, editaveis
+# so na maquina do servidor e valendo apenas depois de reiniciar o worker. E
+# sao duas linhas que precisam andar juntas — trocar so o provedor mandou nome
+# de modelo do Google para a API da Anthropic e custou a revisao #47 (v3.1).
+#
+# Nivel: SISTEMA, nao cliente nem projeto. Decisao do responsavel — o gabarito
+# (P2.7) mede qualidade comparando revisoes, e modelo por projeto faria de cada
+# revisao uma configuracao diferente.
+class ConfigIALinha(BaseModel):
+    """O que vale para um tipo de tarefa, e de ONDE vem."""
+
+    tipo: str
+    provedor: str
+    modelo: str
+    # "plataforma" ou "arquivo (.env)". E o campo que responde a pergunta que
+    # quem abre a tela faz primeiro: "isto alguem escolheu, ou e heranca?".
+    origem: str
+    atualizado_em: str | None = None
+    # Avisos NAO bloqueiam: o admin pode estar configurando antes de a chave
+    # chegar, ou usando de propósito um modelo fora da tabela de precos.
+    avisos: list[str] = Field(default_factory=list)
+
+
+class PainelConfigIA(BaseModel):
+    linhas: list[ConfigIALinha]
+    provedores: list[str]
+    # Modelos com preco em `IA_PRECOS_USD`, para a tela sugerir os que o teto
+    # de custo (OPS-1) sabe somar.
+    modelos_com_preco: list[str]
+
+
+class ConfigIAEntrada(BaseModel):
+    """
+    `provedor` nulo LIMPA a configuracao daquele tipo (volta para o `.env`).
+
+    `modelo` vazio com provedor preenchido significa "o padrao daquele
+    provedor" — nunca o modelo do `.env`, que pode ser do outro fornecedor.
+    Ver o cabecalho de `services/config_ia.py`.
+    """
+
+    provedor: str | None = None
+    modelo: str | None = None
+
+    @field_validator("provedor", "modelo")
+    @classmethod
+    def _limpar(cls, valor: str | None) -> str | None:
+        if valor is None:
+            return None
+        limpo = valor.strip()
+        return limpo or None
+
+
+def _avisos_de(provedor: str, modelo: str) -> list[str]:
+    """
+    O que esta configurado mas nao vai funcionar como quem configurou espera.
+
+    Sao dois riscos silenciosos, e nenhum deles apareceria antes da proxima
+    revisao real:
+      - sem credencial, TODA revisao daquele tipo falha;
+      - modelo fora de `IA_PRECOS_USD` faz a revisao sair "sem preco" e ficar
+        FORA da soma do teto mensal (OPS-1) — o freio anti-estouro para de
+        contar exatamente o que se acabou de ligar.
+    """
+    avisos: list[str] = []
+    if not svc_config_ia.tem_credencial(provedor):
+        avisos.append(
+            f"Nao ha credencial para '{provedor}': defina "
+            f"{svc_config_ia.variavel_de_chave(provedor)} no .env, senao toda "
+            f"revisao deste tipo vai falhar."
+        )
+    if modelo and modelo not in custos.tabela_precos():
+        avisos.append(
+            f"O modelo '{modelo}' nao tem preco em IA_PRECOS_USD: a revisao "
+            f"sera registrada sem custo estimado e NAO entrara na soma do "
+            f"teto mensal."
+        )
+    return avisos
+
+
+@router.get("/config-ia", response_model=PainelConfigIA)
+def obter_config_ia(
+    db: Session = Depends(get_db),
+    _admin: Usuario = Depends(get_current_admin),
+) -> PainelConfigIA:
+    """O que cada tipo de tarefa esta usando hoje, com a origem e os avisos."""
+    linhas = [
+        ConfigIALinha(**linha, avisos=_avisos_de(linha["provedor"], linha["modelo"]))
+        for linha in svc_config_ia.situacao(db)
+    ]
+    return PainelConfigIA(
+        linhas=linhas,
+        # Da fabrica, nao de uma lista repetida aqui: provedor novo aparece na
+        # tela sozinho, e nao ha como a tela oferecer o que o codigo recusa.
+        provedores=list(svc_ia.provedores_conhecidos()),
+        modelos_com_preco=sorted(custos.tabela_precos()),
+    )
+
+
+@router.put("/config-ia/{tipo}", response_model=PainelConfigIA)
+def definir_config_ia(
+    tipo: str,
+    dados: ConfigIAEntrada,
+    db: Session = Depends(get_db),
+    admin: Usuario = Depends(get_current_admin),
+) -> PainelConfigIA:
+    """
+    Define (ou limpa) o provedor e o modelo de um tipo de tarefa.
+
+    Devolve o painel inteiro, e nao so a linha alterada: os tres tipos caem
+    para o `.env` quando nao configurados, entao mudar um pode mudar o que a
+    tela mostra nos outros. Devolver a linha isolada obrigaria a tela a
+    adivinhar o resto, e adivinhar errado e como as duas telas de
+    inicializacao divergiram em 2026-08-05.
+    """
+    if tipo not in ConfiguracaoIA.TIPOS:
+        raise HTTPException(
+            status_code=404,
+            detail=(
+                f"Tipo de tarefa desconhecido: '{tipo}'. "
+                f"Validos: {', '.join(ConfiguracaoIA.TIPOS)}."
+            ),
+        )
+
+    linha = db.execute(
+        select(ConfiguracaoIA).where(ConfiguracaoIA.tipo == tipo)
+    ).scalar_one_or_none()
+
+    # --- Limpar: volta a herdar do `.env` --------------------------------
+    if dados.provedor is None:
+        if linha is not None:
+            db.delete(linha)
+            db.commit()
+            registrar_auditoria(
+                db, admin, AcaoAuditoria.CONFIG_IA_EDITAR, f"config_ia:{tipo}",
+                detalhe=f"{tipo}: configuracao removida; volta a herdar do .env",
+            )
+        return obter_config_ia(db=db, _admin=admin)
+
+    provedor = dados.provedor.strip().lower()
+    if provedor not in svc_ia.provedores_conhecidos():
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"Provedor desconhecido: '{provedor}'. "
+                f"Validos: {', '.join(svc_ia.provedores_conhecidos())}."
+            ),
+        )
+
+    modelo = (dados.modelo or "").strip()
+    # A MESMA regra do MOD-1, e de proposito a mesma funcao: recusar o modelo
+    # que pertence comprovadamente a outro provedor. Barrar aqui e melhor que
+    # barrar na revisao — a diferenca entre um 400 na tela, com o campo do lado,
+    # e uma revisao que morre depois do upload.
+    if modelo:
+        dono = svc_ia.provedor_dono_do_modelo(modelo)
+        if dono is not None and dono != provedor:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    f"O modelo '{modelo}' pertence ao provedor '{dono}', mas o "
+                    f"provedor escolhido foi '{provedor}'. Escolha um modelo "
+                    f"de '{provedor}' (padrao: "
+                    f"{svc_ia.MODELOS_PADRAO.get(provedor, '(nenhum)')})."
+                ),
+            )
+    else:
+        # Vazio = padrao do provedor. Nunca o modelo do `.env`, que pode ser do
+        # outro fornecedor — e o cruzamento que originou o CFG-1.
+        modelo = svc_ia.MODELOS_PADRAO.get(provedor, "")
+
+    antes = (
+        f"{linha.provedor}/{linha.modelo}" if linha is not None else "herdado do .env"
+    )
+    if linha is None:
+        linha = ConfiguracaoIA(tipo=tipo)
+        db.add(linha)
+    linha.provedor = provedor
+    linha.modelo = modelo
+    linha.atualizado_por_id = admin.id
+    db.commit()
+
+    registrar_auditoria(
+        db, admin, AcaoAuditoria.CONFIG_IA_EDITAR, f"config_ia:{tipo}",
+        detalhe=f"{tipo}: {antes} -> {provedor}/{modelo}",
+    )
+    return obter_config_ia(db=db, _admin=admin)

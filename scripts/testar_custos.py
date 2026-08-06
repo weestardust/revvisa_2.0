@@ -525,7 +525,14 @@ def teste_registro_consumo() -> None:
             ):
                 capturado.clear()
                 provedor = ProvedorDeTeste(uso, erro)
-                tasks.criar_provedor = lambda p=provedor: p
+                # `*a, **kw`: o dubla nao deve afirmar a ASSINATURA de
+                # `criar_provedor`, so devolver um provedor. A versao anterior
+                # (`lambda p=provedor: p`) aceitava no maximo um argumento
+                # posicional e quebrou com TypeError quando o CFG-1 passou a
+                # resolver provedor e modelo antes de chamar — seis
+                # verificacoes vermelhas por uma mudanca que nao tinha nada a
+                # ver com custo.
+                tasks.criar_provedor = lambda *a, **kw: provedor
                 try:
                     tasks._revisar_fragmentos(
                         fragmentos, [], 1,

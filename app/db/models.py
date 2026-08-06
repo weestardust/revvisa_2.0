@@ -162,6 +162,11 @@ class AcaoAuditoria(str, enum.Enum):
     # migracao 8f2c1a4b7d90 existe so por causa disso. Registrado aqui
     # para a proxima pessoa entender por que ha duas migracoes de enum.
     GUIA_ENVIAR = "guia.enviar"
+    # CFG-1 (2026-08-06): trocar o provedor/modelo de IA muda o custo e a
+    # qualidade de TODA revisao seguinte. E a acao mais barata de executar e
+    # mais cainha de auditar deste cadastro — uma linha na tela, e o proximo
+    # relatorio sai de outro modelo.
+    CONFIG_IA_EDITAR = "config_ia.editar"
 
 
 class StatusApontamento(str, enum.Enum):
@@ -777,6 +782,62 @@ class PaletaMarca(Base):
             else (f"cliente={self.cliente_id}" if self.cliente_id else "casa")
         )
         return f"<PaletaMarca id={self.id} {alvo}>"
+
+
+# ---------------------------------------------------------------------------
+# ConfiguracaoIA (CFG-1) — qual IA atende cada tipo de tarefa
+# ---------------------------------------------------------------------------
+class ConfiguracaoIA(Base):
+    """
+    Provedor e modelo de IA por tipo de tarefa, escolhidos na tela.
+
+    Por que existe (2026-08-06): ate aqui isso era decisao de ARQUIVO —
+    `IA_TEXTO_PROVEDOR`/`IA_TEXTO_MODELO` e seus pares no `.env`. Trocar exigia
+    editar o arquivo no servidor e reiniciar o worker, e sao duas linhas que
+    precisam andar juntas: trocar so o provedor mandou nome de modelo do Google
+    para a API da Anthropic e custou a revisao #47 inteira (v3.1).
+
+    UMA LINHA POR TIPO, e nao seis colunas numa linha so: a Fase 4 preve
+    transcricao de video, e acrescentar um tipo passa a ser INSERT em vez de
+    migracao de coluna. O preco e um `UNIQUE` em `tipo`, que e barato.
+
+    NULO SIGNIFICA "NAO CONFIGURADO", e cai para o `.env` — nunca "vazio
+    deliberado". E o que garante que quem nao abrir a tela continue exatamente
+    onde estava, e e a mesma regra do `escopo_json` (2026-08-02).
+
+    NAO ha nivel por cliente ou projeto, por decisao: o gabarito (P2.7) mede
+    qualidade comparando revisoes, e um modelo por projeto transformaria cada
+    revisao numa configuracao diferente. `revisoes_scorm.ia_provedor/ia_modelo`
+    ja congelam o que valeu em cada uma, entao a troca continua rastreavel.
+    """
+
+    __tablename__ = "configuracoes_ia"
+
+    # Tipos aceitos. Espelham as tres familias de variavel que ja existiam no
+    # `.env` — e a mesma separacao que `services/ia.py` ja implementava.
+    TIPOS: tuple[str, ...] = ("texto", "visual", "guia")
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    tipo: Mapped[str] = mapped_column(
+        String(32), nullable=False, unique=True, index=True
+    )
+    provedor: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    modelo: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    # Quem trocou e quando. RESTRICT como o resto da trilha: apagar o usuario
+    # nao pode deixar orfa a resposta de "quem mandou usar este modelo?".
+    atualizado_por_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("usuarios.id", ondelete="RESTRICT"), nullable=True
+    )
+    data_atualizacao: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(),
+        onupdate=func.now(), nullable=False,
+    )
+
+    def __repr__(self) -> str:  # pragma: no cover
+        return (
+            f"<ConfiguracaoIA {self.tipo}: "
+            f"{self.provedor or '(herda)'}/{self.modelo or '(herda)'}>"
+        )
 
 
 # ---------------------------------------------------------------------------

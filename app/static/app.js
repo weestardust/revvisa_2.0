@@ -229,6 +229,7 @@ async function carregarCadastro() {
     await desenharCriterios();
     await desenharGuias();
     await desenharPaletas();
+    await desenharConfigIA();
   } catch (erro) {
     return;
   }
@@ -1238,6 +1239,130 @@ el('form-paleta').addEventListener('submit', (ev) => {
     el('paleta-cores').value = '';
     await desenharPaletas();
   });
+});
+
+/* ---------- Qual IA revisa o quê (CFG-1, 2026-08-06) ----------
+
+   Um par provedor+modelo por tipo de tarefa. Antes disto a escolha morava em
+   seis variáveis do `.env`, editáveis só no servidor e válidas apenas depois de
+   reiniciar o worker — e como são duas linhas que precisam andar juntas, trocar
+   só o provedor mandou nome de modelo do Google para a API da Anthropic e
+   custou a revisão #47 inteira.
+
+   A ORIGEM é o campo que faz esta tela valer: sem ela, o admin lê
+   "anthropic / claude-sonnet-5" e não sabe se alguém escolheu isso ou se é
+   herança do arquivo — e é justamente essa dúvida que manda gente mexer no
+   `.env` sem precisar. */
+
+const ROTULO_TIPO_IA = {
+  texto: 'Texto do material',
+  visual: 'Telas (imagens)',
+  guia: 'Leitura de guia de estilo',
+};
+
+/* Vem do servidor, não escrito aqui: `provedores` sai da própria fábrica que
+   constrói o provedor, então a tela não pode oferecer o que o código recusa —
+   a armadilha das abas de entrada, que `testar_visual` passou a comparar com
+   `_EXTENSOES_ACEITAS` justamente por isso. */
+let provedoresIA = [];
+let modelosComPreco = [];
+
+async function desenharConfigIA() {
+  const dados = await apiAdmin('/api/v1/admin/config-ia');
+  provedoresIA = dados.provedores || [];
+  modelosComPreco = dados.modelos_com_preco || [];
+
+  el('lista-config-ia').innerHTML = (dados.linhas || []).map((linha) => {
+    const daPlataforma = linha.origem === 'plataforma';
+    /* Classes por extenso, nunca montadas com template: o gerador de CSS varre
+       o fonte procurando nomes literais, e uma classe montada em tempo de
+       execução sairia sem estilo em produção, sem nada acusar. */
+    /* `seloOrigem`, e não `selo`: a lista de exceções do lint de XSS autoriza
+       por NOME de variável, então reusar um nome já declarado (o `selo` das
+       abas, autorizado como "span com contagem numérica") faria este HTML
+       passar herdando uma permissão dada a outro código. Nome próprio força a
+       exceção a ser declarada e revisada por si. */
+    const seloOrigem = daPlataforma
+      ? '<span class="text-xs rounded-full bg-marca-100 text-marca-700 px-2 py-0.5">definido aqui</span>'
+      : '<span class="text-xs rounded-full bg-slate-100 text-slate-600 border border-slate-200 px-2 py-0.5">herdado do servidor</span>';
+
+    const opcoesProvedor = provedoresIA.map(
+      (p) => `<option value="${esc(p)}"${p === linha.provedor ? ' selected' : ''}>${esc(p)}</option>`
+    ).join('');
+
+    const itensAviso = (linha.avisos || []).map(
+      (a) => `<li>${esc(a)}</li>`
+    ).join('');
+    const blocoAvisos = itensAviso
+      ? `<ul class="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-2 py-1 mt-2 space-y-1">${itensAviso}</ul>`
+      : '';
+
+    return `
+      <div class="rounded-lg border border-slate-200 p-2" data-tipo="${esc(linha.tipo)}">
+        <div class="flex flex-wrap items-center gap-2">
+          <span class="text-sm text-slate-900 min-w-0 flex-1 break-words">${esc(ROTULO_TIPO_IA[linha.tipo] || linha.tipo)}</span>
+          ${seloOrigem}
+        </div>
+        <div class="flex flex-wrap items-center gap-2 mt-2">
+          <label for="config-prov-${esc(linha.tipo)}" class="apenas-leitor">Provedor de ${esc(ROTULO_TIPO_IA[linha.tipo] || linha.tipo)}</label>
+          <select id="config-prov-${esc(linha.tipo)}"
+                  class="rounded-lg border border-traco px-2 py-1.5 text-sm bg-white focus:border-marca-500 focus:ring-2 focus:ring-marca-100 outline-none">
+            ${opcoesProvedor}
+          </select>
+          <label for="config-modelo-${esc(linha.tipo)}" class="apenas-leitor">Modelo de ${esc(ROTULO_TIPO_IA[linha.tipo] || linha.tipo)}</label>
+          <input id="config-modelo-${esc(linha.tipo)}" type="text" list="modelos-com-preco"
+                 value="${esc(linha.modelo || '')}" placeholder="modelo"
+                 class="flex-1 min-w-0 rounded-lg border border-traco px-3 py-1.5 text-sm bg-white focus:border-marca-500 focus:ring-2 focus:ring-marca-100 outline-none">
+          <button type="button" data-salvar="${esc(linha.tipo)}"
+                  class="rounded-lg bg-marca-900 text-white text-sm px-3 py-1.5 hover:bg-marca-700 transition">Salvar</button>
+          <button type="button" data-herdar="${esc(linha.tipo)}"${daPlataforma ? '' : ' disabled'}
+                  class="rounded-lg border border-traco text-slate-700 text-sm px-3 py-1.5 hover:bg-slate-50 transition disabled:opacity-40 disabled:cursor-not-allowed">Voltar ao servidor</button>
+        </div>
+        ${blocoAvisos}
+      </div>`;
+  }).join('');
+
+  /* Lista de sugestão com os modelos que têm preço cadastrado. É sugestão e
+     não `<select>` fechado de propósito: modelo novo do fornecedor aparece
+     antes de alguém cadastrar preço, e um campo fechado impediria de usá-lo. */
+  el('modelos-com-preco').innerHTML = modelosComPreco.map(
+    (m) => `<option value="${esc(m)}"></option>`
+  ).join('');
+}
+
+function erroConfigIA(mensagem) {
+  const p = el('config-ia-erro');
+  p.textContent = mensagem || '';
+  p.hidden = !mensagem;
+}
+
+/* Delegação no contêiner: os botões nascem do template acima, então registrar
+   listener em cada um exigiria refazer isso a cada redesenho. */
+el('lista-config-ia').addEventListener('click', async (ev) => {
+  const salvar = ev.target.closest('[data-salvar]');
+  const herdar = ev.target.closest('[data-herdar]');
+  if (!salvar && !herdar) return;
+
+  const tipo = (salvar || herdar).dataset.salvar || (salvar || herdar).dataset.herdar;
+  erroConfigIA('');
+  const corpo = herdar
+    ? { provedor: null }
+    : {
+        provedor: el(`config-prov-${tipo}`).value,
+        modelo: el(`config-modelo-${tipo}`).value,
+      };
+  try {
+    await apiAdmin(`/api/v1/admin/config-ia/${encodeURIComponent(tipo)}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(corpo),
+    });
+    await desenharConfigIA();
+  } catch (erro) {
+    /* A recusa do servidor é a mensagem útil: ela nomeia o modelo, o provedor
+       dono dele e o padrão a usar. Reescrevê-la aqui perderia isso. */
+    erroConfigIA(erro.message);
+  }
 });
 
 el('admin-recolher').addEventListener('click', () => {

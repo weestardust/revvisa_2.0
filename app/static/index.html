@@ -401,6 +401,34 @@
             <ul id="lista-candidatas" class="space-y-1 text-sm"></ul>
           </div>
         </div>
+
+        <!-- ---------- QUAL IA ATENDE CADA TIPO (CFG-1) ----------
+             Fora da grade de duas colunas de propósito: não é cadastro de
+             conteúdo de cliente, é configuração do sistema, e vale para todos.
+
+             Antes de 2026-08-06 isto morava em seis variáveis do `.env`, só
+             editáveis na máquina do servidor e válidas apenas depois de
+             reiniciar o worker. São duas linhas que precisam andar juntas —
+             trocar só o provedor mandou nome de modelo do Google para a API da
+             Anthropic e custou a revisão #47 inteira. -->
+        <div class="rounded-lg border border-slate-200 p-3">
+          <div class="flex flex-wrap items-baseline justify-between gap-2 mb-1">
+            <h3 class="text-sm font-medium text-slate-900">Qual IA revisa o quê</h3>
+            <span class="text-xs text-slate-500">vale para todos os clientes</span>
+          </div>
+          <p class="text-xs text-slate-500 mb-3">
+            Escolha o provedor e o modelo de cada tipo de tarefa. Deixar em
+            branco faz herdar do arquivo de configuração do servidor. Vale para
+            a <strong>próxima</strong> revisão — as que já rodaram guardam o
+            modelo que usaram.
+          </p>
+          <div id="lista-config-ia" class="space-y-2"></div>
+          <!-- Sugestão, não lista fechada: modelo novo do fornecedor existe
+               antes de alguém cadastrar preço, e um <select> impediria usá-lo. -->
+          <datalist id="modelos-com-preco"></datalist>
+          <p id="config-ia-erro" hidden role="alert"
+             class="text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2 mt-2"></p>
+        </div>
       </div>
     </section>
 

@@ -669,8 +669,19 @@ def teste_worker() -> None:
 
     checar("anthropic.Anthropic()" not in fonte,
            "tasks.py nao cria mais cliente da Anthropic (a camada faz isso)")
-    checar("criar_provedor()" in fonte,
-           "tasks.py obtem o provedor por criar_provedor()")
+    # Desde o CFG-1 (2026-08-06) o worker NAO chama `criar_provedor()` seco: a
+    # configuracao pode vir da tela, entao ele resolve o par com
+    # `config_ia.resolver` e PASSA os dois valores. A assercao mudou de forma
+    # para exigir mais, nao menos — antes bastava usar a fabrica; agora tem de
+    # usar a fabrica E respeitar a configuracao escolhida na plataforma.
+    checar("criar_provedor(" in fonte,
+           "tasks.py obtem o provedor pela FABRICA (nao pelo SDK)")
+    checar("svc_config_ia.resolver(" in fonte,
+           "e resolve provedor/modelo pela configuracao da plataforma — sem "
+           "isto a tela de Cadastro salvaria uma escolha que o worker ignora")
+    checar("svc_config_ia.TIPO_VISUAL" in fonte and "svc_config_ia.TIPO_TEXTO" in fonte,
+           "com tipos SEPARADOS para texto e telas (foi o pedido: um provedor "
+           "para cada)")
     checar("revisar_lote_com_retentativa(" in fonte,
            "tasks.py chama a camada de retentativa, nao o provedor cru")
     checar("provedor.fechar()" in fonte and "finally:" in fonte,
@@ -690,8 +701,9 @@ def teste_worker() -> None:
            "services/guias.py NAO fala mais com o SDK da Anthropic direto")
     checar("provedor.responder_json(" in guias,
            "services/guias.py chama a camada de provedor, como o worker")
-    checar("provedor_guia_configurado" in guias,
-           "e escolhe o provedor pela configuracao (acompanha o de texto)")
+    checar("config_ia.resolver(" in guias and "TIPO_GUIA" in guias,
+           "e escolhe o provedor pela configuracao da plataforma, com tipo "
+           "PROPRIO de guia (o `.env` segue como piso, via config_ia)")
     # Sobra UMA importacao de servico para worker: `_RE_DOCX_TEXTO`, a regex de
     # texto de DOCX. E anterior ao P7.1, e de outra natureza (extracao, nao IA)
     # e mexer nela tocaria o caminho verificado do P5.2 sem necessidade. Fica

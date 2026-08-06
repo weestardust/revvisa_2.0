@@ -130,7 +130,20 @@ FRAGMENTOS_CONFIAVEIS = {
     "texto": "trilha de etapas: classe CSS literal escolhida por if",
     "miniatura": "tabela: <img> de print montado com src de dado URI proprio",
     "botaoCaptura": "tabela: <button> literal com esc() nos dois data-*",
+    # CFG-1 (2026-08-06). Os tres sao HTML montado poucas linhas acima, no
+    # mesmo `map`, e a varredura ja conferiu cada `${...}` de dentro deles.
+    "seloOrigem": "config de IA: <span> literal escolhido por if, sem dado",
+    "opcoesProvedor": "config de IA: <option> com esc() no value e no texto",
+    "itensAviso": "config de IA: <li> com esc(a), um por aviso do servidor",
+    "blocoAvisos": "config de IA: <ul> em volta de itensAviso, ou string vazia",
 }
+
+# ATENCAO a quem acrescentar nome aqui: a autorizacao e por NOME DE VARIAVEL,
+# nao por trecho de codigo. Um nome desta lista autoriza QUALQUER HTML que
+# venha a ser atribuido a ele depois, em qualquer ponto do arquivo — reusar um
+# nome ja declarado (por exemplo chamar de `selo` um span novo que interpola
+# dado de cliente) faz o novo codigo herdar uma permissao concedida a outro.
+# Nome novo para HTML novo, com o motivo proprio ao lado.
 
 # `lista.map(Number).join(...)`: a lista vira numeros antes de virar texto,
 # entao nada do dado sobrevive como marcacao. Idioma usado nos `data-ids` da

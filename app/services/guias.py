@@ -399,11 +399,8 @@ def extrair_candidatas(
 
     A funcao NAO cria regras: cria candidatas. Aprovacao e passo separado.
     """
-    from app.services.ia import (
-        criar_provedor,
-        modelo_guia_configurado,
-        provedor_guia_configurado,
-    )
+    from app.services import config_ia as svc_config_ia
+    from app.services.ia import criar_provedor
 
     proprio = provedor is None
 
@@ -418,8 +415,12 @@ def extrair_candidatas(
         # mudo — o mesmo defeito corrigido hoje neste arquivo. Aqui ele vira
         # Falha registrada, com a mensagem chegando a quem clicou.
         if proprio:  # pragma: no cover — caminho de producao
-            nome = provedor_guia_configurado()
-            provedor = criar_provedor(nome, modelo_guia_configurado(nome))
+            # CFG-1: a leitura de guia tem configuracao propria, escolhida na
+            # tela, com `IA_GUIA_*` como piso. `db` e passado porque aqui ele
+            # existe — a sessao da requisicao ja esta aberta, e abrir uma
+            # segunda para ler uma linha seria desperdicio.
+            nome, modelo = svc_config_ia.resolver(svc_config_ia.TIPO_GUIA, db=db)
+            provedor = criar_provedor(nome, modelo)
 
         pergunta, documento = _montar_conteudo(guia.caminho_arquivo, guia.formato)
         payload = provedor.responder_json(
