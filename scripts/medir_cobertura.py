@@ -206,6 +206,25 @@ def rodar(scripts: tuple[str, ...]) -> tuple[dict[str, set[int]], list[str]]:
         print(f"  [{i:2d}/{len(scripts)}] {marca} {modulo:24s} {decorrido:5.1f}s")
         if proc.returncode != 0:
             quebrados.append(modulo)
+            # A saida do script quebrado tem de APARECER (2026-08-06).
+            #
+            # Ate aqui ela era capturada e jogada fora, e o relatorio final
+            # dizia so "1 script(s) sairam com erro: testar_renderizador". Na
+            # CI isso e um beco sem saida: o script passa sozinho no passo
+            # dele e falha aqui, e nao ha nenhum outro lugar onde olhar — a
+            # mesma forma de falha que a coluna `erro` da revisao resolveu, e
+            # pelo mesmo motivo (quem esta olhando nao tem como abrir o
+            # terminal daquele processo).
+            #
+            # So o FIM de cada fluxo: um script verboso despejaria milhares de
+            # linhas no log e enterraria os outros 26 resultados.
+            for rotulo, texto in (("stdout", proc.stdout), ("stderr", proc.stderr)):
+                linhas = [l for l in (texto or "").splitlines() if l.strip()]
+                if not linhas:
+                    continue
+                print(f"         --- {modulo} {rotulo} (ultimas 25 linhas) ---")
+                for linha in linhas[-25:]:
+                    print(f"         | {linha[:160]}")
 
         if os.path.exists(saida):
             with open(saida, encoding="utf-8") as f:
