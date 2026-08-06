@@ -99,6 +99,67 @@ a lista à mão divergir em silêncio.
 
 **Nada disto rodou com IA real** — a economia é calculada sobre os fragmentos.
 
+## Metade do relatório era código (MARC-1 — ✅ 2026-08-06, noite)
+
+Pedido do responsável: *"fiz uma revisão usando o Gemini, outra usando a
+Anthropic e outra usando o ChatGPT. Compare as três e melhore o nosso sistema"*.
+Mesmo curso (**Operação Alpha**, SCORM, 48 telas). Análise inteira em
+[COMPARACAO-TRES-REVISOES.md](docs/produto/COMPARACAO-TRES-REVISOES.md).
+
+**O achado:** das 45 linhas do Gemini, **23 (51%) eram identificador de código**
+— `hud-player-name`, `stage-fg`, `titulo-bloco-id` — apontado como erro de
+ortografia. No Claude, 22 de 43. Os mesmos.
+
+**A origem não é a IA nem o dicionário: é a extração.** `_extrair_de_js` recolhe
+as strings do JavaScript, e num curso de autoria própria boa parte delas é
+template HTML (`'<p class="hud-player-name">'`). Depois disso a cadeia funciona
+**como projetada** — o ORT-2 não acha "hud" no VERO, a IA confirma, o revisor
+recebe a linha. **Terceira vez desta forma, sempre com fonte diferente:** player
+do Storyline (08-01), instrução de produção (PROD-1), agora sintaxe da
+linguagem. A regra: *todo extrator novo traz ruído próprio, e é sempre texto que
+existe no arquivo e não existe para o aluno.*
+
+- **`app/services/marcacao.py`** — duas condições, **as duas necessárias**:
+  sinal positivo de marcação (atributo HTML, seletor CSS, tag aberta sem fechar,
+  classe BEM) **e** não sobrar texto legível depois de removê-los. As **duas
+  tentativas mais simples foram medidas e falharam**, e ficaram registradas no
+  módulo: só o sinal levava junto `<p class="hud-missions-label">MISSÕES
+  CONCLUÍDAS</p>` e o `alt` de imagem; exigir texto mínimo comia `MISSÃO 01`,
+  `USINA DELTA` e `Seu nome`.
+- **Descarta ou mantém, inteiro — nunca limpa.** Limpar mandaria à IA um trecho
+  que **não existe no arquivo**, e a ancoragem pararia de achar o lugar: trocaria
+  ruído no relatório por ajuste que não aplica.
+- **Uma via, dois detectores.** `producao.separar` passou a aceitar detectores
+  plugáveis em vez de ganhar um gêmeo: o descarte é declarado em
+  `ignorados_json`, e dois caminhos gravando ali divergiriam na contagem.
+- **Padrão novo no PROD-1:** anotação de node do Figma (*"Tela 16, node 130:75 —
+  o node ORIGINAL do template…"*), 7 fragmentos, 6% da entrada. As **duas** IAs
+  apontaram esses trechos, e apontaram **certo** pelo critério delas — o erro era
+  mandar comentário de desenvolvedor para a IA. Exige o par `N:N`: só a palavra
+  "node" não basta (`node tooling/build.js` fica de fora, por conservadorismo).
+- **Medido:** 522 → 460 fragmentos, entrada de 39.300 → 33.910 caracteres
+  (−14%), **11 de 11 identificadores removidos, zero texto real perdido** (16
+  provas, incluindo `Raio-X`, `bem-vindo`, `e-mail`). Cinco mutações, cinco
+  vermelhas.
+
+**O problema que fica aberto, e é maior:** sete erros de concordância, regência
+e artigo que o ChatGPT achou **foram extraídos e enviados à IA** e não viraram
+apontamento — *"prazo de recebimento **geram**"*, *"**O** DRE"*, *"Alavancagem
+**super baixa**"*. **Recall 2 de 11 (Gemini) e 1 de 11 (Claude)**, verificado nos
+três níveis (está no arquivo, o extrator produziu, o lote continha). Duas
+leituras possíveis — atenção diluída pelos 51% de ruído, ou limite de prompt — e
+**o system prompt NÃO foi tocado**: mexer nele agora misturaria duas variáveis na
+mesma rodada, e não daria para saber a qual atribuir a melhora. A hipótese do
+ruído é testável de graça na próxima revisão.
+
+**O que só o ChatGPT achou:** quatro **bloqueadores de publicação** invisíveis
+para quem lê arquivo — o progresso volta a 05/48, a patente regride na tela
+final, a tela 47 declara conclusão sem a missão 5 fechada, o modal da 07 fica
+preso sobre a 08. É **P6.4** (QA funcional), decisão de produto ainda não tomada
+— que deixou de ser hipótese e virou demonstração. **Gemini × Anthropic: 62% de
+sobreposição**, ~15 achados exclusivos de cada, confirmando a execução dupla da
+v2.4. Decisões na [v3.3](docs/requisitos/REQUISITOS-v3.3.md).
+
 ## Qual IA revisa o quê saiu do `.env` para a tela (CFG-1 — ✅ 2026-08-06, fim do dia)
 
 Pergunta do responsável, logo depois de perder a #47 para o cruzamento:
@@ -1446,12 +1507,12 @@ passos da CI **deixaram de trazer número**: quatro estavam errados ao mesmo tem
 `verificar_docs.py` passou a **recusar contagem sem data** nos documentos vivos — número de
 verificação envelhece mais rápido que qualquer outra afirmação deste projeto.
 
-**Medição de 2026-08-06 (fim do dia): 1.687 verificações numeradas** (soma da
-contagem que cada um dos 28 scripts numerados imprime no fim). O que mudou
-nesta rodada (CFG-1): **+39** no `testar_admin`, **+6** no `testar_e2e`,
-**+2** no `testar_ia` e **+2** no `testar_rotas` (a rota nova entra na varredura
-automática). O `verificar_acessibilidade_navegador` foi de 57 para **60** e não
-entra nesta soma — é pulado na CI por decisão.
+**Medição de 2026-08-06 (noite): 1.743 verificações numeradas** (soma da
+contagem que cada um dos **29** scripts numerados imprime no fim). O que mudou
+nesta rodada (MARC-1): **+53** do `testar_marcacao` (novo) e **+3** no
+`testar_producao` (o padrão de node do Figma e as duas recusas conservadoras).
+O `verificar_acessibilidade_navegador` (60) não entra nesta soma — é pulado na
+CI por decisão.
 
 Anteriores: **1.638 na tarde de 2026-08-06** (MOD-1/OBS-1) e **1.615 na manhã**
 (**+82** do `testar_producao`, novo, e **+21** no `testar_dicionario`).
@@ -1496,9 +1557,10 @@ foi recontado retroativamente — servem para ordem de grandeza, não para aritm
 | `testar_edicao.py` (24) | RF-035b — o que pode ser gravado no pacote do cliente |
 | `testar_integridade.py` (23) | P6.2 — metade confere o que **não** deve ser apontado |
 | `testar_marca.py` (37) | RF-050 — normalização de cor no fonte |
+| `testar_marcacao.py` (53) | **MARC-1** — a marcação de código que o extrator de JS entrega como texto. **Segundo filtro do sistema que DESCARTA antes de qualquer verificação**, e por isso desconfiado de si: *mais da metade confere o que NÃO pode ser descartado* — título curto (`MISSÃO 01`), texto dentro de tag, `alt` de imagem, e português com hífen (`Raio-X`, `bem-vindo`), que não pode ser confundido com classe CSS. A §3 exige que a via de descarte continue **uma só**, e a §4 que o worker chame os dois detectores **antes** da IA |
 | `testar_ortografia.py` (88) | **ORT-1** — as grafias que o Acordo aboliu. **Mais da metade confere o que NÃO deve ser apontado**, e a proporção é deliberada: em 2026-08-05 era o primeiro verificador estático cuja saída é `objetivo=True`, logo ela é ESCRITA no arquivo do cliente. `pôde`, `pôr` e `fôrma` têm verificação própria — uma regra por padrão as escreveria erradas. A última seção planta um representante de cada família: família que para de ser varrida imprime verde |
 | `testar_dicionario.py` (84) | **ORT-2 e ORT-3** — o VERO como veto. Trava que `suggest()` continua FORA (devolve "Revivo" para "Revvo"; custou 1.948 s para 20 palavras) e que a conferência da IA funciona nos **dois** sentidos: rebaixar tudo destruiria a aplicação automática, e um teste só do caso positivo ficaria verde com esse defeito. A §6 é a **validação cruzada** entre as camadas, nascida de `fôrma`. A **§4b é o ORT-3** (2026-08-06): as 7 falsas da #45 uma a uma, mais `feddback`/`managment`, que NÃO existem em inglês e seguem apontáveis. As palavras vão em **minúscula de propósito** — com `Storyboard` maiúsculo o filtro de nome próprio engolia a palavra antes, e o teste passava medindo outra coisa |
-| `testar_producao.py` (82) | **PROD-1** — o único filtro que DESCARTA material antes de qualquer verificação. Padrão largo demais aqui não levanta erro nem aparece na tela: faz o curso ser revisado pela metade com a revisão dizendo que terminou. **Mais da metade confere o que NÃO deve ser filtrado**; o colchete tem trava própria (é decisão, não esquecimento — `[Nome]` é personalização que o aluno lê); a §6 exige que o worker **chame** o filtro **e** que ele rode **antes** da IA, do ORT-1 e do ORT-2; e a §7 imprime tudo que cada padrão descarta, que é o procedimento de quem for acrescentar padrão |
+| `testar_producao.py` (85) | **PROD-1** — o único filtro que DESCARTA material antes de qualquer verificação. Padrão largo demais aqui não levanta erro nem aparece na tela: faz o curso ser revisado pela metade com a revisão dizendo que terminou. **Mais da metade confere o que NÃO deve ser filtrado**; o colchete tem trava própria (é decisão, não esquecimento — `[Nome]` é personalização que o aluno lê); a §6 exige que o worker **chame** o filtro **e** que ele rode **antes** da IA, do ORT-1 e do ORT-2; e a §7 imprime tudo que cada padrão descarta, que é o procedimento de quem for acrescentar padrão |
 | `testar_imagem.py` (28) | **VIS-1** — a conta de blocos de token (já foi feita errada uma vez: o custo é por resolução, não por tamanho de arquivo) e o PNG com transparência, que é o formato dos prints do Storyline e levanta `OSError` como JPEG sem conversão — sem isso a análise visual morreria no melhor caso de uso do produto |
 | `testar_auth.py` (97) | A.3/S.3 — login, token, sessão, rate limit e cabeçalhos: o portão de entrada |
 | `testar_admin.py` (211) | RF-002 — cadastro, permissão e auditoria. **A §16 é o CFG-1** (2026-08-06): provedor e modelo por tipo de tarefa escolhidos na tela — precedência banco → `.env`, o cruzamento recusado **no campo** (400) e não na revisão, o aviso de modelo sem preço (que ficaria fora do teto do OPS-1), e a leitura do `app.js` provando que a **tela** chama o endpoint |
@@ -1653,7 +1715,11 @@ documento dizendo para que serve e para quem.
   igual na raiz); **não foram consolidados num só de propósito** — o valor deles é serem
   imutáveis e datados, e juntar tudo daria 3.000 linhas sem a cronologia, que é a parte
   útil quando alguém pergunta "por que isso é assim?".
-  A **v3.2 é a vigente** (2026-08-06, fim do dia): provedor e modelo de IA
+  A **v3.3 é a vigente** (2026-08-06, noite): a comparação de três revisões do
+  mesmo curso — metade do nosso relatório era identificador de código, e sete
+  erros de concordância chegaram à IA sem virar apontamento. Registra o
+  **MARC-1** e o recall medido.
+  A v3.2 (2026-08-06, fim do dia): provedor e modelo de IA
   saem do `.env` para a tela de Cadastro (CFG-1), com pares independentes para
   texto, tela e guia, valendo para o sistema. Registra as **duas mutações que
   passaram verdes** — código defensivo inalcançável por produção e grep de

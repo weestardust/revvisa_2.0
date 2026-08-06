@@ -417,7 +417,18 @@ def teste_inventario() -> None:
     """
     secao("7. Inventario: tudo que os padroes descartam desta amostra")
 
-    todos = _CABECALHOS_REAIS + _INSTRUCOES_REAIS + _CONTEUDO_REAL
+    # As anotacoes de node do Figma entraram em 2026-08-06, medidas no curso
+    # "Operacao Alpha" ao comparar tres revisoes: 7 fragmentos, 6% da entrada,
+    # e AS DUAS IAs as apontaram como `Qualidade Instrucional` Alta. Elas
+    # apontaram certo pelo criterio delas — o erro era mandar comentario de
+    # desenvolvedor para a IA.
+    _NODES_REAIS = [
+        "Tela 15, node 344:1196 (layout NOVO, 05/08/2026 — substituiu a moldura)",
+        "Tela 16, node 130:75 — o node ORIGINAL do template de estudo de caso",
+        "Tela 30, node 269:452. Layout proprio (.scene--regras): titulo + intro",
+        "node 292:2666. O grafico e uma IMAGEM unica exportada do Figma",
+    ]
+    todos = _CABECALHOS_REAIS + _INSTRUCOES_REAIS + _NODES_REAIS + _CONTEUDO_REAL
     frags = [{"arquivo": "s.xml", "texto": t} for t in todos]
     _, ign = producao.separar(frags)
 
@@ -430,14 +441,26 @@ def teste_inventario() -> None:
         for t in textos:
             print(f"      {t[:96]!r}")
 
-    checar(set(por_motivo) == {"cabecalho-de-tela", "instrucao-para-o-design"},
-           "os padroes ativos sao exatamente os dois declarados",
+    checar(set(por_motivo) == {"cabecalho-de-tela", "instrucao-para-o-design",
+                               "anotacao-de-node-do-figma"},
+           "os padroes ativos sao exatamente os tres declarados",
            f"veio {sorted(por_motivo)} — padrao novo exige olhar o inventario "
            "acima e atualizar esta verificacao de proposito")
-    checar(len(producao._PADROES) == 2,
-           "e sao dois, nao mais",
+    checar(len(producao._PADROES) == 3,
+           "e sao tres, nao mais",
            "acrescentar padrao sem passar por aqui e como se acrescenta o "
            "defeito silencioso que este teste existe para impedir")
+    checar(len(por_motivo.get("anotacao-de-node-do-figma", [])) == len(_NODES_REAIS),
+           "as quatro variantes de anotacao de node sao reconhecidas",
+           str(por_motivo.get("anotacao-de-node-do-figma")))
+    # A palavra "node" sozinha NAO basta: no mesmo material ha um comando de
+    # build (`node tooling/build.js`) que e ruido tambem, mas casar so por
+    # "node" abriria a porta para qualquer frase que cite a palavra.
+    checar(producao.e_instrucao_de_producao("node tooling/build.js <id>") is None,
+           "'node' sem o par N:N do Figma NAO e descartado (conservador)")
+    checar(producao.e_instrucao_de_producao(
+               "O aluno deve identificar o node central da rede") is None,
+           "e uma frase de curso que cite 'node' tambem nao")
 
 
 def main() -> int:

@@ -75,6 +75,7 @@ from __future__ import annotations
 
 import logging
 import re
+from typing import Callable
 
 logger = logging.getLogger(__name__)
 
@@ -112,6 +113,24 @@ _PADROES: list[tuple[str, re.Pattern[str]]] = [
     # no meio de texto real. Case-insensitive porque o material ja mistura
     # `DG, usar` e `DG, Aqui`.
     ("instrucao-para-o-design", re.compile(r"^\s*dg\s*[,:;—-]\s*\S", re.I)),
+    # Anotacao de desenvolvimento com referencia a NODE DO FIGMA. Achada em
+    # 2026-08-06 comparando tres revisoes do curso "Operacao Alpha": o
+    # `config.js` carrega comentarios de construcao — "Tela 16, node 130:75 — o
+    # node ORIGINAL do template de estudo de caso (.scene--caso-intro); foi
+    # desenhado para ESTA tela e acabou usado antes na 26".
+    #
+    # As DUAS IAs apontaram esses trechos, e apontaram CERTO pelo criterio
+    # delas (conteudo nao finalizado, `Qualidade Instrucional` Alta). O erro
+    # nao e da IA: e mandar para ela um comentario de desenvolvedor. Medido: 7
+    # fragmentos, 2.218 caracteres, 6% da entrada daquele curso.
+    #
+    # Exige `node` seguido do par `N:N` que so existe em id do Figma. So a
+    # palavra "node" nao serve — no mesmo material ha `node tooling/build.js`,
+    # que e comando de build e nao casa (fica de fora, por conservadorismo).
+    (
+        "anotacao-de-node-do-figma",
+        re.compile(r"^\s*(?:tela\s+\S{1,6}[,.]?\s*)?node\s+\d+[:.]\d+", re.I),
+    ),
 ]
 
 # Quantos exemplos vao para a tela. Tres: um so pareceria caso isolado, e a
@@ -134,23 +153,36 @@ def e_instrucao_de_producao(texto: str) -> str | None:
     return None
 
 
-def separar(fragmentos: list[dict]) -> tuple[list[dict], list[dict]]:
+def separar(
+    fragmentos: list[dict],
+    detectores: "tuple[Callable[[str], str | None], ...] | None" = None,
+) -> tuple[list[dict], list[dict]]:
     """
-    Parte os fragmentos em (revisaveis, instrucoes de producao).
+    Parte os fragmentos em (revisaveis, descartados).
 
     Roda logo apos a extracao e ANTES de tudo que custa: a IA, o ORT-1 e o
     ORT-2 recebem so a primeira lista. Filtrar depois resolveria o ruido e nao
     resolveria o custo, e o pedido citava os dois.
 
+    `detectores` recebe funcoes `texto -> nome do padrao | None`. O padrao e so
+    a instrucao de producao (PROD-1); o worker acrescenta a marcacao de codigo
+    (MARC-1, 2026-08-06). Sao detectores plugaveis, e nao um segundo `separar`
+    em outro modulo, porque a VIA DE DESCARTE precisa ser uma so: o descarte e
+    declarado na tela pela coluna `ignorados_json`, e dois caminhos gravando
+    ali divergiriam na contagem — o revisor leria "12 descartados" com 30 fora
+    da revisao.
+
     Nao levanta: fragmento sem `texto` simplesmente segue como revisavel. Esta
     funcao esta no caminho de TODA revisao, e uma excecao aqui derrubaria o
     pipeline inteiro por causa de um filtro que existe para tirar ruido.
     """
+    ativos = detectores if detectores is not None else (e_instrucao_de_producao,)
     revisaveis: list[dict] = []
     ignorados: list[dict] = []
 
     for frag in fragmentos:
-        nome = e_instrucao_de_producao(frag.get("texto") or "")
+        texto = frag.get("texto") or ""
+        nome = next((n for n in (d(texto) for d in ativos) if n), None)
         if nome:
             # O motivo viaja junto do fragmento: `resumir` precisa dele, e
             # recalcular ali significaria duas leituras da mesma regra que

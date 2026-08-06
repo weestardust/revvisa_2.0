@@ -97,6 +97,7 @@ from app.services import ia as svc_ia
 from app.services import integridade as svc_integridade
 from app.services import imagem as svc_imagem
 from app.services import marca as svc_marca
+from app.services import marcacao as svc_marcacao
 from app.services import dicionario as svc_dicionario
 from app.services import ortografia as svc_ortografia
 from app.services import producao as svc_producao
@@ -2836,7 +2837,17 @@ def processar_scorm_task(self, tarefa_id: int) -> dict:
         # O descarte e GRAVADO e vai para a tela. Filtro silencioso aqui seria a
         # mesma familia de "Concluido Parcial com zero apontamentos": material
         # que ninguem olhou, indistinguivel de material sem problema.
-        fragmentos, ignorados = svc_producao.separar(fragmentos)
+        # Dois detectores, uma via (MARC-1, 2026-08-06). O segundo tira a
+        # MARCACAO que o extrator de JS entrega como texto: medido comparando
+        # tres revisoes do mesmo curso, 23 das 45 linhas do relatorio do Gemini
+        # (51%) eram nome de classe CSS apontado como erro de ortografia.
+        fragmentos, ignorados = svc_producao.separar(
+            fragmentos,
+            detectores=(
+                svc_producao.e_instrucao_de_producao,
+                svc_marcacao.e_marcacao_de_codigo,
+            ),
+        )
         resumo_ignorados = svc_producao.resumir(ignorados)
         if resumo_ignorados:
             revisao.ignorados_json = json.dumps(resumo_ignorados, ensure_ascii=False)

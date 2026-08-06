@@ -21,6 +21,7 @@ Comece por ele se a pergunta for *"como está isso hoje?"*.
 |---|---|
 | [RELATORIO-EXECUTIVO.md](produto/RELATORIO-EXECUTIVO.md) | **Documento de apresentação à diretoria.** Medições de tempo, custo, qualidade da revisão e cobertura por ferramenta de autoria. É onde moram os **custos medidos por tipo de revisão** |
 | [RESUMO-E-CUSTOS.md](produto/RESUMO-E-CUSTOS.md) · [.html](produto/RESUMO-E-CUSTOS.html) · [.pdf](produto/RESUMO-E-CUSTOS.pdf) | Visão de negócio: como o sistema funciona, preços de tabela conferidos na fonte e modelo de cobrança dos fornecedores. O `.html` é a fonte do PDF — regere com `gerar-pdf.bat` |
+| [COMPARACAO-TRES-REVISOES.md](produto/COMPARACAO-TRES-REVISOES.md) | **O mesmo curso revisado por Gemini, Anthropic e ChatGPT** (2026-08-06). O que cada um acha e o que só um deles acha; onde o nosso relatório tinha 51% de ruído; o recall medido contra erros reais; e por que as três não respondem a mesma pergunta |
 | [BACKLOG.md](produto/BACKLOG.md) | O que falta, com esforço e origem de cada item (P0–P7) |
 | [CADERNO-DEFINITIVO.md](produto/CADERNO-DEFINITIVO.md) | Caderno de requisitos original consolidado |
 

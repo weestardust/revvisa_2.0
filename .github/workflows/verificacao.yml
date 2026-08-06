@@ -236,6 +236,17 @@ jobs:
       - name: Instrução interna de produção
         run: python -m scripts.testar_producao
 
+      # MARC-1 — o SEGUNDO filtro que descarta antes de verificar, e vale a
+      # mesma advertência do anterior. Nasceu de comparar três revisões do mesmo
+      # curso em 2026-08-06: metade das linhas do relatório (23 de 45 no Gemini,
+      # 22 de 43 no Claude) era identificador de código apontado como erro de
+      # ortografia, porque o extrator de JS entrega template HTML como se fosse
+      # texto. Mais da metade das verificações confere o que NÃO pode sair —
+      # título curto, texto dentro de tag, `alt` de imagem e português com
+      # hífen, que não pode ser confundido com classe CSS.
+      - name: Marcação de código entregue como texto (MARC-1)
+        run: python -m scripts.testar_marcacao
+
       # Portão de entrada (SEG-3/TST-1, achado A.3). Vem ANTES do cadastro de
       # propósito: primeiro quem entra, depois o que pode fazer. Era o módulo
       # menos exercitado do projeto justamente porque toda a suíte roda com a
