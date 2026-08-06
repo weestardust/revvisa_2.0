@@ -510,6 +510,38 @@ fornecedor de transcrição antes de qualquer linha), FEAT-9/10/11.
 | Decisão sobre **execução dupla** (§6d) | Igor, depois do gabarito. As definições #3 e #4 saem de graça junto do FEAT-13 | 2026-08-03 |
 | Tudo o mais deste plano | sessão de desenvolvimento | — |
 
+## 10. Rodada de 2026-08-06 — configuração de IA na tela, e um achado de WCAG
+
+Nasceu de duas perguntas do responsável no mesmo dia: *"alterei o provedor e
+recebi esse erro"* e, depois de resolvido, *"posso configurar isso na própria
+plataforma?"*. Ver [v3.1](../requisitos/REQUISITOS-v3.1.md) e
+[v3.2](../requisitos/REQUISITOS-v3.2.md).
+
+| ID | Item | Situação |
+|---|---|---|
+| **MOD-1** ✅ | Cruzamento provedor × modelo recusado **antes da chamada**, nos três caminhos de IA. Assimétrico de propósito: nome desconhecido passa | ✅ 2026-08-06, `testar_ia` |
+| **OBS-1** ✅ | A causa de cada lote perdido chega a quem clicou, em vez de morrer no `logger.exception` | ✅ 2026-08-06, `testar_falhas` §4c/§4d + `testar_e2e` |
+| **CFG-1** ✅ | Provedor e modelo por tipo de tarefa (texto/tela/guia) escolhidos no Admin, valendo para o sistema, sem reiniciar o worker | ✅ 2026-08-06, `testar_admin` §16 + `testar_e2e` §6 |
+| **A11Y-1** ⬜ | **O painel de Cadastro rola de lado em 320 px** — 609 px medidos, 45 elementos transbordando nos formulários antigos (Clientes, Projetos, Usuários). **WCAG 1.4.10, Must da RNF-014**, existe desde que o painel foi escrito e nunca havia sido medido | ⬜ **aberto** |
+
+### O que o A11Y-1 exige
+
+Descoberto porque a rodada acrescentou UI ao painel e, para medi-la, o script de
+navegador passou a cobrir a tela de Cadastro — que estava fora das três telas
+medidas desde o P0.8. **A medição existia e não alcançava o caso que importava**,
+o mesmo padrão do fixture de nome curto (v2.9).
+
+Critério de aceite: `verificar_acessibilidade_navegador` mede o **painel
+inteiro** com `medir_reflow` (não a versão escopada de hoje) e passa em 320 px,
+mais `medir_zoom200`. O trabalho é conhecido: cerca de oito formulários pedindo
+`flex-wrap` no contêiner e `min-w-0` no campo que deve encolher — a mesma
+família da correção de 2026-08-05, em que **as duas** classes eram necessárias
+(item de flex nasce com `min-width:auto` e recusa encolher abaixo do conteúdo).
+
+Não foi corrigido junto porque é outro trabalho e commitar vermelho é pior que
+declarar. Hoje o script imprime `[ACHADO]` com o número medido: não regride em
+silêncio, e não finge estar resolvido.
+
 ## Regras que continuam valendo durante o plano
 
 1. **Nenhuma chamada paga sem pedido explícito** — os itens 💰 são executados por você

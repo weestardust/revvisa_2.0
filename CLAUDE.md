@@ -99,6 +99,75 @@ a lista à mão divergir em silêncio.
 
 **Nada disto rodou com IA real** — a economia é calculada sobre os fragmentos.
 
+## Qual IA revisa o quê saiu do `.env` para a tela (CFG-1 — ✅ 2026-08-06, fim do dia)
+
+Pergunta do responsável, logo depois de perder a #47 para o cruzamento:
+*"posso configurar o modelo num sistema admin na própria plataforma? Poderia
+alterar o provedor e modelo para texto ou tela"*. Escolha dele quando perguntei
+o nível: **no Admin, valendo para o sistema, com pares independentes para texto,
+tela e guia**.
+
+**Era mais barato do que parecia, e o motivo decidiu o desenho:** provedor e
+modelo já eram lidos **a cada tarefa** (`os.getenv` em tempo de chamada), ao
+contrário de `IA_VISUAL_ATIVA`, `IA_TAMANHO_LOTE` e `IA_PARALELISMO`, que são
+lidos no import. Trocar a origem para o banco não pediu rearquitetura — e a
+configuração **passa a valer sem reiniciar o worker**.
+
+- **Tabela `configuracoes_ia`** (migração `c660e12d3a5c`), **uma linha por
+  tipo** e não seis colunas numa linha: a Fase 4 prevê transcrição, e um tipo
+  novo passa a ser `INSERT`. **Nulo = "não configurado"** e cai para o `.env`;
+  a tabela **nasce vazia** de propósito — semear `anthropic` faria o banco
+  afirmar uma escolha que ninguém fez.
+- **A regra que impede de repetir a #47:** quando o banco define o provedor, o
+  modelo vem do banco ou do **padrão daquele provedor** — jamais do `.env`.
+  Herdar `IA_TEXTO_MODELO` sob um provedor escolhido na tela reconstruiria o
+  cruzamento exato que originou tudo isto.
+- **`ia.py` continua sem conhecer o banco:** quem resolve é o chamador, e a
+  fábrica recebe dois valores prontos. O MOD-1 segue como última defesa, e **a
+  mesma função** recusa no `PUT` — 400 no campo, não revisão morta depois do
+  upload.
+- **Migração única** para a tabela **e** o valor novo do enum de auditoria:
+  separá-las custaria duas recriações de `logs_auditoria` (178 linhas) e, na
+  ordem errada, abriria uma janela em que a tela salva e a auditoria é recusada
+  **em silêncio** (`auditoria.registrar` engole a falha para não derrubar a
+  operação). Reversibilidade provada **numa cópia**.
+- **A tela avisa sem bloquear** em dois casos que só apareceriam na próxima
+  revisão real: provedor sem credencial (toda revisão daquele tipo falha) e
+  modelo fora de `IA_PRECOS_USD` (a revisão fica **fora da soma do teto
+  mensal** — o freio do OPS-1 para de contar o que se acabou de ligar). **A
+  chave não migra para o banco:** segredo em tabela sai em backup e em dump de
+  suporte.
+- **Não há nível por cliente/projeto, por decisão:** o gabarito (P2.7) compara
+  revisões entre si, e modelo por projeto faria de cada revisão uma
+  configuração diferente. `ia_provedor`/`ia_modelo` seguem congelando o que
+  valeu em cada uma.
+
+**Duas mutações passaram verdes, e as duas ensinam.** (1) Plantar o defeito da
+#47 **dentro do resolvedor** não deixou nada vermelho: o endpoint sempre grava
+modelo preenchido, então aquele ramo é **defensivo e inalcançável por produção**
+— código defensivo não exercitado é código que ninguém sabe se funciona. (2)
+Apagar a consulta à configuração no bloco de texto do worker deixou o
+`testar_ia` verde, porque a asserção era **grep de fonte** e a string sobrevivia
+nos blocos visual e de parecer — terceira vez desta forma (v3.0). A trava certa
+é a **§6 do `testar_e2e`**, que grava a configuração e captura **o que o worker
+pede**, nos dois sentidos; a asserção de grep ficou rebaixada a documental, com
+o motivo escrito ao lado.
+
+**Achado de lado, e ele vale para todo o projeto:** a lista de exceções do lint
+de XSS autoriza **por nome de variável**. Chamei de `selo` um HTML novo e ele
+passou herdando a permissão dada em 2026-08-02 a outro código. Renomeado para
+`seloOrigem`, e a regra ficou escrita dentro do script: **nome novo para HTML
+novo**. Decisões na [v3.2](docs/requisitos/REQUISITOS-v3.2.md).
+
+**A11Y-1 (aberto, declarado com número):** ao acrescentar UI, estendi o script
+de navegador para medir a tela de **Cadastro**, que nunca havia sido medida — e
+ela **rola de lado em 320 px** (609 px medidos, 45 elementos transbordando nos
+formulários antigos). É WCAG 1.4.10, **Must** da RNF-014, e existe desde que o
+painel foi escrito. A verificação que falha é escopada à seção nova (que passa);
+o defeito do painel é impresso como `[ACHADO]`, para não virar nem falha
+silenciosa nem verde enganoso. Corrigir são oito formulários pedindo
+`flex-wrap` e `min-w-0` — outro trabalho.
+
 ## Trocar de provedor são duas linhas (MOD-1 / OBS-1 — ✅ 2026-08-06, tarde)
 
 Relato do responsável: *"alterei o provedor para antrophic e tentei fazer nova
@@ -1377,15 +1446,15 @@ passos da CI **deixaram de trazer número**: quatro estavam errados ao mesmo tem
 `verificar_docs.py` passou a **recusar contagem sem data** nos documentos vivos — número de
 verificação envelhece mais rápido que qualquer outra afirmação deste projeto.
 
-**Medição de 2026-08-06 (tarde): 1.638 verificações numeradas** (soma da
+**Medição de 2026-08-06 (fim do dia): 1.687 verificações numeradas** (soma da
 contagem que cada um dos 28 scripts numerados imprime no fim). O que mudou
-nesta rodada: **+12** no `testar_ia` (MOD-1, o cruzamento provedor × modelo),
-**+10** no `testar_falhas` (OBS-1, §4c e §4d) e **+1** no `testar_e2e` (a causa
-atravessando worker → banco → rota).
+nesta rodada (CFG-1): **+39** no `testar_admin`, **+6** no `testar_e2e`,
+**+2** no `testar_ia` e **+2** no `testar_rotas` (a rota nova entra na varredura
+automática). O `verificar_acessibilidade_navegador` foi de 57 para **60** e não
+entra nesta soma — é pulado na CI por decisão.
 
-Anterior: **1.615 medidos em 2026-08-06 (manhã)** — **+82** do
-`testar_producao` (PROD-1, novo) e **+21** no `testar_dicionario` (ORT-3, o
-veto por dicionário de inglês).
+Anteriores: **1.638 na tarde de 2026-08-06** (MOD-1/OBS-1) e **1.615 na manhã**
+(**+82** do `testar_producao`, novo, e **+21** no `testar_dicionario`).
 
 **Ao recontar, quatro números da tabela abaixo estavam desatualizados** e foram
 corrigidos com o valor medido: `testar_visual` 53 → **61**, `testar_falhas`
@@ -1418,11 +1487,11 @@ foi recontado retroativamente — servem para ordem de grandeza, não para aritm
 | imports + `alembic heads` + `gerar_css --conferir` | sintaxe, cabeça única de migração, CSS em dia |
 | `testar_banco.py` (30) | BD-1/BD-2 — `PRAGMA foreign_keys` ligado, FK órfã recusada, índices na ordem certa |
 | `verificar_acessibilidade.py` (15) | contraste calculado, rótulo, foco — o que se vê no fonte |
-| `verificar_acessibilidade_navegador.py` (57) | **P0.8** — teclado ponta a ponta, reflow em 320 px e zoom 200% no **Edge headless**, sobre a API no ar, nas 3 telas; login **sem mouse**; o modal do print leva, prende e devolve o foco. Cada detector se autotesta contra defeito plantado antes de medir. **A semeadura usa um nome de arquivo REAL desde 2026-08-05** (58 caracteres, sem espaço): com o nome curto anterior, o reflow da tela de resultados ficava verde sobre um defeito de 468 px. **Na CI é pulado por DECISÃO (2026-08-05), e ele diz que foi**: o runner TEM Edge, mas reflow e zoom são medidos em pixel e pixel depende da fonte — as do Linux não são as do usuário final |
+| `verificar_acessibilidade_navegador.py` (60) | **P0.8** — teclado ponta a ponta, reflow em 320 px e zoom 200% no **Edge headless**, sobre a API no ar, nas 3 telas; login **sem mouse**; o modal do print leva, prende e devolve o foco. Cada detector se autotesta contra defeito plantado antes de medir. **A semeadura usa um nome de arquivo REAL desde 2026-08-05** (58 caracteres, sem espaço): com o nome curto anterior, o reflow da tela de resultados ficava verde sobre um defeito de 468 px. **Na CI é pulado por DECISÃO (2026-08-05), e ele diz que foi**: o runner TEM Edge, mas reflow e zoom são medidos em pixel e pixel depende da fonte — as do Linux não são as do usuário final. **Desde 2026-08-06 mede também a tela de Cadastro** (§5b), que nunca havia sido medida: a seção nova do CFG-1 passa em 320 px, e o painel INTEIRO não — 609 px, defeito pré-existente impresso como `[ACHADO]` (A11Y-1) |
 | `testar_aplicacao.py` (89) | RF-035 — aplica ajuste real e confere byte a byte; a **seção 9 é o ROB-2**: casos de borda da ancoragem (primeiro/último byte, multibyte, âncora duplicada, as duas recusas do `.srt`, a aspa simples do V.1) que levaram `ancoragem.py` de 47,7% para 96,6% |
 | `testar_regras.py` (59) | RF-013/014/041/042/051 — precedência e trava do system prompt |
 | `testar_guias.py` (56) | RF-011 — candidata **nunca** vira regra sozinha (dublê da API) |
-| `testar_ia.py` (111) | RF-052 — requisição campo a campo, Anthropic e Gemini (dublê). **A §1 é o MOD-1** (2026-08-06): modelo de um provedor com o outro ligado é recusado **nos dois sentidos** — regra escrita de um lado só ficaria verde deixando passar o caso simétrico —, e o modelo de nome **desconhecido passa**, porque lista de modelos válidos envelhece e bloqueia modelo novo legítimo |
+| `testar_ia.py` (113) | RF-052 — requisição campo a campo, Anthropic e Gemini (dublê). **A §1 é o MOD-1** (2026-08-06): modelo de um provedor com o outro ligado é recusado **nos dois sentidos** — regra escrita de um lado só ficaria verde deixando passar o caso simétrico —, e o modelo de nome **desconhecido passa**, porque lista de modelos válidos envelhece e bloqueia modelo novo legítimo |
 | `testar_custos.py` (58) | P0.12 — aritmética, limiares, recusa no upload e **as etapas somam** |
 | `testar_edicao.py` (24) | RF-035b — o que pode ser gravado no pacote do cliente |
 | `testar_integridade.py` (23) | P6.2 — metade confere o que **não** deve ser apontado |
@@ -1432,7 +1501,7 @@ foi recontado retroativamente — servem para ordem de grandeza, não para aritm
 | `testar_producao.py` (82) | **PROD-1** — o único filtro que DESCARTA material antes de qualquer verificação. Padrão largo demais aqui não levanta erro nem aparece na tela: faz o curso ser revisado pela metade com a revisão dizendo que terminou. **Mais da metade confere o que NÃO deve ser filtrado**; o colchete tem trava própria (é decisão, não esquecimento — `[Nome]` é personalização que o aluno lê); a §6 exige que o worker **chame** o filtro **e** que ele rode **antes** da IA, do ORT-1 e do ORT-2; e a §7 imprime tudo que cada padrão descarta, que é o procedimento de quem for acrescentar padrão |
 | `testar_imagem.py` (28) | **VIS-1** — a conta de blocos de token (já foi feita errada uma vez: o custo é por resolução, não por tamanho de arquivo) e o PNG com transparência, que é o formato dos prints do Storyline e levanta `OSError` como JPEG sem conversão — sem isso a análise visual morreria no melhor caso de uso do produto |
 | `testar_auth.py` (97) | A.3/S.3 — login, token, sessão, rate limit e cabeçalhos: o portão de entrada |
-| `testar_admin.py` (172) | RF-002 — cadastro, permissão e auditoria |
+| `testar_admin.py` (211) | RF-002 — cadastro, permissão e auditoria. **A §16 é o CFG-1** (2026-08-06): provedor e modelo por tipo de tarefa escolhidos na tela — precedência banco → `.env`, o cruzamento recusado **no campo** (400) e não na revisão, o aviso de modelo sem preço (que ficaria fora do teto do OPS-1), e a leitura do `app.js` provando que a **tela** chama o endpoint |
 | `testar_legendas.py` (26) | Fase 1 — sincronia do `.srt` (linha em branco e `-->` recusados) |
 | `testar_visual.py` (61) | Fase 2 — imagem nos dois dialetos + export de tradução |
 | `testar_parecer.py` (54) | parecer — critério não respondido não vira "atende"; `evidencia` obrigatória |
@@ -1442,7 +1511,7 @@ foi recontado retroativamente — servem para ordem de grandeza, não para aritm
 | `testar_escopo.py` (18) | quem envia escolhe o que revisar; "não pedi" ≠ "está desligado" |
 | `testar_cobertura.py` (40) | a tela **declara o que NÃO foi revisado**; rótulo de tela preenchido; reexpansão de ocorrências por âncora |
 | `testar_gabarito.py` | **MED-1** — o arnês que mede recall e precisão: planilha escrita e lida de volta (o comparador acha as colunas pelo nome, e um rename silencioso viraria "precisão não medida"), branco nunca contado como "sem erro", e o caractere de controle que o XLSX proíbe |
-| `testar_e2e.py` (89) | **ROB-1 — o caminho inteiro**: upload → worker em processo → apontamentos → triagem → aplicação → download, conferindo o arquivo entregue byte a byte, em PPTX, DOCX e SRT. Dublê de IA, sem Celery e sem Redis. **Validado por mutação** (4 mutações no cabeçalho do script). A **§5 é o caminho de volta** (2026-08-05): triagem parcial reaberta só a partir da lista, `total_pendentes` menor que o total (senão o filtro poderia estar desligado) e — a que pega o defeito real — **a TELA chama o endpoint**, conferido no `app.js`, porque endpoint sem chamador não aparece em asserção de API nenhuma |
+| `testar_e2e.py` (95) | **ROB-1 — o caminho inteiro**: upload → worker em processo → apontamentos → triagem → aplicação → download, conferindo o arquivo entregue byte a byte, em PPTX, DOCX e SRT. Dublê de IA, sem Celery e sem Redis. **Validado por mutação** (4 mutações no cabeçalho do script). A **§5 é o caminho de volta** (2026-08-05): triagem parcial reaberta só a partir da lista, `total_pendentes` menor que o total (senão o filtro poderia estar desligado) e — a que pega o defeito real — **a TELA chama o endpoint**, conferido no `app.js`, porque endpoint sem chamador não aparece em asserção de API nenhuma. A **§6 é o CFG-1** (2026-08-06): a configuração escolhida na tela **chega ao worker** — fábrica-espiã capturando o par pedido, nos **dois** sentidos (com linha no banco, o par dela; sem linha, o `.env`). É a trava que o grep de fonte do `testar_ia` não dá: naquela, a string sobrevive nos outros blocos e a mutação passa verde |
 | `verificar_env.py` (3) | **OPS-6** — o `.env.example` documenta **toda** variável que `app/` lê, e nenhuma que ele ignora. Achado de 2026-08-03: o código lia 58 e o exemplo documentava 31; faltavam blocos inteiros (`RENDER_*`, `IA_VISUAL_*`, os limites que contêm o SSRF) |
 | `medir_cobertura.py` | **TST-2** — cobertura de linha de `app/` com **piso que falha**: 75% no total (medido 83,3% em 2026-08-04) e pisos por módulo onde uma linha não exercitada custa algo a alguém (`ancoragem.py` ≥90%, `pacote.py` ≥75%, `progresso.py` ≥85%). Roda os scripts de novo, um processo por script, com `sys.monitoring` — **não** `settrace`, que é por thread e fez a auditoria descartar uma medição inteira |
 | `verificar_docs.py` | link quebrado entre os `.md` (não falha em lugar nenhum sozinho), **contagem de verificação sem data** (DOC-2) e, desde 2026-08-03, **afirmação de capacidade sem data** (DOC-4: "não está ligado", "é a única", "hoje só") — autotesta as duas regras antes de varrer |
@@ -1584,7 +1653,14 @@ documento dizendo para que serve e para quem.
   igual na raiz); **não foram consolidados num só de propósito** — o valor deles é serem
   imutáveis e datados, e juntar tudo daria 3.000 linhas sem a cronologia, que é a parte
   útil quando alguém pergunta "por que isso é assim?".
-  A **v3.1 é a vigente** (2026-08-06, tarde): trocar de provedor são duas
+  A **v3.2 é a vigente** (2026-08-06, fim do dia): provedor e modelo de IA
+  saem do `.env` para a tela de Cadastro (CFG-1), com pares independentes para
+  texto, tela e guia, valendo para o sistema. Registra as **duas mutações que
+  passaram verdes** — código defensivo inalcançável por produção e grep de
+  fonte confundido com trava —, a lista de exceções do lint de XSS que autoriza
+  **por nome de variável**, e o **A11Y-1** (o painel de Cadastro rola de lado
+  em 320 px desde sempre, declarado com número e não corrigido).
+  A v3.1 (2026-08-06, tarde): trocar de provedor são duas
   linhas e só uma foi trocada — nome de modelo do Google mandado para a API da
   Anthropic, 404 nos 5 lotes da #47. Registra o **MOD-1** (o cruzamento
   recusado antes da chamada, com a regra assimétrica de propósito), o **OBS-1**
