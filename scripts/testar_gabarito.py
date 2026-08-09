@@ -32,6 +32,22 @@ O que ele trava, e por que cada coisa
 4. **Recall indefinido nao e recall zero.** Sem trecho marcado com erro, a divisao
    nao existe. Devolver 0,0 diria "o sistema nao achou nada", que e uma afirmacao
    sobre o sistema, quando o fato e uma afirmacao sobre o gabarito.
+
+5. **O CASAMENTO entre os dois lados** (secao 6, criada em 2026-08-09 depois de o
+   arnes ser rodado contra material real pela primeira vez). Ate aqui este teste
+   fabricava as duas listas com a MESMA convencao, entao a peca ficava verde com
+   o encaixe quebrado — a familia do ROB-1. Medido na revisao #49: **0 de 43
+   apontamentos casavam**, e o comparador teria impresso "recall 0%".
+
+   Duas causas, e o teste planta as duas:
+
+   - a ancora chega como **dict Python** no fragmento reextraido e como **string
+     JSON** no apontamento gravado. Mesmo lugar, texto diferente;
+   - o apontamento aponta um **pedaco de dentro** do fragmento: so 15 dos 39 com
+     ancora coincidiam exatamente; 24 sao subtrechos. Igualdade de chave chamaria
+     esses 24 de "erro que o sistema nao achou" — inventando falha onde houve
+     acerto, que e o pior sentido possivel para um numero que vai decidir troca
+     de fornecedor.
 """
 
 import os
@@ -43,12 +59,15 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from app.services.planilha import limpar_para_xlsx   # noqa: E402
 from scripts.gabarito import (            # noqa: E402
+    COL_DESCARTADO,
     COL_E_REAL,
     COL_TEM_ERRO,
     calcular_metricas,
+    casar_com_trecho,
     chave_de_trecho,
     gerar_planilha_achados,
     gerar_planilha_trechos,
+    indexar_trechos,
     interpretar_marca,
     _ler_marcado,
 )
@@ -81,7 +100,11 @@ class RevisaoFalsa:
 
 
 class ApontamentoFalso:
+    _proximo_id = 1
+
     def __init__(self, arquivo, ancora, trecho, tela="1.1 Abertura"):
+        self.id = ApontamentoFalso._proximo_id
+        ApontamentoFalso._proximo_id += 1
         self.arquivo = arquivo
         self.ancora = ancora
         self.trecho_original = trecho
@@ -122,10 +145,13 @@ checar("texto fora do vocabulario ('talvez') -> None, nao False",
 # --------------------------------------------------------------------------
 bloco("2. Chave que liga trecho e apontamento")
 
-checar("com ancora, a chave usa a ancora",
-       chave_de_trecho("a.html", '{"ini":1}', "texto").startswith("a:"))
+checar("com ancora de intervalo, a chave e do tipo 's'",
+       chave_de_trecho("a.html", '{"ini":1,"fim":5}', "texto").startswith("g2|s|"))
+checar("ancora de caminho .json (sem intervalo) vira chave 'c'",
+       chave_de_trecho("a.json", '{"t":"json","cam":"a.b[0]"}', "x")
+       .startswith("g2|c|"))
 checar("sem ancora, cai para arquivo + texto normalizado",
-       chave_de_trecho("a.html", None, "texto").startswith("t:"))
+       chave_de_trecho("a.html", None, "texto").startswith("g2|t|"))
 
 # O defeito USO-3: num DOCX arquivo e elemento sao constantes.
 k1 = chave_de_trecho("word/document.xml", '{"ini":10,"fim":20}', "Titulo")
@@ -134,8 +160,23 @@ checar("DOCX: duas ocorrencias do MESMO texto no MESMO arquivo nao colidem "
        "(defeito USO-3 de 2026-08-02)", k1 != k2)
 
 checar("mesma ancora e mesmo arquivo -> mesma chave",
-       chave_de_trecho("a.html", '{"ini":1}', "x")
-       == chave_de_trecho("a.html", '{"ini":1}', "y"))
+       chave_de_trecho("a.html", '{"ini":1,"fim":2}', "x")
+       == chave_de_trecho("a.html", '{"ini":1,"fim":2}', "y"))
+
+# O defeito de 2026-08-09, na forma exata em que ele existia: a MESMA ancora
+# escrita como dict Python (fragmento reextraido) e como string JSON (banco).
+checar("ancora como dict e como string JSON produzem a MESMA chave "
+       "(era 0 de 43 na revisao #49)",
+       chave_de_trecho("config.js", {"t": "span", "ini": 159, "fim": 173, "cod": "js2"}, "x")
+       == chave_de_trecho("config.js", '{"t":"span","ini":159,"fim":173,"cod":"js2"}', "x"))
+checar("...e o `repr` de dict (aspas simples) tambem",
+       chave_de_trecho("config.js", "{'t': 'span', 'ini': 159, 'fim': 173}", "x")
+       == chave_de_trecho("config.js", '{"t":"span","ini":159,"fim":173}', "x"))
+checar("ordem dos campos no JSON nao muda a chave",
+       chave_de_trecho("a.js", '{"fim":9,"ini":1}', "x")
+       == chave_de_trecho("a.js", '{"ini":1,"fim":9}', "x"))
+checar("ancora ilegivel nao explode: cai para o texto",
+       chave_de_trecho("a.js", "{lixo", "Bom dia").startswith("g2|t|"))
 checar("sem ancora: espaco a mais no texto nao muda a chave",
        chave_de_trecho("a.html", None, "Bom  dia")
        == chave_de_trecho("a.html", None, "bom dia"))
@@ -268,15 +309,28 @@ try:
 
     lidos_a = _ler_marcado(p_achados, "Achados", COL_E_REAL)
     checar("o leitor de achados acha a coluna de julgamento", len(lidos_a) == 1)
-    checar("a chave do achado bate com a chave do trecho correspondente",
-           lidos_a[0]["chave"] == lidos[0]["chave"])
+    checar("o achado e identificado pelo ID do apontamento, nao pelo lugar "
+           "(dois achados no mesmo paragrafo precisam de duas linhas de "
+           "julgamento)", lidos_a[0]["chave"] == f"ap:{apontamentos[0].id}")
 
-    # O ciclo completo: planilha preenchida -> metrica.
+    # O ciclo completo: planilha preenchida -> casamento -> metrica. E o
+    # caminho que o `comparar` percorre, e o unico lugar onde os dois lados se
+    # encontram de verdade.
     trechos_finais = [
-        {"chave": t["chave"], "tem_erro": t["marca"], "rotulo": t["rotulo"]}
+        {"chave": t["chave"], "tem_erro": t["marca"], "rotulo": t["rotulo"],
+         "descartado": t["descartado"]}
         for t in lidos
     ]
-    apont_finais = [{"chave": lidos_a[0]["chave"], "e_real": True}]
+    indice_ciclo = indexar_trechos(t["chave"] for t in trechos_finais)
+    apont_finais = [{
+        "chave": casar_com_trecho(
+            apontamentos[0].arquivo, apontamentos[0].ancora,
+            apontamentos[0].trecho_original, indice_ciclo,
+        ),
+        "e_real": True,
+    }]
+    checar("no ciclo real, o apontamento CASA com o trecho marcado",
+           apont_finais[0]["chave"] == lidos[0]["chave"])
     m_ciclo = calcular_metricas(trechos_finais, apont_finais)
     checar("ciclo completo: recall 100% (o unico erro marcado foi apontado)",
            m_ciclo["recall"] == 1.0)
@@ -312,8 +366,132 @@ try:
     except SystemExit as e:
         checar("aba inexistente falha alto e lista as abas presentes",
                "Trechos" in str(e))
+
+    # A coluna de descarte tem de sobreviver a ida e volta — e vir OCULTA, para
+    # nao contar a quem marca que a IA nunca viu aquele trecho.
+    wb = load_workbook(p_trechos)
+    ws = wb["Trechos"]
+    cab = [str(c.value) for c in ws[1]]
+    checar("a planilha de trechos traz a coluna de descarte", COL_DESCARTADO in cab)
+    letra = ws.cell(row=1, column=cab.index(COL_DESCARTADO) + 1).column_letter
+    checar("a coluna de descarte vem OCULTA (nao pode enviesar a marcacao)",
+           ws.column_dimensions[letra].hidden)
 finally:
     shutil.rmtree(pasta, ignore_errors=True)
+
+# --------------------------------------------------------------------------
+# 6. Casamento apontamento -> trecho (o encaixe, nao a peca)
+# --------------------------------------------------------------------------
+bloco("6. Casamento entre o apontamento e o trecho onde ele cai")
+
+# Um paragrafo extraido, do jeito que o worker o entrega: ancora como DICT.
+paragrafo = {"arquivo": "config.js", "texto": "Sempre compare a margem EBITDA "
+             "com a media do setor.",
+             "ancora": {"t": "span", "ini": 8500, "fim": 8800, "cod": "js2"}}
+vizinho = {"arquivo": "config.js", "texto": "Outro paragrafo.",
+           "ancora": {"t": "span", "ini": 9000, "fim": 9100, "cod": "js2"}}
+sem_ancora = {"arquivo": "tela.html", "texto": "Bem-vindo ao curso",
+              "ancora": None}
+caminho_json = {"arquivo": "dados.json", "texto": "Titulo",
+                "ancora": {"t": "json", "cam": "telas[0].titulo"}}
+
+chaves = [chave_de_trecho(f["arquivo"], f["ancora"], f["texto"])
+          for f in (paragrafo, vizinho, sem_ancora, caminho_json)]
+indice = indexar_trechos(chaves)
+
+checar("indice nao acusa chave antiga numa planilha recem-gerada",
+       indice["antigas"] == 0)
+
+# O caso que quebrava: o apontamento e um PEDACO de dentro do paragrafo, e a
+# ancora dele veio do banco como string JSON.
+casada = casar_com_trecho(
+    "config.js", '{"t":"span","ini":8584,"fim":8736,"cod":"js2"}',
+    "a margem EBITDA", indice)
+checar("apontamento que e SUBTRECHO do paragrafo casa com ele "
+       "(24 dos 39 da revisao #49 sao assim)", casada == chaves[0])
+
+checar("apontamento com a ancora IDENTICA a do trecho casa",
+       casar_com_trecho("config.js", '{"t":"span","ini":8500,"fim":8800}', "x",
+                        indice) == chaves[0])
+
+checar("apontamento no intervalo do vizinho casa com o VIZINHO, nao com o "
+       "primeiro", casar_com_trecho("config.js", '{"ini":9010,"fim":9050}',
+                                    "x", indice) == chaves[1])
+
+checar("intervalo que nao toca nenhum trecho nao casa (nao inventa lugar)",
+       casar_com_trecho("config.js", '{"ini":50000,"fim":50010}', "x",
+                        indice) is None)
+
+checar("mesmo intervalo, OUTRO arquivo, nao casa",
+       casar_com_trecho("outro.js", '{"ini":8584,"fim":8736}', "x",
+                        indice) is None)
+
+# Sobreposicao parcial em dois trechos: vence o de maior interseccao. Sem isso o
+# apontamento seria atribuido a um lugar quase arbitrario (o primeiro da lista),
+# e o erro marcado no OUTRO trecho apareceria como "nao achado".
+muitos = indexar_trechos([
+    chave_de_trecho("a.js", {"ini": 0, "fim": 100}, "A"),
+    chave_de_trecho("a.js", {"ini": 100, "fim": 400}, "B"),
+])
+checar("sobreposicao em dois trechos: vence o de MAIOR interseccao",
+       casar_com_trecho("a.js", '{"ini":90,"fim":300}', "x", muitos)
+       == chave_de_trecho("a.js", {"ini": 100, "fim": 400}, "B"))
+
+checar("insercao (largura zero) casa por contencao, nao por area",
+       casar_com_trecho("a.js", '{"ini":150,"fim":150}', "x", muitos)
+       == chave_de_trecho("a.js", {"ini": 100, "fim": 400}, "B"))
+
+checar("apontamento SEM ancora casa pelo texto normalizado",
+       casar_com_trecho("tela.html", None, "Bem-vindo  ao   curso", indice)
+       == chaves[2])
+checar("...e o mesmo texto em OUTRO arquivo nao casa",
+       casar_com_trecho("outra.html", None, "Bem-vindo ao curso", indice) is None)
+checar("ancora de caminho .json casa por igualdade de caminho",
+       casar_com_trecho("dados.json", '{"t":"json","cam":"telas[0].titulo"}',
+                        "Titulo", indice) == chaves[3])
+
+# Planilha da versao anterior: tem de PARAR, nao calcular 0%.
+antigo = indexar_trechos(["a:config.js::{'t': 'span', 'ini': 1}", "g2|t|a.html|x"])
+checar("chave do formato antigo e contada como antiga",
+       antigo["antigas"] == 1)
+
+# --------------------------------------------------------------------------
+# 7. Perdido pela IA x descartado antes dela
+# --------------------------------------------------------------------------
+bloco("7. As duas causas de 'o sistema nao achou'")
+
+m_causas = calcular_metricas(
+    [
+        {"chave": "g2|t|a|1", "tem_erro": True, "rotulo": "achado", "descartado": ""},
+        {"chave": "g2|t|a|2", "tem_erro": True, "rotulo": "a IA perdeu",
+         "descartado": ""},
+        {"chave": "g2|t|a|3", "tem_erro": True, "rotulo": "filtro tirou",
+         "descartado": "Marcacao de codigo"},
+    ],
+    [{"chave": "g2|t|a|1", "e_real": True}],
+)
+checar("recall conta os TRES no denominador (o descartado nao some da conta)",
+       m_causas["trechos_com_erro"] == 3
+       and abs(m_causas["recall"] - 1 / 3) < 1e-9)
+checar("o erro que a IA recebeu e perdeu vai para a lista dela",
+       m_causas["perdidos"] == ["a IA perdeu"])
+checar("o erro em trecho descartado vai para a OUTRA lista, com o motivo",
+       m_causas["perdidos_no_descarte"] == ["[Marcacao de codigo] filtro tirou"])
+
+# Achado visual nao tem trecho: nao pode contar como falha de casamento.
+m_visual = calcular_metricas(
+    [{"chave": "g2|t|a|1", "tem_erro": True, "rotulo": "x"}],
+    [
+        {"chave": "g2|t|a|1", "e_real": True, "esperava_casar": True},
+        {"chave": None, "e_real": True, "esperava_casar": False},   # visual
+        {"chave": None, "e_real": True, "esperava_casar": True},    # de texto
+    ],
+)
+checar("achado visual fica FORA da conta de casamento (33 de 37 na #52)",
+       m_visual["apontamentos_visuais"] == 1
+       and m_visual["apontamentos_que_esperavam_casar"] == 2)
+checar("apontamento de texto que nao casou continua sendo contado",
+       m_visual["apontamentos_sem_casamento"] == 1)
 
 # --------------------------------------------------------------------------
 print("\n" + "=" * 70)

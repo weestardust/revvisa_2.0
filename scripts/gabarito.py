@@ -73,6 +73,8 @@ O que este arnes NAO mede
 """
 
 import argparse
+import ast
+import json
 import os
 import random
 import shutil
@@ -99,6 +101,9 @@ COL_QUAL_ERRO = "qual erro (livre)"
 COL_GRAVIDADE = "gravidade (alta/media/baixa)"
 COL_E_REAL = "e erro real? (S/N)"
 COL_COMENTARIO = "comentario (livre)"
+# Preenchida pelo SISTEMA, nao pelo especialista, e oculta na planilha: diz que
+# aquele trecho foi descartado pelo PROD-1/MARC-1 antes de chegar a IA.
+COL_DESCARTADO = "descartado antes da IA (nao editar)"
 
 _SIM = {"s", "sim", "y", "yes", "1", "true", "v", "verdadeiro"}
 _NAO = {"n", "nao", "não", "no", "0", "false", "f", "falso"}
@@ -140,29 +145,170 @@ def _normalizar(texto: str) -> str:
     return " ".join((texto or "").split()).lower()
 
 
-def chave_de_trecho(arquivo: str, ancora: str | None, texto: str) -> str:
-    """
-    Identidade de "um lugar no material", para cruzar trecho com apontamento.
+# Prefixo da chave. Existe para o comparador RECUSAR planilha do formato antigo
+# em vez de calcular 0% de recall sobre ela — ver `indexar_trechos`.
+VERSAO_CHAVE = "g2"
 
-    A ancora e a chave preferida porque e, por construcao, o endereco exato do
+
+def _ancora_dict(valor) -> dict | None:
+    """
+    A ancora chega em TRES formas, e esta funcao e o unico lugar que sabe disso.
+
+    Foi exatamente aqui que o arnes nao casava (medido em 2026-08-09, antes do
+    primeiro gabarito): o fragmento reextraido traz a ancora como **dict
+    Python**, o apontamento gravado no banco traz a mesma ancora como **string
+    JSON**, e a versao anterior montava a chave com `str()` nos dois lados:
+
+        fragmento    "{'t': 'span', 'ini': 159, 'fim': 173, 'cod': 'js2'}"
+        apontamento  '{"t":"span","ini":159,"fim":173,"cod":"js2"}'
+
+    Mesmo lugar, mesmo intervalo, chaves diferentes. Resultado medido na revisao
+    #49: **0 de 43 apontamentos casavam**, e o comparador teria impresso "recall
+    0%" — indistinguivel de "o sistema nao acha nada", que e a leitura mais cara
+    que este projeto ja induziu (a familia do "Concluido Parcial com zero
+    apontamentos").
+    """
+    if valor is None:
+        return None
+    if isinstance(valor, dict):
+        return valor
+    texto = str(valor).strip()
+    if not texto:
+        return None
+    try:
+        d = json.loads(texto)
+    except Exception:
+        try:
+            d = ast.literal_eval(texto)   # o `repr` de um dict Python
+        except Exception:
+            return None
+    return d if isinstance(d, dict) else None
+
+
+def _intervalo(ancora) -> tuple[int, int] | None:
+    """(ini, fim) das ancoras que enderecam um intervalo (`span`, `json_js`)."""
+    d = _ancora_dict(ancora)
+    if not d:
+        return None
+    ini, fim = d.get("ini"), d.get("fim")
+    if isinstance(ini, int) and isinstance(fim, int) and fim >= ini:
+        return ini, fim
+    return None
+
+
+def chave_de_trecho(arquivo: str, ancora, texto: str) -> str:
+    """
+    Identidade de "um lugar no material" — a chave que viaja na planilha.
+
+    A ancora e a base preferida porque e, por construcao, o endereco exato do
     texto dentro do arquivo — foi a licao do USO-3 de 2026-08-02, quando a chave
     `(arquivo, elemento)` colapsou 30 ocorrencias de um DOCX em uma, porque num
     DOCX os dois campos sao constantes.
 
-    Quando a ancora falta (a IA aponta trecho que nao foi possivel localizar, e
-    `ancora` fica nula), cai para `(arquivo, texto normalizado)`. E mais fraca —
-    duas ocorrencias identicas no mesmo arquivo colidem —, mas o alternativo
-    seria descartar do denominador exatamente os apontamentos mais problematicos.
+    Tres formas, nesta ordem:
 
-    O separador e `::` e nao `\\x00` por um motivo achado no teste de ida e volta:
+        g2|s|<arquivo>|<ini>|<fim>   ancora com intervalo (span, json_js)
+        g2|c|<arquivo>|<caminho>     ancora de caminho dentro de um .json
+        g2|t|<arquivo>|<texto>       sem ancora: cai para o texto normalizado
+
+    O intervalo entra na chave **desmontado**, e nao como o JSON inteiro, por
+    dois motivos: fica imune a formatacao (o defeito acima) e deixa o comparador
+    casar por CONTENCAO sem precisar de coluna nova na planilha — o apontamento
+    quase nunca cobre o fragmento inteiro, ele aponta um pedaco de dentro.
+
+    O separador e `|` e nao `\\x00` por um motivo achado no teste de ida e volta:
     caractere de controle **nao entra em celula de XLSX** — o openpyxl levanta
     excecao. A chave viaja na planilha, entao tem de ser texto imprimivel. Foi essa
     falha que levou a perguntar se o texto do CLIENTE tambem estava sem filtro no
     exportador de relatorio; estava, e virou `app/services/planilha.py`.
+
+    Limite declarado: o nome do arquivo nao pode conter `|` (invalido no Windows
+    e ausente em todo pacote medido). O texto do cliente pode — por isso ele e
+    sempre o ultimo campo, lido com `split` limitado.
     """
-    if ancora:
-        return f"a:{arquivo}::{ancora}"
-    return f"t:{arquivo}::{_normalizar(texto)}"
+    faixa = _intervalo(ancora)
+    if faixa:
+        return f"{VERSAO_CHAVE}|s|{arquivo}|{faixa[0]}|{faixa[1]}"
+    d = _ancora_dict(ancora)
+    if d and d.get("cam"):
+        return f"{VERSAO_CHAVE}|c|{arquivo}|{d['cam']}"
+    return f"{VERSAO_CHAVE}|t|{arquivo}|{_normalizar(texto)}"
+
+
+def indexar_trechos(chaves) -> dict:
+    """
+    Prepara as chaves da planilha para receber apontamentos.
+
+    `antigas` conta as chaves que nao sao deste formato. O comparador para se
+    houver alguma: planilha de formato anterior casaria zero e imprimiria um
+    recall de 0% com toda a aparencia de medicao valida.
+    """
+    indice = {"conjunto": set(), "por_intervalo": {}, "antigas": 0}
+    for chave in chaves:
+        if not chave.startswith(VERSAO_CHAVE + "|"):
+            indice["antigas"] += 1
+            continue
+        indice["conjunto"].add(chave)
+        if chave.split("|", 2)[1] != "s":
+            continue
+        try:
+            cabeca, ini, fim = chave.rsplit("|", 2)   # arquivo nao contem `|`
+            arquivo = cabeca.split("|", 2)[2]
+            indice["por_intervalo"].setdefault(arquivo, []).append(
+                (int(ini), int(fim), chave)
+            )
+        except (ValueError, IndexError):
+            # Chave com o prefixo certo e o corpo estragado — celula editada a
+            # mao, coluna truncada, planilha remontada. Conta como "antiga" e
+            # deixa o comparador PARAR com a mensagem, em vez de morrer com um
+            # IndexError que nao diz nada a quem preencheu a planilha.
+            indice["antigas"] += 1
+    return indice
+
+
+def casar_com_trecho(arquivo: str, ancora, texto: str, indice: dict) -> str | None:
+    """
+    Em qual TRECHO da planilha este apontamento cai? Chave do trecho, ou None.
+
+    Tres tentativas, da mais forte para a mais fraca:
+
+    1. **Sobreposicao de intervalo** no mesmo arquivo. E a que faz o arnes
+       funcionar: medido na #49, so 15 de 39 apontamentos com ancora coincidem
+       exatamente com o span de um fragmento; os outros 24 sao um pedaco de
+       dentro dele ("Sempre compare a margem EBITDA..." e um subtrecho do
+       paragrafo extraido). Igualdade de chave descartaria esses 24 como "erro
+       que o sistema nao achou" — inventando falha onde houve acerto.
+       Quando ha mais de um candidato, vence o de **maior interseccao**.
+    2. **Chave identica** — cobre a ancora de caminho (`json`), que nao tem
+       intervalo.
+    3. **Texto normalizado** no mesmo arquivo — para o apontamento que a
+       ancoragem nao conseguiu localizar (930 dos 2.167 no banco de hoje).
+
+    Sem casamento devolve None, e o apontamento continua contando na PRECISAO
+    (ele foi julgado na outra planilha); o que ele nao faz e entrar no recall.
+    """
+    faixa = _intervalo(ancora)
+    if faixa:
+        ini, fim = faixa
+        melhor, maior = None, 0
+        for t_ini, t_fim, chave in indice["por_intervalo"].get(arquivo, ()):
+            if fim == ini:
+                # Apontamento de largura zero (insercao): contencao, nao area.
+                sobra = 1 if t_ini <= ini <= t_fim else 0
+            else:
+                sobra = min(fim, t_fim) - max(ini, t_ini)
+            if sobra > maior:
+                melhor, maior = chave, sobra
+        if melhor:
+            return melhor
+
+    direta = chave_de_trecho(arquivo, ancora, texto)
+    if direta in indice["conjunto"]:
+        return direta
+    por_texto = chave_de_trecho(arquivo, None, texto)
+    if por_texto in indice["conjunto"]:
+        return por_texto
+    return None
 
 
 def calcular_metricas(
@@ -174,15 +320,24 @@ def calcular_metricas(
     Separada da leitura de planilha de proposito: e a parte com aritmetica, e e
     a que o `testar_gabarito.py` exercita sem tocar em disco.
 
-    `trechos_marcados`: dicts com `chave`, `tem_erro` (True/False/None).
-    `apontamentos`:     dicts com `chave`, `e_real` (True/False/None).
+    `trechos_marcados`: dicts com `chave`, `tem_erro` (True/False/None) e,
+                        opcionalmente, `descartado` (motivo do filtro pre-IA).
+    `apontamentos`:     dicts com `chave` (a do TRECHO onde ele caiu, ou None) e
+                        `e_real` (True/False/None).
     """
     respondidos = [t for t in trechos_marcados if t["tem_erro"] is not None]
     com_erro = [t for t in respondidos if t["tem_erro"] is True]
 
-    chaves_apontadas = {a["chave"] for a in apontamentos}
+    chaves_apontadas = {a["chave"] for a in apontamentos if a["chave"]}
     achados_de_verdade = [t for t in com_erro if t["chave"] in chaves_apontadas]
     perdidos = [t for t in com_erro if t["chave"] not in chaves_apontadas]
+
+    # Duas causas muito diferentes de "o sistema nao achou", e somar as duas num
+    # numero so esconderia justamente o que o PROD-1/MARC-1 combinaram declarar:
+    # descartar pode, sumir nao. Erro dentro de trecho descartado NAO chegou a
+    # ser mostrado a IA — a falha e do filtro, e o conserto e outro.
+    perdidos_no_descarte = [t for t in perdidos if t.get("descartado")]
+    perdidos_pela_ia = [t for t in perdidos if not t.get("descartado")]
 
     # Precisao so existe se alguem julgou os achados: sem julgamento, `None` —
     # nunca 0, que seria lido como "o sistema errou tudo".
@@ -194,17 +349,39 @@ def calcular_metricas(
     sem_erro = {t["chave"] for t in respondidos if t["tem_erro"] is False}
     sobre_trecho_limpo = [a for a in apontamentos if a["chave"] in sem_erro]
 
+    # Apontamento que nao caiu em nenhum trecho da planilha. Numero de
+    # diagnostico, nao de qualidade: alto demais significa que o casamento
+    # parou de funcionar, e e o sinal que faltava em 2026-08-09 — o comparador
+    # imprimia "recall 0%" sem dizer que nao havia casado NADA.
+    #
+    # O achado VISUAL fica FORA desta conta, e a distincao nao e detalhe: ele
+    # nao tem trecho de texto por construcao ("contraste baixo no botao" nao
+    # esta escrito em lugar nenhum do arquivo). Na revisao #52 sao 33 de 37 dos
+    # sem-ancora — conta-los como falha de casamento faria o aviso disparar
+    # sobre a revisao mais bem instrumentada do banco, que e o alarme falso que
+    # ensina a desligar a verificacao.
+    esperavam = [a for a in apontamentos if a.get("esperava_casar", True)]
+    sem_casamento = [a for a in esperavam if not a["chave"]]
+    visuais = [a for a in apontamentos if not a.get("esperava_casar", True)]
+
     return {
         "trechos_total": len(trechos_marcados),
         "trechos_respondidos": len(respondidos),
         "trechos_com_erro": len(com_erro),
         "recall": (len(achados_de_verdade) / len(com_erro)) if com_erro else None,
         "achados_de_verdade": len(achados_de_verdade),
-        "perdidos": [t.get("rotulo", t["chave"]) for t in perdidos],
+        "perdidos": [t.get("rotulo", t["chave"]) for t in perdidos_pela_ia],
+        "perdidos_no_descarte": [
+            f"[{t['descartado']}] {t.get('rotulo', t['chave'])}"
+            for t in perdidos_no_descarte
+        ],
         "apontamentos_total": len(apontamentos),
         "apontamentos_julgados": len(julgados),
         "precisao": (len(reais) / len(julgados)) if julgados else None,
         "sobre_trecho_limpo": len(sobre_trecho_limpo),
+        "apontamentos_que_esperavam_casar": len(esperavam),
+        "apontamentos_sem_casamento": len(sem_casamento),
+        "apontamentos_visuais": len(visuais),
     }
 
 
@@ -270,7 +447,7 @@ def gerar_planilha_trechos(
     ws.append([
         "#", "tela", "arquivo", "elemento", "texto extraido",
         COL_TEM_ERRO, COL_QUAL_ERRO, COL_GRAVIDADE,
-        "chave (nao editar)",
+        "chave (nao editar)", COL_DESCARTADO,
     ])
     for i, frag in enumerate(fragmentos, 1):
         # `limpar_para_xlsx` em tudo que vem do material: e texto de cliente, e
@@ -286,16 +463,22 @@ def gerar_planilha_trechos(
             chave_de_trecho(
                 frag.get("arquivo") or "", frag.get("ancora"), frag.get("texto") or ""
             ),
+            frag.get("motivo") or "",
         )])
 
     _estilizar(
         ws,
         {"A": 6, "B": 22, "C": 34, "D": 16, "E": 70,
-         "F": 14, "G": 40, "H": 18, "I": 30},
+         "F": 14, "G": 40, "H": 18, "I": 30, "J": 26},
         (COL_TEM_ERRO, COL_QUAL_ERRO, COL_GRAVIDADE),
     )
     # A chave e maquinaria: fica visivel mas fora do caminho do olho.
     ws.column_dimensions[get_column_letter(9)].hidden = True
+    # E a coluna de descarte fica OCULTA de proposito, nao por arrumacao: quem
+    # marca nao pode saber que a IA nunca viu aquele trecho, senao a marcacao
+    # deixa de ser independente ("isto o sistema nem olhou, entao marco S").
+    # O comparador le a coluna e separa as duas causas de "nao achou".
+    ws.column_dimensions[get_column_letter(10)].hidden = True
 
     ws2 = wb.create_sheet("Como preencher")
     for linha in (
@@ -360,7 +543,11 @@ def gerar_planilha_achados(
             ap.justificativa or "",
             "", "",
             getattr(ap.status, "value", ap.status),
-            chave_de_trecho(ap.arquivo or "", ap.ancora, ap.trecho_original or ""),
+            # Identidade do APONTAMENTO, nao do lugar: `ap:<id>`. Usar a chave
+            # do trecho aqui faria dois apontamentos no mesmo paragrafo
+            # dividirem uma linha de julgamento — e num paragrafo longo isso e
+            # comum (a #45 tem 25 apontamentos numa tela so).
+            f"ap:{ap.id}",
         )])
 
     _estilizar(
@@ -428,6 +615,7 @@ def _ler_marcado(caminho: str, aba: str, coluna_marca: str) -> list[dict]:
     i_chave = cabecalho.index("chave (nao editar)")
     i_texto = cabecalho.index("texto extraido") if "texto extraido" in cabecalho else None
     i_tela = cabecalho.index("tela") if "tela" in cabecalho else None
+    i_desc = cabecalho.index(COL_DESCARTADO) if COL_DESCARTADO in cabecalho else None
 
     linhas = []
     for valores in ws.iter_rows(min_row=2, values_only=True):
@@ -442,6 +630,10 @@ def _ler_marcado(caminho: str, aba: str, coluna_marca: str) -> list[dict]:
             "chave": str(valores[i_chave]),
             "marca": interpretar_marca(valores[i_marca]),
             "rotulo": rotulo or str(valores[i_chave])[:90],
+            "descartado": (
+                str(valores[i_desc]).strip()
+                if i_desc is not None and valores[i_desc] else ""
+            ),
         })
     return linhas
 
@@ -467,6 +659,35 @@ def cmd_trechos(args) -> int:
                 f"Sem trechos nao ha o que marcar."
             )
 
+        # Etiqueta (nao remove) o que o PROD-1/MARC-1 tirariam antes da IA.
+        # A planilha precisa mostrar TODOS os trechos: se o gabarito so
+        # enxergasse o que a IA viu, um filtro largo demais ficaria invisivel
+        # para a medicao — o denominador do recall encolheria junto com o erro
+        # descartado, e o numero MELHORARIA por causa do defeito.
+        from app.services import marcacao as svc_marcacao      # noqa: PLC0415
+        from app.services import producao as svc_producao      # noqa: PLC0415
+        _, ignorados = svc_producao.separar(
+            fragmentos,
+            detectores=(
+                svc_producao.e_instrucao_de_producao,
+                svc_marcacao.e_marcacao_de_codigo,
+            ),
+        )
+        descartados = 0
+        # `separar` devolve COPIAS (`{**frag, "motivo": ...}`), entao a
+        # etiquetagem casa por conteudo, nao por identidade de objeto.
+        chaves_ignoradas = {
+            (f.get("arquivo"), str(f.get("ancora")), f.get("texto")): f["motivo"]
+            for f in ignorados
+        }
+        for frag in fragmentos:
+            motivo = chaves_ignoradas.get(
+                (frag.get("arquivo"), str(frag.get("ancora")), frag.get("texto"))
+            )
+            if motivo:
+                frag["motivo"] = motivo
+                descartados += 1
+
         total_bruto = len(fragmentos)
         if args.amostra and args.amostra < total_bruto:
             sorteador = random.Random(args.semente)
@@ -482,6 +703,12 @@ def cmd_trechos(args) -> int:
     print(f"\n  revisao ......... #{revisao.id} · {revisao.nome_arquivo_original}")
     print(f"  formato ......... {formato}")
     print(f"  trechos extraidos {total_bruto}")
+    if descartados:
+        print(f"  dos quais ....... {descartados} seriam descartados antes da IA")
+        print("                    (PROD-1/MARC-1). Eles ENTRAM na planilha, em")
+        print("                    coluna oculta: erro que vive num trecho")
+        print("                    descartado e falha do filtro, e some da conta")
+        print("                    se a planilha so tiver o que a IA viu.")
     if n != total_bruto:
         print(f"  AMOSTRA ......... {n} sorteados com semente {args.semente}")
         print("\n  ATENCAO: amostra encolhe o DENOMINADOR do recall. Se ~5% dos")
@@ -529,37 +756,52 @@ def cmd_achados(args) -> int:
 
 
 def cmd_comparar(args) -> int:
+    marcados = _ler_marcado(args.trechos, "Trechos", COL_TEM_ERRO)
     trechos = [
-        {"chave": t["chave"], "tem_erro": t["marca"], "rotulo": t["rotulo"]}
-        for t in _ler_marcado(args.trechos, "Trechos", COL_TEM_ERRO)
+        {"chave": t["chave"], "tem_erro": t["marca"], "rotulo": t["rotulo"],
+         "descartado": t["descartado"]}
+        for t in marcados
     ]
 
-    julgados_por_chave: dict[str, bool | None] = {}
+    indice = indexar_trechos(t["chave"] for t in trechos)
+    if indice["antigas"]:
+        raise SystemExit(
+            f"{args.trechos}: {indice['antigas']} de {len(trechos)} chaves nao "
+            f"estao no formato '{VERSAO_CHAVE}'. Esta planilha foi gerada por uma "
+            f"versao anterior do script, cujas chaves NAO casam com os "
+            f"apontamentos (medido: 0 de 43 na revisao 49). Gere de novo com "
+            f"`python -m scripts.gabarito trechos --revisao {args.revisao}` e "
+            f"transporte as marcacoes — calcular sobre estas daria 0% de recall "
+            f"com aparencia de medicao valida."
+        )
+
+    # Julgamento por ID do apontamento: `ap:<id>`.
+    julgados_por_id: dict[str, bool | None] = {}
     if args.achados:
         for a in _ler_marcado(args.achados, "Achados", COL_E_REAL):
-            # Duas linhas na mesma chave: um "S" em qualquer delas basta para o
-            # lugar contar como erro real.
-            anterior = julgados_por_chave.get(a["chave"])
-            julgados_por_chave[a["chave"]] = (
-                True if (anterior is True or a["marca"] is True)
-                else (a["marca"] if anterior is None else anterior)
-            )
+            julgados_por_id[a["chave"]] = a["marca"]
 
     with SessionLocal() as db:
         revisao = _carregar_revisao(db, args.revisao)
         apontamentos = [
             {
-                "chave": chave_de_trecho(
-                    ap.arquivo or "", ap.ancora, ap.trecho_original or ""
+                # A chave aqui e a do TRECHO onde o apontamento caiu — resolvida
+                # por sobreposicao de intervalo, nao por igualdade. Ver
+                # `casar_com_trecho`.
+                "chave": casar_com_trecho(
+                    ap.arquivo or "", ap.ancora, ap.trecho_original or "", indice
                 ),
-                "e_real": None,
+                "e_real": julgados_por_id.get(f"ap:{ap.id}"),
+                # Achado visual nao tem trecho de texto para casar. Sem esta
+                # marca ele contaria como falha de casamento.
+                "esperava_casar": bool(ap.ancora) or getattr(
+                    ap.escopo, "value", ap.escopo
+                ) != "Visual",
             }
             for ap in db.scalars(
                 select(Apontamento).where(Apontamento.revisao_id == revisao.id)
             )
         ]
-    for ap in apontamentos:
-        ap["e_real"] = julgados_por_chave.get(ap["chave"])
 
     m = calcular_metricas(trechos, apontamentos)
 
@@ -586,6 +828,18 @@ def cmd_comparar(args) -> int:
 
     print("\n  --- PRECISAO (do que o sistema apontou, quanto e erro real) ---")
     print(f"  apontamentos no banco ..... {m['apontamentos_total']}")
+    if m["apontamentos_visuais"]:
+        print(f"  achados visuais (sem trecho): {m['apontamentos_visuais']} "
+              f"— fora da conta de casamento")
+    esperavam = m["apontamentos_que_esperavam_casar"]
+    casados = esperavam - m["apontamentos_sem_casamento"]
+    print(f"  casados com algum trecho .. {casados} de {esperavam}")
+    if esperavam and casados / esperavam < 0.5:
+        print("  ATENCAO: menos da METADE dos apontamentos de texto caiu num")
+        print("  trecho desta planilha. Isso costuma ser defeito de casamento, e")
+        print("  nao qualidade — foi o estado do arnes ate 2026-08-09, quando a")
+        print("  taxa era ZERO. Confira se a planilha e desta revisao antes de")
+        print("  ler o recall.")
     if m["precisao"] is None:
         print("  nao medida: rode `achados` e preencha a coluna de julgamento.")
         print("  (a triagem Aceito/Rejeitado NAO serve — ver a docstring)")
@@ -597,13 +851,25 @@ def cmd_comparar(args) -> int:
                   f"(candidatos a falso positivo)")
 
     if m["perdidos"]:
-        print(f"\n  --- {len(m['perdidos'])} ERRO(S) QUE O SISTEMA NAO ACHOU ---")
+        print(f"\n  --- {len(m['perdidos'])} ERRO(S) QUE A IA RECEBEU E NAO ACHOU ---")
         for rotulo in m["perdidos"][:25]:
             print(f"    - {rotulo}")
         if len(m["perdidos"]) > 25:
             print(f"    ... e outros {len(m['perdidos']) - 25}")
         print("\n  Esta lista e o produto mais util da medicao: e o que ajustar")
         print("  no prompt, nas regras ou no extrator.")
+
+    if m["perdidos_no_descarte"]:
+        print(f"\n  --- {len(m['perdidos_no_descarte'])} ERRO(S) EM TRECHO "
+              f"DESCARTADO ANTES DA IA ---")
+        for rotulo in m["perdidos_no_descarte"][:25]:
+            print(f"    - {rotulo}")
+        if len(m["perdidos_no_descarte"]) > 25:
+            print(f"    ... e outros {len(m['perdidos_no_descarte']) - 25}")
+        print("\n  Estes a IA nunca viu: o PROD-1/MARC-1 os tirou antes. Sao o")
+        print("  PRECO dos filtros, medido — e o lugar de decidir se o padrao")
+        print("  que os descartou esta largo demais. Conserto diferente do de")
+        print("  cima: aqui se mexe no filtro, la no prompt.")
 
     print("=" * 70)
     return 0
