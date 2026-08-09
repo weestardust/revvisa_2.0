@@ -327,15 +327,29 @@ def verificar_css() -> bool:
     demonstracao. O gerador tambem acusa classe que ele nao sabe traduzir.
     """
     print("\n8. CSS DA INTERFACE")
-    from scripts.gerar_css import CSS, gerar, HTML  # import local: evita ciclo
+    # `FONTES` e nao `HTML`: desde o SEG-7 (2026-08-04) o JS da tela mora em
+    # `app.js`, e centenas de classes so aparecem la. Ler so o index.html
+    # geraria um CSS menor que o real e este diagnostico acusaria
+    # "desatualizado" TODA vez, mandando rodar um gerador que responde "OK" —
+    # alarme falso ensina a ignorar o verificador, e de quebra ele perde a
+    # capacidade de acusar o dia em que o CSS estiver desatualizado de verdade.
+    from scripts.gerar_css import CSS, FONTES, gerar  # import local: evita ciclo
 
     if not os.path.exists(CSS):
         print(f"{VERMELHO} app/static/app.css nao existe.")
         print("           -> rode: python -m scripts.gerar_css")
         return False
 
-    with open(HTML, encoding="utf-8") as f:
-        esperado, desconhecidas = gerar(f.read())
+    faltando = [c for c in FONTES if not os.path.exists(c)]
+    if faltando:
+        print(f"{VERMELHO} Fonte de classes nao encontrada: {', '.join(faltando)}")
+        return False
+
+    fontes = []
+    for caminho in FONTES:
+        with open(caminho, encoding="utf-8") as f:
+            fontes.append(f.read())
+    esperado, desconhecidas = gerar("\n".join(fontes))
     with open(CSS, encoding="utf-8") as f:
         atual = f.read()
 
@@ -344,7 +358,8 @@ def verificar_css() -> bool:
         print("           -> ajuste scripts/gerar_css.py")
         return False
     if atual != esperado:
-        print(f"{VERMELHO} app.css desatualizado em relacao ao index.html.")
+        print(f"{VERMELHO} app.css desatualizado em relacao a tela "
+              f"({os.path.basename(FONTES[0])} + {os.path.basename(FONTES[1])}).")
         print("           -> rode: python -m scripts.gerar_css")
         return False
 
