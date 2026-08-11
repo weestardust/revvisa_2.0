@@ -358,6 +358,21 @@ jobs:
       - name: Arnês de medição do gabarito (MED-1)
         run: python -m scripts.testar_gabarito
 
+      # GABARITO DE REGRESSÃO LINGUÍSTICA (MED-4). Enquanto o MED-1 mede a
+      # cobertura de um pacote com planilha preenchida à mão, este é o portão:
+      # os erros que já sabemos que existem continuam sendo achados, e continuam
+      # sendo corrigidos do jeito certo? Custo zero — o gabarito está escrito, e
+      # ORT-1, ORT-2, PROD-1 e MARC-1 rodam sem IA, então os casos negativos
+      # (nome próprio, marca, sigla, classe CSS, português com hífen) são
+      # exercitados de verdade contra as camadas determinísticas.
+      #
+      # A verificação que mais importa não é o recall: é distinguir conserto de
+      # troca de erro. Uma revisão que ache "geram" e proponha "geraram" acerta
+      # o lugar e erra a correção — e numa categoria objetiva isso seria ESCRITO
+      # no pacote do cliente.
+      - name: Gabarito de regressão linguística (MED-4)
+        run: python -m scripts.testar_regressao_linguistica
+
       # PISO DE COBERTURA (TST-2). Roda os scripts de novo, um processo por
       # script, com `sys.monitoring` ligado — ou seja, este passo custa mais ou
       # menos o dobro do tempo dos anteriores somados. O que se compra com isso é

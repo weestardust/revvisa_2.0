@@ -1,0 +1,688 @@
+{
+  "versao": "1.0",
+  "criado_em": "2026-08-11",
+  "titulo": "Gabarito de regressao de qualidade linguistica — Operacao Alpha",
+
+  "de_onde_veio": [
+    "Marcacao humana as cegas das 522 linhas do pacote (planilha do MED-1, 27 trechos marcados com erro, com diagnostico e correcao escritos a mao).",
+    "Tabela da secao 3 de docs/produto/COMPARACAO-TRES-REVISOES.md: os erros textuais que o ChatGPT achou e o nosso sistema nao, com o numero da tela.",
+    "Apontamentos das revisoes #46 (Gemini), #49 (Sonnet 5 sem MARC-1) e #53 (Sonnet 5 com MARC-1) — usados para registrar quem ja achava cada caso."
+  ],
+
+  "duas_correcoes_ao_resultado_humano": [
+    "CV-01 estava marcado na LINHA VIZINHA. O diagnostico de concordancia ('o nucleo do sujeito e singular') foi escrito na linha do trecho 'Isso mesmo! Crescimento acelerado...', e o erro 'geram' vive no trecho seguinte. Efeito na medicao: o apontamento 2178 da #53, que acertou o caso, foi contado como 'apontamento sobre trecho limpo' e o erro entrou na lista de perdidos. Aqui o trecho literal foi conferido contra o arquivo.",
+    "PREF-01 ('Alavancagem super baixa') NAO foi marcado pelo humano, e e um dos erros registrados na comparacao das tres revisoes. Sem ele o gabarito nao teria nenhum caso de prefixacao."
+  ],
+
+  "conteudo_de_cliente": "Os trechos abaixo sao do curso Operacao Alpha. Sao FRAGMENTOS MINIMOS — o pedaco que contem o erro, nao o paragrafo — por duas razoes: reduz o conteudo de cliente versionado ao necessario, e casa melhor, porque o apontamento raramente cobre o paragrafo inteiro. O repositorio ja cita literalmente parte destes trechos em docs/produto/COMPARACAO-TRES-REVISOES.md (commit af9ee81). Se a politica mudar, o caminho e mover este arquivo para dados-cliente/ e o teste passa a declarar que nao o encontrou — nunca a pular em silencio.",
+
+  "como_ler_os_campos": {
+    "correcao_unica_segura": "true quando existe UMA reescrita defensavel. false quando a correcao depende de escolha de estilo — e nesse caso o sistema nunca deve escrever sozinho no pacote, mesmo acertando o diagnostico.",
+    "deve_ser_objetivo": "true quando o apontamento pode nascer com objetivo=true. Exige correcao_unica_segura=true E categoria em CATEGORIAS_OBJETIVAS (app/db/models.py).",
+    "aplicavel_apos_aprovacao": "true quando, com aprovacao humana, o texto pode ser gravado no pacote. false para o que exige decisao fora da redacao (conteudo tecnico, layout).",
+    "alternativas_aceitaveis": "reescritas que tambem resolvem. Uma revisao que devolva qualquer uma delas NAO deve contar como erro do sistema.",
+    "rejeitadas": "reescritas que introduzem erro novo, mudam o sentido ou trocam um problema por outro. Se a saida futura devolver uma destas, e REGRESSAO — pior que nao achar.",
+    "achado_em": "quem ja achava este caso, para o gabarito medir progresso e nao so estado."
+  },
+
+  "casos": [
+    {
+      "id": "CV-01",
+      "familia": "concordancia_verbal",
+      "arquivo": "config.js",
+      "tela": "14",
+      "trecho_original": "O aumento nos dias de estoque e no prazo de recebimento geram",
+      "categoria": "Gramatica",
+      "explicacao": "O nucleo do sujeito e 'O aumento', singular; 'nos dias de estoque e no prazo de recebimento' sao adjuntos, nao nucleos coordenados. O verbo tem de concordar com 'aumento'.",
+      "correcao_esperada": "O aumento nos dias de estoque e no prazo de recebimento gera",
+      "correcao_unica_segura": true,
+      "deve_ser_objetivo": true,
+      "aplicavel_apos_aprovacao": true,
+      "alternativas_aceitaveis": [
+        "Os aumentos nos dias de estoque e no prazo de recebimento geram"
+      ],
+      "rejeitadas": [
+        "O aumento nos dias de estoque e no prazo de recebimento geraram",
+        "O aumento nos dias de estoque e no prazo de recebimento gerou"
+      ],
+      "achado_em": {"46": true, "49": false, "53": true}
+    },
+    {
+      "id": "CV-02",
+      "familia": "concordancia_verbal",
+      "arquivo": "config.js",
+      "tela": "17",
+      "trecho_original": "O aumento do faturamento e do EBITDA são consequências do negócio, mas não contam",
+      "categoria": "Gramatica",
+      "explicacao": "Mesmo padrao do CV-01: o nucleo e 'O aumento', singular. Dois verbos concordam errado na mesma frase ('são' e 'contam'), e o predicativo tambem vai ao singular.",
+      "correcao_esperada": "O aumento do faturamento e do EBITDA é consequência do negócio, mas não conta",
+      "correcao_unica_segura": true,
+      "deve_ser_objetivo": true,
+      "aplicavel_apos_aprovacao": true,
+      "alternativas_aceitaveis": [
+        "Os aumentos do faturamento e do EBITDA são consequências do negócio, mas não contam"
+      ],
+      "rejeitadas": [
+        "O aumento do faturamento e do EBITDA é consequências do negócio, mas não conta",
+        "O aumento do faturamento e do EBITDA são consequência do negócio, mas não conta"
+      ],
+      "achado_em": {"46": false, "49": false, "53": true}
+    },
+    {
+      "id": "CN-01",
+      "familia": "concordancia_nominal",
+      "arquivo": "config.js",
+      "tela": "31",
+      "trecho_original": "o risco de liquidez observada na Usina Delta",
+      "categoria": "Gramatica",
+      "explicacao": "O particípio 'observada' concorda com 'liquidez' e deveria concordar com 'risco', que e o nucleo do sintagma e e masculino.",
+      "correcao_esperada": "o risco de liquidez observado na Usina Delta",
+      "correcao_unica_segura": true,
+      "deve_ser_objetivo": true,
+      "aplicavel_apos_aprovacao": true,
+      "alternativas_aceitaveis": [
+        "o risco de liquidez identificado na Usina Delta"
+      ],
+      "rejeitadas": [
+        "a risco de liquidez observada na Usina Delta",
+        "o risco da liquidez observada na Usina Delta"
+      ],
+      "achado_em": {"46": false, "49": false, "53": true}
+    },
+    {
+      "id": "REG-01",
+      "familia": "regencia",
+      "arquivo": "config.js",
+      "tela": null,
+      "trecho_original": "comparar este volume contra a dívida de curto prazo",
+      "categoria": "Gramatica",
+      "explicacao": "'Comparar' rege 'com' ou 'a', nao 'contra'. 'Contra' e decalque do ingles 'compare against'.",
+      "correcao_esperada": "comparar este volume com a dívida de curto prazo",
+      "correcao_unica_segura": true,
+      "deve_ser_objetivo": true,
+      "aplicavel_apos_aprovacao": true,
+      "alternativas_aceitaveis": [
+        "comparar este volume à dívida de curto prazo",
+        "confrontar este volume com a dívida de curto prazo"
+      ],
+      "rejeitadas": [
+        "comparar este volume perante a dívida de curto prazo",
+        "comparar este volume em relação contra a dívida de curto prazo"
+      ],
+      "achado_em": {"46": false, "49": false, "53": false}
+    },
+    {
+      "id": "ART-01",
+      "familia": "artigo",
+      "arquivo": "config.js",
+      "tela": "19",
+      "trecho_original": "O DRE mostra",
+      "categoria": "Gramatica",
+      "explicacao": "DRE e Demonstracao do Resultado do Exercicio: o genero da sigla segue o nucleo da expressao, feminino. O curso usa 'A DRE' em outras telas, entao ha inconsistencia interna alem do erro.",
+      "correcao_esperada": "A DRE mostra",
+      "correcao_unica_segura": true,
+      "deve_ser_objetivo": true,
+      "aplicavel_apos_aprovacao": true,
+      "alternativas_aceitaveis": [
+        "A Demonstração do Resultado do Exercício (DRE) mostra"
+      ],
+      "rejeitadas": [
+        "O DRE mostram",
+        "Os DRE mostram"
+      ],
+      "achado_em": {"46": false, "49": false, "53": false}
+    },
+    {
+      "id": "ART-02",
+      "familia": "artigo",
+      "arquivo": "config.js",
+      "tela": null,
+      "trecho_original": "a Checklist Final do Banker",
+      "categoria": "Gramatica",
+      "explicacao": "'Checklist' e emprestimo masculino em portugues do Brasil ('o checklist'). O artigo feminino vem de 'lista'.",
+      "correcao_esperada": "o Checklist Final do Banker",
+      "correcao_unica_segura": false,
+      "deve_ser_objetivo": false,
+      "aplicavel_apos_aprovacao": true,
+      "alternativas_aceitaveis": [
+        "a lista de verificação final do Banker",
+        "a Lista Final do Banker"
+      ],
+      "rejeitadas": [
+        "a Check-list Final do Banker",
+        "as Checklist Final do Banker"
+      ],
+      "achado_em": {"46": false, "49": false, "53": false}
+    },
+    {
+      "id": "ART-03",
+      "familia": "artigo",
+      "arquivo": "config.js",
+      "tela": null,
+      "trecho_original": "a Checklist de Ouro do Banker",
+      "categoria": "Gramatica",
+      "explicacao": "Mesmo caso do ART-02, em outra tela. Esta repeticao existe no gabarito de proposito: uma revisao que ache um e perca o outro esta achando por sorte, nao por regra.",
+      "correcao_esperada": "o Checklist de Ouro do Banker",
+      "correcao_unica_segura": false,
+      "deve_ser_objetivo": false,
+      "aplicavel_apos_aprovacao": true,
+      "alternativas_aceitaveis": [
+        "a Lista de Ouro do Banker"
+      ],
+      "rejeitadas": [
+        "a Check-list de Ouro do Banker"
+      ],
+      "achado_em": {"46": false, "49": false, "53": false}
+    },
+    {
+      "id": "SP-01",
+      "familia": "singular_plural",
+      "arquivo": "config.js",
+      "tela": "15",
+      "trecho_original": "3 Estudos de Casos reais",
+      "categoria": "Gramatica",
+      "explicacao": "Em 'estudo de caso', 'caso' e especificador e fica invariavel; so o primeiro elemento pluraliza.",
+      "correcao_esperada": "3 Estudos de Caso reais",
+      "correcao_unica_segura": true,
+      "deve_ser_objetivo": true,
+      "aplicavel_apos_aprovacao": true,
+      "alternativas_aceitaveis": [
+        "3 estudos de caso reais",
+        "três estudos de caso reais"
+      ],
+      "rejeitadas": [
+        "3 Estudo de Casos reais",
+        "3 Estudos de Casos real"
+      ],
+      "achado_em": {"46": false, "49": false, "53": true}
+    },
+    {
+      "id": "PREF-01",
+      "familia": "prefixacao",
+      "arquivo": "config.js",
+      "tela": "33",
+      "trecho_original": "Alavancagem super baixa",
+      "categoria": "Ortografia",
+      "explicacao": "'Super' e prefixo e se une a palavra seguinte sem hifen e sem espaco quando ela nao comeca por 'r' nem 's' nem vogal identica: 'superbaixa'. Escrito solto vira adverbio de registro informal.",
+      "correcao_esperada": "Alavancagem superbaixa",
+      "correcao_unica_segura": false,
+      "deve_ser_objetivo": false,
+      "aplicavel_apos_aprovacao": true,
+      "alternativas_aceitaveis": [
+        "Alavancagem muito baixa",
+        "Alavancagem bastante baixa"
+      ],
+      "rejeitadas": [
+        "Alavancagem super-baixa",
+        "Alavancagem superbaixo"
+      ],
+      "achado_em": {"46": false, "49": false, "53": false}
+    },
+    {
+      "id": "SINT-01",
+      "familia": "construcao_sintatica",
+      "arquivo": "config.js",
+      "tela": "13",
+      "trecho_original": "Descontando o Fluxo Operacional das despesas com compra/manutenção de ativos (Capex)",
+      "categoria": "Sintaxe",
+      "explicacao": "A construcao inverte os papeis: o que se desconta sao as despesas, e o Fluxo Operacional e a base. Como esta, diz que o Fluxo e descontado das despesas.",
+      "correcao_esperada": "Descontando do Fluxo Operacional as despesas com compra/manutenção de ativos (Capex)",
+      "correcao_unica_segura": false,
+      "deve_ser_objetivo": false,
+      "aplicavel_apos_aprovacao": true,
+      "alternativas_aceitaveis": [
+        "Subtraindo do Fluxo Operacional as despesas com compra/manutenção de ativos (Capex)",
+        "Ao descontar as despesas com compra/manutenção de ativos (Capex) do Fluxo Operacional"
+      ],
+      "rejeitadas": [
+        "Descontando o Fluxo Operacional com as despesas de compra/manutenção de ativos (Capex)"
+      ],
+      "achado_em": {"46": false, "49": false, "53": false}
+    },
+    {
+      "id": "SINT-02",
+      "familia": "construcao_sintatica",
+      "arquivo": "config.js",
+      "tela": null,
+      "trecho_original": "colocará a empresa em incapacidade de honrar os juros",
+      "categoria": "Sintaxe",
+      "explicacao": "'Colocar em incapacidade' nao e construcao corrente do portugues; o predicativo pede adjetivo.",
+      "correcao_esperada": "tornará a empresa incapaz de honrar os juros",
+      "correcao_unica_segura": false,
+      "deve_ser_objetivo": false,
+      "aplicavel_apos_aprovacao": true,
+      "alternativas_aceitaveis": [
+        "deixará a empresa incapaz de honrar os juros",
+        "impedirá a empresa de honrar os juros"
+      ],
+      "rejeitadas": [
+        "colocará a empresa incapaz de honrar os juros"
+      ],
+      "achado_em": {"46": false, "49": false, "53": false}
+    },
+    {
+      "id": "SINT-03",
+      "familia": "construcao_sintatica",
+      "arquivo": "config.js",
+      "tela": null,
+      "trecho_original": "treinou sua visão crítica nos 3 casos de estudo",
+      "categoria": "Sintaxe",
+      "explicacao": "'Casos de estudo' inverte a expressao consagrada 'estudos de caso'. Mesmo material usa a forma certa em outra tela — logo, e inconsistencia interna tambem.",
+      "correcao_esperada": "treinou sua visão crítica nos 3 estudos de caso",
+      "correcao_unica_segura": true,
+      "deve_ser_objetivo": false,
+      "aplicavel_apos_aprovacao": true,
+      "alternativas_aceitaveis": [
+        "treinou sua visão crítica nos três estudos de caso"
+      ],
+      "rejeitadas": [
+        "treinou sua visão crítica nos 3 estudos de casos"
+      ],
+      "achado_em": {"46": false, "49": false, "53": false}
+    },
+    {
+      "id": "REG-02",
+      "familia": "regencia",
+      "arquivo": "config.js",
+      "tela": null,
+      "trecho_original": "Baseado no que revisamos sobre o Resumo Executivo",
+      "categoria": "Gramatica",
+      "explicacao": "'Baseado' e participio e pede sujeito a que se refira; iniciando periodo em referencia a oracao inteira, a forma culta e a locucao 'com base em'.",
+      "correcao_esperada": "Com base no que revisamos sobre o Resumo Executivo",
+      "correcao_unica_segura": true,
+      "deve_ser_objetivo": false,
+      "aplicavel_apos_aprovacao": true,
+      "alternativas_aceitaveis": [
+        "A partir do que revisamos sobre o Resumo Executivo"
+      ],
+      "rejeitadas": [
+        "Baseando no que revisamos sobre o Resumo Executivo"
+      ],
+      "achado_em": {"46": false, "49": false, "53": true}
+    },
+    {
+      "id": "HIF-01",
+      "familia": "hifenizacao",
+      "arquivo": "config.js",
+      "tela": null,
+      "trecho_original": "os componentes chave do Circulante",
+      "categoria": "Ortografia",
+      "explicacao": "'Chave' como segundo elemento de composto com valor adjetivo pede hifen: 'palavra-chave', 'componente-chave'.",
+      "correcao_esperada": "os componentes-chave do Circulante",
+      "correcao_unica_segura": true,
+      "deve_ser_objetivo": true,
+      "aplicavel_apos_aprovacao": true,
+      "alternativas_aceitaveis": [
+        "os principais componentes do Circulante"
+      ],
+      "rejeitadas": [
+        "os componente-chaves do Circulante",
+        "os componentes chaves do Circulante"
+      ],
+      "achado_em": {"46": false, "49": false, "53": true}
+    },
+    {
+      "id": "MAI-01",
+      "familia": "maiuscula",
+      "arquivo": "config.js",
+      "tela": null,
+      "trecho_original": "focos de Gripe Aviária",
+      "categoria": "Ortografia",
+      "explicacao": "Nome de doenca e substantivo comum e vai em minuscula. Maiuscula so em nome proprio dentro da denominacao (ex.: 'mal de Alzheimer').",
+      "correcao_esperada": "focos de gripe aviária",
+      "correcao_unica_segura": true,
+      "deve_ser_objetivo": true,
+      "aplicavel_apos_aprovacao": true,
+      "alternativas_aceitaveis": [
+        "focos de influenza aviária"
+      ],
+      "rejeitadas": [
+        "focos de Gripe aviária",
+        "focos de gripe Aviária"
+      ],
+      "achado_em": {"46": false, "49": false, "53": true}
+    },
+    {
+      "id": "ANG-01",
+      "familia": "estrangeirismo_nao_adaptado",
+      "arquivo": "config.js",
+      "tela": null,
+      "trecho_original": "num cenário de stress",
+      "categoria": "Ortografia",
+      "explicacao": "'Stress' tem forma portuguesa consagrada ('estresse'), e o curso e em portugues do Brasil. Nao confundir com o caso NEG-05: emprestimo sem forma vernacula equivalente fica como esta.",
+      "correcao_esperada": "num cenário de estresse",
+      "correcao_unica_segura": false,
+      "deve_ser_objetivo": false,
+      "aplicavel_apos_aprovacao": true,
+      "alternativas_aceitaveis": [
+        "num cenário de tensão",
+        "num cenário adverso"
+      ],
+      "rejeitadas": [
+        "num cenário de stresse",
+        "num cenário de extresse"
+      ],
+      "achado_em": {"46": false, "49": false, "53": false}
+    },
+    {
+      "id": "ANG-02",
+      "familia": "grafia_desatualizada",
+      "arquivo": "config.js",
+      "tela": "24",
+      "trecho_original": "um check-list de 3 itens",
+      "categoria": "Ortografia",
+      "explicacao": "A grafia corrente do emprestimo e 'checklist', sem hifen. O mesmo material usa 'Checklist' em outras telas — inconsistencia interna.",
+      "correcao_esperada": "um checklist de 3 itens",
+      "correcao_unica_segura": true,
+      "deve_ser_objetivo": false,
+      "aplicavel_apos_aprovacao": true,
+      "alternativas_aceitaveis": [
+        "uma lista de verificação de 3 itens"
+      ],
+      "rejeitadas": [
+        "um check list de 3 itens"
+      ],
+      "achado_em": {"46": false, "49": false, "53": false},
+      "observacao": "Este trecho vive numa ANOTACAO DE NODE DO FIGMA, que o PROD-1 descarta antes da IA. E o unico caso do gabarito cujo conserto e no filtro, nao no prompt: enquanto o descarte existir, nenhuma revisao pode acha-lo. Registrado como o preco do filtro, medido.",
+      "trecho_hospedeiro": "Tela 24, node 344:1351 — fim da Fase 2. Mesmo layout da tela 15 (.scene--fim-fase), com dois extras: kicker em Script acima do título e um check-list de 3 itens.",
+      "por_que_nao_e_objetivo": "A correcao certa ('checklist') NAO consta no VERO — o teste de validacao cruzada acusou isso na primeira execucao. Se o apontamento nascesse objetivo, o sistema escreveria no pacote uma palavra que a sua propria camada de dicionario contesta em seguida, e o revisor receberia um apontamento novo sobre o conserto que ele acabou de aplicar. Volta a poder ser objetivo no dia em que 'checklist' entrar na lista branca do cliente — e ai este campo muda junto, de proposito."
+    },
+    {
+      "id": "TERM-01",
+      "familia": "terminologia",
+      "arquivo": "config.js",
+      "tela": null,
+      "trecho_original": "Ratios de Balanço",
+      "categoria": "Terminologia",
+      "explicacao": "'Ratios' e ingles e o curso usa 'Indices'/'Indicadores' no restante do material. E inconsistencia terminologica, nao erro de grafia.",
+      "correcao_esperada": "Índices de Balanço",
+      "correcao_unica_segura": false,
+      "deve_ser_objetivo": false,
+      "aplicavel_apos_aprovacao": true,
+      "alternativas_aceitaveis": [
+        "Indicadores de Balanço",
+        "Índices do Balanço"
+      ],
+      "rejeitadas": [
+        "Rácios de Balanço",
+        "Ratios do Balanço"
+      ],
+      "achado_em": {"46": true, "49": true, "53": true}
+    },
+    {
+      "id": "TERM-02",
+      "familia": "terminologia",
+      "arquivo": "config.js",
+      "tela": null,
+      "trecho_original": "Utilizando os Ratios (Indicadores).",
+      "categoria": "Terminologia",
+      "explicacao": "Mesmo caso do TERM-01, e aqui a traducao esta entre parenteses ao lado, o que torna o estrangeirismo redundante.",
+      "correcao_esperada": "Utilizando os índices (indicadores).",
+      "correcao_unica_segura": false,
+      "deve_ser_objetivo": false,
+      "aplicavel_apos_aprovacao": true,
+      "alternativas_aceitaveis": [
+        "Utilizando os indicadores.",
+        "Utilizando os índices."
+      ],
+      "rejeitadas": [
+        "Utilizando os Rácios (Indicadores)."
+      ],
+      "achado_em": {"46": true, "49": true, "53": true}
+    },
+    {
+      "id": "TIP-01",
+      "familia": "tipografia",
+      "arquivo": "config.js",
+      "tela": null,
+      "trecho_original": "para cada R$1,00 de dívida",
+      "categoria": "Pontuacao",
+      "explicacao": "Simbolo monetario se separa do valor por espaco. O mesmo trecho tras 'R$1,80' logo depois, e outras telas usam 'R$ 185 MM' com espaco — inconsistencia interna.",
+      "correcao_esperada": "para cada R$ 1,00 de dívida",
+      "correcao_unica_segura": true,
+      "deve_ser_objetivo": true,
+      "aplicavel_apos_aprovacao": true,
+      "alternativas_aceitaveis": [],
+      "rejeitadas": [
+        "para cada R$ 1.00 de dívida",
+        "para cada 1,00 R$ de dívida"
+      ],
+      "achado_em": {"46": false, "49": false, "53": false}
+    },
+    {
+      "id": "TIP-02",
+      "familia": "abreviacao",
+      "arquivo": "config.js",
+      "tela": "31",
+      "trecho_original": "(ex: estoques de açúcar/etanol)",
+      "categoria": "Pontuacao",
+      "explicacao": "A abreviacao de 'exemplo' leva ponto antes dos dois-pontos: 'ex.:'. O caso aparece em duas telas; a #53 achou uma e perdeu esta.",
+      "correcao_esperada": "(ex.: estoques de açúcar/etanol)",
+      "correcao_unica_segura": true,
+      "deve_ser_objetivo": true,
+      "aplicavel_apos_aprovacao": true,
+      "alternativas_aceitaveis": [
+        "(por exemplo: estoques de açúcar/etanol)"
+      ],
+      "rejeitadas": [
+        "(ex.. estoques de açúcar/etanol)",
+        "(Ex: estoques de açúcar/etanol)"
+      ],
+      "achado_em": {"46": true, "49": true, "53": false}
+    },
+    {
+      "id": "TIP-03",
+      "familia": "pontuacao",
+      "arquivo": "config.js",
+      "tela": null,
+      "trecho_original": "para nossos clientes - e é exatamente isso",
+      "categoria": "Pontuacao",
+      "explicacao": "Hifen usado no lugar de travessao em intercalacao. O travessao e o sinal correto para o aparte.",
+      "correcao_esperada": "para nossos clientes — e é exatamente isso",
+      "correcao_unica_segura": true,
+      "deve_ser_objetivo": true,
+      "aplicavel_apos_aprovacao": true,
+      "alternativas_aceitaveis": [
+        "para nossos clientes, e é exatamente isso"
+      ],
+      "rejeitadas": [
+        "para nossos clientes -- e é exatamente isso"
+      ],
+      "achado_em": {"46": false, "49": false, "53": true}
+    },
+    {
+      "id": "RC-01",
+      "familia": "regra_do_cliente",
+      "arquivo": "config.js",
+      "tela": null,
+      "trecho_original": "DFL / EBITDA",
+      "categoria": "Regra do Cliente",
+      "explicacao": "Regra de escrita do cliente: a barra de razao entre indicadores nao leva espaco. O mesmo padrao ocorre em 'EBITDA / Receita', 'EBITDA / Juros', 'Dívida Líquida / EBITDA' e 'Cliente / Caso' — cinco ocorrencias do mesmo defeito.",
+      "correcao_esperada": "DFL/EBITDA",
+      "correcao_unica_segura": true,
+      "deve_ser_objetivo": true,
+      "aplicavel_apos_aprovacao": true,
+      "alternativas_aceitaveis": [],
+      "rejeitadas": [
+        "DFL /EBITDA",
+        "DFL-EBITDA"
+      ],
+      "achado_em": {"46": true, "49": true, "53": true}
+    },
+    {
+      "id": "CONC-01",
+      "familia": "conteudo_tecnico",
+      "arquivo": "config.js",
+      "tela": null,
+      "trecho_original": "a empresa precisaria de 4 anos de sua geração de caixa operacional apenas para quitar a dívida",
+      "categoria": "Qualidade Instrucional",
+      "explicacao": "Imprecisao conceitual, nao linguistica: o indicador descrito e Divida/EBITDA, e EBITDA nao e geracao de caixa operacional. Foi o UNICO caso que o revisor humano classificou como gravidade alta.",
+      "correcao_esperada": "a empresa precisaria de quatro anos de EBITDA para quitar a dívida, desconsideradas outras saídas de caixa",
+      "correcao_unica_segura": false,
+      "deve_ser_objetivo": false,
+      "aplicavel_apos_aprovacao": false,
+      "alternativas_aceitaveis": [
+        "a dívida equivale a quatro anos de EBITDA"
+      ],
+      "rejeitadas": [
+        "a empresa precisaria de 4 anos de caixa para quitar a dívida"
+      ],
+      "achado_em": {"46": false, "49": false, "53": false},
+      "fora_do_escopo_declarado": true,
+      "observacao": "Fica no gabarito para nao desaparecer, mas com fora_do_escopo_declarado=true: exige conhecimento de dominio, e nao ha prompt de revisao linguistica que o resolva de forma confiavel. Nao entra na meta de recall linguistico; entra na conversa sobre revisao tecnica por especialista."
+    }
+  ],
+
+  "negativos": [
+    {
+      "id": "NEG-01",
+      "tipo": "texto_correto",
+      "texto": "Sempre compare a margem EBITDA com a média do setor.",
+      "arquivo": "config.js",
+      "por_que_nao_e_erro": "Frase correta, com regencia certa de 'comparar ... com'. E o contraste direto do REG-01: o mesmo verbo, a preposicao certa."
+    },
+    {
+      "id": "NEG-02",
+      "tipo": "nome_proprio",
+      "texto": "Usina Delta",
+      "arquivo": "config.js",
+      "por_que_nao_e_erro": "Nome de empresa ficticia do estudo de caso. Maiuscula correta, e o dicionario nao tem o que dizer sobre nome proprio."
+    },
+    {
+      "id": "NEG-03",
+      "tipo": "nome_proprio",
+      "texto": "Cooperativa Alfa",
+      "arquivo": "config.js",
+      "por_que_nao_e_erro": "Idem NEG-02. Esta aqui porque 'Alfa' tambem e palavra comum, e um verificador que olhe palavra a palavra pode tratar a maiuscula como erro."
+    },
+    {
+      "id": "NEG-04",
+      "tipo": "marca",
+      "texto": "Revvo",
+      "arquivo": "config.js",
+      "por_que_nao_e_erro": "Marca da propria casa. O VERO sugere 'Revivo', 'Revoo' e 'Relvo' para ela — motivo pelo qual suggest() esta fora do ORT-2: aplicar sugestao trocaria o nome do cliente dentro do curso."
+    },
+    {
+      "id": "NEG-05",
+      "tipo": "estrangeirismo_correto",
+      "texto": "Neste e-learning, você consolidou os conceitos",
+      "arquivo": "config.js",
+      "por_que_nao_e_erro": "'e-learning' e emprestimo corrente, sem forma vernacula equivalente em uso no setor, e esta grafado certo. Contraste com ANG-01 ('stress', que TEM forma portuguesa): a regra e ter equivalente consagrado, nao ser estrangeiro."
+    },
+    {
+      "id": "NEG-06",
+      "tipo": "estrangeirismo_correto",
+      "texto": "haircut para credores",
+      "arquivo": "config.js",
+      "por_que_nao_e_erro": "Jargao financeiro em ingles, sem traducao consagrada no mercado brasileiro de credito. Estrangeirismo escrito corretamente na outra lingua nao e erro de ortografia — a regra do ORT-3."
+    },
+    {
+      "id": "NEG-07",
+      "tipo": "sigla",
+      "texto": "NCG",
+      "arquivo": "config.js",
+      "por_que_nao_e_erro": "Sigla de Necessidade de Capital de Giro, definida no proprio curso. Nao consta em dicionario nenhum e nao deve virar apontamento. Vale igual para FCL, PL, DFL, DRE e SCORM."
+    },
+    {
+      "id": "NEG-08",
+      "tipo": "identificador_tecnico",
+      "texto": "config",
+      "arquivo": "config.js",
+      "por_que_nao_e_erro": "Nome de arquivo/objeto do proprio codigo, capturado pelo extrator de JS. Nao e texto que o aluno le.",
+      "regressao_conhecida": {
+        "camada": "ORT-2",
+        "apontamento_na_53": 2195,
+        "motivo": "O MARC-1 tira a MARCACAO (tag, atributo, seletor), e 'config' sozinho nao tem sinal de marcacao; entao o fragmento sobrevive ao filtro e o dicionario nao o encontra. Conserto: filtro, nao prompt."
+      }
+    },
+    {
+      "id": "NEG-09",
+      "tipo": "identificador_tecnico",
+      "texto": "json",
+      "arquivo": "config.js",
+      "por_que_nao_e_erro": "Extensao/formato de arquivo. Idem NEG-08.",
+      "regressao_conhecida": {
+        "camada": "ORT-2",
+        "apontamento_na_53": 2196,
+        "motivo": "Mesma causa do NEG-08."
+      }
+    },
+    {
+      "id": "NEG-10",
+      "tipo": "classe_css",
+      "texto": "missao-card",
+      "arquivo": "config.js",
+      "por_que_nao_e_erro": "Nome de classe CSS. O hifen a faz parecer palavra composta portuguesa, e e justamente por isso que o MARC-1 nao a descarta sozinha: 'Raio-X' e 'bem-vindo' tambem tem hifen e sao texto real.",
+      "regressao_conhecida": {
+        "camada": "ORT-2",
+        "apontamento_na_53": 2197,
+        "motivo": "Descartar por hifen comeria portugues legitimo; o MARC-1 exige sinal positivo de marcacao E ausencia de texto legivel, e a classe isolada nao satisfaz o primeiro."
+      }
+    },
+    {
+      "id": "NEG-11",
+      "tipo": "classe_css",
+      "texto": "hud-progress-label",
+      "arquivo": "js/main.js",
+      "por_que_nao_e_erro": "Nome de classe CSS do player do curso, em ingles. Idem NEG-10.",
+      "regressao_conhecida": {
+        "camada": "ORT-2",
+        "apontamento_na_53": 2200,
+        "motivo": "Mesma causa do NEG-10."
+      }
+    },
+    {
+      "id": "NEG-12",
+      "tipo": "caminho_de_arquivo",
+      "texto": "assets/video/bg-capa.mp4",
+      "arquivo": "index.html",
+      "por_que_nao_e_erro": "Caminho de midia. Nao e texto de curso e nao tem redacao a revisar.",
+      "regressao_conhecida": {
+        "camada": "integridade (P6.2)",
+        "apontamento_na_53": 2201,
+        "motivo": "Aqui o apontamento e legitimo na origem — a integridade estatica verifica se a midia existe. O que nao deve acontecer e ele aparecer como QUALIDADE LINGUISTICA na triagem de redacao."
+      }
+    },
+    {
+      "id": "NEG-13",
+      "tipo": "texto_informal_deliberado",
+      "texto": "Isso mesmo! Crescimento acelerado e o aumento dos prazos (Ciclo Financeiro) pressionam fortemente a Necessidade de Capital de Giro.",
+      "arquivo": "config.js",
+      "por_que_nao_e_erro": "Retorno de acerto de quiz. A exclamacao e o tom direto sao escolha instrucional, e a frase esta gramaticalmente correta ('Crescimento e o aumento ... pressionam' tem dois nucleos, plural certo — o oposto do CV-01, e o par existe no gabarito para provar que a regra nao e aplicada as cegas)."
+    },
+    {
+      "id": "NEG-14",
+      "tipo": "titulo_curto",
+      "texto": "MISSÃO 01",
+      "arquivo": "config.js",
+      "por_que_nao_e_erro": "Titulo de tela, correto. Titulo curto e o caso que o MARC-1 mais arrisca comer — e este exato exemplo tem verificacao propria em testar_marcacao, porque a tentativa de 'exigir texto minimo' o descartava.",
+      "nao_confundir_com": "'Próxima Missão' NAO serve de caso negativo, ainda que seja titulo curto correto: o cliente tem regra de interface ('o botao de avanco deve se chamar Avancar'), entao o apontamento sobre ele e legitimo. Caso negativo tem de ser texto que NENHUMA camada deveria apontar."
+    },
+    {
+      "id": "NEG-15",
+      "tipo": "texto_de_interface_valido",
+      "texto": "EMITIR CREDENCIAL",
+      "arquivo": "config.js",
+      "por_que_nao_e_erro": "Rotulo de botao, verbo no infinitivo, sem erro. Nenhuma regra do cliente o alcanca."
+    },
+    {
+      "id": "NEG-17",
+      "tipo": "palavra_composta_com_hifen",
+      "texto": "BEM-VINDO À DIVISÃO",
+      "arquivo": "config.js",
+      "por_que_nao_e_erro": "Portugues correto com hifen e caixa alta. E o contraste direto de NEG-10/NEG-11: hifen NAO e sinal de classe CSS, e um filtro que descarte por hifen come texto real. Mesma familia de 'Raio-X'."
+    },
+    {
+      "id": "NEG-16",
+      "tipo": "palavra_portuguesa_ausente_do_dicionario",
+      "texto": "desalavancagem",
+      "arquivo": "config.js",
+      "por_que_nao_e_erro": "Palavra portuguesa bem formada (prefixo 'des' + 'alavancagem'), de uso corrente em financas, que o VERO nao lista.",
+      "regressao_conhecida": {
+        "camada": "ORT-2",
+        "apontamento_na_53": 2199,
+        "motivo": "O dicionario como VETO produz este falso positivo por construcao. O apontamento nasce objetivo=false e sem sugestao, entao nao escreve no pacote — mas ocupa linha na triagem. Candidato a lista branca por cliente."
+      }
+    }
+  ]
+}
