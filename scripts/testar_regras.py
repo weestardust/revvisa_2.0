@@ -25,6 +25,7 @@ o prompt muda — e todo o historico de medicao de custo e qualidade da revisao
 deixa de ser comparavel com o que veio antes.
 """
 
+import hashlib
 import os
 import sys
 
@@ -48,6 +49,7 @@ from app.db.models import (  # noqa: E402
     TipoRegra,
     Usuario,
 )
+from app.services import prompts as svc_prompts  # noqa: E402
 from app.services.regras import criar_regra  # noqa: E402
 from app.worker.tasks import (  # noqa: E402
     _montar_system_prompt,
@@ -224,6 +226,73 @@ def main() -> int:
     prompt_mock = _montar_system_prompt(MOCK_HISTORICO)
     checar(prompt_banco == prompt_mock,
            "o system prompt sai byte a byte igual ao de antes do P1.5")
+
+    # --- 6b. Versionamento do prompt (2026-08-12) -------------------------
+    # A verificacao acima e RELATIVA: prova que banco e mock produzem o mesmo
+    # texto, e nao que o texto e o de sempre. Editar o corpo do prompt mudava os
+    # dois lados juntos e ela continuava verde — foi o que a leitura de
+    # 2026-08-11 mostrou, e por isso o hash abaixo e ABSOLUTO.
+    #
+    # Os dois valores estao congelados em docs/tecnico/BASELINE-PROMPT-V1.md.
+    # Se um deles divergir, a pergunta nao e "atualizo o teste?": e "esta
+    # mudanca devia ser uma versao NOVA?". Todo o historico de medicao
+    # (recall 47,8%, precisao 79,4%, US$ 0,5417 na #53) foi produzido pelo v1.
+    print("\n6b. Versionamento do prompt: v1 e v2 travados SEPARADAMENTE")
+    SHA_V1 = "8b45986c7737b7d90bad57c42ed7af514bd59dd253c54c54bcfb004f95e8fa24"
+    SHA_V2 = "023d1c9800297eccbb069134b744d041dc9805305d7143ec2f9c7126f6d1bdfc"
+
+    def _sha(texto: str) -> str:
+        return hashlib.sha256(texto.encode()).hexdigest()
+
+    v1 = _montar_system_prompt(MOCK_HISTORICO, None, svc_prompts.V1)
+    v2 = _montar_system_prompt(MOCK_HISTORICO, None, svc_prompts.V2)
+    checar(_sha(v1) == SHA_V1,
+           "o prompt v1 esta byte a byte preservado (sha256 congelado)",
+           f"esperado {SHA_V1[:16]}, obtido {_sha(v1)[:16]}")
+    checar(_sha(v2) == SHA_V2,
+           "o prompt v2 tem o sha256 congelado (mudar exige versao nova)",
+           f"esperado {SHA_V2[:16]}, obtido {_sha(v2)[:16]}")
+    checar(v1 != v2, "v1 e v2 sao textos diferentes")
+    checar(len(v2) > len(v1), "v2 acrescenta instrucao, nao substitui o prompt")
+
+    # O padrao continua sendo o v1: promover o v2 e decisao de configuracao, e
+    # ela nao pode acontecer por efeito colateral de deploy.
+    checar(svc_prompts.VERSAO_PADRAO == svc_prompts.V1,
+           "o PADRAO do sistema continua sendo o v1")
+    checar(_sha(_montar_system_prompt(MOCK_HISTORICO)) == SHA_V1,
+           "sem configuracao explicita, quem sai e o v1")
+
+    # Selecao explicita, e a recusa de versao inexistente.
+    checar(svc_prompts.normalizar("v2") == "v2", "'v2' seleciona o v2")
+    checar(svc_prompts.normalizar("V2 ") == "v2",
+           "a selecao tolera caixa e espaco (vem de configuracao escrita a mao)")
+    checar(svc_prompts.normalizar(None) == "v1", "ausencia de valor cai no v1")
+    checar(svc_prompts.normalizar("") == "v1", "valor vazio cai no v1")
+    try:
+        svc_prompts.normalizar("v3")
+        checar(False, "versao inexistente e RECUSADA, nao cai no padrao")
+    except svc_prompts.VersaoDePromptInvalida as e:
+        checar("v3" in str(e) and "v1" in str(e),
+               "versao inexistente e RECUSADA dizendo quais existem")
+
+    # O v2 tem de conter o que ele foi criado para conter — as tres familias que
+    # deram ZERO nas tres revisoes medidas, e a instrucao de nao devolver
+    # raciocinio (senao a resposta deixaria de caber no schema).
+    for exigido, motivo in (
+        ("artigos", "artigo deu 0/3 nas tres revisoes"),
+        ("prefixacao", "prefixacao deu 0/1 nas tres"),
+        ("regencia nominal", "regencia estava so como 'regencia' no v1"),
+        ("silenciosamente", "a verificacao nao pode virar texto na resposta"),
+        ("menor trecho", "trecho minimo e o que o gabarito casa"),
+        ("nome proprio", "a lista do que NAO e erro"),
+        ("classe CSS", "idem — foi 51% do relatorio em 2026-08-06"),
+        ("objetivo=true somente", "escrita no pacote do cliente"),
+    ):
+        checar(exigido in v2, f"v2 traz '{exigido}' ({motivo})")
+    checar("nao devolva nada alem dos apontamentos" in v2,
+           "v2 proibe explicitamente resposta fora do schema")
+    checar("silenciosamente" not in v1 and "artigos" not in v1,
+           "e nada disso vazou para o v1")
 
     # --- 7. Snapshot serializa e volta ------------------------------------
     print("\n7. Snapshot das regras (RF-041)")

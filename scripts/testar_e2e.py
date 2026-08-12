@@ -1252,6 +1252,97 @@ def teste_config_ia_chega_ao_worker(db, cli, projeto) -> None:
 
 
 # ---------------------------------------------------------------------------
+# 7. A versao do prompt chega a IA E fica gravada na revisao (2026-08-12)
+# ---------------------------------------------------------------------------
+def teste_versao_do_prompt(db, cli, projeto) -> None:
+    """
+    Duas perguntas que so o caminho inteiro responde.
+
+    A primeira: o texto que a IA recebe e o da versao configurada? O dublê
+    guarda o system prompt, entao aqui se compara o que CHEGOU com o que
+    `prompts.montar` produz — nao com o que o worker diz que mandou.
+
+    A segunda, e e a que nenhum teste de peca alcanca: `revisoes_scorm.
+    prompt_versao` fica preenchida? Sem isso, comparar duas revisoes depois do
+    fato exigiria adivinhar qual prompt estava configurado no dia — e a v3.6
+    mediu que o mesmo prompt varia 8,7 pontos entre rodadas, o que torna a
+    adivinhacao inutil. A coluna e a diferenca entre medir e achar.
+    """
+    from app.services import prompts as svc_prompts
+
+    secao("7. Versao do prompt: chega a IA e fica gravada na revisao")
+
+    original = os.environ.get("IA_PROMPT_VERSAO")
+    prompts_vistos: list[str] = []
+
+    class DublaQueGuardaPrompt(ProvedorDubla):
+        def revisar_lote(self, system_prompt, lote, numero_lote):
+            prompts_vistos.append(system_prompt)
+            return super().revisar_lote(system_prompt, lote, numero_lote)
+
+    try:
+        for versao in (svc_prompts.V1, svc_prompts.V2):
+            os.environ["IA_PROMPT_VERSAO"] = versao
+            prompts_vistos.clear()
+            tasks.criar_provedor = lambda *a, **k: DublaQueGuardaPrompt()
+
+            caminho = os.path.join(_TMP, f"prompt-{versao}.srt")
+            with open(caminho, "wb") as f:
+                f.write(b"1\r\n00:00:01,000 --> 00:00:03,000\r\n"
+                        b"O aumento dos prazos geram atraso.\r\n")
+            codigo, corpo = revisar(cli, projeto.id, caminho, "text/plain")
+            if not checar(codigo == 202, f"upload aceito ({versao})",
+                          f"{codigo}: {corpo}"):
+                continue
+
+            rev = (db.query(RevisaoSCORM)
+                   .order_by(RevisaoSCORM.id.desc()).first())
+            db.refresh(rev)
+            checar(rev.prompt_versao == versao,
+                   f"a revisao gravou prompt_versao={versao}",
+                   f"gravou {rev.prompt_versao!r}")
+
+            if not checar(bool(prompts_vistos),
+                          f"a IA recebeu um system prompt ({versao})"):
+                continue
+            esperado = svc_prompts.montar(
+                versao,
+                regras_formatadas="- (nenhuma regra especifica cadastrada "
+                                  "para este projeto)",
+                categorias_formatadas=tasks._formatar_categorias(None),
+                bloco_criterios=tasks._formatar_criterios({}),
+            )
+            checar(prompts_vistos[0] == esperado,
+                   f"e o texto que chegou e o do {versao}, byte a byte",
+                   f"{len(prompts_vistos[0])} chars recebidos, "
+                   f"{len(esperado)} esperados")
+            marca = "silenciosamente" in prompts_vistos[0]
+            checar(marca if versao == svc_prompts.V2 else not marca,
+                   f"o conteudo exclusivo do v2 aparece SO no v2 ({versao})")
+
+        # Versao invalida: a revisao tem de FALHAR com a causa, e nao rodar com
+        # o v1 fingindo que a configuracao foi respeitada.
+        os.environ["IA_PROMPT_VERSAO"] = "v9"
+        prompts_vistos.clear()
+        caminho = os.path.join(_TMP, "prompt-invalido.srt")
+        with open(caminho, "wb") as f:
+            f.write(b"1\r\n00:00:01,000 --> 00:00:03,000\r\nTexto qualquer.\r\n")
+        codigo, _ = revisar(cli, projeto.id, caminho, "text/plain")
+        rev = db.query(RevisaoSCORM).order_by(RevisaoSCORM.id.desc()).first()
+        db.refresh(rev)
+        checar(rev.status == StatusRevisao.FALHA,
+               "versao de prompt inexistente FALHA a revisao em vez de cair no "
+               "v1 em silencio", f"status={rev.status}")
+        checar(not prompts_vistos,
+               "e nenhuma chamada paga foi feita com a configuracao errada")
+    finally:
+        if original is None:
+            os.environ.pop("IA_PROMPT_VERSAO", None)
+        else:
+            os.environ["IA_PROMPT_VERSAO"] = original
+
+
+# ---------------------------------------------------------------------------
 def main() -> int:
     print("=" * 70)
     print("CAMINHO INTEIRO COM DUBLA DE IA - CUSTO ZERO (ROB-1)")
@@ -1294,6 +1385,7 @@ def main() -> int:
         # tabela de configuracao. Vindo antes, deixaria a configuracao gravada
         # atras de si para as demais.
         teste_config_ia_chega_ao_worker(db, cli, projeto)
+        teste_versao_do_prompt(db, cli, projeto)
     finally:
         tasks.criar_provedor = criar_provedor_real
         tasks.aplicar_ajustes_task = tarefa_aplicar._tarefa

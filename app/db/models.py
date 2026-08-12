@@ -1323,6 +1323,19 @@ class RevisaoSCORM(Base):
     # forma de vazio.
     ignorados_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 
+    # Qual versao do system prompt linguistico revisou este material
+    # (`app/services/prompts.py`, 2026-08-12). Congela a versao como
+    # `ia_provedor`/`ia_modelo` congelam o fornecedor: sem isso, comparar duas
+    # revisoes depois do fato exigiria adivinhar qual prompt estava configurado
+    # no dia — e a v3.6 mediu que o MESMO prompt varia 8,7 pontos de recall entre
+    # rodadas, o que torna a adivinhacao inutil.
+    #
+    # NULO = revisao anterior ao versionamento, e isso e a verdade sobre as 54
+    # primeiras. Sem preenchimento retroativo: escrever "v1" nelas afirmaria um
+    # registro que nao existia, a mesma decisao do `escopo_json` e da coluna
+    # `erro`. Quem le sabe que nulo significa "o unico prompt que havia".
+    prompt_versao: Mapped[Optional[str]] = mapped_column(String(10), nullable=True)
+
     # --- Relacionamentos -------------------------------------------------
     usuario: Mapped["Usuario"] = relationship(back_populates="revisoes")
     projeto: Mapped["ProjetoCurso"] = relationship(back_populates="revisoes")

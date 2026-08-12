@@ -99,6 +99,61 @@ a lista à mão divergir em silêncio.
 
 **Nada disto rodou com IA real** — a economia é calculada sobre os fragmentos.
 
+## O system prompt passou a ter versão (PRO-1 — ✅ 2026-08-12)
+
+Pedido do responsável, depois de congelar a baseline: versionar o prompt
+linguístico, com o v1 preservado, um v2 novo, seleção explícita, gravação na
+revisão e rollback. **Nada de schema, modelo, filtro, dedup ou agrupamento foi
+tocado** — era exigência do pedido e é a condição para a comparação significar
+algo.
+
+**Por que agora, depois de meses de "o prompt NÃO foi tocado":** o que destravou
+não foi coragem, foi ter contra o que comparar — o gabarito de regressão (MED-4)
+e a [baseline congelada](docs/tecnico/BASELINE-PROMPT-V1.md), que fixou os
+números do v1 antes de qualquer alteração (recall 47,8%, precisão 79,4%,
+US$ 0,5417, lote 100, `claude-sonnet-5`, commit `0179da3`).
+
+- **`app/services/prompts.py`** — o texto saiu de `tasks._montar_system_prompt`
+  para um módulo próprio. O **v1 está byte a byte preservado** (sha256
+  `8b45986c…`, conferido contra o valor congelado antes e depois do refactor) e
+  **continua sendo o padrão**. O v2 tem sha256 `023d1c98…` e é 1.465 chars maior.
+  A formatação de regras/categorias/critérios **não mudou de lugar** — é o que
+  permitiu preservar o v1 sem mover mais nada.
+- **O v2 acrescenta dois blocos e nada mais:** as treze verificações que o modelo
+  deve fazer **silenciosamente** por fragmento (com `uso e AUSÊNCIA de artigos`,
+  `prefixação` e `regência nominal` nomeadas de propósito — são as famílias que
+  deram **zero nas três revisões medidas**) e o núcleo de instrução sobre
+  evidência, trecho mínimo, o que **não** é erro e quando `objetivo` pode ser
+  `true`. Mais a linha que protege o schema: a verificação é silenciosa e a
+  resposta não devolve nada além dos apontamentos.
+- **Seleção por `IA_PROMPT_VERSAO`, lida a cada tarefa** — trocar não exige
+  reiniciar o worker, e o rollback é uma palavra. **Versão inexistente FALHA a
+  revisão** em vez de cair no v1 em silêncio (assimetria do MOD-1: ausência é
+  estado legítimo, valor errado é engano que precisa aparecer), e nenhuma
+  chamada paga acontece.
+- **`revisoes_scorm.prompt_versao`** (migração `b53507dd5827`), resolvida e
+  gravada **antes da primeira chamada**: se a IA falhar, a revisão ainda registra
+  com qual prompt tentou. Nulo = revisão anterior ao versionamento, sem
+  preenchimento retroativo. Reversibilidade provada numa cópia (54 revisões e
+  2.230 apontamentos preservados, `integrity_check` ok, zero FK órfã).
+
+**A trava do prompt deixou de ser relativa, e isso corrige uma afirmação antiga
+deste arquivo.** O `testar_regras` §6 comparava banco × mock: provava que as duas
+**origens de regra** dão o mesmo texto, não que o texto é o de sempre — editar o
+corpo mudava os dois lados juntos e ficava verde. Agora a **§6b trava sha256
+absoluto de cada versão, separadamente**, mais o padrão, a seleção, a recusa de
+versão inválida e oito marcadores exclusivos do v2 que **não vazaram** para o v1.
+E a **§7 do `testar_e2e`** compara o prompt que o dublê **recebeu** com o que
+`prompts.montar` produz, nos dois sentidos, e exige a coluna preenchida.
+
+`testar_regras` 59 → **80**; `testar_e2e` 95 → **107**; `testar_ia` segue **152**
+(schema intocado, que é o que se queria).
+
+**O v2 ainda NÃO rodou com IA real, e o padrão não mudou.** Medir exige v1 e v2
+**na mesma rodada, com repetição** — senão o resultado cai dentro dos 8,7 pontos
+de ruído de rodada medidos na v3.6. Decisões na
+[v3.7](docs/requisitos/REQUISITOS-v3.7.md).
+
 ## O tamanho do lote medido: manter 100, e a hipótese caiu (MED-8 — ✅ 2026-08-12)
 
 Experimento controlado pedido pelo responsável, executado com autorização dele

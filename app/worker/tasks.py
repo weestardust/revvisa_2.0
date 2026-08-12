@@ -101,6 +101,7 @@ from app.services import marcacao as svc_marcacao
 from app.services import dicionario as svc_dicionario
 from app.services import ortografia as svc_ortografia
 from app.services import producao as svc_producao
+from app.services import prompts as svc_prompts
 from app.services import renderizador as svc_render
 from app.services import traducao as svc_traducao
 from app.services.criterios import _obter_criterios_ativos
@@ -2098,13 +2099,24 @@ def _formatar_criterios(criterios: dict) -> str:
     )
 
 
-def _montar_system_prompt(regras: list[dict], criterios: dict | None = None) -> str:
+def _montar_system_prompt(regras: list[dict], criterios: dict | None = None,
+                          versao: str | None = None) -> str:
     """
-    Monta o system prompt do auditor linguistico.
+    Monta o system prompt do auditor linguistico, na versao pedida.
 
     O prompt e ESTAVEL dentro de uma mesma revisao (as regras nao mudam
     entre lotes) — por isso recebe `cache_control` na chamada: do segundo
     lote em diante, o prefixo e servido do cache da API (~10% do custo).
+
+    O TEXTO mora em `app/services/prompts.py` desde 2026-08-12, versionado: o v1
+    esta preservado byte a byte (e continua sendo o padrao) e o v2 existe ao
+    lado, escolhido explicitamente. Esta funcao continua responsavel pela
+    FORMATACAO de regras, categorias e criterios, que nao mudou de lugar — foi
+    o que permitiu versionar o texto sem tocar em mais nada.
+
+    `versao=None` resolve pela configuracao (`IA_PROMPT_VERSAO`), lida em tempo
+    de chamada e nao no import: trocar a versao nao exige reiniciar o worker, e
+    o rollback e uma palavra na configuracao.
     """
     regras_formatadas = "\n".join(
         f"- [{r['tipo']}] '{r['termo']}' -> recomendado: '{r['recomendacao']}' "
@@ -2116,47 +2128,15 @@ def _montar_system_prompt(regras: list[dict], criterios: dict | None = None) -> 
     categorias_formatadas = _formatar_categorias(criterios.get("categorias_ativas"))
     bloco_criterios = _formatar_criterios(criterios)
 
-    return f"""Voce e um auditor senior de revisao linguistica e de interface, \
-especializado em conteudo de cursos e-learning (SCORM) em portugues do Brasil.
+    if versao is None:
+        versao = svc_prompts.normalizar(os.getenv("IA_PROMPT_VERSAO"))
 
-Voce recebera uma lista de fragmentos de texto extraidos de um curso. Cada \
-fragmento tem: "arquivo" (origem), "texto" (conteudo) e "tipo" (html, atributo ou js).
-
-ANALISE cada fragmento considerando:
-
-1. CATEGORIAS LINGUISTICAS (obrigatorias):
-   - Ortografia: grafia conforme o acordo ortografico vigente;
-   - Gramatica: concordancia, regencia, crase, uso verbal;
-   - Pontuacao: virgulas, ponto e virgula, uso indevido de reticencias;
-   - Terminologia: termos tecnicos incorretos ou inconsistentes.
-
-2. CATEGORIAS DE QUALIDADE (obrigatorias — RF-031 a RF-034, RF-042):
-{categorias_formatadas}
-
-3. REGRAS E CRITERIOS ESPECIFICOS DESTE CLIENTE/PROJETO:
-{regras_formatadas}{bloco_criterios}
-
-DIRETRIZES:
-- Reporte TODOS os problemas encontrados, mesmo os de baixa severidade — a \
-filtragem sera feita depois, por outra etapa do sistema.
-- "trecho_original" deve reproduzir o trecho EXATAMENTE como aparece no texto.
-- "arquivo" deve copiar o campo "arquivo" do fragmento correspondente.
-- Use a categoria "Regra do Cliente" quando a violacao for de uma regra \
-especifica listada no item 3, e copie o termo dessa regra em "regra_origem".
-- Para apontamentos que NAO vierem de uma regra do item 3, deixe \
-"regra_origem" como string vazia.
-- CAMPO "objetivo" (critico para a aplicacao automatica de ajustes):
-    * true  -> correcao inequivoca e deterministica: existe UMA resposta certa
-               (ortografia, gramatica, pontuacao, ou termo proibido com
-               substituto definido na regra do cliente);
-    * false -> sugestao de melhoria que depende de julgamento editorial
-               (clareza, tom, fluidez, reescrita, coerencia).
-  Em caso de duvida, marque false — apenas apontamentos objetivos sao aplicados
-  automaticamente no pacote; os subjetivos aguardam aceite do revisor.
-- NAO invente problemas: se um fragmento esta correto, simplesmente nao gere \
-apontamento para ele. Se nada houver a apontar no lote, devolva a lista vazia.
-- Ignore fragmentos que sao claramente residuos tecnicos sem valor de revisao \
-(ex.: nomes de variaveis, caminhos de arquivo)."""
+    return svc_prompts.montar(
+        versao,
+        regras_formatadas=regras_formatadas,
+        categorias_formatadas=categorias_formatadas,
+        bloco_criterios=bloco_criterios,
+    )
 
 
 # As duas funcoes que ficavam aqui — `_revisar_lote_com_ia` (retentativa) e
@@ -2204,6 +2184,7 @@ def _revisar_fragmentos(
     fragmentos: list[dict], regras: list[dict], revisao_id: int,
     criterios: dict | None = None,
     ao_consumir: "Callable[[str, str, Uso], None] | None" = None,
+    versao_prompt: str | None = None,
 ) -> tuple[list[dict], bool]:
     """
     Orquestra a revisao: deduplica, divide em lotes e consolida os apontamentos.
@@ -2232,7 +2213,7 @@ def _revisar_fragmentos(
             100 * economia / len(fragmentos),
         )
 
-    system_prompt = _montar_system_prompt(regras, criterios)
+    system_prompt = _montar_system_prompt(regras, criterios, versao_prompt)
 
     lotes = [
         representantes[i : i + _TAMANHO_LOTE_IA]
@@ -2906,9 +2887,18 @@ def processar_scorm_task(self, tarefa_id: int) -> dict:
             )
 
         if escopo["texto"]:
+            # A versao do prompt e resolvida AQUI, uma vez, e gravada na revisao
+            # antes da primeira chamada. Resolver dentro de `_revisar_fragmentos`
+            # deixaria a revisao sem registro caso a IA falhasse — e a pergunta
+            # "com qual prompt isto rodou?" e justamente a que se faz quando o
+            # resultado surpreende. Mesma decisao de `ia_provedor`/`ia_modelo`.
+            versao_prompt = svc_prompts.normalizar(os.getenv("IA_PROMPT_VERSAO"))
+            revisao.prompt_versao = versao_prompt
+            db.commit()
+            logger.info("Revisao %s: system prompt %s.", tarefa_id, versao_prompt)
             apontamentos, parcial = _revisar_fragmentos(
                 fragmentos, regras, tarefa_id, criterios=criterios,
-                ao_consumir=_gravar_consumo,
+                ao_consumir=_gravar_consumo, versao_prompt=versao_prompt,
             )
         else:
             # "Revisar so as telas": nenhuma chamada de texto, nenhum token
