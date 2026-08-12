@@ -1,0 +1,339 @@
+"""
+scripts/testar_experimento_lote.py
+==================================
+
+Verifica o arnes do experimento de tamanho de lote (`scripts/experimento_lote.py`)
+a custo zero: sem IA, sem banco, sem rede.
+
+    python -m scripts.testar_experimento_lote
+
+O que ele trava, e por que cada coisa
+-------------------------------------
+1. **O experimento nao pode deixar o sistema diferente de como o encontrou.** Ele
+   troca `tasks._TAMANHO_LOTE_IA` e `tasks.criar_provedor` em memoria; se
+   qualquer um dos dois nao voltar, a proxima revisao daquele worker roda com
+   lote de experimento e ninguem descobre — o pedido do responsavel foi explicito
+   ("nao promover nenhum valor a padrao"), e a unica forma de garantir isso e
+   verificar a restauracao, inclusive **quando a execucao levanta excecao**.
+
+2. **A variavel tem de ser UMA.** O prompt, a deduplicacao e o schema precisam
+   sair identicos nos tres tamanhos, senao o experimento mede duas coisas ao
+   mesmo tempo e nao serve para escolher nada. O teste compara o hash do prompt
+   que o dublê REALMENTE recebeu, lote a lote — nao o que o script diz que
+   mandou.
+
+3. **Lote perdido nao pode virar zero em silencio.** A contagem vem de
+   `record.args` do warning que o worker ja emite. Um parser de texto ficaria
+   verde no dia em que alguem reescrevesse a frase, e "0 lotes perdidos" e
+   exatamente a leitura mais perigosa: um experimento com metade dos lotes
+   perdidos pareceria uma medicao valida de recall baixo.
+
+4. **A porta da chamada paga.** Sem terminal interativo, `--executar` tem de
+   RECUSAR, nunca cair para "sim". Este script existe para ser rodado tambem de
+   dentro de outra sessao, e nenhuma delas pode autorizar gasto.
+
+5. **Custo desconhecido e `None`, nao zero.** Mesma regra do P0.12: modelo fora
+   da tabela de precos produz "sem preco", e nao "de graca".
+"""
+
+import io
+import json
+import logging
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from app.services import ia as svc_ia                     # noqa: E402
+from app.worker import tasks                              # noqa: E402
+from scripts import experimento_lote as exp               # noqa: E402
+from scripts.regressao_linguistica import carregar        # noqa: E402
+
+VERDE = "  [ok]"
+VERMELHO = "  [FALHA]"
+_total = 0
+_falhas: list[str] = []
+
+
+def checar(descricao: str, condicao: bool, detalhe: str = "") -> None:
+    global _total
+    _total += 1
+    if condicao:
+        print(f"{VERDE} {descricao}")
+    else:
+        print(f"{VERMELHO} {descricao}" + (f" — {detalhe}" if detalhe else ""))
+        _falhas.append(descricao)
+
+
+def bloco(titulo: str) -> None:
+    print(f"\n--- {titulo} ---")
+
+
+GAB = carregar()
+
+# Material sintetico: 120 fragmentos, dos quais alguns carregam trechos do
+# gabarito de verdade — o dublê responde a partir do lote, como no ROB-1.
+CASOS = GAB["casos"]
+FRAGS = []
+for i in range(120):
+    if i < len(CASOS):
+        texto = f"Contexto {i}. {CASOS[i]['trecho_original']} fim."
+        arquivo = CASOS[i]["arquivo"]
+    else:
+        texto = f"Frase de enchimento numero {i}, sem erro nenhum."
+        arquivo = "config.js"
+    FRAGS.append({"arquivo": arquivo, "texto": texto, "tipo": "js",
+                  "elemento": "js:config",
+                  "ancora": {"t": "span", "ini": i * 100, "fim": i * 100 + 50,
+                             "cod": "js2"}})
+
+MATERIAL = {
+    "revisao_referencia": 0, "pacote": "sintetico", "formato": "zip",
+    "fragmentos": len(FRAGS), "descartados_pelos_filtros": 0,
+    "apos_filtros": len(FRAGS), "representantes": len(FRAGS),
+    "chars_texto": sum(len(f["texto"]) for f in FRAGS),
+    "prompt_sha256": "-", "prompt_chars": 5000,
+    "regras": [], "criterios": {},
+    "provedor": "duble", "modelo": "duble-1",
+    "_vivos": FRAGS,
+}
+
+
+# --------------------------------------------------------------------------
+# 1. O tamanho do lote e respeitado, e so ele muda
+# --------------------------------------------------------------------------
+bloco("1. O tamanho do lote e a unica variavel")
+
+resultados = {}
+for tamanho in (20, 50, 100):
+    f = exp._fabrica_duble(GAB, semente=7)
+    ex = exp.executar_uma(MATERIAL, tamanho, fabrica=f, revisao_id=0)
+    ex["avaliacao"] = exp.avaliar_execucao(ex, GAB)
+    resultados[tamanho] = ex
+
+for tamanho, esperado in ((20, 6), (50, 3), (100, 2)):
+    ex = resultados[tamanho]
+    checar(f"lote {tamanho}: 120 representantes -> {esperado} lotes",
+           ex["lotes_esperados"] == esperado and ex["lotes_vistos"] == esperado,
+           f"esperado {esperado}, visto {ex['lotes_vistos']}")
+
+hashes = set()
+for ex in resultados.values():
+    checar(f"lote {ex['tamanho_lote']}: o prompt e IDENTICO em todos os lotes "
+           f"da execucao", len(ex["prompt_hashes_vistos"]) == 1,
+           f"hashes: {ex['prompt_hashes_vistos']}")
+    hashes.update(ex["prompt_hashes_vistos"])
+checar("o prompt e identico ENTRE os tres tamanhos (a variavel e uma so)",
+       len(hashes) == 1, f"{len(hashes)} hashes distintos")
+
+checar("o schema nao foi tocado pelo experimento",
+       "objetivo" in svc_ia.SCHEMA_APONTAMENTOS["properties"]["apontamentos"]
+       ["items"]["properties"])
+
+
+# --------------------------------------------------------------------------
+# 2. O sistema volta como estava — a trava do "nao promover a padrao"
+# --------------------------------------------------------------------------
+bloco("2. Nenhum valor promovido a padrao")
+
+original = tasks._TAMANHO_LOTE_IA
+fabrica_original = tasks.criar_provedor
+exp.executar_uma(MATERIAL, 33, fabrica=exp._fabrica_duble(GAB, semente=1),
+                 revisao_id=0)
+checar("depois de rodar, `_TAMANHO_LOTE_IA` volta ao valor do sistema",
+       tasks._TAMANHO_LOTE_IA == original,
+       f"virou {tasks._TAMANHO_LOTE_IA}, era {original}")
+checar("...e `criar_provedor` volta a ser a de producao",
+       tasks.criar_provedor is fabrica_original)
+
+
+class ProvedorQueExplode:
+    nome, modelo = "duble", "duble-1"
+
+    def __init__(self):
+        self.uso = svc_ia.Uso()
+        self.prompts = []
+        self.lotes_vistos = 0
+
+    def revisar_lote(self, system_prompt, lote, numero_lote):
+        raise RuntimeError("explosao proposital")
+
+    def fechar(self):
+        pass
+
+
+try:
+    exp.executar_uma(MATERIAL, 25, fabrica=lambda: ProvedorQueExplode(), revisao_id=0)
+except Exception:
+    pass
+checar("mesmo quando a execucao FALHA, o lote volta ao padrao "
+       "(a restauracao esta no finally)",
+       tasks._TAMANHO_LOTE_IA == original,
+       f"virou {tasks._TAMANHO_LOTE_IA}")
+checar("...e a fabrica de provedor tambem",
+       tasks.criar_provedor is fabrica_original)
+
+checar("o experimento nao escreve no .env",
+       os.getenv("IA_TAMANHO_LOTE") in (None, str(original), "100"))
+
+
+# --------------------------------------------------------------------------
+# 3. Lotes perdidos: dos args do log, nao do texto
+# --------------------------------------------------------------------------
+bloco("3. Lote perdido nao vira zero em silencio")
+
+coletor = exp._ColetorDeLotesPerdidos()
+log = logging.getLogger("app.worker.tasks")
+log.addHandler(coletor)
+log.warning("Revisao %s: %d de %d lote(s) nao pudera(m) ser revisado(s).", 9, 3, 7)
+log.removeHandler(coletor)
+checar("o coletor le os NUMEROS dos args do warning",
+       (coletor.perdidos, coletor.total) == (3, 7),
+       f"leu {(coletor.perdidos, coletor.total)}")
+
+coletor2 = exp._ColetorDeLotesPerdidos()
+log.addHandler(coletor2)
+log.warning("outra mensagem qualquer com %d numeros", 5)
+log.removeHandler(coletor2)
+checar("warning de outro assunto nao e contado como lote perdido",
+       coletor2.perdidos == 0)
+
+checar("execucao sadia reporta zero lote perdido e parcial=False",
+       resultados[50]["lotes_perdidos"] == 0 and not resultados[50]["parcial"])
+
+
+# --------------------------------------------------------------------------
+# 4. A porta da chamada paga
+# --------------------------------------------------------------------------
+bloco("4. Confirmacao obrigatoria antes de gastar")
+
+class _SemTty(io.StringIO):
+    def isatty(self):
+        return False
+
+
+stdin_original = sys.stdin
+try:
+    sys.stdin = _SemTty("PAGAR\n")
+    try:
+        exp._confirmar(1.23, "plano")
+        checar("sem terminal interativo, a execucao paga e RECUSADA", False)
+    except SystemExit as e:
+        checar("sem terminal interativo, a execucao paga e RECUSADA",
+               "RECUSADO" in str(e))
+finally:
+    sys.stdin = stdin_original
+
+class _ComTty(io.StringIO):
+    def isatty(self):
+        return True
+
+try:
+    sys.stdin = _ComTty("nao quero\n")
+    try:
+        exp._confirmar(1.23, "plano")
+        checar("palavra errada cancela sem chamar nada", False)
+    except SystemExit as e:
+        checar("palavra errada cancela sem chamar nada", "Cancelado" in str(e))
+finally:
+    sys.stdin = stdin_original
+
+checar("a palavra de confirmacao nao e 's'/'y' (dificil de digitar por acidente)",
+       len(exp.PALAVRA_DE_CONFIRMACAO) >= 5)
+
+fonte = open(os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                          "experimento_lote.py"), encoding="utf-8").read()
+checar("o modo padrao do script e SIMULACAO (o pago exige --executar)",
+       'action="store_true"' in fonte and "--executar" in fonte)
+
+
+# --------------------------------------------------------------------------
+# 5. Custo, latencia e variabilidade
+# --------------------------------------------------------------------------
+bloco("5. Custo sem preco e None; variabilidade exige repeticao")
+
+checar("modelo fora da tabela de precos -> custo None, nunca 0.0",
+       resultados[100]["custo_usd"] is None)
+checar("latencia e medida e positiva", resultados[100]["latencia_s"] >= 0)
+checar("tokens de entrada sao contados", resultados[100]["tokens_entrada"] > 0)
+
+# O efeito que o experimento existe para medir: lote menor reenvia o prompt mais
+# vezes, entao a entrada cresce. Com o dublê isso e aritmetica, e serve de prova
+# de que a medicao capta a direcao certa.
+checar("lote menor consome MAIS tokens de entrada (o prompt repete por chamada)",
+       resultados[20]["tokens_entrada"] > resultados[100]["tokens_entrada"],
+       f"20: {resultados[20]['tokens_entrada']}, "
+       f"100: {resultados[100]['tokens_entrada']}")
+
+uma = exp.variabilidade([resultados[50]])
+checar("com UMA execucao, a variabilidade nao e medida (e nao vira zero)",
+       uma["execucoes"] == 1 and uma["jaccard_dos_perdidos"] is None)
+
+duas = exp.variabilidade([resultados[50],
+                          {**resultados[50],
+                           "avaliacao": {**resultados[50]["avaliacao"],
+                                         "recall": 0.1, "perdidos": ["X"]},
+                           "n_apontamentos": 3}])
+checar("com duas execucoes, sai desvio e Jaccard",
+       duas["recall_desvio"] > 0 and duas["jaccard_dos_perdidos"] is not None)
+
+iguais = exp.variabilidade([resultados[50], resultados[50]])
+checar("duas execucoes IDENTICAS -> desvio zero e Jaccard 100%",
+       iguais["recall_desvio"] == 0.0 and iguais["jaccard_dos_perdidos"] == 1.0)
+
+
+# --------------------------------------------------------------------------
+# 6. A avaliacao usa o gabarito, e nao promete precisao que nao tem
+# --------------------------------------------------------------------------
+bloco("6. Avaliacao contra o gabarito")
+
+av = resultados[50]["avaliacao"]
+for campo in ("recall", "perdidos", "regressoes", "objetivo_indevido",
+              "falsos_positivos_novos", "precisao_piso",
+              "apontamentos_sobre_caso_negativo"):
+    checar(f"a avaliacao reporta '{campo}'", campo in av)
+
+checar("recall e uma fracao entre 0 e 1", 0.0 <= (av["recall"] or 0) <= 1.0)
+checar("o dublê exercita recall PARCIAL (nem 0 nem 100%)",
+       0 < (av["recall"] or 0) < 1,
+       f"recall {av['recall']}")
+checar("o campo de precisao se chama 'piso', porque nao e a precisao",
+       "precisao_piso" in av and "precisao" not in av)
+
+vazio = exp.avaliar_execucao(
+    {"apontamentos": [], "n_apontamentos": 0}, GAB)
+checar("execucao sem apontamento: recall 0.0 e piso de precisao None "
+       "(sem apontamento nao ha precisao a estimar)",
+       vazio["recall"] == 0.0 and vazio["precisao_piso"] is None)
+checar("...e todos os casos do escopo aparecem como perdidos",
+       len(vazio["perdidos"]) == vazio["total_no_escopo"])
+
+
+# --------------------------------------------------------------------------
+# 7. Estimativa de custo da tela de confirmacao
+# --------------------------------------------------------------------------
+bloco("7. Estimativa que o responsavel le antes de autorizar")
+
+mat = {**MATERIAL, "modelo": "claude-sonnet-5", "representantes": 436,
+       "chars_texto": 33549, "prompt_chars": 5497}
+e20 = exp.estimar_custo(mat, 20, 1)
+e100 = exp.estimar_custo(mat, 100, 1)
+checar("a estimativa existe para modelo com preco", e20 is not None)
+checar("lote menor tem estimativa MAIOR (mais reenvios do prompt)", e20 > e100,
+       f"20: {e20}, 100: {e100}")
+checar("a estimativa cresce com as repeticoes",
+       exp.estimar_custo(mat, 100, 2) > e100)
+checar("modelo sem preco -> estimativa None, nao zero",
+       exp.estimar_custo({**mat, "modelo": "inexistente-9"}, 100, 1) is None)
+
+
+# --------------------------------------------------------------------------
+print("\n" + "=" * 70)
+if _falhas:
+    print(f"  {len(_falhas)} de {_total} verificacoes FALHARAM:")
+    for f in _falhas:
+        print(f"   - {f}")
+    print("=" * 70)
+    raise SystemExit(1)
+print(f"  {_total} verificacoes, todas OK.")
+print("=" * 70)

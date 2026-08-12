@@ -373,6 +373,16 @@ jobs:
       - name: Gabarito de regressão linguística (MED-4)
         run: python -m scripts.testar_regressao_linguistica
 
+      # EXPERIMENTO DE TAMANHO DE LOTE (MED-8). O experimento em si faz chamada
+      # PAGA e nunca roda na CI — este passo verifica o ARNÊS dele com dublê.
+      # A verificação que mais importa: o experimento troca
+      # `tasks._TAMANHO_LOTE_IA` em memória e tem de restaurá-lo, inclusive
+      # quando a execução levanta exceção. Sem isso, o valor de experimento
+      # viraria o padrão daquele worker sem ninguém saber — e o pedido era
+      # explícito em não promover nenhum valor antes da medição.
+      - name: Arnês do experimento de tamanho de lote (MED-8)
+        run: python -m scripts.testar_experimento_lote
+
       # PISO DE COBERTURA (TST-2). Roda os scripts de novo, um processo por
       # script, com `sys.monitoring` ligado — ou seja, este passo custa mais ou
       # menos o dobro do tempo dos anteriores somados. O que se compra com isso é
