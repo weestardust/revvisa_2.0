@@ -561,6 +561,9 @@ silêncio, e não finge estar resolvido.
 | **MED-5** ⬜ | **As três famílias em zero** (artigo 0/3, construção sintática 0/3, prefixação 0/1 nas três revisões) pedem instrução explícita no prompt. **Não executado de propósito:** mexer no prompt invalida a comparabilidade de todo o histórico, e agora existe o instrumento que mede se valeu | ⬜ decisão: é a primeira mudança de prompt do projeto |
 | **MED-6** ⬜ | **Lista branca de vocabulário por cliente**: os 6 identificadores do ORT-2 são 100% dos falsos positivos da IA-mais-camadas (`config`, `json`, `missao-card`, `ilustracao`, `desalavancagem`, `hud-progress-label`) | ⬜ P, e fecha o resto do ruído |
 | **MED-7** ⬜ | **O padrão de anotação do Figma no PROD-1 leva 1 erro real junto** (`check-list` → `checklist`): descarta 7 fragmentos e um deles contém erro. Decidir se está largo demais | ⬜ decisão de filtro |
+| **MED-8** ✅ | **Tamanho do lote medido** (20 × 50 × 100, 2 execuções cada, US$ 4,03): **manter 100**. Empata em recall gastando 21% menos e emitindo metade das linhas; menor variabilidade; zero `objetivo_indevido`. A hipótese "lote menor = mais atento" caiu — o lote 20 é mais **falador** (48 apontamentos, piso de precisão 16–19% contra 32–36%). Ver [v3.6](../requisitos/REQUISITOS-v3.6.md) | ✅ 2026-08-12, `testar_experimento_lote` (56) |
+| **MED-9** ⬜ | **Testar acima de 100** (150, 200): o experimento não autoriza dizer que 100 é ótimo, só que 20 e 50 não são melhores. O arnês já aceita `--tamanhos 100,150,200`; custo ~US$ 2 | ⬜ 1 rodada paga |
+| **MED-10** ⬜ | **Repetição virou requisito de método**: com lote, prompt e material idênticos, **27% dos casos perdidos mudam entre execuções**. Nenhuma comparação de configuração (prompt, modelo, provedor) pode ser decidida com execução única daqui em diante — inclusive o MED-5 | ⬜ regra a aplicar, não item a fechar |
 
 ### PROV-1 — o papel da OpenAI, e o que decide a promoção
 

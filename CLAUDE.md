@@ -99,6 +99,65 @@ a lista à mão divergir em silêncio.
 
 **Nada disto rodou com IA real** — a economia é calculada sobre os fragmentos.
 
+## O tamanho do lote medido: manter 100, e a hipótese caiu (MED-8 — ✅ 2026-08-12)
+
+Experimento controlado pedido pelo responsável, executado com autorização dele
+na conversa: 20 × 50 × 100 fragmentos por lote, **duas execuções cada**, mesmo
+pacote, mesmo prompt (sha256 conferido), mesmo modelo, mesmos filtros, mesma
+dedup, mesmo gabarito. **Custo real US$ 4,03** em 72 chamadas.
+
+| | lote 20 | lote 50 | **lote 100** |
+|---|---|---|---|
+| apontamentos | **48,0** | 26,0 | **26,5** |
+| recall médio | 37,0% | 32,6% | **39,1%** |
+| desvio entre execuções | **9,2 pp** | 3,1 pp | **0,0 pp** |
+| piso de precisão | **16–19%** | 26–32% | **32–36%** |
+| entrada · saída (tokens) | 51.053 · **66.014** | 50.585 · 50.958 | 50.441 · 51.146 |
+| custo · latência | **0,7811** · 150 s | 0,6169 · 170 s | **0,6157** · 280 s |
+| lotes perdidos · `objetivo_indevido` | 0 · **1** | 0 · 0 | 0 · 0 |
+
+**Decisão: manter 100 — nenhuma mudança de configuração.** E a justificativa não
+é "acha mais", porque com n=2 a faixa do lote 20 (30,4–43,5%) **engloba** o ponto
+do 100: é *empata em recall gastando 21% menos, emitindo metade das linhas para
+triar, com a menor variabilidade dos três e zero risco de escrita indevida no
+pacote*.
+
+**A hipótese que motivou o pedido caiu, e as três surpresas valem mais que a
+escolha:**
+
+- **a entrada NÃO cresce com lotes pequenos** — 51.053 contra 50.441, 1,2% de
+  diferença. O `cache_control: ephemeral` do prompt já resolvia; quem manda no
+  custo é a **saída**, 5× mais cara. A conta que eu havia estimado estava errada
+  pelo motivo certo: previa 22 reenvios de prompt caros, e o cache os torna
+  irrelevantes;
+- **o lote 20 é mais falador, não mais atento:** 48 apontamentos contra 26,5,
+  achando menos por apontamento (piso de precisão 16–19% × 32–36%), e o **único
+  `objetivo_indevido` das 6 execuções** — apontamento que nasceria
+  auto-aplicável num caso sem correção única segura, logo seria **escrito no
+  pacote do cliente**;
+- **a latência inverteu:** o lote 100 é o mais lento (280 s × 150 s), porque com
+  paralelismo 6 as 22 chamadas curtas terminam em 4 ondas enquanto as 5 longas
+  gastam o tempo gerando saída serialmente.
+
+**A validação veio antes da conclusão, e ela é o achado que generaliza.** O
+experimento reproduz a #53 real no volume (27 apontamentos da IA; 28 e 25 nas
+execuções) e fica **2 casos abaixo no recall** (39,1% × 47,8%). Não é defeito do
+arnês: os fragmentos de `TERM-01`/`TERM-02` (*"Ratios de Balanço"*) **foram
+enviados** nas duas execuções (índices 73 e 103) e o modelo não os apontou,
+enquanto na revisão real apontou os dois. Com **lote, prompt e material
+idênticos, 27% dos casos perdidos mudam entre duas execuções** — mais que a
+diferença entre dois tamanhos de lote. **Toda comparação de configuração neste
+sistema precisa de repetição**; execução única não distingue efeito de sorte.
+
+**O gasto não entra no teto mensal, e está declarado:** `registrar_consumo` soma
+por revisão e o experimento não cria revisão. Agosto/2026 na Anthropic: US$ 10,50
+no banco + US$ 4,03 do experimento = **US$ 14,53** de US$ 50.
+
+Decisões e as duas correções do próprio arnês (gravação incremental depois de a
+conta sem crédito matar a primeira tentativa; e o laço extraído de `main` porque
+duas mutações passaram verdes contra **grep de fonte**) na
+[v3.6](docs/requisitos/REQUISITOS-v3.6.md).
+
 ## O MARC-1 medido com IA real, e a baseline que substitui a anterior (✅ 2026-08-12)
 
 Pedido do responsável: comparar a revisão nova (MARC-1 ativo) contra a anterior
