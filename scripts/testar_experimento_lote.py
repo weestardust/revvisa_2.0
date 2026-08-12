@@ -241,10 +241,38 @@ finally:
 checar("a palavra de confirmacao nao e 's'/'y' (dificil de digitar por acidente)",
        len(exp.PALAVRA_DE_CONFIRMACAO) >= 5)
 
+# Segundo caminho de autorizacao: quem autoriza nem sempre e quem digita. O que
+# NAO pode e passar sem afirmacao humana nenhuma.
+try:
+    sys.stdin = _SemTty("")
+    exp._confirmar(1.23, "plano", "Igor, 2026-08-12, 'pode seguir'")
+    checar("sem tty, --autorizado-por deixa passar (autorizacao auditavel)", True)
+except SystemExit as e:
+    checar("sem tty, --autorizado-por deixa passar (autorizacao auditavel)",
+           False, str(e))
+finally:
+    sys.stdin = stdin_original
+
+try:
+    sys.stdin = _SemTty("")
+    try:
+        exp._confirmar(1.23, "plano", "")
+        checar("--autorizado-por VAZIO nao autoriza nada", False)
+    except SystemExit as e:
+        checar("--autorizado-por VAZIO nao autoriza nada", "RECUSADO" in str(e))
+finally:
+    sys.stdin = stdin_original
+
+
 fonte = open(os.path.join(os.path.dirname(os.path.abspath(__file__)),
                           "experimento_lote.py"), encoding="utf-8").read()
 checar("o modo padrao do script e SIMULACAO (o pago exige --executar)",
        'action="store_true"' in fonte and "--executar" in fonte)
+checar("a autorizacao vai para o registro do resultado",
+       '"autorizado_por"' in fonte)
+checar("o aviso de que o gasto NAO entra no teto mensal esta na tela de "
+       "confirmacao (o painel do OPS-1 vai subestimar o mes)",
+       "NAO entra na soma do teto mensal" in fonte)
 
 
 # --------------------------------------------------------------------------
@@ -325,6 +353,129 @@ checar("a estimativa cresce com as repeticoes",
        exp.estimar_custo(mat, 100, 2) > e100)
 checar("modelo sem preco -> estimativa None, nao zero",
        exp.estimar_custo({**mat, "modelo": "inexistente-9"}, 100, 1) is None)
+
+
+# --------------------------------------------------------------------------
+# 8. Execucao que falha nao pode levar o experimento (nem o que ja foi pago)
+# --------------------------------------------------------------------------
+bloco("8. Resiliencia: trabalho pago nao se descarta")
+
+import tempfile   # noqa: E402
+
+# Reproduz o que aconteceu na primeira execucao paga real: a conta sem credito
+# faz `_revisar_fragmentos` levantar `ErroProcessamento` no PRIMEIRO tamanho.
+_falhar_em = {"20"}
+
+
+class _ProvedorSeletivo:
+    """Falha para um tamanho de lote e funciona para os outros."""
+
+    nome, modelo = "duble", "duble-1"
+
+    def __init__(self, tamanho):
+        self.uso = svc_ia.Uso()
+        self.prompts = []
+        self.lotes_vistos = 0
+        self._tamanho = tamanho
+
+    def revisar_lote(self, system_prompt, lote, numero_lote):
+        if str(self._tamanho) in _falhar_em:
+            from app.core.erros import ErroProcessamento
+            raise ErroProcessamento("conta sem credito (simulado)")
+        self.lotes_vistos += 1
+        self.prompts.append(system_prompt)
+        return []
+
+    def fechar(self):
+        pass
+
+
+def _fabrica_que_falha_no_20(tamanho, indice):
+    """Reproduz o que aconteceu de verdade: sem credito no primeiro tamanho."""
+    def criar():
+        if tamanho == 20:
+            from app.core.erros import ErroProcessamento
+
+            class Explode:
+                nome, modelo = "duble", "duble-1"
+                ERROS_TRANSIENTES: tuple = ()
+
+                def __init__(self):
+                    self.uso = svc_ia.Uso()
+                    self.prompts, self.lotes_vistos = [], 0
+
+                def revisar_lote(self, *a, **k):
+                    raise ErroProcessamento("A conta de IA esta sem credito.")
+
+                def fechar(self):
+                    pass
+            return Explode()
+        return exp._fabrica_duble(GAB, semente=500 + indice)()
+    return criar
+
+
+gravacoes = {"n": 0}
+res_parcial = {"por_tamanho": {}}
+exp.rodar_experimento(
+    res_parcial, MATERIAL, GAB, [20, 50], 1, pago=False,
+    ao_gravar=lambda: gravacoes.__setitem__("n", gravacoes["n"] + 1),
+    fabrica_por_execucao=_fabrica_que_falha_no_20,
+)
+checar("a falha do lote 20 NAO derruba o experimento: o 50 foi medido",
+       bool(res_parcial["por_tamanho"]["50"]["execucoes"]),
+       str(res_parcial["por_tamanho"].keys()))
+checar("o lote que falhou fica com zero execucoes, nao com numero inventado",
+       res_parcial["por_tamanho"]["20"]["execucoes"] == []
+       and res_parcial["por_tamanho"]["20"]["variabilidade"] is None)
+checar("o motivo da falha entra no registro, com o nome da excecao",
+       any("sem credito" in f for f in res_parcial["falhas"]),
+       str(res_parcial.get("falhas")))
+checar("a gravacao acontece a CADA execucao (credito que acaba no meio nao "
+       "apaga o que ja foi pago)", gravacoes["n"] == 2,
+       f"gravou {gravacoes['n']} vez(es)")
+
+# A tabela precisa imprimir um tamanho sem execucao em vez de explodir.
+try:
+    exp._tabela({**res_parcial, "quando": "x", "modo": "pago"})
+    checar("a tabela imprime o tamanho SEM execucao em vez de explodir", True)
+except Exception as e:                        # noqa: BLE001
+    checar("a tabela imprime o tamanho SEM execucao em vez de explodir",
+           False, f"{type(e).__name__}: {e}")
+
+# E quando TODAS falham, nao pode sair tabela com cara de resultado.
+def _sempre_falha(tamanho, indice):
+    def criar():
+        from app.core.erros import ErroProcessamento
+
+        class Explode:
+            nome, modelo = "duble", "duble-1"
+            ERROS_TRANSIENTES: tuple = ()
+
+            def __init__(self):
+                self.uso = svc_ia.Uso()
+                self.prompts, self.lotes_vistos = [], 0
+
+            def revisar_lote(self, *a, **k):
+                raise ErroProcessamento("sem credito")
+
+            def fechar(self):
+                pass
+        return Explode()
+    return criar
+
+
+res_zero = {"por_tamanho": {}}
+exp.rodar_experimento(res_zero, MATERIAL, GAB, [20, 50], 1, pago=False,
+                      fabrica_por_execucao=_sempre_falha)
+checar("todas falhando -> nenhum tamanho com execucao",
+       all(not d["execucoes"] for d in res_zero["por_tamanho"].values()))
+checar("...e as falhas ficam todas declaradas",
+       len(res_zero["falhas"]) == 2)
+checar("se NENHUM tamanho foi medido, o script sai com erro em vez de "
+       "imprimir tabela vazia como se fosse resultado",
+       "NENHUM tamanho foi medido" in fonte and "seria invencao" in fonte)
+checar("comparar tamanhos com numero desigual de execucoes e avisado",
+       "numero de execucoes diferente" in fonte)
 
 
 # --------------------------------------------------------------------------

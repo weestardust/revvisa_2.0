@@ -347,6 +347,50 @@ def avaliar_execucao(execucao: dict, gabarito: dict) -> dict:
     }
 
 
+def rodar_experimento(resultados: dict, material: dict, gabarito: dict,
+                      tamanhos, repeticoes: int, *, pago: bool,
+                      ao_gravar=lambda: None, fabrica_por_execucao=None) -> dict:
+    """
+    O laco do experimento, separado de `main` para poder ser exercitado.
+
+    Ficava dentro de `main`, e as verificacoes sobre ele eram **grep de fonte** —
+    que e o que deixou duas mutacoes passarem verdes em 2026-08-12: apagar o
+    tratamento de falha ou o portao do "nenhum tamanho medido" nao apaga a
+    string do arquivo. Quarta vez desta forma no projeto (v3.0, v3.2). Extraida,
+    a resiliencia passa a ser testavel com uma fabrica que falha de proposito.
+
+    `fabrica_por_execucao(tamanho, indice)` permite ao teste decidir qual
+    execucao falha. Em producao, `None`: modo pago usa o provedor de verdade e
+    modo simulacao usa o dublê.
+    """
+    falhas: list[str] = []
+    for tamanho in tamanhos:
+        execucoes: list[dict] = []
+        for i in range(repeticoes):
+            if fabrica_por_execucao is not None:
+                f = fabrica_por_execucao(tamanho, i)
+            else:
+                f = None if pago else _fabrica_duble(gabarito, semente=1000 + i)
+            print(f"  ... lote {tamanho}, execucao {i + 1}/{repeticoes}")
+            try:
+                ex = executar_uma(material, tamanho, fabrica=f, revisao_id=0)
+                ex["avaliacao"] = avaliar_execucao(ex, gabarito)
+                execucoes.append(ex)
+            except Exception as e:            # noqa: BLE001
+                # Uma execucao que morre nao pode levar o experimento inteiro.
+                # O motivo entra no registro: "faltou" e diferente de "deu zero".
+                motivo = f"lote {tamanho}, execucao {i + 1}: {type(e).__name__}: {e}"
+                print(f"      FALHOU — {motivo}")
+                falhas.append(motivo)
+            resultados["por_tamanho"][str(tamanho)] = {
+                "execucoes": execucoes,
+                "variabilidade": variabilidade(execucoes) if execucoes else None,
+            }
+            resultados["falhas"] = falhas
+            ao_gravar()
+    return resultados
+
+
 def variabilidade(execucoes: list[dict]) -> dict:
     """Quanto o mesmo tamanho varia entre execucoes iguais."""
     recalls = [e["avaliacao"]["recall"] for e in execucoes
@@ -375,24 +419,51 @@ def variabilidade(execucoes: list[dict]) -> dict:
 # ---------------------------------------------------------------------------
 # CLI
 # ---------------------------------------------------------------------------
-def _confirmar(total_estimado: float | None, plano: str) -> None:
+def _confirmar(total_estimado: float | None, plano: str,
+               autorizado_por: str | None = None) -> None:
     """
-    Porta da chamada paga. Sem tty, RECUSA — nao cai para "sim".
+    Porta da chamada paga. Duas formas de passar, e nenhuma delas e silenciosa.
 
-    A recusa sem terminal e deliberada: este script tem de ser seguro de rodar
-    de dentro de outro script, de um agendador ou de uma sessao automatizada, e
-    nenhum desses lugares pode autorizar gasto.
+    1. **Terminal interativo:** digitar a palavra de confirmacao.
+    2. **`--autorizado-por "<quem, quando, com que frase>"`:** para quando quem
+       autoriza nao e quem digita — sessao assistida, execucao remota. O texto
+       vai para o JSON de resultado, entao a autorizacao fica no registro junto
+       do numero que ela produziu.
+
+    Sem tty **e** sem `--autorizado-por`, RECUSA — nao cai para "sim". A recusa e
+    o comportamento importante: este script tem de ser seguro de rodar de dentro
+    de outro script ou de um agendador, e nenhum desses lugares pode autorizar
+    gasto por conta propria.
+
+    Por que a segunda forma existe, escrito aqui para nao virar folclore: a
+    primeira versao tinha so o terminal, e na primeira autorizacao real (Igor,
+    2026-08-12, *"pode seguir"*) o gasto estava aprovado e a execucao impossivel
+    — quem tinha a aprovacao nao tinha o tty. Afrouxar a trava em silencio seria
+    a familia de defeito que este projeto persegue; dar a ela um caminho
+    **auditavel** mantem a propriedade que interessa: nada roda sem uma
+    afirmacao humana explicita, e agora ela fica gravada.
     """
     print(plano)
     valor = "desconhecido (modelo sem preco na tabela)" if total_estimado is None \
         else f"US$ {total_estimado:.2f}"
     print(f"\n  CUSTO ESTIMADO TOTAL: {valor}  (estimativa grosseira)")
-    print("  Isto vai chamar a API PAGA do provedor configurado.\n")
+    print("  Isto vai chamar a API PAGA do provedor configurado.")
+    print("  ATENCAO: o experimento NAO cria revisao no banco, entao este gasto")
+    print("  NAO entra na soma do teto mensal (OPS-1). O painel de custos vai")
+    print("  subestimar o mes neste valor.\n")
+
+    if autorizado_por:
+        print(f"  AUTORIZADO POR: {autorizado_por}")
+        print("  (registrado no JSON de resultado)")
+        return
+
     if not sys.stdin.isatty():
         raise SystemExit(
-            "RECUSADO: nao ha terminal interativo para confirmar o gasto.\n"
-            "Rode este comando voce mesmo num terminal e digite a confirmacao. "
-            "Sem --executar, o script roda em simulacao e nao gasta nada."
+            "RECUSADO: nao ha terminal interativo para confirmar o gasto, e "
+            "--autorizado-por nao foi informado.\n"
+            "Rode este comando num terminal e digite a confirmacao, ou passe "
+            "--autorizado-por com quem autorizou e quando. Sem --executar, o "
+            "script roda em simulacao e nao gasta nada."
         )
     resposta = input(f"  Digite {PALAVRA_DE_CONFIRMACAO} para executar: ").strip()
     if resposta != PALAVRA_DE_CONFIRMACAO:
@@ -410,6 +481,9 @@ def _tabela(resultados: dict) -> None:
           f"{'tokens':>9} {'tokens':>8} {'US$':>9} {'s':>9} {'lotes':>9}")
     for tamanho in sorted(resultados["por_tamanho"], key=int):
         d = resultados["por_tamanho"][tamanho]
+        if not d["execucoes"]:
+            print(f"  {tamanho:>5}   — nenhuma execucao concluida (ver falhas)")
+            continue
         v, e0 = d["variabilidade"], d["execucoes"][0]
         r = v["recall_medio"]
         custo = statistics.fmean(
@@ -429,6 +503,9 @@ def _tabela(resultados: dict) -> None:
     print("\n  variabilidade entre execucoes do MESMO tamanho:")
     for tamanho in sorted(resultados["por_tamanho"], key=int):
         v = resultados["por_tamanho"][tamanho]["variabilidade"]
+        if not v:
+            print(f"    lote {tamanho:>3}: sem execucao concluida")
+            continue
         if v["execucoes"] < 2:
             print(f"    lote {tamanho:>3}: 1 execucao — variabilidade nao medida")
             continue
@@ -456,6 +533,10 @@ def main(argv=None) -> int:
                    help="execucoes por tamanho (>=2 mede variabilidade)")
     p.add_argument("--executar", action="store_true",
                    help="CHAMA A API PAGA (pede confirmacao no terminal)")
+    p.add_argument("--autorizado-por", dest="autorizado_por", default=None,
+                   help="quem autorizou o gasto, quando e com que frase — vai "
+                        "para o JSON de resultado. Substitui a confirmacao "
+                        "digitada quando nao ha terminal interativo.")
     p.add_argument("--saida", default=SAIDA_PADRAO)
     args = p.parse_args(argv)
 
@@ -495,7 +576,7 @@ def main(argv=None) -> int:
 
     total = sum((estimar_custo(material, t, args.repeticoes) or 0) for t in tamanhos)
     if args.executar:
-        _confirmar(total, texto_plano)
+        _confirmar(total, texto_plano, args.autorizado_por)
         fabrica = None
     else:
         print(texto_plano)
@@ -506,32 +587,48 @@ def main(argv=None) -> int:
     resultados = {
         "quando": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "modo": "pago" if args.executar else "simulacao",
+        "autorizado_por": args.autorizado_por if args.executar else None,
         "material": {k: v for k, v in material.items() if not k.startswith("_")},
         "tamanhos": tamanhos,
         "repeticoes": args.repeticoes,
         "por_tamanho": {},
     }
 
-    for tamanho in tamanhos:
-        execucoes = []
-        for i in range(args.repeticoes):
-            f = None if args.executar else _fabrica_duble(gabarito, semente=1000 + i)
-            print(f"  ... lote {tamanho}, execucao {i + 1}/{args.repeticoes}")
-            ex = executar_uma(material, tamanho, fabrica=f, revisao_id=0)
-            ex["avaliacao"] = avaliar_execucao(ex, gabarito)
-            execucoes.append(ex)
-        resultados["por_tamanho"][str(tamanho)] = {
-            "execucoes": execucoes,
-            "variabilidade": variabilidade(execucoes),
-        }
-
     os.makedirs(args.saida, exist_ok=True)
     marca = resultados["quando"].replace(":", "").replace("-", "")
     caminho = os.path.join(args.saida, f"lote-{resultados['modo']}-{marca}.json")
-    with open(caminho, "w", encoding="utf-8") as fh:
-        json.dump(resultados, fh, ensure_ascii=False, indent=1, default=str)
 
+    def gravar():
+        # Gravacao INCREMENTAL, depois de cada execucao. A primeira versao
+        # gravava so no fim, e a primeira execucao paga real mostrou o preco
+        # disso: a conta estava sem credito, o script morreu no lote 20 e nada
+        # ficou. Se o credito tivesse acabado no MEIO, os tamanhos ja medidos —
+        # ja pagos — teriam ido embora junto. E a familia do USO-11, em que um
+        # 503 transitorio descartava seis lotes visuais que ja haviam sido
+        # cobrados.
+        with open(caminho, "w", encoding="utf-8") as fh:
+            json.dump(resultados, fh, ensure_ascii=False, indent=1, default=str)
+
+    rodar_experimento(resultados, material, gabarito, tamanhos, args.repeticoes,
+                      pago=args.executar, ao_gravar=gravar)
+
+    medidos = [t for t, d in resultados["por_tamanho"].items() if d["execucoes"]]
     _tabela(resultados)
+    falhas = resultados.get("falhas") or []
+    if not medidos:
+        print(f"\n  resultado bruto: {caminho}")
+        raise SystemExit(
+            "NENHUM tamanho foi medido — nao ha o que comparar.\n"
+            + "\n".join(f"  - {m}" for m in falhas[:3])
+            + "\nNada foi concluido: o numero que sairia daqui seria invencao."
+        )
+
+    if falhas:
+        print(f"\n  {len(falhas)} execucao(oes) FALHARAM e estao declaradas no JSON:")
+        for m in falhas[:6]:
+            print(f"    - {m}")
+        print("  Comparar tamanhos com numero de execucoes diferente e desigual —")
+        print("  reponha as que faltam antes de escolher um valor.")
     print(f"\n  resultado bruto (com os apontamentos): {caminho}")
     return 0
 
