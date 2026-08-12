@@ -123,6 +123,72 @@ Situação real de agosto/2026 na Anthropic: **US$ 10,50 registrados no banco + 
 experimento = US$ 14,53**, contra teto de US$ 50. O freio do OPS-1 continua funcionando,
 contando menos do que se gastou.
 
+## 7b. Segunda rodada (MED-9): acima de 100, e o controle que divergiu
+
+Autorizada na mesma conversa (*"pode testar acima de 100"*). **100, 150 e 200**, duas
+execuções cada, com o **lote 100 repetido como controle** da rodada anterior. Custo:
+**US$ 3,12**.
+
+| Medida | **lote 100** | lote 150 | lote 200 |
+|---|---|---|---|
+| chamadas por execução | 5 | 3 | 3 |
+| apontamentos (média) | **28,5** | 20,0 | 17,0 |
+| recall médio | **30,4%** | 21,7% | 23,9% |
+| desvio entre execuções | 6,1 pp | 6,1 pp | 3,1 pp |
+| tokens de saída | 46.260 | 42.074 | **36.205** |
+| custo médio | US$ 0,5708 | US$ 0,5235 | **US$ 0,4648** |
+| latência média | **251 s** | 297 s | **357 s** |
+| lotes perdidos | 0 | 0 | **0** |
+
+### O controle divergiu, e é o achado mais importante das duas rodadas
+
+O **mesmo lote 100**, mesmo pacote, mesmo prompt, ~35 minutos depois:
+
+| | apontamentos | recall | faixa | saída | custo |
+|---|---|---|---|---|---|
+| rodada 1 | 26,5 | **39,1%** | 39,1–39,1% | 51.146 | US$ 0,6157 |
+| rodada 2 | 28,5 | **30,4%** | 26,1–34,8% | 46.260 | US$ 0,5708 |
+
+**8,7 pontos de diferença no mesmo tamanho**, e a faixa da rodada 2 não alcança o ponto da
+rodada 1. Sem o controle, eu teria comparado 150 e 200 contra os 39,1% da rodada anterior e
+concluído que lotes grandes são muito piores do que realmente são — atribuindo à variável do
+experimento uma diferença que é de **rodada**.
+
+Duas consequências de método, e elas valem para todo experimento futuro deste sistema:
+
+1. **comparação só vale dentro da mesma rodada.** Números de rodadas diferentes não se
+   comparam, nem com repetição interna;
+2. **todo experimento precisa repetir uma configuração já medida como controle.** É o único
+   jeito de distinguir "esta configuração é diferente" de "hoje o modelo está diferente".
+
+### O que a segunda rodada concluiu
+
+**Acima de 100 não há ganho — há perda.** Dentro da rodada 2, os apontamentos caem
+monotonicamente com o tamanho (28,5 → 20,0 → 17,0) e o recall cai com eles. O custo cai
+também, mas por um motivo ruim: **paga-se menos porque se recebe menos revisão**. Em custo
+por ponto de recall, o 100 é o melhor dos dois lados da curva:
+
+| | lote 20 | lote 50 | **lote 100** | lote 150 | lote 200 |
+|---|---|---|---|---|---|
+| US$ por ponto de recall | 0,0211 | 0,0189 | **0,0157 (r1) · 0,0188 (r2)** | 0,0241 | 0,0194 |
+
+**E a hipótese original estava certa pela metade.** "Mais fragmentos por chamada = atenção
+diluída" **acontece — acima de 100**, onde o modelo passa a emitir menos apontamentos e a
+achar menos. O que não acontece é o outro lado: abaixo de 100 a atenção não melhora, só a
+verbosidade (o lote 20 emitiu 48 apontamentos para achar o mesmo).
+
+**Zero lotes perdidos com 200 fragmentos** — o risco de truncamento por `max_tokens` que eu
+havia levantado não se materializou nesta faixa. A saída caiu em vez de crescer.
+
+### A decisão, agora com dois experimentos
+
+**Manter 100.** Ele venceu em recall nas **duas rodadas independentes**, contra quatro
+alternativas diferentes (20, 50, 150, 200), e tem o melhor custo por ponto de recall em
+ambas. O nível absoluto muda entre rodadas; a **ordem** não mudou.
+
+Custo total da investigação: **US$ 7,15** em 12 execuções e 94 chamadas. `IA_TAMANHO_LOTE`
+segue **100**, e nenhuma linha de `app/` foi tocada.
+
 ## 8. Dois defeitos do próprio arnês, achados por rodá-lo
 
 **Na tentativa anterior (conta sem crédito):** o script gravava o JSON só no fim e deixava a

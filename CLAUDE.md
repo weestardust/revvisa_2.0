@@ -139,15 +139,40 @@ escolha:**
   paralelismo 6 as 22 chamadas curtas terminam em 4 ondas enquanto as 5 longas
   gastam o tempo gerando saída serialmente.
 
-**A validação veio antes da conclusão, e ela é o achado que generaliza.** O
-experimento reproduz a #53 real no volume (27 apontamentos da IA; 28 e 25 nas
-execuções) e fica **2 casos abaixo no recall** (39,1% × 47,8%). Não é defeito do
-arnês: os fragmentos de `TERM-01`/`TERM-02` (*"Ratios de Balanço"*) **foram
-enviados** nas duas execuções (índices 73 e 103) e o modelo não os apontou,
-enquanto na revisão real apontou os dois. Com **lote, prompt e material
-idênticos, 27% dos casos perdidos mudam entre duas execuções** — mais que a
-diferença entre dois tamanhos de lote. **Toda comparação de configuração neste
-sistema precisa de repetição**; execução única não distingue efeito de sorte.
+**Segunda rodada (MED-9), acima de 100:** 100 (controle), 150 e 200, duas
+execuções cada, US$ 3,12. **Acima de 100 não há ganho — há perda:** apontamentos
+caem 28,5 → 20,0 → 17,0 e o recall cai com eles (30,4% → 21,7% → 23,9%). O custo
+cai também, mas por motivo ruim: paga-se menos porque **se recebe menos
+revisão**. Zero lotes perdidos até 200 — o truncamento que eu temia não
+apareceu. **A hipótese original estava certa pela metade:** atenção diluída
+acontece **acima** de 100; abaixo, o que aumenta é a verbosidade, não a atenção.
+
+**O CONTROLE DIVERGIU, e é o achado mais importante das duas rodadas.** O mesmo
+lote 100, mesmo pacote, mesmo prompt, ~35 min depois: **39,1% na rodada 1 e
+30,4% na rodada 2** — 8,7 pontos, com a faixa da rodada 2 (26,1–34,8%) sem
+alcançar o ponto da rodada 1. Sem o controle eu teria comparado 150 e 200 contra
+os 39,1% da rodada anterior e concluído que lotes grandes são muito piores do que
+são, atribuindo à variável do experimento uma diferença que é **de rodada**.
+
+Duas regras de método que ficam, e valem para todo experimento futuro:
+**comparação só vale dentro da mesma rodada**, e **todo experimento repete uma
+configuração já medida como controle** — é o que separa "esta configuração é
+diferente" de "hoje o modelo está diferente". Junto com a
+variabilidade interna (27% dos casos perdidos mudam entre execuções idênticas),
+isso enterra a possibilidade de decidir configuração com execução única — o que
+inclui o MED-5, mexer no prompt.
+
+**A validação do arnês veio antes de qualquer conclusão.** O experimento
+reproduz a #53 real no volume (27 apontamentos da IA; 28 e 25 nas execuções) e
+fica 2 casos abaixo no recall. Não é defeito do arnês: os fragmentos de
+`TERM-01`/`TERM-02` (*"Ratios de Balanço"*) **foram enviados** nas duas execuções
+(índices 73 e 103) e o modelo não os apontou, enquanto na revisão real apontou os
+dois.
+
+**Custo total da investigação: US$ 7,15** em 12 execuções e 94 chamadas. O 100
+venceu em recall nas **duas rodadas independentes**, contra quatro alternativas
+(20, 50, 150, 200), e tem o melhor custo por ponto de recall em ambas — o nível
+absoluto muda entre rodadas, a **ordem** não mudou.
 
 **O gasto não entra no teto mensal, e está declarado:** `registrar_consumo` soma
 por revisão e o experimento não cria revisão. Agosto/2026 na Anthropic: US$ 10,50
