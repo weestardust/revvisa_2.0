@@ -548,8 +548,19 @@ silêncio, e não finge estar resolvido.
 |---|---|---|
 | **MARC-1** ✅ | Marcação de código que o extrator de JS entrega como texto. Era **51% do relatório** naquele curso | ✅ 2026-08-06, `testar_marcacao` |
 | **PROV-1** ✅ | **OpenAI como terceiro provedor** da camada, via Responses API e sem dependência nova | ✅ 2026-08-06, `testar_ia` §12 |
-| **MED-3** ⬜ | Rodar a revisão com o MARC-1 ligado e medir recall contra as 13 correções do ChatGPT | ⬜ **próximo passo, 1 revisão paga** |
+| **MED-3** ✅ | Rodar a revisão com o MARC-1 ligado e medir recall | ✅ **2026-08-12, revisão #53.** Recall **13,0% → 47,8%** (gabarito) e 25,9% → 55,6% (marcação humana), com o system prompt de sha256 **idêntico** — uma variável só. Precisão 79,4% total e **100% só da IA**. Ruído de 53% para 20%. Detalhes na [v3.5](../requisitos/REQUISITOS-v3.5.md) |
 | **A11Y-1** ⬜ | Painel de Cadastro rola de lado em 320 px (§10) | ⬜ aberto |
+
+## 12. Rodada de 2026-08-11/12 — a medição que faltava desde julho
+
+| ID | Item | Situação |
+|---|---|---|
+| **MED-1b** ✅ | **O arnês do gabarito não casava NADA no material real**: 0 de 43 apontamentos da #49. Âncora como dict num lado e string JSON no outro, mais apontamento que é subtrecho do fragmento. Casamento passou a ser por sobreposição de intervalo — 0% → 100% dos apontamentos com âncora | ✅ 2026-08-11, `testar_gabarito` (82) |
+| **P2.7 (1º pacote)** ✅ | **Primeiro recall e primeira precisão medidos do projeto**, com marcação humana às cegas das 522 linhas e julgamento item a item dos 34 apontamentos | ✅ 2026-08-12: recall 55,6%, precisão 79,4% (100% da IA) |
+| **MED-4** ✅ | **Gabarito de regressão linguística**: 24 casos positivos (as 7 famílias pedidas) e 17 negativos, com as reescritas que devem ser RECUSADAS. Distingue conserto de troca de erro — trocar "geram" por "geraram" acerta o lugar e é pior que não achar | ✅ 2026-08-11, `testar_regressao_linguistica` (109), na CI, 9 mutações |
+| **MED-5** ⬜ | **As três famílias em zero** (artigo 0/3, construção sintática 0/3, prefixação 0/1 nas três revisões) pedem instrução explícita no prompt. **Não executado de propósito:** mexer no prompt invalida a comparabilidade de todo o histórico, e agora existe o instrumento que mede se valeu | ⬜ decisão: é a primeira mudança de prompt do projeto |
+| **MED-6** ⬜ | **Lista branca de vocabulário por cliente**: os 6 identificadores do ORT-2 são 100% dos falsos positivos da IA-mais-camadas (`config`, `json`, `missao-card`, `ilustracao`, `desalavancagem`, `hud-progress-label`) | ⬜ P, e fecha o resto do ruído |
+| **MED-7** ⬜ | **O padrão de anotação do Figma no PROD-1 leva 1 erro real junto** (`check-list` → `checklist`): descarta 7 fragmentos e um deles contém erro. Decidir se está largo demais | ⬜ decisão de filtro |
 
 ### PROV-1 — o papel da OpenAI, e o que decide a promoção
 

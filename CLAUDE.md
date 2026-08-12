@@ -99,6 +99,108 @@ a lista à mão divergir em silêncio.
 
 **Nada disto rodou com IA real** — a economia é calculada sobre os fragmentos.
 
+## O MARC-1 medido com IA real, e a baseline que substitui a anterior (✅ 2026-08-12)
+
+Pedido do responsável: comparar a revisão nova (MARC-1 ativo) contra a anterior
+ao MARC-1, contra o gabarito e contra as revisões Anthropic e Gemini, medindo 13
+grandezas. **A comparação tem uma variável só, e isso foi verificado antes de
+qualquer número:** o system prompt das quatro revisões tem o **mesmo sha256**
+(`a4a85374…`, 5.497 chars, 16 regras, reconstruído do `regras_snapshot` de cada
+uma), e em 2026-08-12 havia **um** commit em `app/` posterior à #49 — o PROV-1,
+que não toca o caminho de texto. A diferença entre #49 e #53 é exatamente o
+commit do MARC-1.
+
+| | #46 Gemini | #49 sem MARC-1 | #53 com MARC-1 |
+|---|---|---|---|
+| **recall** (gabarito, 23 casos) | 17,4% | **13,0%** | **47,8%** |
+| **recall** (marcação humana, 27) | 18,5% | 25,9% | **55,6%** |
+| ruído nos apontamentos | 25 (55%) | 23 (53%) | **7 (20%)** |
+| apontamentos da IA | 21 | 20 | **27** |
+| tokens de entrada | 54.099 | 59.803 | **50.441** (−15,7%) |
+| custo · duração | 0,39 · 2,2 min | 0,58 · 4,0 min | **0,54 · 4,3 min** |
+
+- **O MARC-1 não reduziu apenas ruído — mudou o que a IA acha.** Jaccard de
+  **20%** entre #49 e #53 (mesmo modelo, mesmo material, mesmo prompt), com **19
+  lugares exclusivos da #53 contra 4 da #49**. Entre #46 e #49, ambas sem o
+  filtro, o Jaccard é 57% — confirmando os 62% da v3.3. Ou seja: não é a mesma
+  lista sem as linhas ruins.
+- **Precisão 79,4% (27/34) e 100% considerando só a IA (27/27).** Os **7 falsos
+  positivos são todos das camadas determinísticas** — 6 do ORT-2 (`config`,
+  `json`, `missao-card`, `ilustracao`, `desalavancagem`, `hud-progress-label`) e
+  1 da integridade (`assets/video/bg-capa.mp4`). Nenhum é auto-aplicável; o
+  custo deles é linha na triagem. **Correção a uma leitura da v3.3:** o ruído
+  daquela comparação vinha em maioria do ORT-2 (23 dos 25 na #46), não da IA.
+- **A atenção diluída ganhou força como causa parcial e perdeu como explicação
+  completa:** **artigo 0/3, construção sintática 0/3 e prefixação 0/1 nas TRÊS
+  revisões**. Sete casos insensíveis a provedor e a ruído — o que resta ali é o
+  limite de prompt (hipótese 2 da v3.3), agora **isolado e com os casos
+  nomeados**, em vez de misturado.
+- **Ainda há código chegando à IA, e está medido:** 13 dos 436 fragmentos
+  enviados (2,8%) contêm marcação, contra 62 de 498 (12,4%). Os que sobram são
+  os que o MARC-1 recusa descartar de propósito, por terem texto legível junto
+  (`node tooling/build.js <id-da-pasta>`).
+- **Existe texto real descartado: um caso.** `check-list` → `checklist` vive
+  dentro de anotação de node do Figma, que o PROD-1 descarta — 1 dos 27 erros
+  marcados. O comparador o classifica em lista própria, porque o conserto é no
+  filtro, não no prompt.
+- **Segundo material confirma a direção** (#54, `3971_pre-work`, 2026-08-12):
+  566 → 492 fragmentos (−74 de marcação), 29 apontamentos, 31% de ruído — todo
+  do ORT-2.
+
+**A latência É derivável, e a ficha de 2026-08-11 errou ao dizer que não.**
+`revisoes_scorm` não tem coluna de conclusão, mas `apontamentos.data_criacao`
+existe: a diferença até o último apontamento dá a duração com precisão de
+segundo. O erro foi não ter olhado a tabela filha.
+
+**Nada de `app/` foi tocado nesta rodada** — prompt, schema, lote, modelo,
+filtros e contexto estão como estavam, de propósito: a comparabilidade desta
+baseline é o ativo mais novo do projeto. As três correções que a medição sugere
+ficam registradas e não executadas na [v3.5](docs/requisitos/REQUISITOS-v3.5.md),
+com a baseline completa e a lista dos **12 erros ainda perdidos**.
+
+## O resultado humano virou gabarito de regressão (MED-4 — ✅ 2026-08-11)
+
+A marcação às cegas das 522 linhas e a tabela da comparação de três revisões
+existiam como planilha de cliente e prosa em `.md`. Nenhuma das duas responde,
+na revisão seguinte, *"os erros que já sabemos que existem continuam sendo
+achados, e continuam sendo corrigidos do jeito certo?"*.
+
+- **`fixtures/gabarito-linguistico.json`** — 24 casos positivos e 17 negativos,
+  cada um com trecho literal, correção esperada, se há **uma** correção segura,
+  se pode nascer objetivo, alternativas aceitáveis e **as reescritas que devem
+  ser recusadas**. Cobre concordância verbal e nominal, regência, artigo,
+  singular/plural, prefixação e construção sintática.
+- **O veredito não é binário:** `regressao` (propôs uma reescrita da lista de
+  rejeitadas — pior que não achar, porque vem com aparência de conserto),
+  `objetivo_indevido` (nasceria `objetivo=true` sem correção única segura, logo
+  seria **escrito** no pacote), `achado_sem_correcao`, `achado`, `perdido`.
+- **Duas correções ao resultado humano**, registradas no arquivo: o diagnóstico
+  de CV-01 estava na **linha vizinha** à do erro (o que fazia o acerto da #53
+  contar como falso positivo), e `Alavancagem super baixa` não havia sido
+  marcado por ninguém — era o único caso de prefixação do material.
+- **Três achados saíram da construção:** o gabarito exigia `checklist` como
+  correção **objetiva**, e o VERO não lista a palavra (o sistema escreveria algo
+  que a sua própria camada de dicionário contesta em seguida); medir o descarte
+  pré-IA no fragmento mínimo dava verde sem provar nada, porque o PROD-1
+  reconhece a anotação do Figma pelo cabeçalho ancorado em `^` (daí o campo
+  `trecho_hospedeiro`); e `"…gera"` é substring de `"…geram"`, então a frase
+  corrigida inteira "aparece" dentro da errada e o comparador aprovava uma
+  sugestão que não mudou nada.
+- `testar_regressao_linguistica` (106 → **109 verificações**, na CI), validado
+  por **nove mutações**, todas acusadas.
+
+**Antes disso, o arnês do MED-1 não casava nada no material real** (✅
+2026-08-11, commit `e9b1c43`): **0 de 43** apontamentos da #49 e 0 de 74 da #52.
+A âncora chega como **dict Python** no fragmento reextraído e como **string
+JSON** no apontamento gravado, e a chave era montada com `str()` nos dois lados;
+além disso o apontamento aponta um **pedaço de dentro** do fragmento (só 15 dos
+39 coincidem exatamente). O comparador teria impresso *"recall 0%"* com
+aparência de medição válida. Casamento passou a ser por **sobreposição de
+intervalo**: 0% → **100% dos apontamentos com âncora** em #49, #52 e #45. O
+`testar_gabarito` ficava verde porque fabricava as duas listas com a **mesma
+convenção** — a família do ROB-1, e a segunda vez que ela aparece num arnês de
+medição.
+
 ## OpenAI entra como terceiro provedor (PROV-1 — ✅ 2026-08-06, fim da noite)
 
 Pedido do responsável: *"adicionar a OpenAI como terceiro provedor compatível
