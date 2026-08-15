@@ -99,6 +99,56 @@ a lista à mão divergir em silêncio.
 
 **Nada disto rodou com IA real** — a economia é calculada sobre os fragmentos.
 
+## A auditoria externa foi conferida no código, e o M14 executado (✅ 2026-08-15, noite)
+
+Uma ferramenta externa propôs, a pedido do responsável, um programa de 6 fases
+para homologação/produção baseado em auditoria própria. **Cada alegação central
+foi conferida no código antes de qualquer decisão** (4 agentes de leitura,
+evidência arquivo:linha): **1 confirmada inteira, 4 parciais, 2 falsas nas
+consequências** — redelivery NÃO duplica `AjusteAplicado` nem auditoria
+(delete-before-insert deliberado dos achados W.1/W.3; o worker não grava
+auditoria), e os uploads já tratam `.delay()` falho. A resposta virou **fusão,
+não programa paralelo**: os itens reais são os **M14–M20** do
+[PLANO-DE-PRODUCAO.md](docs/tecnico/PLANO-DE-PRODUCAO.md), com as correções de
+diagnóstico registradas dentro de cada item. Outbox transacional **recusado por
+desproporção** (M15 é um reconciliador); a Fase 5 da proposta (DOCX
+programático) ficou **fora** — funcionalidade nova não entra em rodada de
+infraestrutura; ordem com **M17 antes de M15/M16**, porque quem escreve estado
+precisa da escrita condicional primeiro.
+
+**M14 executado no mesmo dia — a aplicação passou a ser única.** O defeito
+confirmado: `POST /aplicar` lia, checava e enfileirava **sem escrever estado**;
+quem gravava `APLICANDO_AJUSTES` era o worker, depois do `.delay()` — duas
+requisições na janela geravam duas tarefas sobre a **mesma pasta fixa**, com o
+`limpar_pasta` de uma apagando o trabalho da outra. Três proteções:
+**reivindicação atômica no endpoint** (UPDATE condicional conferindo linhas
+afetadas; dez pedidos concorrentes = um 202, nove 409, **uma** tarefa),
+**guarda de redelivery na tarefa de aplicação** (reentrega com revisão terminal
+não regenera o pacote que o usuário pode estar baixando; `GERANDO_PACOTE` segue
+reprocessável) e **reversão quando a fila cai depois da reivindicação** (senão
+a revisão fica presa em `APLICANDO_AJUSTES` até o watchdog dos 45 min).
+
+**A prova por mutação foi a mais limpa da série:** com o M14 **inteiro
+revertido**, as seções 1–7 do `testar_e2e` ficam **verdes** e só a §8 nova
+acusa, com 6 falhas — o defeito original passava por toda a suíte. E **o
+tropeço da rodada foi do arnês, com três diagnósticos errados em sequência**
+(lock de SQLite → journal mode → a verdade): 1–2 dos 10 fios concorrentes
+morriam de forma intermitente, e só quando a exceção foi **capturada em vez de
+deduzida** apareceu `InvalidRequestError` — o commit do próprio teste expirava
+o `usuario` da sessão compartilhada (`expire_on_commit`) e os fios disparavam
+lazy-loads concorrentes na mesma sessão. `db.refresh(usuario)` antes dos fios;
+**cinco execuções seguidas verdes**. A tentativa de WAL no meio quebrou na
+armadilha exata do BD-1 (PRAGMA por conexão SQLAlchemy entra em transação —
+autobegin). **Alarme intermitente não se explica por plausibilidade — se
+captura.**
+
+`testar_e2e` 107 → **120**; suíte completa **32/32**; cobertura **84,2% →
+84,4%**. **Achado de lado, não mexido:** revisão `Concluido Parcial` que gera
+pacote termina como `Concluido` — o marcador de parcialidade some depois da
+aplicação; pré-existente, registrado na v4.0 para decisão. Próximas fatias, em
+ordem: **M17 → M15 → M16 → M18 → M19**. Decisões na
+[v4.0](docs/requisitos/REQUISITOS-v4.0.md).
+
 ## O v2 foi medido, e o resultado foi empate (Etapa 5 — ✅ 2026-08-15)
 
 Quatro execucoes pagas na **mesma rodada**, lote 100, US$ 2,28, zero lotes
@@ -2070,7 +2120,7 @@ foi recontado retroativamente — servem para ordem de grandeza, não para aritm
 | `testar_escopo.py` (18) | quem envia escolhe o que revisar; "não pedi" ≠ "está desligado" |
 | `testar_cobertura.py` (40) | a tela **declara o que NÃO foi revisado**; rótulo de tela preenchido; reexpansão de ocorrências por âncora |
 | `testar_gabarito.py` | **MED-1** — o arnês que mede recall e precisão: planilha escrita e lida de volta (o comparador acha as colunas pelo nome, e um rename silencioso viraria "precisão não medida"), branco nunca contado como "sem erro", e o caractere de controle que o XLSX proíbe |
-| `testar_e2e.py` (107) | **ROB-1 — o caminho inteiro**: upload → worker em processo → apontamentos → triagem → aplicação → download, conferindo o arquivo entregue byte a byte, em PPTX, DOCX e SRT. Dublê de IA, sem Celery e sem Redis. **Validado por mutação** (4 mutações no cabeçalho do script). A **§5 é o caminho de volta** (2026-08-05): triagem parcial reaberta só a partir da lista, `total_pendentes` menor que o total (senão o filtro poderia estar desligado) e — a que pega o defeito real — **a TELA chama o endpoint**, conferido no `app.js`, porque endpoint sem chamador não aparece em asserção de API nenhuma. A **§6 é o CFG-1** (2026-08-06): a configuração escolhida na tela **chega ao worker** — fábrica-espiã capturando o par pedido, nos **dois** sentidos (com linha no banco, o par dela; sem linha, o `.env`). É a trava que o grep de fonte do `testar_ia` não dá: naquela, a string sobrevive nos outros blocos e a mutação passa verde |
+| `testar_e2e.py` (120) | **ROB-1 — o caminho inteiro**: upload → worker em processo → apontamentos → triagem → aplicação → download, conferindo o arquivo entregue byte a byte, em PPTX, DOCX e SRT. Dublê de IA, sem Celery e sem Redis. **Validado por mutação** (4 mutações no cabeçalho do script). A **§5 é o caminho de volta** (2026-08-05): triagem parcial reaberta só a partir da lista, `total_pendentes` menor que o total (senão o filtro poderia estar desligado) e — a que pega o defeito real — **a TELA chama o endpoint**, conferido no `app.js`, porque endpoint sem chamador não aparece em asserção de API nenhuma. A **§6 é o CFG-1** (2026-08-06): a configuração escolhida na tela **chega ao worker** — fábrica-espiã capturando o par pedido, nos **dois** sentidos (com linha no banco, o par dela; sem linha, o `.env`). É a trava que o grep de fonte do `testar_ia` não dá: naquela, a string sobrevive nos outros blocos e a mutação passa verde. A **§8 é o M14** (2026-08-15): a aplicação é única — dez pedidos concorrentes com threads de verdade geram **uma** tarefa (um 202, nove 409), a reentrega com revisão terminal é ignorada sem apagar o pacote, e a fila caindo depois da reivindicação reverte o estado. O dublê da §8 é um **gravador**, não o síncrono: o síncrono fecharia a janela por construção e a seção mediria outra coisa |
 | `verificar_env.py` (3) | **OPS-6** — o `.env.example` documenta **toda** variável que `app/` lê, e nenhuma que ele ignora. Achado de 2026-08-03: o código lia 58 e o exemplo documentava 31; faltavam blocos inteiros (`RENDER_*`, `IA_VISUAL_*`, os limites que contêm o SSRF) |
 | `medir_cobertura.py` | **TST-2** — cobertura de linha de `app/` com **piso que falha**: 75% no total (medido 83,3% em 2026-08-04) e pisos por módulo onde uma linha não exercitada custa algo a alguém (`ancoragem.py` ≥90%, `pacote.py` ≥75%, `progresso.py` ≥85%). Roda os scripts de novo, um processo por script, com `sys.monitoring` — **não** `settrace`, que é por thread e fez a auditoria descartar uma medição inteira |
 | `verificar_docs.py` | link quebrado entre os `.md` (não falha em lugar nenhum sozinho), **contagem de verificação sem data** (DOC-2) e, desde 2026-08-03, **afirmação de capacidade sem data** (DOC-4: "não está ligado", "é a única", "hoje só") — autotesta as duas regras antes de varrer |
@@ -2212,7 +2262,12 @@ documento dizendo para que serve e para quem.
   igual na raiz); **não foram consolidados num só de propósito** — o valor deles é serem
   imutáveis e datados, e juntar tudo daria 3.000 linhas sem a cronologia, que é a parte
   útil quando alguém pergunta "por que isso é assim?".
-  A **v3.9 é a vigente** (2026-08-15): a Trilha 2 — o que o sistema faz com os
+  A **v4.0 é a vigente** (2026-08-15, noite): a auditoria de uma ferramenta
+  externa conferida no código antes de entrar (1 confirmada, 4 parciais, 2
+  falsas nas consequências), fundida como **M14–M20** do plano de produção em
+  vez de programa paralelo; e o **M14 executado** — a aplicação passou a ser
+  única, com prova por mutação em que só a seção nova acusa o código original.
+  A v3.9 (2026-08-15): a Trilha 2 — o que o sistema faz com os
   dados (inventário de 15 categorias, sem tocar em nada), com o que ele é feito
   (quatro dependências diretas chegavam de carona), onde vai morar e como está
   partido por dentro (log estruturado e a 1ª extração do `tasks.py`). Registra

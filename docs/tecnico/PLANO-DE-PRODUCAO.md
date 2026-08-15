@@ -313,7 +313,13 @@ volume e a exposição, mantendo o que o revisor consulta.
 
 ---
 
-### M14 — Aplicação única e transição atômica (novo, 2026-08-15)
+### M14 — Aplicação única e transição atômica (novo, 2026-08-15 — ✅ FEITO na mesma noite)
+
+> **Executado em 2026-08-15:** as três proteções abaixo estão no código, com a
+> §8 do `testar_e2e` como trava (120 verificações no script; dez pedidos
+> concorrentes com threads de verdade). Prova por mutação: com o M14 inteiro
+> revertido, as seções 1–7 ficam verdes e só a §8 acusa (6 falhas). Detalhes e
+> o tropeço do arnês na [v4.0](../requisitos/REQUISITOS-v4.0.md).
 
 - **Motivo:** conferido no código — `POST /revisoes/{id}/aplicar` lê, checa e enfileira
   **sem nunca escrever estado**; quem grava `APLICANDO_AJUSTES` é o worker, depois do
