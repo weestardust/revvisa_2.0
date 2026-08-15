@@ -1564,8 +1564,38 @@ class Apontamento(Base):
         Apenas `js:config` e liberado: nos outros dois casos, corrigir a grafia
         quebraria a logica do curso (risco "Quebra funcional do SCORM",
         v1.1 secao 9).
+
+        Desde 2026-08-14 a decisao vem de `services/politica_aplicacao.py`, que
+        acrescentou a barreira que faltava: **categoria editorial nunca e
+        aplicada automaticamente, mesmo com `objetivo=true`**. Medido no banco,
+        52 reescritas editoriais passavam por aqui porque a IA marcara o campo
+        sozinha — entre elas uma frase inteira traduzida do ingles.
         """
-        return self.motivo_nao_aplicavel is None
+        return self.decisao_de_aplicacao.pode_ser_aplicado
+
+    @property
+    def decisao_de_aplicacao(self):
+        """
+        A politica completa: nivel, motivo, origem e validacoes posteriores.
+
+        Import local para nao criar ciclo — `politica_aplicacao` importa os
+        enums deste modulo.
+        """
+        from app.services.politica_aplicacao import avaliar  # noqa: PLC0415
+
+        return avaliar(self)
+
+    @property
+    def permite_aprovacao_em_massa(self) -> bool:
+        """
+        Pode ser aprovado em lote, ou exige olhar item a item?
+
+        A distincao nasceu do MED-2: a revisao #33 tem 210 apontamentos aceitos
+        e 4 registros de auditoria de triagem — 210 decisoes que sairam de ~4
+        cliques. Enquanto a acao em massa alcancar tudo, "aceito" nao significa
+        "julgado".
+        """
+        return self.decisao_de_aplicacao.permite_massa
 
     @property
     def aba(self) -> AbaRevisao:
@@ -1598,34 +1628,12 @@ class Apontamento(Base):
         aprovou 40 ajustes, recebeu 37 e precisa saber o que fazer com os 3
         restantes. A mensagem e escrita para ele ler, nao para log.
 
-        As duas propriedades compartilham esta unica implementacao de proposito:
-        se ficassem separadas, uma condicao nova entraria em so uma delas e o
-        motivo exibido passaria a mentir.
+        As duas propriedades continuam compartilhando UMA implementacao — agora
+        em `services/politica_aplicacao.py`, que devolve nivel e motivo juntos.
+        Separa-las faria uma condicao nova entrar em so uma delas e o motivo
+        exibido passaria a mentir, que era o risco ja declarado aqui na v1.3.
         """
-        # Texto escrito por uma PESSOA e decisao humana: o motivo de bloquear
-        # ajuste subjetivo e nao confiar no julgamento de redacao da IA, e esse
-        # motivo desaparece quando o revisor reescreveu a sugestao com as
-        # proprias maos (RF-035b). As demais barreiras continuam valendo — o
-        # revisor decide O QUE escrever, nao ONDE da para escrever com seguranca.
-        if not self.objetivo and self.data_edicao is None:
-            return (
-                "ajuste subjetivo (ou trecho nao localizado no pacote) — "
-                "precisa de decisao humana sobre a redacao. Edite a sugestao "
-                "para aplica-la mesmo assim"
-            )
-        if self.escopo == EscopoApontamento.VISUAL:
-            return "apontamento visual — corrigir exige alterar CSS, que e codigo"
-        if (self.tipo_elemento or "").lower() in self._JS_BLOQUEADOS:
-            return (
-                "texto em codigo JavaScript ou em chave de objeto — reescrever "
-                "quebraria a logica do curso"
-            )
-        if not self.ancora:
-            return (
-                "sem ancora: o mesmo trecho aparece mais de uma vez no arquivo "
-                "e nao ha como saber qual ocorrencia corrigir"
-            )
-        return None
+        return self.decisao_de_aplicacao.motivo
 
     def __repr__(self) -> str:  # pragma: no cover
         return (

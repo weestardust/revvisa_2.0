@@ -99,6 +99,51 @@ a lista à mão divergir em silêncio.
 
 **Nada disto rodou com IA real** — a economia é calculada sobre os fragmentos.
 
+## A IA marcava o que podia ser escrito no pacote (APL-1 — ✅ 2026-08-14)
+
+Pedido do responsável: *"audite e fortaleça a política local que decide quais
+sugestões podem ser aplicadas. Não confie somente no campo objetivo devolvido
+pela IA"*. A auditoria achou o furo antes de escrever qualquer linha.
+
+**`CATEGORIAS_OBJETIVAS` existia desde a v1.1 e nunca era consultada na decisão
+de aplicar** — servia só para escolher a aba da tela. A barreira olhava o campo
+`objetivo` **que a própria IA devolve**, mais visual, JavaScript e âncora.
+Medido no banco, 2.230 apontamentos: **1.332 são editoriais** (Clareza, Tom,
+Fluidez, Coerência, Repetição, Sintaxe, Qualidade Instrucional), **65 vieram com
+`objetivo=true`** e **52 passavam todas as barreiras** — seriam gravados no
+pacote do cliente com aprovação em massa. Entre eles, uma frase inteira
+traduzida do inglês (`"Here are some useful links…"` → `"Aqui estão alguns
+links…"`) e trocas de gênero de sigla (`o PDD` → `a PDD`).
+
+**A regra que fica: um campo preenchido pelo modelo não pode ser a única
+autorização para escrever no arquivo de outra pessoa.** O `objetivo` continua
+valendo como sinal; deixou de valer como permissão.
+
+- **`app/services/politica_aplicacao.py`** — matriz por **categoria × origem ×
+  portador**, com **três níveis** em vez de sim/não: `apenas_sugestao`,
+  `individual` (só com aprovação daquele item) e `em_massa`. O terceiro nível
+  existe por causa do MED-2: a #33 tem 210 aceitos e **4** registros de auditoria
+  de triagem — 210 decisões saídas de ~4 cliques.
+- **Efeito medido: 52 → 0 editoriais aplicáveis.** Dos 2.230: 1.596 apenas
+  sugestão, 514 individual, **120 em massa** (119 Regra do Cliente com termo
+  cadastrado + 1 do ORT-1). A ação em massa deixou de alcançar tudo e passou a
+  alcançar só onde a substituição foi definida por regra, não por julgamento.
+- **A origem erra para o lado seguro:** detectada pelos marcadores que as camadas
+  já escrevem (`[Vocabulario]`, `[Integridade]`, a citação da regra do Acordo);
+  o que não for reconhecido vira `ia`, o tratamento mais restritivo. E **citar a
+  regra É o critério do ORT-1** — correção determinística que não explica qual
+  regra aplicou não ganha aprovação em massa.
+- **Está no caminho real, e isso foi conferido:** `POST /revisoes/{id}/aplicar` →
+  `pacote.separar_aprovados` → `auto_aplicavel` → `politica_aplicacao.avaliar`.
+  Não é capacidade sem consumidor, que é defeito conhecido daqui.
+
+`testar_politica_aplicacao` (**79 verificações**, na CI) planta `objetivo=true`
+de propósito em cada categoria editorial e exige a recusa — inclusive nos dois
+casos reais tirados do banco. Seis mutações, seis acusadas. **Nenhum teste
+existente precisou mudar**: a política é compatível com tudo que já era esperado,
+e só fecha o que ninguém havia escrito. Decisões na
+[v3.8](docs/requisitos/REQUISITOS-v3.8.md).
+
 ## O system prompt passou a ter versão (PRO-1 — ✅ 2026-08-12)
 
 Pedido do responsável, depois de congelar a baseline: versionar o prompt

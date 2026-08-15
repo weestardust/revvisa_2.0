@@ -134,6 +134,7 @@ SCRIPTS = (
     "testar_falhas", "testar_baixador", "testar_renderizador", "testar_escopo",
     "testar_cobertura", "testar_e2e", "testar_gabarito",
     "testar_regressao_linguistica", "testar_experimento_lote",
+    "testar_politica_aplicacao",
 )
 
 # Arquivos de `app/` que nao sao codigo de aplicacao a medir.

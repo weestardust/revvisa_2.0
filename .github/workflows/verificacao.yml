@@ -142,6 +142,18 @@ jobs:
       - name: Aplicação de ajustes (RF-035)
         run: python -m scripts.testar_aplicacao
 
+      # POLÍTICA DE APLICAÇÃO (2026-08-14). Quem decide o que é ESCRITO no
+      # arquivo do cliente — e a decisão é nossa, não da IA. Medido no banco
+      # antes de existir: 52 reescritas editoriais (Clareza, Tom, Coerência…)
+      # passavam por terem `objetivo=true` marcado pelo próprio modelo, entre
+      # elas uma frase inteira traduzida do inglês. `CATEGORIAS_OBJETIVAS`
+      # existia desde a v1.1 e nunca era consultada na hora de aplicar.
+      #
+      # A maior parte das verificações PLANTA `objetivo=true` de propósito e
+      # exige que a política recuse assim mesmo.
+      - name: Política de aplicação — o que pode ser escrito no pacote
+        run: python -m scripts.testar_politica_aplicacao
+
       # Precedência de regras (RF-014) é regra de negócio SILENCIOSA: quando
       # quebra, não há exception nem log vermelho — a IA só passa a receber a
       # recomendação errada. Inclui a trava de regressão do system prompt.
