@@ -63,3 +63,76 @@ A lista de trabalho do v2, do [gabarito de regressão](../../fixtures/gabarito-l
 
 Artigo, construção sintática e prefixação deram **zero nas três revisões** (#46 Gemini, #49
 e #53) — insensíveis a provedor e a ruído de extração. São o alvo declarado do v2.
+
+---
+
+## Comparação v1 × v2 — medida em 2026-08-15 (Etapa 5)
+
+Quatro execuções pagas, **mesma rodada**, lote 100, mesmo pacote, mesmo modelo, mesmo
+gabarito. Custo: **US$ 2,28**. Zero lotes perdidos.
+
+| | **v1** | **v2** |
+|---|---|---|
+| apontamentos (média) | 24,5 | **20,0** |
+| recall médio | 34,8% | **37,0%** |
+| faixa entre execuções | 30,4–39,1% | 30,4–43,5% |
+| desvio | 6,1 pp | 9,2 pp |
+| **piso de precisão** | 32–33% | **42–44%** |
+| regressões (reescrita da lista de rejeitadas) | **0** | **0** |
+| **objetivo indevido** | **0** | **0** |
+| falsos positivos novos | 1 (numa execução) | **0** |
+| tokens de entrada | 50.441 | **50.441** |
+| tokens de saída | 46.209 | **40.146** |
+| custo | US$ 0,5703 | **US$ 0,5110** (−10,4%) |
+| latência | 243,7 s | **215,0 s** (−11,8%) |
+
+### Os cinco critérios de promoção, um a um
+
+| Critério | Resultado |
+|---|---|
+| aumentar a detecção de erros reais | **NÃO comprovado** — 2,2 pp de diferença contra 6,1 e 9,2 pp de desvio; as faixas se sobrepõem inteiras |
+| não inflar falsos positivos | ✅ v2 teve **zero** nas duas execuções; v1 teve 1 |
+| não classificar editorial como objetivo | ✅ **zero `objetivo_indevido` nas quatro execuções**, nas duas versões |
+| preservar trecho original literal | ✅ zero regressões nas quatro; `achado_sem_correcao` equivalente (1 × 1) |
+| custo e latência aceitáveis | ✅ v2 é **melhor**: −10,4% de custo e −11,8% de tempo |
+
+### Três achados
+
+**O prompt maior não custa entrada.** As quatro execuções reportaram **50.441 tokens de
+entrada, idênticos** — o v2 tem 1.465 caracteres a mais, e eles foram inteiros para o cache
+(`cache_leitura` subiu de 13.600/17.000 no v1 para 16.036/20.045 no v2). Confirma o achado
+da v3.6 por outro caminho: o `cache_control` absorve o tamanho do prompt, e quem manda no
+custo é a saída.
+
+**O v2 fala menos e aponta melhor.** 20,0 apontamentos contra 24,5, com o piso de precisão
+subindo de 32–33% para **42–44%** — e esta é a única medida em que as duas execuções de cada
+versão **não se sobrepõem**. É o efeito esperado da instrução *"só gere apontamento quando
+houver evidência textual suficiente"*.
+
+**Mas ele troca o que acha, não acumula.** Perdidos nas **duas** execuções de cada versão:
+
+```
+v1: ANG-01 ANG-02 ART-01 ART-02 ART-03 HIF-01 PREF-01 REG-01 SINT-01 SINT-02 SINT-03
+v2: ANG-01 ANG-02 ART-01 ART-02 ART-03 CV-02  REG-01  SINT-01 SINT-02 SINT-03 TERM-01
+```
+
+O v2 **passou a achar PREF-01 e HIF-01** — prefixação era uma das três famílias com zero
+absoluto em todas as revisões anteriores, e é alvo declarado do v2. Em troca, **perdeu CV-02
+(concordância verbal) e TERM-01 (terminologia)**, que o v1 achava.
+
+**Artigo (0/3) e construção sintática (0/3) continuam em zero nas duas versões.** A
+instrução explícita não bastou para essas duas famílias.
+
+### Recomendação: **corrigir o v2 — não promover, não descartar**
+
+O critério de promoção é aumentar a detecção, e isso não se sustenta com n=2. O que se
+sustenta é: **mais barato, mais rápido, mais preciso por apontamento, sem nenhum efeito
+adverso** — e com um ganho real numa família-alvo, pago com perda em outra.
+
+O padrão continua **v1**. Dois caminhos, e o segundo é o que eu faria:
+
+1. **mais repetições** (4 por versão, ~US$ 2,30) para sair do empate estatístico;
+2. **v2.1 antes de medir de novo**: manter o que funcionou e recuperar o que se perdeu —
+   `CV-02` e `TERM-01` caíram junto com a instrução nova, e o texto do v2 não diz nada que
+   justifique perder concordância verbal. É mais barato ajustar o texto do que comprar
+   repetição para confirmar um empate.
