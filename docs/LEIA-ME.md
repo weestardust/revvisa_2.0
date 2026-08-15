@@ -37,6 +37,7 @@ primeiro; os preços conferidos na fonte e o modelo de cobrança, no segundo.
 | [AUDITORIA-TECNICA.md](tecnico/AUDITORIA-TECNICA.md) | Achados de segurança e qualidade, por severidade, com o método de medição e a declaração de conflito de interesse |
 | [PLANO-DE-PRODUCAO.md](tecnico/PLANO-DE-PRODUCAO.md) | **O que falta para sair da máquina do responsável.** Homologação e produção em etapas, com o que é bloqueador e o que é desejável |
 | [PLANO-DE-DECOMPOSICAO.md](tecnico/PLANO-DE-DECOMPOSICAO.md) | **ARQ-1**: a ordem de quebrar os 4 módulos grandes (10.421 linhas), uma responsabilidade por rodada. Ordenada por **contrato existente**, não por tamanho |
+| [PROPOSTA-QA-FUNCIONAL.md](tecnico/PROPOSTA-QA-FUNCIONAL.md) | **P6.4**: o sistema entra em QA funcional? Recomenda **não** como produto — e uma fatia barata que pega 3 dos 4 bloqueadores achados em curso real, com custo zero de IA. **Decisão do responsável, não técnica** |
 | [BASELINE-PROMPT-V1.md](tecnico/BASELINE-PROMPT-V1.md) | Os números do prompt v1 **congelados antes de qualquer alteração** — é contra isto que toda mudança de prompt se compara |
 | [INVENTARIO-DE-DADOS.md](tecnico/INVENTARIO-DE-DADOS.md) | Que dado este sistema guarda, onde, por quanto tempo e quem alcança. Base para LGPD e para a retenção |
 | [REPRODUTIBILIDADE-DO-AMBIENTE.md](tecnico/REPRODUTIBILIDADE-DO-AMBIENTE.md) | Como reconstruir o ambiente do zero, e o que hoje **não** é reproduzível a partir do repositório |
