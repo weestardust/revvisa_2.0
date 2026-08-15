@@ -237,12 +237,16 @@ def _fabrica_duble(gabarito: dict, semente: int):
 # Uma execução
 # ---------------------------------------------------------------------------
 def executar_uma(material: dict, tamanho: int, *, fabrica=None,
-                 revisao_id: int = 0) -> dict:
+                 revisao_id: int = 0, versao_prompt: str | None = None) -> dict:
     """
-    Roda a orquestracao real com UM tamanho de lote, medindo tudo.
+    Roda a orquestracao real com UMA configuracao, medindo tudo.
 
     `fabrica` substitui `criar_provedor` (simulacao). Quando None, o caminho e o
     de producao e a chamada e PAGA.
+
+    `versao_prompt` chega ate `_revisar_fragmentos`, que ja sabia receber a
+    versao desde o PRO-1 — o experimento nao precisou de porta nova, so passou a
+    usar a que ja existia. `None` deixa valer a configuracao do ambiente.
     """
     import hashlib
 
@@ -275,6 +279,7 @@ def executar_uma(material: dict, tamanho: int, *, fabrica=None,
         apontamentos, parcial = tasks._revisar_fragmentos(
             material["_vivos"], material["regras"], revisao_id,
             criterios=material["criterios"], ao_consumir=ao_consumir,
+            versao_prompt=versao_prompt,
         )
         duracao = time.monotonic() - inicio
         if fabrica is not None:
@@ -295,6 +300,7 @@ def executar_uma(material: dict, tamanho: int, *, fabrica=None,
 
     return {
         "tamanho_lote": tamanho,
+        "versao_prompt": versao_prompt or "(configurado)",
         "lotes_esperados": lotes_esperados,
         "lotes_vistos": prompt_visto.get("lotes_vistos"),
         "lotes_perdidos": coletor.perdidos,
@@ -347,9 +353,15 @@ def avaliar_execucao(execucao: dict, gabarito: dict) -> dict:
     }
 
 
+def chave_config(versao: str | None, tamanho: int) -> str:
+    """Identidade de uma configuracao medida: `<prompt>|<lote>`."""
+    return f"{versao or 'padrao'}|{tamanho}"
+
+
 def rodar_experimento(resultados: dict, material: dict, gabarito: dict,
                       tamanhos, repeticoes: int, *, pago: bool,
-                      ao_gravar=lambda: None, fabrica_por_execucao=None) -> dict:
+                      ao_gravar=lambda: None, fabrica_por_execucao=None,
+                      prompts=(None,)) -> dict:
     """
     O laco do experimento, separado de `main` para poder ser exercitado.
 
@@ -364,30 +376,41 @@ def rodar_experimento(resultados: dict, material: dict, gabarito: dict,
     modo simulacao usa o dublê.
     """
     falhas: list[str] = []
-    for tamanho in tamanhos:
-        execucoes: list[dict] = []
-        for i in range(repeticoes):
-            if fabrica_por_execucao is not None:
-                f = fabrica_por_execucao(tamanho, i)
-            else:
-                f = None if pago else _fabrica_duble(gabarito, semente=1000 + i)
-            print(f"  ... lote {tamanho}, execucao {i + 1}/{repeticoes}")
-            try:
-                ex = executar_uma(material, tamanho, fabrica=f, revisao_id=0)
-                ex["avaliacao"] = avaliar_execucao(ex, gabarito)
-                execucoes.append(ex)
-            except Exception as e:            # noqa: BLE001
-                # Uma execucao que morre nao pode levar o experimento inteiro.
-                # O motivo entra no registro: "faltou" e diferente de "deu zero".
-                motivo = f"lote {tamanho}, execucao {i + 1}: {type(e).__name__}: {e}"
-                print(f"      FALHOU — {motivo}")
-                falhas.append(motivo)
-            resultados["por_tamanho"][str(tamanho)] = {
-                "execucoes": execucoes,
-                "variabilidade": variabilidade(execucoes) if execucoes else None,
-            }
-            resultados["falhas"] = falhas
-            ao_gravar()
+    # O prompt fica no laco de FORA e o tamanho no de dentro. Assim as
+    # configuracoes de uma mesma rodada ficam intercaladas no tempo em vez de
+    # agrupadas: se o modelo derivar durante a rodada — medido na v3.6, 8,7
+    # pontos de recall entre rodadas separadas por 35 minutos —, a deriva se
+    # distribui entre as versoes, em vez de cair inteira sobre a ultima.
+    for versao in prompts:
+        for tamanho in tamanhos:
+            execucoes: list[dict] = []
+            chave = chave_config(versao, tamanho)
+            for i in range(repeticoes):
+                if fabrica_por_execucao is not None:
+                    f = fabrica_por_execucao(tamanho, i)
+                else:
+                    f = None if pago else _fabrica_duble(gabarito, semente=1000 + i)
+                print(f"  ... prompt {versao or 'padrao'}, lote {tamanho}, "
+                      f"execucao {i + 1}/{repeticoes}")
+                try:
+                    ex = executar_uma(material, tamanho, fabrica=f, revisao_id=0,
+                                      versao_prompt=versao)
+                    ex["avaliacao"] = avaliar_execucao(ex, gabarito)
+                    execucoes.append(ex)
+                except Exception as e:            # noqa: BLE001
+                    # Uma execucao que morre nao pode levar o experimento
+                    # inteiro. O motivo entra no registro: "faltou" e diferente
+                    # de "deu zero".
+                    motivo = (f"prompt {versao or 'padrao'}, lote {tamanho}, "
+                              f"execucao {i + 1}: {type(e).__name__}: {e}")
+                    print(f"      FALHOU — {motivo}")
+                    falhas.append(motivo)
+                resultados["por_tamanho"][chave] = {
+                    "execucoes": execucoes,
+                    "variabilidade": variabilidade(execucoes) if execucoes else None,
+                }
+                resultados["falhas"] = falhas
+                ao_gravar()
     return resultados
 
 
@@ -470,6 +493,14 @@ def _confirmar(total_estimado: float | None, plano: str,
         raise SystemExit("Cancelado — nada foi chamado.")
 
 
+def _ordem_chave(chave: str):
+    """Ordena `v1|100` por (prompt, lote), tolerando chave sem prompt."""
+    if "|" in chave:
+        versao, tamanho = chave.split("|", 1)
+        return (versao, int(tamanho))
+    return ("", int(chave))
+
+
 def _tabela(resultados: dict) -> None:
     print("\n" + "=" * 78)
     print("RESULTADO POR TAMANHO DE LOTE")
@@ -479,7 +510,7 @@ def _tabela(resultados: dict) -> None:
     print(cab)
     print(f"  {'':>5} {'':>6} {'':>6} {'medio':>8} {'medio':>9} "
           f"{'tokens':>9} {'tokens':>8} {'US$':>9} {'s':>9} {'lotes':>9}")
-    for tamanho in sorted(resultados["por_tamanho"], key=int):
+    for tamanho in sorted(resultados["por_tamanho"], key=_ordem_chave):
         d = resultados["por_tamanho"][tamanho]
         if not d["execucoes"]:
             print(f"  {tamanho:>5}   — nenhuma execucao concluida (ver falhas)")
@@ -501,7 +532,7 @@ def _tabela(resultados: dict) -> None:
               f"{sum(x['lotes_perdidos'] for x in d['execucoes']):>9}")
 
     print("\n  variabilidade entre execucoes do MESMO tamanho:")
-    for tamanho in sorted(resultados["por_tamanho"], key=int):
+    for tamanho in sorted(resultados["por_tamanho"], key=_ordem_chave):
         v = resultados["por_tamanho"][tamanho]["variabilidade"]
         if not v:
             print(f"    lote {tamanho:>3}: sem execucao concluida")
@@ -530,7 +561,10 @@ def main(argv=None) -> int:
                    help="revisao de referencia (pacote, regras e modelo)")
     p.add_argument("--tamanhos", default=",".join(str(t) for t in TAMANHOS_PADRAO))
     p.add_argument("--repeticoes", type=int, default=2,
-                   help="execucoes por tamanho (>=2 mede variabilidade)")
+                   help="execucoes por configuracao (>=2 mede variabilidade)")
+    p.add_argument("--prompts", default=None,
+                   help="versoes do system prompt a comparar, ex.: v1,v2. "
+                        "Omitido, usa a configuracao vigente (IA_PROMPT_VERSAO)")
     p.add_argument("--executar", action="store_true",
                    help="CHAMA A API PAGA (pede confirmacao no terminal)")
     p.add_argument("--autorizado-por", dest="autorizado_por", default=None,
@@ -541,6 +575,17 @@ def main(argv=None) -> int:
     args = p.parse_args(argv)
 
     tamanhos = [int(t) for t in args.tamanhos.split(",") if t.strip()]
+
+    # As versoes sao normalizadas AQUI, antes de qualquer preparo: `v3` tem de
+    # parar na linha de comando, e nao depois de extrair o pacote — muito menos
+    # no meio de uma rodada paga.
+    if args.prompts:
+        from app.services import prompts as svc_prompts
+        prompts = tuple(svc_prompts.normalizar(v)
+                        for v in args.prompts.split(",") if v.strip())
+    else:
+        prompts = (None,)
+
     from scripts.regressao_linguistica import carregar, validar
 
     gabarito = carregar()
@@ -562,7 +607,8 @@ def main(argv=None) -> int:
         f"({material['prompt_chars']} chars)",
         f"  provedor/modelo ..... {material['provedor']}/{material['modelo']}",
         f"  tamanhos ............ {tamanhos}",
-        f"  repeticoes .......... {args.repeticoes} por tamanho",
+        f"  prompts ............. {[v or '(configurado)' for v in prompts]}",
+        f"  repeticoes .......... {args.repeticoes} por configuracao",
         f"  gabarito ............ {len(gabarito['casos'])} casos, "
         f"{len(gabarito['negativos'])} negativos",
     ]
@@ -610,7 +656,7 @@ def main(argv=None) -> int:
             json.dump(resultados, fh, ensure_ascii=False, indent=1, default=str)
 
     rodar_experimento(resultados, material, gabarito, tamanhos, args.repeticoes,
-                      pago=args.executar, ao_gravar=gravar)
+                      pago=args.executar, ao_gravar=gravar, prompts=prompts)
 
     medidos = [t for t, d in resultados["por_tamanho"].items() if d["execucoes"]]
     _tabela(resultados)

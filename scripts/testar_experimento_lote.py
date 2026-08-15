@@ -356,6 +356,68 @@ checar("modelo sem preco -> estimativa None, nao zero",
 
 
 # --------------------------------------------------------------------------
+# 7b. A dimensao de PROMPT (2026-08-14, etapa 5)
+# --------------------------------------------------------------------------
+bloco("7b. Comparar versoes de prompt na mesma rodada")
+
+from app.services import prompts as svc_prompts   # noqa: E402
+
+vistos = {}
+
+
+def _fabrica_que_guarda_prompt(tamanho, indice):   # noqa: ARG001
+    def criar():
+        inst = exp._fabrica_duble(GAB, semente=3)()
+        original = inst.revisar_lote
+
+        def espiao(system_prompt, lote, numero_lote):
+            vistos.setdefault(system_prompt[:0] or "todos", []).append(system_prompt)
+            return original(system_prompt, lote, numero_lote)
+        inst.revisar_lote = espiao
+        return inst
+    return criar
+
+
+res_prompts = {"por_tamanho": {}}
+exp.rodar_experimento(res_prompts, MATERIAL, GAB, [60], 1, pago=False,
+                      fabrica_por_execucao=_fabrica_que_guarda_prompt,
+                      prompts=(svc_prompts.V1, svc_prompts.V2))
+
+checar("cada versao vira uma configuracao propria no resultado",
+       set(res_prompts["por_tamanho"]) == {"v1|60", "v2|60"},
+       str(set(res_prompts["por_tamanho"])))
+checar("a chave de configuracao separa prompt e lote",
+       exp.chave_config("v2", 100) == "v2|100")
+checar("sem versao pedida, a chave declara 'padrao' em vez de mentir um valor",
+       exp.chave_config(None, 100) == "padrao|100")
+
+recebidos = vistos.get("todos", [])
+checar("a IA recebeu prompts nas duas execucoes", len(recebidos) >= 2)
+if len(recebidos) >= 2:
+    marcados = [("silenciosamente" in p) for p in recebidos]
+    checar("um dos prompts recebidos e o v2 e o outro nao "
+           "(a versao pedida CHEGA ao provedor, nao so ao relatorio)",
+           any(marcados) and not all(marcados), str(marcados))
+
+checar("a execucao registra qual versao usou",
+       all(e["versao_prompt"] in ("v1", "v2")
+           for d in res_prompts["por_tamanho"].values() for e in d["execucoes"]))
+
+# Versao inexistente tem de parar ANTES de qualquer preparo — nao no meio de
+# uma rodada paga, com o pacote ja extraido.
+try:
+    svc_prompts.normalizar("v9")
+    checar("versao inexistente e recusada na entrada do experimento", False)
+except svc_prompts.VersaoDePromptInvalida:
+    checar("versao inexistente e recusada na entrada do experimento", True)
+
+fonte_exp2 = fonte
+checar("o experimento normaliza as versoes ANTES de preparar o material",
+       fonte_exp2.index("svc_prompts.normalizar") < fonte_exp2.index("material = preparar("),
+       "normalizar depois do preparo faria o erro aparecer so apos extrair o pacote")
+
+
+# --------------------------------------------------------------------------
 # 8. Execucao que falha nao pode levar o experimento (nem o que ja foi pago)
 # --------------------------------------------------------------------------
 bloco("8. Resiliencia: trabalho pago nao se descarta")
@@ -422,11 +484,11 @@ exp.rodar_experimento(
     fabrica_por_execucao=_fabrica_que_falha_no_20,
 )
 checar("a falha do lote 20 NAO derruba o experimento: o 50 foi medido",
-       bool(res_parcial["por_tamanho"]["50"]["execucoes"]),
+       bool(res_parcial["por_tamanho"]["padrao|50"]["execucoes"]),
        str(res_parcial["por_tamanho"].keys()))
 checar("o lote que falhou fica com zero execucoes, nao com numero inventado",
-       res_parcial["por_tamanho"]["20"]["execucoes"] == []
-       and res_parcial["por_tamanho"]["20"]["variabilidade"] is None)
+       res_parcial["por_tamanho"]["padrao|20"]["execucoes"] == []
+       and res_parcial["por_tamanho"]["padrao|20"]["variabilidade"] is None)
 checar("o motivo da falha entra no registro, com o nome da excecao",
        any("sem credito" in f for f in res_parcial["falhas"]),
        str(res_parcial.get("falhas")))
