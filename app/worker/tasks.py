@@ -3239,6 +3239,30 @@ def aplicar_ajustes_task(self, revisao_id: int) -> dict:
             logger.error("Revisao %s nao encontrada; aplicacao ignorada.", revisao_id)
             return {"revisao_id": revisao_id, "status": "nao_encontrada"}
 
+        # Guarda de redelivery (M14, 2026-08-15 — espelho da guarda do
+        # `processar`): esta tarefa so trabalha quando o endpoint reivindicou
+        # a revisao (APLICANDO_AJUSTES) ou quando uma execucao anterior
+        # morreu no meio (GERANDO_PACOTE — o que o redelivery do `acks_late`
+        # reentrega; refazer e seguro: pasta limpa + delete-before-insert).
+        # Fora desses estados, reexecutar regeneraria um pacote JA PRONTO —
+        # e o `limpar_pacote` abaixo apagaria o .zip que o usuario pode estar
+        # baixando neste exato momento.
+        if revisao.status not in (
+            StatusRevisao.APLICANDO_AJUSTES,
+            StatusRevisao.GERANDO_PACOTE,
+        ):
+            logger.warning(
+                "Revisao %s: aplicacao invocada com status '%s' (redelivery "
+                "de tarefa ja concluida, ou chamada sem a reivindicacao do "
+                "endpoint). Ignorando.",
+                revisao_id, revisao.status.value,
+            )
+            return {
+                "revisao_id": revisao_id,
+                "status": revisao.status.value,
+                "redelivery_ignorado": True,
+            }
+
         _atualizar_status(db, revisao, StatusRevisao.APLICANDO_AJUSTES)
         definir_detalhe(revisao_id, "Aplicando os ajustes aprovados")
 

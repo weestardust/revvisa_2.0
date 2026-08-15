@@ -96,6 +96,8 @@ Refazer a prova: aplicar a mutacao, rodar, `git checkout -- <arquivo>`.
 import os
 import sys
 import tempfile
+import threading
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -141,6 +143,7 @@ import traceback  # noqa: E402
 import zipfile  # noqa: E402
 
 from fastapi.testclient import TestClient  # noqa: E402
+from sqlalchemy.exc import OperationalError  # noqa: E402
 
 from app.api.dependencies import get_current_active_user  # noqa: E402
 from app.api.routers import upload as router_upload  # noqa: E402
@@ -1343,6 +1346,170 @@ def teste_versao_do_prompt(db, cli, projeto) -> None:
 
 
 # ---------------------------------------------------------------------------
+def teste_aplicacao_unica(db, cli, tarefa_aplicar, usuario) -> None:
+    """
+    Secao 8 — M14: aplicacao unica, transicao atomica e guarda de redelivery.
+
+    O defeito (conferido no codigo em 2026-08-15): o endpoint lia, checava e
+    enfileirava SEM escrever estado; quem gravava APLICANDO_AJUSTES era o
+    worker, DEPOIS do `.delay()`. Na janela entre os dois, uma segunda
+    requisicao enfileirava uma segunda tarefa — e as duas trabalham na MESMA
+    pasta fixa (`aplicar_<id>`), com o `limpar_pasta` de uma apagando o
+    trabalho da outra.
+
+    O duble desta secao e um GRAVADOR, nao o sincrono das demais: o sincrono
+    conclui a tarefa dentro do proprio `.delay()` e devolve o status ao
+    terminal antes de a segunda requisicao existir — fecharia a janela por
+    construcao, e a secao ficaria verde COM ou SEM a correcao, medindo outra
+    coisa.
+    """
+    secao("8. M14: aplicacao unica, guarda de redelivery e reversao")
+
+    rev = (
+        db.query(RevisaoSCORM)
+        .filter(
+            RevisaoSCORM.status == StatusRevisao.CONCLUIDO,
+            RevisaoSCORM.caminho_pacote_revisado.isnot(None),
+        )
+        .order_by(RevisaoSCORM.id.desc())
+        .first()
+    )
+    if not checar(rev is not None,
+                  "ha revisao concluida com pacote gerado para exercitar"):
+        return
+    rev_id = rev.id
+    pacote_antes = rev.caminho_pacote_revisado
+
+    class Gravador:
+        """`.delay()` que so anota — deixa a janela aberta de proposito."""
+
+        def __init__(self) -> None:
+            self.chamadas: list = []
+
+        def delay(self, *args, **kwargs):
+            self.chamadas.append(args)
+
+    gravador = Gravador()
+    tasks.aplicar_ajustes_task = gravador
+    try:
+        # 8a. A reivindicacao e do ENDPOINT, antes do enfileiramento.
+        r = cli.post(f"/api/v1/revisoes/{rev_id}/aplicar")
+        checar(r.status_code == 202, "primeiro pedido aceito com 202",
+               f"{r.status_code}: {r.text}")
+        checar(len(gravador.chamadas) == 1, "uma tarefa enfileirada")
+        db.expire_all()
+        rev = db.get(RevisaoSCORM, rev_id)
+        checar(rev.status == StatusRevisao.APLICANDO_AJUSTES,
+               "o estado foi reivindicado pelo ENDPOINT, nao pelo worker",
+               f"status={rev.status.value}")
+
+        # 8b. Segundo pedido na janela: recusado, e nada e enfileirado.
+        r = cli.post(f"/api/v1/revisoes/{rev_id}/aplicar")
+        checar(r.status_code == 409, "segundo pedido na janela recebe 409",
+               f"{r.status_code}: {r.text}")
+        checar(len(gravador.chamadas) == 1,
+               "e nenhuma segunda tarefa foi enfileirada")
+
+        # 8c. Dez pedidos CONCORRENTES (criterio de aceite do M14): um 202,
+        # nove 409, uma tarefa. Threads de verdade — quem decide e o UPDATE
+        # condicional, nao a pre-checagem de leitura, que as dez passam.
+        db.expire_all()
+        rev = db.get(RevisaoSCORM, rev_id)
+        rev.status = StatusRevisao.CONCLUIDO
+        db.commit()
+        # O commit acima expira TODOS os objetos da sessao compartilhada do
+        # teste (`expire_on_commit`) — inclusive `usuario`, que o override de
+        # autenticacao devolve a CADA requisicao. Sem este refresh, os dez
+        # fios disparam dez lazy-loads concorrentes na MESMA sessao e 1-2
+        # morrem em InvalidRequestError ("concurrent operations are not
+        # permitted"), de forma intermitente. O defeito era do arnes, nao do
+        # codigo medido — e passou tres diagnosticos parecendo lock de SQLite
+        # ate a excecao ser CAPTURADA em vez de deduzida. (Levar o arnes para
+        # WAL foi tentado no meio e descartado: PRAGMA por conexao SQLAlchemy
+        # entra em transacao — autobegin, a armadilha do BD-1 — e quebra com
+        # as conexoes abertas do teste.)
+        db.refresh(usuario)
+        gravador.chamadas.clear()
+        codigos: list = []
+        trava = threading.Lock()
+
+        def _pedir() -> None:
+            codigo = None
+            for _ in range(4):
+                try:
+                    codigo = cli.post(
+                        f"/api/v1/revisoes/{rev_id}/aplicar"
+                    ).status_code
+                    break
+                except OperationalError:
+                    time.sleep(0.05)
+                except Exception as e:  # diagnostico: fio morto mudo viraria
+                    codigo = f"exc:{type(e).__name__}:{e}"[:160]  # "codigo sumido"
+                    break
+            if codigo is None:
+                codigo = "exc:OperationalError persistente"
+            with trava:
+                codigos.append(codigo)
+
+        fios = [threading.Thread(target=_pedir) for _ in range(10)]
+        for f in fios:
+            f.start()
+        for f in fios:
+            f.join()
+        checar(codigos.count(202) == 1 and codigos.count(409) == 9,
+               "dez pedidos concorrentes: um 202 e nove 409",
+               f"codigos={sorted(codigos, key=str)}")
+        checar(len(gravador.chamadas) == 1,
+               "dez pedidos concorrentes geram UMA tarefa")
+
+        # 8d. Guarda de redelivery: tarefa reentregue com a revisao ja
+        # terminal NAO regenera — e nao apaga o pacote disponivel, que o
+        # usuario pode estar baixando.
+        db.expire_all()
+        rev = db.get(RevisaoSCORM, rev_id)
+        rev.status = StatusRevisao.CONCLUIDO
+        db.commit()
+        resultado = tarefa_aplicar._tarefa.apply(args=(rev_id,))
+        corpo = resultado.result
+        checar(isinstance(corpo, dict)
+               and corpo.get("redelivery_ignorado") is True,
+               "tarefa reentregue com revisao concluida e IGNORADA",
+               f"resultado={corpo!r}")
+        db.expire_all()
+        rev = db.get(RevisaoSCORM, rev_id)
+        checar(rev.caminho_pacote_revisado == pacote_antes,
+               "o caminho do pacote disponivel nao foi tocado")
+        checar(os.path.exists(pacote_antes),
+               "e o .zip continua em disco")
+
+        # 8e. Fila indisponivel DEPOIS da reivindicacao: o estado volta —
+        # senao a revisao ficaria presa em APLICANDO_AJUSTES sem tarefa
+        # nenhuma, ate o watchdog dos 45 min encerra-la como abandonada.
+        class DelayQueFalha:
+            def delay(self, *args, **kwargs):
+                raise RuntimeError("broker fora do ar (simulado)")
+
+        tasks.aplicar_ajustes_task = DelayQueFalha()
+        r = cli.post(f"/api/v1/revisoes/{rev_id}/aplicar")
+        checar(r.status_code == 503, "fila indisponivel responde 503",
+               f"{r.status_code}: {r.text}")
+        db.expire_all()
+        rev = db.get(RevisaoSCORM, rev_id)
+        checar(rev.status == StatusRevisao.CONCLUIDO,
+               "e o estado reivindicado foi REVERTIDO ao terminal anterior",
+               f"status={rev.status.value}")
+    finally:
+        # As secoes seguintes nao herdam nada desta: duble sincrono de volta
+        # e estado terminal restaurado mesmo se uma checagem falhou no meio.
+        tasks.aplicar_ajustes_task = tarefa_aplicar
+        db.expire_all()
+        rev = db.get(RevisaoSCORM, rev_id)
+        if rev is not None and rev.status != StatusRevisao.CONCLUIDO:
+            rev.status = StatusRevisao.CONCLUIDO
+            db.commit()
+
+
+# ---------------------------------------------------------------------------
 def main() -> int:
     print("=" * 70)
     print("CAMINHO INTEIRO COM DUBLA DE IA - CUSTO ZERO (ROB-1)")
@@ -1373,6 +1540,11 @@ def main() -> int:
         dubla_srt = ProvedorDubla()
         tasks.criar_provedor = lambda *a, **k: dubla_srt
         teste_srt(db, cli, projeto, dubla_srt, tarefa_processar, tarefa_aplicar)
+
+        # Logo apos o SRT de proposito: a secao 8 reusa a revisao concluida
+        # mais recente COM pacote gerado, e as secoes seguintes criam
+        # revisoes sem pacote que mudariam o "mais recente".
+        teste_aplicacao_unica(db, cli, tarefa_aplicar, _usuario)
 
         teste_sem_achado(db, cli, projeto)
         teste_todos_os_lotes_perdidos(db, cli, projeto)

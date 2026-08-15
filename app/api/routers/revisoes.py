@@ -226,6 +226,14 @@ _ESTADOS_EM_ANDAMENTO = frozenset(
     }
 )
 
+# M14 (2026-08-15): os unicos estados a partir dos quais a geracao do pacote
+# pode ser pedida. A reivindicacao atomica do POST /aplicar transiciona
+# SOMENTE a partir deles, por UPDATE condicional conferindo linhas afetadas —
+# leitura+escrita em dois passos e o que abria a janela de corrida, e
+# `with_for_update` nao serve: o SQLite o ignora em silencio (ver o limite de
+# uploads em upload.py).
+_ESTADOS_APLICAVEIS = (StatusRevisao.CONCLUIDO, StatusRevisao.CONCLUIDO_PARCIAL)
+
 # Tempo maximo que uma revisao pode ficar sem concluir antes de ser considerada
 # abandonada. Generoso de proposito: um pacote grande com 40 lotes leva
 # minutos, e encerrar cedo demais mataria trabalho legitimo.
@@ -731,19 +739,83 @@ def aplicar_ajustes(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=detalhe
         )
 
-    registrar_auditoria(
-        db,
-        usuario,
-        AcaoAuditoria.PACOTE_GERAR,
-        recurso=f"revisao:{revisao_id}",
-        detalhe=f"{len(aplicaveis)} aplicaveis de {len(aplicaveis) + len(bloqueados)} aprovados",
+    # M14 (2026-08-15): a reivindicacao do estado e ATOMICA e acontece AQUI,
+    # antes de enfileirar — nao no worker, depois. Ate esta data o endpoint
+    # lia, checava e enfileirava sem escrever nada, e quem gravava
+    # APLICANDO_AJUSTES era a tarefa, depois do `.delay()`: duas requisicoes
+    # na janela geravam duas tarefas sobre a MESMA pasta fixa
+    # (`aplicar_<id>`), com o `limpar_pasta` de uma apagando o trabalho da
+    # outra. Quem afetou 1 linha reivindicou; quem afetou 0 perdeu a corrida.
+    status_anterior = revisao.status
+    # A transacao de LEITURA fecha antes da reivindicacao. As checagens acima
+    # sao consultivas — quem decide e o UPDATE condicional — e a reivindicacao
+    # deve ser uma transacao de ESCRITA propria e curta: no SQLite, transacao
+    # que leu e depois escreve promove a trava com outro escritor ativo (o
+    # worker grava status desta mesma revisao neste mesmo banco) e pode
+    # receber `database is locked` imediato, por desenho anti-deadlock, sem
+    # esperar o busy timeout. No Postgres e inocuo.
+    db.commit()
+    linhas = (
+        db.query(RevisaoSCORM)
+        .filter(
+            RevisaoSCORM.id == revisao.id,
+            RevisaoSCORM.status.in_(_ESTADOS_APLICAVEIS),
+        )
+        .update(
+            {RevisaoSCORM.status: StatusRevisao.APLICANDO_AJUSTES},
+            synchronize_session=False,
+        )
     )
+    db.commit()
+    if linhas == 0:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                "A geracao do pacote ja esta em andamento para esta revisao. "
+                "Aguarde a conclusao."
+            ),
+        )
 
-    # Import local: o router nao deve depender do worker no import, senao subir
-    # a API passaria a exigir o Celery carregado.
-    from app.worker.tasks import aplicar_ajustes_task
+    try:
+        registrar_auditoria(
+            db,
+            usuario,
+            AcaoAuditoria.PACOTE_GERAR,
+            recurso=f"revisao:{revisao_id}",
+            detalhe=f"{len(aplicaveis)} aplicaveis de {len(aplicaveis) + len(bloqueados)} aprovados",
+        )
 
-    aplicar_ajustes_task.delay(revisao_id)
+        # Import local: o router nao deve depender do worker no import, senao
+        # subir a API passaria a exigir o Celery carregado.
+        from app.worker.tasks import aplicar_ajustes_task
+
+        aplicar_ajustes_task.delay(revisao_id)
+    except Exception:
+        # Fila indisponivel (ou qualquer falha entre a reivindicacao e a
+        # publicacao): devolver o estado que existia, senao a revisao fica
+        # presa em APLICANDO_AJUSTES sem tarefa nenhuma ate o watchdog dos
+        # 45 min mata-la. O relatorio esta intacto e tentar de novo resolve.
+        # A reversao e condicional para nao atropelar uma tarefa que, por
+        # alguma via, ja tenha comecado a escrever estado.
+        db.rollback()
+        db.query(RevisaoSCORM).filter(
+            RevisaoSCORM.id == revisao.id,
+            RevisaoSCORM.status == StatusRevisao.APLICANDO_AJUSTES,
+        ).update(
+            {RevisaoSCORM.status: status_anterior}, synchronize_session=False
+        )
+        db.commit()
+        logger.exception(
+            "Revisao %s: falha ao enfileirar a geracao do pacote; estado "
+            "revertido para '%s'.", revisao_id, status_anterior.value,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=(
+                "Nao foi possivel enfileirar a geracao do pacote (fila "
+                "indisponivel). O relatorio esta intacto; tente novamente."
+            ),
+        )
 
     return AplicacaoAceitaOut(
         revisao_id=revisao_id,
