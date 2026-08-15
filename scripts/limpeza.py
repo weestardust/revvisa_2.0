@@ -170,7 +170,21 @@ def limpar_expirados(db, aplicar: bool) -> tuple[int, int]:
     return qtd, bytes_liberados
 
 
-def limpar_pastas_orfas(aplicar: bool) -> tuple[int, int]:
+def _revisoes_vivas(db) -> set[int]:
+    """
+    Ids de revisao que ainda existem no banco. Nada delas pode ser apagado.
+
+    Consulta simples e proposital: a alternativa seria filtrar por expiracao
+    aqui, e ai duas politicas decidiriam a mesma coisa em lugares diferentes.
+    Quem apaga revisao expirada e `limpar_expirados`, que remove as capturas
+    junto. Enquanto a linha existir no banco, a pasta dela nao e orfa.
+    """
+    from app.db.models import RevisaoSCORM     # noqa: PLC0415
+
+    return set(db.scalars(select(RevisaoSCORM.id)))
+
+
+def limpar_pastas_orfas(aplicar: bool, db=None) -> tuple[int, int]:
     """
     Politica 3: pastas de trabalho deixadas por um worker interrompido.
 
@@ -179,12 +193,36 @@ def limpar_pastas_orfas(aplicar: bool) -> tuple[int, int]:
     guardam conteudo do cliente e nao podem ficar residentes em disco
     (RNF-006).
 
-    ATENCAO ao ler: aqui a pasta so e removida quando esta ORFA e velha. As
-    capturas de uma revisao VIVA sao apagadas por `limpar_expirados`, junto do
-    relatorio a que pertencem.
+    A DIFERENCA ENTRE AS DUAS PRIMEIRAS E A TERCEIRA, e ela custou um defeito
+    real (achado em 2026-08-15, antes de aplicar):
+
+    `extract_*` e `aplicar_*` sao pastas de TRABALHO — existem durante uma
+    tarefa e nao deveriam sobreviver a ela. Velha demais = worker morto no meio,
+    e apagar e certo.
+
+    `capturas_<id>` NAO e pasta de trabalho: e o print que o revisor abre ao
+    clicar em "ver a tela", referenciado por `Apontamento.captura_ref`. Ela e
+    velha por natureza — a revisao terminou dias atras e a pasta ficou parada.
+    Ate esta correcao, a funcao removia qualquer `capturas_*` mais velha que
+    `IDADE_MINIMA_PASTA_ORFA_MINUTOS` **sem consultar o banco**, enquanto a
+    docstring afirmava que so removia "quando esta ORFA e velha". A verificacao
+    de orfandade nao existia.
+
+    Efeito medido no momento em que apareceu: a simulacao propunha apagar
+    `capturas_46`, `capturas_49` e `capturas_52` — tres revisoes DENTRO do
+    prazo, uma delas a #49, que e peca da baseline de comparacao de provedores.
+    O revisor abriria "ver a tela" e nao haveria print, sem nada explicando.
+
+    Agora `capturas_<id>` so e removida quando a revisao `<id>` **nao existe
+    mais** no banco. Enquanto ela existir, quem apaga e `limpar_expirados`,
+    junto do relatorio a que a captura pertence.
     """
     if not os.path.isdir(SCORM_TEMP_DIR):
         return 0, 0
+
+    vivas: set[int] = set()
+    if db is not None:
+        vivas = _revisoes_vivas(db)
 
     qtd = bytes_liberados = 0
     limite = _agora() - timedelta(minutes=IDADE_MINIMA_PASTA_ORFA_MINUTOS)
@@ -194,6 +232,14 @@ def limpar_pastas_orfas(aplicar: bool) -> tuple[int, int]:
         caminho = os.path.join(SCORM_TEMP_DIR, nome)
         if not os.path.isdir(caminho):
             continue
+
+        # A trava que faltava. Sem `db` (chamada isolada), o conservador e NAO
+        # apagar captura nenhuma: melhor deixar bytes em disco do que remover o
+        # print de uma revisao viva.
+        if nome.startswith("capturas_"):
+            sufixo = nome[len("capturas_"):]
+            if not sufixo.isdigit() or db is None or int(sufixo) in vivas:
+                continue
         # Idade pela ultima modificacao da propria pasta: um worker ativo
         # continua criando/removendo arquivos dentro dela, o que atualiza o
         # mtime do diretorio. Pasta recente demais pode ser tarefa em
@@ -244,7 +290,7 @@ def main() -> None:
         print(f"   {q2} revisao(oes), {_mb(b2)}")
 
         print("\n3. Pastas de extracao orfas")
-        q3, b3 = limpar_pastas_orfas(args.aplicar)
+        q3, b3 = limpar_pastas_orfas(args.aplicar, db)
         print(f"   {q3} pasta(s), {_mb(b3)}")
 
         print("\n" + "=" * 68)

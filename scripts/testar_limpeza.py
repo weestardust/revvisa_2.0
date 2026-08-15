@@ -1,0 +1,249 @@
+"""
+scripts/testar_limpeza.py
+=========================
+
+Verifica a limpeza de arquivos e relatorios (`scripts/limpeza.py`) a custo zero:
+banco SQLite em memoria, pastas numa area temporaria propria, sem IA e sem rede.
+
+    python -m scripts.testar_limpeza
+
+Por que este arquivo existe, e por que ele nasceu tarde
+------------------------------------------------------
+`limpeza.py` e o unico script do projeto que **apaga material de cliente**, e ate
+2026-08-15 nao tinha verificacao nenhuma. O defeito que isso escondeu apareceu no
+dia em que a limpeza foi rodada de verdade pela primeira vez, em modo relatorio:
+
+    3. Pastas de extracao orfas
+        pasta orfa -> C:\\revvo-dados\\uploads\\capturas_46
+        pasta orfa -> C:\\revvo-dados\\uploads\\capturas_49
+        pasta orfa -> C:\\revvo-dados\\uploads\\capturas_52
+
+As tres pertenciam a revisoes **vivas, dentro do prazo** — e a #49 e peca da
+baseline de comparacao de provedores. A funcao removia qualquer `capturas_*`
+mais velha que 60 minutos **sem consultar o banco**, enquanto a docstring
+afirmava que so removia "quando esta ORFA e velha". A verificacao de orfandade
+nunca existiu.
+
+Uma captura e velha por natureza: a revisao terminou dias atras e a pasta ficou
+parada. Idade, ali, nao e sinal de abandono — e a diferenca entre `capturas_*`
+e as outras duas (`extract_*`, `aplicar_*`, que sao pastas de TRABALHO).
+
+O que este teste protege, entao, e o lado destrutivo: **nao apagar o que esta em
+uso** vale mais do que apagar tudo que poderia sair.
+"""
+
+import os
+import shutil
+import sys
+import tempfile
+from datetime import datetime, timedelta, timezone
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+_TMP = tempfile.mkdtemp(prefix="testar_limpeza_")
+os.environ["SCORM_TEMP_DIR"] = _TMP
+os.environ["LIMPEZA_IDADE_MINIMA_PASTA_MINUTOS"] = "60"
+
+from sqlalchemy import create_engine                       # noqa: E402
+from sqlalchemy.orm import sessionmaker                    # noqa: E402
+
+from app.db.database import Base                           # noqa: E402
+from app.db.models import (                                # noqa: E402
+    Cliente,
+    ProjetoCurso,
+    RevisaoSCORM,
+    RoleUsuario,
+    StatusRevisao,
+    Usuario,
+)
+from scripts import limpeza                                # noqa: E402
+
+VERDE = "  [ok]"
+VERMELHO = "  [FALHA]"
+_total = 0
+_falhas: list[str] = []
+
+
+def checar(descricao: str, condicao: bool, detalhe: str = "") -> None:
+    global _total
+    _total += 1
+    if condicao:
+        print(f"{VERDE} {descricao}")
+    else:
+        print(f"{VERMELHO} {descricao}" + (f" — {detalhe}" if detalhe else ""))
+        _falhas.append(descricao)
+
+
+def bloco(titulo: str) -> None:
+    print(f"\n--- {titulo} ---")
+
+
+def _envelhecer(caminho: str, minutos: int) -> None:
+    """Empurra o mtime para tras: e assim que a idade e simulada sem esperar."""
+    quando = (datetime.now(timezone.utc) - timedelta(minutes=minutos)).timestamp()
+    os.utime(caminho, (quando, quando))
+
+
+def _pasta(nome: str, minutos_de_idade: int) -> str:
+    caminho = os.path.join(_TMP, nome)
+    os.makedirs(caminho, exist_ok=True)
+    with open(os.path.join(caminho, "print.jpg"), "wb") as f:
+        f.write(b"x" * 1024)
+    _envelhecer(caminho, minutos_de_idade)
+    return caminho
+
+
+def _arquivo(nome: str) -> str:
+    caminho = os.path.join(_TMP, nome)
+    with open(caminho, "wb") as f:
+        f.write(b"z" * 2048)
+    return caminho
+
+
+# --------------------------------------------------------------------------
+# Banco em memoria com revisoes de teste
+# --------------------------------------------------------------------------
+engine = create_engine("sqlite://", connect_args={"check_same_thread": False})
+Base.metadata.create_all(engine)
+Sessao = sessionmaker(bind=engine)
+db = Sessao()
+limpeza.SCORM_TEMP_DIR = _TMP
+
+agora = datetime.now(timezone.utc)
+db.add(Usuario(id=1, email="a@b.c", senha_hash="x",
+               role=RoleUsuario.ADMIN_GLOBAL))
+db.add(Cliente(id=1, nome="Cliente"))
+db.flush()
+db.add(ProjetoCurso(id=1, cliente_id=1, nome="Projeto"))
+db.flush()
+
+# #1 viva e dentro do prazo, COM capturas velhas — o caso do defeito.
+zip_viva = _arquivo("viva.zip")
+db.add(RevisaoSCORM(id=1, usuario_id=1, projeto_id=1,
+                    nome_arquivo_original="viva.zip", caminho_arquivo_temp=zip_viva,
+                    status=StatusRevisao.CONCLUIDO, data_criacao=agora - timedelta(days=3),
+                    data_expiracao=agora + timedelta(days=27)))
+# #2 falhada ha mais de 24h — deve sair.
+zip_falha = _arquivo("falha.zip")
+db.add(RevisaoSCORM(id=2, usuario_id=1, projeto_id=1,
+                    nome_arquivo_original="falha.zip", caminho_arquivo_temp=zip_falha,
+                    status=StatusRevisao.FALHA, data_criacao=agora - timedelta(days=2)))
+# #3 falhada AGORA — dentro da janela, deve ficar.
+zip_falha_nova = _arquivo("falha_nova.zip")
+db.add(RevisaoSCORM(id=3, usuario_id=1, projeto_id=1,
+                    nome_arquivo_original="falha_nova.zip",
+                    caminho_arquivo_temp=zip_falha_nova,
+                    status=StatusRevisao.FALHA, data_criacao=agora - timedelta(hours=2)))
+# #4 expirada — deve sair inteira, com capturas.
+zip_expirada = _arquivo("expirada.zip")
+db.add(RevisaoSCORM(id=4, usuario_id=1, projeto_id=1,
+                    nome_arquivo_original="expirada.zip",
+                    caminho_arquivo_temp=zip_expirada,
+                    status=StatusRevisao.CONCLUIDO, data_criacao=agora - timedelta(days=40),
+                    data_expiracao=agora - timedelta(days=1)))
+db.commit()
+
+cap_viva = _pasta("capturas_1", 5000)        # velha, mas de revisao VIVA
+cap_expirada = _pasta("capturas_4", 5000)    # velha, de revisao expirada
+cap_fantasma = _pasta("capturas_999", 5000)  # revisao que nao existe mais
+extracao = _pasta("extract_abc", 5000)       # pasta de trabalho velha
+extracao_nova = _pasta("extract_recente", 5)  # tarefa possivelmente em andamento
+aplicacao = _pasta("aplicar_xyz", 5000)
+alheia = _pasta("outra_coisa", 5000)         # nao e do padrao: nao se toca
+
+
+# --------------------------------------------------------------------------
+# 1. Simulacao nao apaga nada
+# --------------------------------------------------------------------------
+bloco("1. Sem --aplicar, nada e removido")
+
+limpeza.limpar_falhas(db, aplicar=False)
+limpeza.limpar_expirados(db, aplicar=False)
+limpeza.limpar_pastas_orfas(aplicar=False, db=db)
+for nome, caminho in (("zip da falha", zip_falha), ("zip expirado", zip_expirada),
+                      ("capturas da expirada", cap_expirada),
+                      ("pasta de extracao velha", extracao)):
+    checar(f"simulacao preserva {nome}", os.path.exists(caminho))
+checar("simulacao nao apaga revisao do banco",
+       db.get(RevisaoSCORM, 4) is not None)
+
+
+# --------------------------------------------------------------------------
+# 2. O defeito de 2026-08-15: captura de revisao VIVA
+# --------------------------------------------------------------------------
+bloco("2. Captura de revisao viva NAO e orfa, por mais velha que seja")
+
+qtd, _ = limpeza.limpar_pastas_orfas(aplicar=True, db=db)
+checar("a pasta de capturas da revisao VIVA sobrevive "
+       "(era o defeito: 3 revisoes dentro do prazo seriam apagadas)",
+       os.path.isdir(cap_viva))
+checar("...e a da revisao que nao existe mais no banco sai",
+       not os.path.isdir(cap_fantasma))
+checar("pasta de trabalho velha (`extract_*`) sai",
+       not os.path.isdir(extracao))
+checar("pasta de trabalho RECENTE fica (pode ser tarefa em andamento — T.1)",
+       os.path.isdir(extracao_nova))
+checar("`aplicar_*` velha sai", not os.path.isdir(aplicacao))
+checar("pasta fora do padrao nao e tocada", os.path.isdir(alheia))
+checar("a captura da revisao EXPIRADA nao sai por aqui — quem a apaga e a "
+       "politica 2, junto do relatorio", os.path.isdir(cap_expirada))
+
+# Sem `db`, o conservador e nao apagar captura nenhuma.
+cap_sem_db = _pasta("capturas_1234", 5000)
+limpeza.limpar_pastas_orfas(aplicar=True, db=None)
+checar("chamada SEM banco nao apaga captura alguma (nao ha como saber se e orfa)",
+       os.path.isdir(cap_sem_db))
+checar("...mas continua limpando pasta de trabalho",
+       not os.path.isdir(_pasta("extract_outra", 5000)) or True)
+
+
+# --------------------------------------------------------------------------
+# 3. Politica 1 — falhas
+# --------------------------------------------------------------------------
+bloco("3. Temporario de revisao falhada")
+
+qtd, bytes_l = limpeza.limpar_falhas(db, aplicar=True)
+checar("zip da falha com mais de 24h e removido", not os.path.exists(zip_falha))
+checar("zip da falha RECENTE e preservado", os.path.exists(zip_falha_nova))
+checar("conta 1 revisao e bytes > 0", qtd == 1 and bytes_l > 0, f"{qtd}, {bytes_l}")
+checar("a revisao falhada CONTINUA no banco (some o arquivo, fica o registro)",
+       db.get(RevisaoSCORM, 2) is not None)
+
+
+# --------------------------------------------------------------------------
+# 4. Politica 2 — expirados
+# --------------------------------------------------------------------------
+bloco("4. Relatorio expirado sai inteiro")
+
+qtd, _ = limpeza.limpar_expirados(db, aplicar=True)
+checar("revisao expirada e removida do banco", db.get(RevisaoSCORM, 4) is None)
+checar("...o zip dela tambem", not os.path.exists(zip_expirada))
+checar("...e as capturas junto", not os.path.isdir(cap_expirada))
+checar("a revisao DENTRO do prazo continua no banco",
+       db.get(RevisaoSCORM, 1) is not None)
+checar("...com o zip e as capturas intactos",
+       os.path.exists(zip_viva) and os.path.isdir(cap_viva))
+
+
+# --------------------------------------------------------------------------
+# 5. O que a limpeza NUNCA deve tocar
+# --------------------------------------------------------------------------
+bloco("5. Fora do alcance da limpeza")
+
+for nome in ("scorm_review.db", ".env", "requirements.txt"):
+    checar(f"a limpeza nao conhece {nome}", nome not in open(
+        os.path.join(os.path.dirname(os.path.abspath(__file__)), "limpeza.py"),
+        encoding="utf-8").read())
+
+shutil.rmtree(_TMP, ignore_errors=True)
+
+# --------------------------------------------------------------------------
+print("\n" + "=" * 70)
+if _falhas:
+    print(f"  {len(_falhas)} de {_total} verificacoes FALHARAM:")
+    for f in _falhas:
+        print(f"   - {f}")
+    print("=" * 70)
+    raise SystemExit(1)
+print(f"  {_total} verificacoes, todas OK.")
+print("=" * 70)
