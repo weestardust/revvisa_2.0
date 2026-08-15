@@ -10,9 +10,11 @@ que falta. Rode sempre que algo parecer errado.
 Ou, no Windows, duplo clique em `verificar.bat`.
 """
 
+import json
 import os
 import socket
 import sqlite3
+import subprocess
 
 
 VERDE = "  [OK]   "
@@ -492,6 +494,72 @@ def _pasta_de_uploads() -> str:
     return os.getenv("SCORM_TEMP_DIR", os.path.join(tempfile.gettempdir(), "scorms"))
 
 
+def verificar_ci_no_remoto() -> bool:
+    """
+    A ULTIMA execucao da CI em `master` passou?
+
+    Existe por um defeito de 2026-08-15, e a licao nao e a que parecia. A CI
+    ficou VERMELHA por SEIS pushes (12/08 a 15/08) com
+    `no such table: configuracoes_ia`, enquanto a suite local imprimia 35 de 35
+    verdes — um teste novo consultava o banco desta maquina, e a CI nao tem
+    banco nenhum.
+
+    A tentacao era acrescentar aqui um "rodar a suite com banco vazio". Mas **a
+    CI JA E o ambiente sem banco**: ela roda em maquina limpa a cada push, e o
+    sinal existia. O que faltou nao foi verificacao — foi alguem OLHAR o
+    resultado dela. Duplicar a suite localmente resolveria o sintoma daquele
+    caso e nao o problema, que e sinal produzido e nao lido.
+    Por isso esta secao le o status do remoto, em vez de repetir o trabalho.
+
+    Degrada com aviso quando o `gh` nao esta instalado ou nao ha rede: nao ter
+    como perguntar e diferente de estar vermelho, e um diagnostico local nao
+    pode falhar por causa da internet de quem roda.
+    """
+    print("\n10. ULTIMA EXECUCAO DA CI (remoto)")
+    try:
+        saida = subprocess.run(
+            ["gh", "run", "list", "--branch", "master", "--limit", "1",
+             "--json", "conclusion,displayTitle,createdAt"],
+            capture_output=True, text=True, timeout=20, encoding="utf-8",
+            errors="replace",
+        )
+    except (FileNotFoundError, subprocess.TimeoutExpired, OSError):
+        print(f"{AVISO} Nao consegui consultar (o `gh` nao esta instalado ou")
+        print("           nao ha rede). Isto NAO e uma falha — mas confira em")
+        print("           https://github.com/igormag/sistema-revisao-ia/actions")
+        return True
+
+    if saida.returncode != 0 or not saida.stdout.strip():
+        print(f"{AVISO} O `gh` respondeu vazio (sem autenticacao?).")
+        print("           -> rode: gh auth login")
+        return True
+
+    try:
+        dados = json.loads(saida.stdout)[0]
+    except (json.JSONDecodeError, IndexError, KeyError):
+        print(f"{AVISO} Resposta do `gh` em formato inesperado.")
+        return True
+
+    conclusao = (dados.get("conclusion") or "em andamento").lower()
+    titulo = (dados.get("displayTitle") or "")[:52]
+    quando = (dados.get("createdAt") or "")[:16].replace("T", " ")
+
+    if conclusao == "success":
+        print(f"{VERDE} Verde em {quando} — {titulo}")
+        return True
+    if conclusao in ("", "em andamento", "none"):
+        print(f"{AVISO} Ainda rodando ({quando}) — {titulo}")
+        return True
+
+    print(f"{VERMELHO} A CI de `master` esta {conclusao.upper()} ({quando}).")
+    print(f"           commit: {titulo}")
+    print("           -> um passo vermelho ABORTA os seguintes, e eles aparecem")
+    print("              CINZA, nao vermelhos: 5 passos ficaram sem rodar por")
+    print("              seis execucoes em agosto/2026 sem ninguem notar.")
+    print("           -> veja qual passo caiu: gh run view --log-failed")
+    return False
+
+
 def main() -> None:
     print("=" * 68)
     print("DIAGNOSTICO DO AMBIENTE - Revisao Linguistica de SCORM")
@@ -507,6 +575,7 @@ def main() -> None:
         verificar_material_das_revisoes(),
         verificar_css(),
         verificar_env_da_maquina(),
+        verificar_ci_no_remoto(),
     ]
 
     print("\n" + "=" * 68)

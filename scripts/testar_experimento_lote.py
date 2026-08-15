@@ -44,6 +44,22 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+# A tabela de precos e FIXADA aqui, antes de qualquer import de `app`, como o
+# `testar_e2e` faz desde o ROB-1. Sem isso o teste le o `IA_PRECOS_USD` do
+# `.env` de quem roda: na maquina de quem programa ele existe e a estimativa
+# sai um numero; na CI nao existe `.env` nenhum e a estimativa vira `None`,
+# entao a comparacao `e20 > e100` estourava com
+# `TypeError: '>' not supported between instances of 'NoneType' and 'NoneType'`.
+#
+# Segunda ocorrencia da MESMA familia no mesmo dia — a primeira foi o
+# `configuracoes_ia` — e a terceira no projeto, contando o `testar_parecer`.
+# A regra ja estava escrita: **teste nao pode afirmar o estado do ambiente de
+# quem roda.** Fixar o ambiente e mais barato que descobrir isso na CI.
+os.environ["IA_PRECOS_USD"] = (
+    '{"claude-sonnet-5":{"entrada":2,"saida":10,"cache_leitura":0.2,'
+    '"cache_escrita":2.5}}'
+)
+
 from app.services import config_ia as svc_config_ia       # noqa: E402
 from app.services import ia as svc_ia                     # noqa: E402
 from app.worker import tasks                              # noqa: E402
