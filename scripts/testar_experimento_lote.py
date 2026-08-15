@@ -44,10 +44,24 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from app.services import config_ia as svc_config_ia       # noqa: E402
 from app.services import ia as svc_ia                     # noqa: E402
 from app.worker import tasks                              # noqa: E402
 from scripts import experimento_lote as exp               # noqa: E402
 from scripts.regressao_linguistica import carregar        # noqa: E402
+
+# `_revisar_fragmentos` resolve provedor e modelo pelo BANCO (CFG-1). Este teste
+# nao tem banco — e nao deve ter: a maquina de quem programa tem
+# `configuracoes_ia` populada e a CI nao tem tabela nenhuma, entao depender dela
+# faz o mesmo teste passar aqui e falhar la. Foi exatamente o que aconteceu: a
+# CI ficou VERMELHA de 2026-08-12 a 2026-08-15, seis pushes, com
+# `no such table: configuracoes_ia`, enquanto a suite local imprimia 35 de 35
+# verdes. E a armadilha do `testar_parecer`, terceira vez neste projeto.
+#
+# O dublê responde o par fixo do `.env` de referencia. Nao enfraquece o teste:
+# quem prova que a configuracao da TELA chega ao worker e a secao 6 do
+# `testar_e2e`, que tem banco de verdade.
+svc_config_ia.resolver = lambda tipo: ("anthropic", "claude-sonnet-5")
 
 VERDE = "  [ok]"
 VERMELHO = "  [FALHA]"
