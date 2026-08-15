@@ -167,6 +167,18 @@ jobs:
       - name: Limpeza — nao apagar o que esta em uso
         run: python -m scripts.testar_limpeza
 
+      # LOG ESTRUTURADO E REDACAO DE SEGREDO (Etapa 12, fatia 1 — 2026-08-15).
+      # O log passou a carregar `revisao=`, `etapa=` e `req=`, e um filtro
+      # redige chave, token e senha ANTES de imprimir. A verificacao planta
+      # chave real (Anthropic, OpenAI, Google, JWT) no molde E no argumento.
+      #
+      # Inclui a varredura por arvore sintatica que procura conteudo de cliente
+      # passado como argumento de log — foi ela que achou os dois pontos que
+      # imprimiam 80 caracteres do material (ancoragem.py e tasks.py), ambos
+      # corrigidos na mesma rodada.
+      - name: Log estruturado e redacao de segredo
+        run: python -m scripts.testar_log
+
       # Precedência de regras (RF-014) é regra de negócio SILENCIOSA: quando
       # quebra, não há exception nem log vermelho — a IA só passa a receber a
       # recomendação errada. Inclui a trava de regressão do system prompt.

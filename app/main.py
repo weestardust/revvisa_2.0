@@ -25,10 +25,14 @@ from app.core.cabecalhos import CabecalhosDeSeguranca
 
 # Log em nivel INFO: e assim que as mensagens do worker e da auditoria
 # aparecem no terminal.
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
-)
+#
+# Desde 2026-08-15 o formato e estruturado (`app/core/log.py`): cada linha
+# carrega `revisao=`, `etapa=` e `req=` quando o contexto existe, e um filtro
+# redige chave, token e senha ANTES de imprimir. As 149 mensagens do projeto
+# nao foram tocadas — o que mudou e o envelope, nao o texto.
+from app.core import log as log_estruturado   # noqa: E402
+
+log_estruturado.configurar(logging.INFO)
 
 app = FastAPI(
     title="Revisao Linguistica de SCORM",

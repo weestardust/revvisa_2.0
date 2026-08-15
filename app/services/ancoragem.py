@@ -161,7 +161,11 @@ def desserializar(texto: Optional[str]) -> Optional[dict]:
         valor = json.loads(texto)
         return valor if isinstance(valor, dict) else None
     except json.JSONDecodeError:
-        logger.warning("Ancora ilegivel descartada: %.80s", texto)
+        # Tamanho e nao CONTEUDO (Etapa 12, 2026-08-15): a ancora e derivada do
+        # material do cliente, e log nao e lugar de conteudo. O que se perde e
+        # pouco — quem investiga tem o `revisao=` na propria linha e o texto
+        # completo no banco.
+        logger.warning("Ancora ilegivel descartada (%d chars).", len(texto or ""))
         return None
 
 

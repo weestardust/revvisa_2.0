@@ -100,6 +100,7 @@ from app.services import marca as svc_marca
 from app.services import marcacao as svc_marcacao
 from app.services import dicionario as svc_dicionario
 from app.services import ortografia as svc_ortografia
+from app.core import log as svc_log
 from app.services import producao as svc_producao
 from app.services import prompts as svc_prompts
 from app.services import renderizador as svc_render
@@ -2572,10 +2573,15 @@ def _persistir_apontamentos(
             # o log de alarme falso e esconderia os casos que importam.
             if escopo is not EscopoApontamento.VISUAL:
                 nao_localizados += 1
+                # TAMANHO e nao conteudo (Etapa 12, 2026-08-15). Ate aqui esta
+                # linha imprimia 80 caracteres do material do cliente no log.
+                # O diagnostico nao piorou: a linha carrega `revisao=` desde a
+                # correlacao, e o trecho inteiro esta gravado no apontamento —
+                # log com conteudo era conveniencia, nao necessidade.
                 logger.warning(
-                    "Revisao %s: trecho nao localizado em '%s' (%.80s) — "
+                    "Revisao %s: trecho nao localizado em '%s' (%d chars) — "
                     "apontamento mantido no relatorio, mas marcado como nao objetivo.",
-                    revisao.id, arquivo, trecho,
+                    revisao.id, arquivo, len(trecho or ""),
                 )
 
         chave_grupo = _chave_grupo(ap["categoria"], trecho, ap["sugestao"])
@@ -2742,6 +2748,13 @@ def processar_scorm_task(self, tarefa_id: int) -> dict:
         Resumo para o result backend (diagnostico). A fonte de verdade do
         estado e sempre a tabela `revisoes_scorm`.
     """
+    # Correlacao (Etapa 12, fatia 1): a partir daqui toda linha de log desta
+    # tarefa sai com `revisao=<id>`, sem que nenhuma das 149 chamadas precise
+    # mudar. E `contextvars`, entao atravessa as threads do paralelismo de IA
+    # sem misturar revisoes.
+    svc_log.definir_revisao(tarefa_id)
+    svc_log.definir_etapa("inicio")
+
     db = SessionLocal()
     revisao: RevisaoSCORM | None = None
     # Pasta de trabalho exclusiva desta tarefa — id na raiz configurada.
@@ -2802,6 +2815,7 @@ def processar_scorm_task(self, tarefa_id: int) -> dict:
         # ---------------------------------- 3-4. Varredura + extracao
         _abortar_se_cancelada(tarefa_id, "apos descompactar")
         definir_detalhe(tarefa_id, "Lendo os arquivos do curso")
+        svc_log.definir_etapa("extracao")
         fragmentos = _varrer_e_extrair(pasta_extracao, formato)
         logger.info(
             "Revisao %s: %d fragmentos extraidos de '%s'.",
@@ -2822,6 +2836,7 @@ def processar_scorm_task(self, tarefa_id: int) -> dict:
         # MARCACAO que o extrator de JS entrega como texto: medido comparando
         # tres revisoes do mesmo curso, 23 das 45 linhas do relatorio do Gemini
         # (51%) eram nome de classe CSS apontado como erro de ortografia.
+        svc_log.definir_etapa("filtros")
         fragmentos, ignorados = svc_producao.separar(
             fragmentos,
             detectores=(
@@ -2892,6 +2907,7 @@ def processar_scorm_task(self, tarefa_id: int) -> dict:
             # deixaria a revisao sem registro caso a IA falhasse — e a pergunta
             # "com qual prompt isto rodou?" e justamente a que se faz quando o
             # resultado surpreende. Mesma decisao de `ia_provedor`/`ia_modelo`.
+            svc_log.definir_etapa("ia")
             versao_prompt = svc_prompts.normalizar(os.getenv("IA_PROMPT_VERSAO"))
             revisao.prompt_versao = versao_prompt
             db.commit()
