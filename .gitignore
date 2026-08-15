@@ -56,6 +56,19 @@ extract_*/
 backups/
 dados-cliente/
 
+# --- Saidas das ferramentas de medicao (2026-08-15) ------------------------
+# `outputs/` e `.tmp_alpha_review/` nasceram durante a medicao da Operacao
+# Alpha e guardam TRECHOS DO CURSO do cliente: a planilha de marcacao, o
+# `.ndjson` de inspecao e o `values.json` da conferencia visual.
+#
+# Entram como PASTA pelo motivo escrito seis linhas acima, e desta vez o
+# defeito ja tinha acontecido: `*.png` cobria os prints, `*.xlsx` cobria a
+# planilha, e `values.json` e `*.inspect.ndjson` — que carregam o mesmo texto
+# — nao eram cobertos por nada. Extensao protege o que alguem lembrou de
+# listar; pasta protege o que ainda vai ser criado ali.
+outputs/
+.tmp_alpha_review/
+
 # Capturas de tela geradas pela renderizacao (P3) e prints extraidos do DOCX
 # de traducao. Sao pedacos do curso do cliente em forma de imagem — mesma
 # proibicao do pacote que os originou.
