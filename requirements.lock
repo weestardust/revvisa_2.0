@@ -1,0 +1,84 @@
+# LOCK do ambiente que produziu as medicoes desta semana.
+#
+# Gerado em 2026-08-15 com `pip freeze` do `.venv` desta maquina — o mesmo que
+# rodou a baseline do prompt v1 (recall 47,8%, precisao 79,4%), o experimento de
+# tamanho de lote (US$ 7,15, 12 execucoes) e a comparacao v1 x v2 (US$ 2,28).
+#
+# PARA QUE SERVE, e o que ele NAO e
+# ---------------------------------
+# Ele nao substitui o `requirements.txt`: aquele declara o que o projeto PEDE,
+# este congela o que ele RECEBEU. Instalar por aqui reproduz o ambiente exato:
+#
+#     pip install -r requirements.lock
+#
+# Por que importa aqui, e nao e cerimonia: medido em 2026-08-15, uma instalacao
+# limpa feita no mesmo dia trouxe **8 dos 15 pacotes principais em versao
+# diferente** — fastapi 0.140.13 -> 0.141.1, starlette 1.3.1 -> 1.6.0,
+# anthropic 0.120.2 -> 0.122.0, sqlalchemy 2.0.51 -> 2.0.52, entre outros. A
+# suite passou nos dois (32 de 32), entao hoje isso e risco e nao defeito. Mas a
+# comparacao v1 x v2 mediu diferenca de 2,2 pontos de recall com 6 a 9 pontos de
+# ruido: mudar a biblioteca do cliente de IA no meio de uma serie de medicoes
+# tornaria os numeros incomparaveis, e ninguem saberia dizer se a diferenca veio
+# do prompt ou da versao.
+#
+# QUANDO REGERAR: depois de uma atualizacao deliberada, uma familia por vez, com
+# a suite verde. Nunca em massa.
+
+alembic==1.18.5
+amqp==5.3.1
+annotated-doc==0.0.5
+annotated-types==0.8.0
+anthropic==0.120.2
+anyio==4.14.2
+bcrypt==4.0.1
+beautifulsoup4==4.15.0
+billiard==4.2.4
+celery==5.6.3
+certifi==2026.7.22
+click==8.4.2
+click-didyoumean==0.3.1
+click-plugins==1.1.1.2
+click-repl==0.3.0
+colorama==0.4.6
+distro==1.9.0
+docstring_parser==0.18.0
+et_xmlfile==2.0.0
+fastapi==0.140.13
+greenlet==3.5.4
+h11==0.16.0
+httpcore==1.0.9
+httptools==0.8.0
+httpx==0.28.1
+idna==3.18
+jiter==0.16.0
+kombu==5.6.2
+Mako==1.3.12
+MarkupSafe==3.0.3
+openpyxl==3.1.5
+packaging==26.2
+passlib==1.7.4
+pillow==12.3.0
+prompt_toolkit==3.0.53
+pydantic==2.13.4
+pydantic_core==2.46.4
+PyJWT==2.13.0
+python-dateutil==2.9.0.post0
+python-dotenv==1.2.2
+python-multipart==0.0.32
+PyYAML==6.0.3
+redis==8.0.1
+six==1.17.0
+sniffio==1.3.1
+soupsieve==2.9.1
+spylls==0.1.7
+SQLAlchemy==2.0.51
+starlette==1.3.1
+typing-inspection==0.4.2
+typing_extensions==4.16.0
+tzdata==2026.3
+tzlocal==5.4.4
+uvicorn==0.51.0
+vine==5.1.0
+watchfiles==1.2.0
+wcwidth==0.8.2
+websockets==16.1.1

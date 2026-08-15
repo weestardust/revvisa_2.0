@@ -27,6 +27,24 @@ beautifulsoup4>=4.12
 anthropic>=0.116            # se o parametro output_config falhar,
                             # atualize com: pip install -U anthropic
 
+# --- Dependencias DIRETAS que chegavam de carona (declaradas em 2026-08-15)
+# As quatro abaixo sao importadas pelo nosso codigo e nao estavam aqui: vinham
+# como dependencia transitiva de outro pacote. Funciona ate o dia em que o
+# pacote intermediario troca de implementacao — e ai quebra sem que nada no
+# `requirements.txt` explique por que.
+#
+# `websockets` era o caso mais fragil: e um EXTRA de `uvicorn[standard]`, ou
+# seja, a captura de tela do sistema (renderizador por CDP) dependia de um
+# opcional de um pacote de servidor web. Instalar `uvicorn` sem `[standard]`
+# deixaria o renderizador sem transporte, e a mensagem de erro nao diria isso.
+#
+# Nenhuma versao foi alterada nesta rodada: sao os mesmos limites minimos que o
+# ambiente ja atendia, so que agora ditos em voz alta.
+httpx>=0.27          # Gemini, OpenAI, renderizador e baixador falam HTTP direto
+websockets>=12       # renderizador: Chrome DevTools Protocol
+pydantic>=2.7        # schemas da API, usados diretamente nos routers
+starlette>=0.37      # middleware ASGI de cabecalhos (SEG-4)
+
 # --- Exportacao do relatorio ---------------------------------------------
 openpyxl>=3.1
 
@@ -56,3 +74,18 @@ spylls>=0.1.7
 # desperdicio: antes de 2026-08-05 elas iam para a IA e eram descartadas, e o
 # revisor recebia achado visual sem print.
 Pillow>=10.0
+
+# --- Driver do PostgreSQL: NAO instalado, e a ausencia e deliberada ---------
+# O `.env.example` documenta Postgres como destino (a §6c do plano de evolucao
+# trata da migracao), e nenhum driver esta instalado: `psycopg`, `psycopg2` e
+# `asyncpg` foram os tres conferidos em 2026-08-15, todos ausentes. Migrar hoje
+# pararia na primeira conexao.
+#
+# Nao entra como dependencia obrigatoria porque instalar um driver de banco que
+# ninguem usa custa build no Windows e nao compra nada. Quando a migracao
+# acontecer, o comando e:
+#
+#     pip install "psycopg[binary]>=3.2"
+#
+# e esta linha vira dependencia normal. Registrado aqui, e nao so no plano,
+# porque e aqui que alguem vai procurar no dia do deploy.
