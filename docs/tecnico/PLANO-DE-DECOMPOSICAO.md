@@ -65,6 +65,50 @@ pontos de chamada, e o único formato aceito que **não é container** — não 
 por `zipfile`, por varredura de pasta nem pelos filtros de arquivo ignorado.
 Serve de prova do padrão a custo mínimo.
 
+**Resultado medido**, contra a linha de base congelada **antes** do primeiro
+movimento:
+
+| | antes | depois |
+|---|---:|---:|
+| `tasks.py` (linhas do arquivo) | 3.443 | **3.307** |
+| cobertura **total** de `app/` | 84,2% | **84,2%** |
+| linhas cobertas | 7.602 | **7.607** |
+| módulos medidos | 43 | 44 |
+| `app/services/extracao/srt.py` | — | **87,0%** (47/54) |
+| `app/worker/tasks.py` | 61,0% (860/1409) | 60,1% (818/1360) |
+| `testar_legendas` | 26 | **32** |
+
+**A queda de 0,9 ponto no `tasks.py` é aritmética, não perda de verificação**, e
+vale explicar porque um número caindo costuma ser lido como regressão: saíram 49
+linhas executáveis, das quais **42 eram cobertas** — um bloco a 86%, muito acima
+da média de 61% do arquivo. Tirar da média algo acima da média baixa a média. A
+prova de que nada deixou de ser exercitado é o **total**, que subiu: 7.602 →
+7.607 linhas cobertas.
+
+**O ganho não foi mover 137 linhas — foi desfazer um ciclo.** `pacote.py`
+importava `_RE_SRT_TEMPO`, `_NOME_SRT_INTERNO` e `_ler_texto_srt` **de dentro
+das funções que os usavam**, e o comentário no código dizia o motivo: `tasks.py`
+importa `pacote.py`, então um import no topo fecharia o ciclo. Com o `.srt` em
+módulo próprio o ciclo não existe mais, e os três subiram para o topo — que é
+onde a dependência se enxerga.
+
+**Três mutações, três acusadas — e a segunda passou verde na primeira
+tentativa.** A cópia esquecida no worker foi acusada por duas verificações, e
+quebrar a regex do módulo novo derrubou o teste logo na detecção (prova de que
+ele exercita o módulo novo, não um resto). Mas a sonda de isolamento, que só
+**importava** o módulo, ficou **verde** com `from app.worker.tasks import ...`
+escrito **dentro** de `extrair`: import adiado não aparece em `sys.modules`
+enquanto a função não roda. E o padrão não era hipotético — era exatamente o que
+o `pacote.py` fazia até esta rodada. A sonda passou a **executar as quatro
+funções** antes de perguntar, e aí acusou.
+
+**Achado do levantamento, e a lição vale para as próximas extrações:** a busca
+inicial procurou pelas **funções** (`_extrair_de_srt`, `_varrer_srt`…) e não
+pelas **constantes**, então `_RE_SRT_TEMPO` em `pacote.py` não apareceu — e o
+worker quebrou no primeiro teste depois da remoção. Quem for extrair o próximo
+formato procura os dois, e procura também **import dentro de função**, que
+nenhuma leitura do topo do arquivo revela.
+
 ### 2ª — extração dos demais formatos → `app/services/extracao/`
 
 `html.py`, `js.py`, `json.py`, `pptx.py`, `docx.py`, `storyline.py`, com
@@ -142,8 +186,9 @@ mesmo resultado no dia da cópia, que é exatamente quando ninguém procura.
 - **não muda prompt, schema, rotas, ordem do pipeline nem contrato de API** —
   era exigência do pedido, e é o que permite atribuir qualquer variação de
   medição ao movimento e não a outra coisa;
-- **não apaga código morto encontrado no caminho.** Achado registrado: `_EXT_SRT`
-  (`tasks.py:171`) está definido e **nunca é lido** em lugar nenhum da árvore.
-  Vai junto com a 2ª extração, para o diff desta rodada continuar sendo só
-  movimento;
+- **não apaga código morto de outros blocos.** O que saiu junto foi só o que
+  pertencia ao bloco extraído: `_EXT_SRT` (`tasks.py:171`) estava definido e
+  **nunca era lido** em lugar nenhum da árvore, e não foi recriado no módulo
+  novo — recriar seria mover lixo de lugar. Código morto de outros formatos fica
+  onde está até a rodada que os move;
 - **não fatia o `app.js`**, pelo motivo da §3.

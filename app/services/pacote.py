@@ -38,6 +38,14 @@ from bs4 import BeautifulSoup
 from app.db.models import AjusteAplicado, Apontamento, RevisaoSCORM
 from app.services import ancoragem
 from app.services.ancoragem import ErroAplicacao
+# Ate 2026-08-15 estes dois nomes eram importados DE DENTRO das funcoes que os
+# usam, e o comentario de la dizia o motivo: `tasks.py` importa este modulo, e
+# um import no topo fecharia o ciclo. A extracao do `.srt` (ARQ-1, Etapa 13)
+# desfez o ciclo — `extracao/srt.py` nao importa `pacote.py` —, entao o import
+# volta para o topo, que e onde se enxerga a dependencia.
+from app.services.extracao.srt import NOME_INTERNO as _NOME_SRT_INTERNO
+from app.services.extracao.srt import RE_TEMPO as _RE_SRT_TEMPO
+from app.services.extracao.srt import ler_texto as _ler_texto_srt
 
 logger = logging.getLogger(__name__)
 
@@ -91,8 +99,6 @@ def _ler_arquivo(caminho_abs: str, e_html: bool) -> tuple[str, str]:
         # Mesma funcao que o extrator usou (Fase 1): uma legenda em latin-1
         # lida como utf-8 tolerante viraria U+FFFD e seria recusada logo
         # abaixo, quando na verdade o arquivo e perfeitamente valido.
-        from app.worker.tasks import _ler_texto_srt
-
         conteudo, encoding = _ler_texto_srt(caminho_abs)
     else:
         encoding = "utf-8"
@@ -175,8 +181,6 @@ def _validar_srt(antes: str, depois: str) -> None:
     Note que o TEXTO das falas nao e comparado: mudar as falas e exatamente o
     que se pediu.
     """
-    from app.worker.tasks import _RE_SRT_TEMPO
-
     tempos_antes = _RE_SRT_TEMPO.findall(antes)
     tempos_depois = _RE_SRT_TEMPO.findall(depois)
     if tempos_antes != tempos_depois:
@@ -302,8 +306,6 @@ def _entregar_srt(pasta: str, destino: str) -> None:
     que ele ainda tenha linha de tempo — um arquivo vazio ou truncado por
     falha de escrita nao pode ser entregue como legenda revisada.
     """
-    from app.worker.tasks import _RE_SRT_TEMPO, _NOME_SRT_INTERNO
-
     origem = os.path.join(pasta, _NOME_SRT_INTERNO)
     if not os.path.isfile(origem):
         raise ErroPacote("a legenda ajustada nao foi encontrada na pasta de trabalho")

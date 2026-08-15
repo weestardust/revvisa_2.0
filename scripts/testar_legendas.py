@@ -255,6 +255,91 @@ def main() -> int:
         except ErroPacote as e:
             checar(True, "recusa entregar arquivo sem linha de tempo", str(e)[:70])
 
+        # -------------------------------------------------------------------
+        # 7. A EXTRACAO SAIU DO WORKER (ARQ-1 / Etapa 13, 2026-08-15)
+        # -------------------------------------------------------------------
+        # O defeito classico da decomposicao e copiar e esquecer de apagar o
+        # original: as duas copias vivem, alguem edita UMA, e elas divergem em
+        # silencio — nenhum teste acusa, porque cada uma passa sozinha.
+        #
+        # Igualdade de resultado nao pega isso: duas copias iguais dao o mesmo
+        # resultado no dia da copia, que e exatamente quando ninguem procura.
+        # Por isso a trava e IDENTIDADE DE OBJETO — `tasks._extrair_de_srt` tem
+        # de SER a funcao do modulo novo, nao uma igual a ela.
+        #
+        # E a ausencia da implementacao no worker e conferida por ARVORE
+        # SINTATICA, nao por `in fonte`: este projeto ja teve tres mutacoes
+        # passando verdes contra grep de fonte (v3.0, v3.2, v3.6), sempre pelo
+        # mesmo motivo — a string sobrevive num comentario, num docstring ou
+        # noutro bloco, e a leitura nunca acontece.
+        import ast
+        import subprocess
+
+        from app.services.extracao import srt as mod_srt
+        from app.worker import tasks as mod_tasks
+
+        for nome_antigo, funcao_nova in (
+            ("_parece_srt", mod_srt.detectar),
+            ("_ler_texto_srt", mod_srt.ler_texto),
+            ("_extrair_de_srt", mod_srt.extrair),
+            ("_varrer_srt", mod_srt.varrer),
+        ):
+            checar(
+                getattr(mod_tasks, nome_antigo) is funcao_nova,
+                f"tasks.{nome_antigo} E a funcao do modulo novo (nao uma copia)",
+            )
+
+        with open(mod_tasks.__file__, encoding="utf-8") as f:
+            arvore = ast.parse(f.read(), mod_tasks.__file__)
+        definidas = {
+            no.name
+            for no in ast.walk(arvore)
+            if isinstance(no, (ast.FunctionDef, ast.AsyncFunctionDef))
+        }
+        sobreviventes = definidas & {
+            "_parece_srt", "_ler_texto_srt", "_extrair_de_srt", "_varrer_srt"
+        }
+        checar(
+            not sobreviventes,
+            "a implementacao NAO ficou duplicada no worker",
+            f"ainda definidas la: {sorted(sobreviventes)}" if sobreviventes else "",
+        )
+
+        # E o ponto da decomposicao, que nenhuma das verificacoes acima alcanca:
+        # o modulo novo FUNCIONA SEM O WORKER. Comparar os resultados das duas
+        # nao provaria nada — sao a mesma funcao por identidade, entao a
+        # igualdade e tautologica. O que prova e rodar num processo LIMPO e
+        # exigir que `app.worker.tasks` nao tenha vindo junto: e a diferenca
+        # entre ter movido o texto e ter movido a dependencia.
+        #
+        # A sonda EXECUTA as quatro funcoes antes de perguntar, e nao apenas
+        # importa o modulo. A primeira versao so importava, e uma mutacao
+        # passou VERDE com `from app.worker.tasks import ...` escrito DENTRO de
+        # `extrair`: import adiado nao aparece em `sys.modules` enquanto a
+        # funcao nao roda. E o padrao nao e hipotetico — era exatamente o que
+        # `pacote.py` fazia ate esta rodada, por causa do ciclo que a extracao
+        # acabou de desfazer.
+        codigo_sonda = (
+            "import os, sys, tempfile\n"
+            "from app.services.extracao import srt\n"
+            "d = tempfile.mkdtemp()\n"
+            "p = os.path.join(d, srt.NOME_INTERNO)\n"
+            "open(p, 'w', encoding='utf-8').write("
+            "'1\\n00:00:01,000 --> 00:00:04,000\\numa fala\\n\\n')\n"
+            "srt.detectar(p); srt.ler_texto(p); srt.extrair(p, 'x'); srt.varrer(d)\n"
+            "print('app.worker.tasks' in sys.modules)\n"
+        )
+        sonda = subprocess.run(
+            [sys.executable, "-c", codigo_sonda],
+            capture_output=True, text=True,
+            cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+        )
+        checar(
+            sonda.stdout.strip() == "False",
+            "o modulo novo carrega SEM arrastar o worker junto",
+            (sonda.stdout + sonda.stderr).strip()[:120],
+        )
+
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
