@@ -7,6 +7,17 @@
 > **Esta rodada planeja. Não migra nada.** Verificações rodadas antes: `testar_banco` (30),
 > `testar_auth` (97), `testar_falhas` (121), `verificar_env` (3) — todas verdes.
 
+> **Atualizado em 2026-08-15 (rodada seguinte à escrita):** fusão dos itens de uma
+> auditoria externa, **com cada alegação conferida no código antes de entrar** — uma
+> confirmada inteira (virou o M14), quatro parciais e duas falsas nas consequências.
+> O que a auditoria alegou e o código desmentiu fica registrado **dentro do item
+> correspondente**, para este plano nunca mandar consertar o que já existe: o
+> delete-before-insert já protege `AjusteAplicado` e apontamentos contra duplicação
+> (achados W.1/W.3), o worker não grava auditoria, os dois uploads já marcam `Falha`
+> e devolvem 503 quando o enfileiramento falha, e **outbox transacional foi recusado
+> por desproporção à escala atual** (o M15 é um reconciliador). Itens novos:
+> **M14–M20**. Enriquecidos: **M3, M8, M9**. A ordem da §4 foi refeita.
+
 ## 1. O que existe hoje, medido
 
 | Peça | Hoje | Pronto para produção? |
@@ -101,6 +112,32 @@ Formato: **motivo · dependências · risco · critério de aceite · teste · r
   (`DATABASE_URL`). **Não apagar o arquivo `.db` por pelo menos 30 dias depois do corte.**
 - **Esforço:** M.
 
+**Conferido no código em 2026-08-15, para o corte não descobrir na hora:**
+
+- **o ORM já é portável** — `database.py` lê `DATABASE_URL` do ambiente, o listener de
+  PRAGMA é guardado por `isinstance` (vira no-op no Postgres), o `render_as_batch` do
+  `alembic/env.py` é **condicionado ao dialeto**, e todos os índices parciais já trazem
+  `sqlite_where` **e** `postgresql_where`. A portabilidade do ORM **não elimina** os
+  três problemas abaixo — eles moram nas migrações, no backup e nos testes;
+- **cinco migrações usam `recreate="always"` para mudar enum** (`c0a844379d17`,
+  `d3cbc6e0a5ed`, `77b8955661a3`, `8f2c1a4b7d90`, `c660e12d3a5c`). No SQLite isso troca
+  o CHECK; no Postgres o enum é **tipo nativo**, e recriar a tabela não acrescenta
+  rótulo ao tipo — num Postgres virgem, `upgrade head` ou falha ou entrega um esquema em
+  que 15 valores de `AcaoAuditoria` (as 14 ações do P1.6 mais `guia.enviar`) **não
+  existem no tipo**, e a auditoria falha na primeira gravação. Duas saídas mapeadas, a
+  decidir **antes** de qualquer corte: `ALTER TYPE ... ADD VALUE` por dialeto nessas
+  cinco, ou `native_enum=False` em `models.py` (VARCHAR + CHECK — uma linha, abrindo mão
+  do tipo nativo que a docstring do modelo cita como garantia);
+- **o driver diverge entre três lugares**: o `requirements.txt` recomenda psycopg3
+  (`postgresql+psycopg://`) e o `.env.example`/`database.py` exemplificam psycopg2
+  (`postgresql+psycopg2://`). Escolher **um** e alinhar os três — a URL não é
+  intercambiável;
+- **a suíte certificaria o banco errado**: 16 scripts de teste fixam `sqlite://` e a CI
+  não tem serviço Postgres (medido em 2026-08-15). Sem parametrizar a URL desses scripts
+  e acrescentar o serviço na CI, a migração fica sem rede **exatamente onde os dois
+  bancos divergem** (enum, CHECK, FK, `ILIKE`, `with_for_update` — que no SQLite é
+  ignorado em silêncio e no Postgres passa a travar de verdade).
+
 **Sobre "banco na nuvem" (o que você citou):** um Postgres gerenciado (RDS, Cloud SQL,
 Neon, Supabase) resolve backup automático, réplica e atualização de versão — e traz três
 coisas que precisam de decisão explícita: **latência** (cada consulta atravessa a internet;
@@ -190,6 +227,11 @@ pena quando não há quem opere.
 - **Rollback:** não se aplica.
 - **Esforço:** P–M.
 
+**Nota de 2026-08-15:** o `backup.py` atual **recusa URL não-SQLite por desenho** (a
+mensagem manda usar `pg_dump`) e usa `sqlite3.Connection.backup()` + PRAGMAs. O
+substituto para Postgres é **escrita nova, não adaptação** — entra no escopo do M3/M8,
+não como surpresa do dia do corte.
+
 ---
 
 ### M9 — Liveness e readiness
@@ -207,6 +249,10 @@ pena quando não há quem opere.
 - **Teste:** derrubar o Redis e conferir 503 em `/ready` e 200 em `/health`.
 - **Rollback:** remover a rota.
 - **Esforço:** P.
+
+**Enriquecido em 2026-08-15:** "worker vivo" deve **reusar a batida** que o
+`progresso.py` já grava — nenhuma sonda nova —, e o `/ready` responde do cache curto.
+As duas decisões saem de graça do que existe.
 
 ---
 
@@ -265,14 +311,196 @@ volume e a exposição, mantendo o que o revisor consulta.
   restaurar, quanto tempo leva, quem avisa o cliente, e o que se perde no pior caso.
 - **Esforço:** P — mas depende de M8 estar pronto e testado.
 
-## 4. Ordem recomendada
+---
+
+### M14 — Aplicação única e transição atômica (novo, 2026-08-15)
+
+- **Motivo:** conferido no código — `POST /revisoes/{id}/aplicar` lê, checa e enfileira
+  **sem nunca escrever estado**; quem grava `APLICANDO_AJUSTES` é o worker, depois do
+  `.delay()`. O 409 só protege contra a requisição que chega **depois** dessa gravação;
+  na janela, duas requisições geram duas tarefas que trabalham na **mesma pasta fixa**
+  (`aplicar_{id}`) e ambas chamam `limpar_pasta` — **uma apaga o trabalho da outra**. E
+  `aplicar_ajustes_task` não tem a guarda de redelivery que `processar_scorm_task`
+  ganhou no W.1.
+- **O que a auditoria alegou e o código desmente** (registrado para ninguém "consertar"
+  de novo): redelivery **não** duplica `AjusteAplicado` nem apontamentos — o
+  delete-before-insert é deliberado (W.1/W.3) — e o worker **não grava auditoria**. O
+  furo é a corrida e a pasta compartilhada, não duplicação de linha.
+- **Dependências:** nenhuma.
+- **Risco:** médio — a transição atômica tem de valer em SQLite **e** Postgres. O
+  desenho é `UPDATE ... WHERE status IN (...)` conferindo linhas afetadas, **não** lock
+  de leitura: `with_for_update` é ignorado em silêncio no SQLite, como o próprio código
+  do limite de uploads documenta.
+- **Critério de aceite:** dez requisições concorrentes de `aplicar` geram **uma** tarefa
+  e nove 409; redelivery da tarefa de aplicação com revisão já concluída não regenera o
+  pacote.
+- **Teste:** seção nova no `testar_e2e` (ou script próprio) com requisições
+  concorrentes; validado por mutação — remover a condição do UPDATE tem de deixar
+  vermelho.
+- **Rollback:** reverter o commit; nenhuma migração envolvida.
+- **Esforço:** P–M.
+
+---
+
+### M15 — Reconciliador da publicação (novo, 2026-08-15)
+
+- **Motivo:** a ordem é commit → `.delay()` nos três pontos que enfileiram. Os dois
+  uploads **já tratam** a falha do `.delay()` — revisão vira `Falha`, arquivo removido,
+  503 — o que a auditoria externa não viu e fica registrado aqui. O resíduo real: o
+  processo web morrer **entre** o commit e a publicação deixa revisão `Pendente` sem
+  tarefa, e o watchdog só roda quando alguém faz polling do `/status`.
+- **Decisão registrada:** outbox transacional foi avaliado e **recusado por
+  desproporção** — na escala atual, um reconciliador entrega a mesma garantia com um
+  décimo do código.
+- **Desenho:** varredura **idempotente** de revisões em estado não-terminal sem batida
+  há mais de N minutos — re-enfileira **uma vez** ou encerra como `Falha` com a causa
+  escrita. Idempotente **por estado** (a segunda passada não re-enfileira o que a
+  primeira já tratou), acionável pelo caminho do watchdog existente e por comando
+  operacional.
+- **Dependências:** **M17** — sem a escrita condicional de status, o reconciliador pode
+  brigar com um worker atrasado.
+- **Critério de aceite:** matar o processo entre commit e publicação (simulado) → a
+  revisão termina reconciliada; rodar o reconciliador duas vezes seguidas não duplica
+  tarefa.
+- **Teste:** dublê de fila (sem Redis real na CI); mutação na condição de idempotência.
+- **Rollback:** desligar a varredura.
+- **Esforço:** P.
+
+---
+
+### M16 — `visibility_timeout` e time limits explícitos (novo, 2026-08-15)
+
+- **Motivo:** medido — `broker_transport_options` não é definido, então vale o padrão do
+  transporte Redis: **3.600 s**. O projeto já registrou revisão legítima de ~55 min
+  (a #43); tarefa que passe de 1 h é **reentregue pelo broker enquanto a primeira ainda
+  roda** — com `task_acks_late=True`, esse é o caminho normal, e o consumo é somado duas
+  vezes. A soma em redelivery é deliberada (as duas execuções gastaram dinheiro de
+  verdade); o que este item ataca é a **ocorrência** do redelivery, não a contabilidade.
+  `task_time_limit`/`soft_time_limit` também não existem (conferido em 2026-08-15).
+- **Mudança:** `visibility_timeout` dimensionado acima da tarefa legítima mais longa
+  (com folga, ex.: 3×); `soft_time_limit` e `time_limit` dimensionados
+  **separadamente** — o soft permite gravar a causa e encerrar como `Falha` explicável;
+  o hard é a rede contra processo pendurado.
+- **Dependências:** config, nenhuma; o encerramento pelo soft precisa do **M17** para
+  gravar estado sem regressão.
+- **Critério de aceite:** tarefa longa **saudável** (simulada acima do limiar) termina
+  **sem redelivery paralelo**; tarefa que estoura o soft grava causa e vira `Falha`,
+  não silêncio.
+- **Teste:** unidade sobre a config (valores presentes e coerentes: soft < hard <
+  visibility) + dublê para o caminho do soft. A tarefa longa de verdade é ensaio de
+  homologação, não de CI.
+- **Rollback:** remover as chaves de config.
+- **Esforço:** P.
+
+---
+
+### M17 — Estados terminais não regridem (novo, 2026-08-15)
+
+- **Motivo:** conferido — `_atualizar_status` atribui e commita **sem olhar o estado
+  atual**. Duas consequências reais, as duas medidas no código: o worker que termina
+  depois de um cancelamento **sobrescreve a `Falha` com `Concluido`** (o sinal de
+  cancelar vive só no Redis, com TTL de 6 h — o worker nunca relê o status do banco), e
+  a `Falha` gravada pelo watchdog é igualmente sobrescrita por uma conclusão atrasada.
+- **Mudança:** escrita condicional num ponto único — estado terminal **não regride**, e
+  o conflito vira log, não exceção — e o worker passa a **reler o cancelamento de fonte
+  durável**: o Redis acelera, o banco decide.
+- **Dependências:** nenhuma. M15 e M16 dependem dele.
+- **Critério de aceite:** cancelar + Redis reiniciado → a revisão permanece `Falha`
+  mesmo com o worker concluindo depois; watchdog encerra → conclusão tardia não regride
+  o status e o conflito aparece no log.
+- **Teste:** seções novas no `testar_falhas` (o dublê de Redis já existe lá); mutação —
+  remover a condição da escrita deixa vermelho.
+- **Rollback:** reverter o commit.
+- **Esforço:** P–M.
+
+---
+
+### M18 — Retentativa simétrica e causa na perda parcial (novo, 2026-08-15)
+
+- **Motivo:** a retentativa por lote **existe** — 3 tentativas com backoff exponencial —
+  outra alegação da auditoria que o código desmente pela metade. O que é real
+  (conferido em 2026-08-15): ela é **assimétrica** — Gemini e OpenAI retentam
+  429/500/502/503/504; na Anthropic esses status **não estão** em `ERROS_TRANSIENTES`
+  (ficam por conta do retry interno do SDK e, esgotado ele, o lote morre de vez). E as
+  causas por lote que o OBS-1 coleta são **descartadas na perda parcial** — só chegam à
+  tela quando todos os lotes caem; num `Concluido Parcial` a causa morre no log.
+- **Mudança:** incluir os status transientes da Anthropic no conjunto (coordenado com o
+  retry do SDK, para não multiplicar esperas); persistir e exibir a causa dos lotes
+  perdidos **também no parcial**.
+- **Dependências:** nenhuma.
+- **Critério de aceite:** dublê da Anthropic devolvendo 503 → lote retentado com
+  backoff; revisão parcial mostra a causa de cada lote perdido.
+- **Teste:** `testar_falhas` e `testar_ia` (dublês); mutação — tirar um status do
+  conjunto deixa vermelho.
+- **Rollback:** reverter o commit.
+- **Esforço:** P.
+
+---
+
+### M19 — Validação de startup, ambiente explícito e `release_id` (novo, 2026-08-15)
+
+- **Motivo:** conferido — não há validação nenhuma no startup; `SECRET_KEY` ausente vira
+  **chave efêmera por processo** com um `warnings.warn` — em produção, API e worker
+  gerariam chaves **diferentes**, e todo token seria inválido entre processos, um
+  sintoma incompreensível de fora; não existe noção de ambiente; `/docs`, `/redoc` e
+  `/openapi.json` são públicos incondicionalmente; o log estruturado não carrega
+  release, e o `req=` do envelope existe **sem nenhum chamador na API**.
+- **Mudança:** `APP_ENV` (`dev`/`homolog`/`producao`). **Fora de dev, falha alto no
+  boot:** `SECRET_KEY` ausente ou fraca, SQLite como banco, Redis/banco inalcançáveis,
+  diretórios de trabalho não graváveis, modelo configurado sem preço (senão o freio do
+  OPS-1 para de contar o gasto). **Em dev degrada com aviso** — validação de startup
+  não pode impedir a máquina de desenvolvimento de subir; é a assimetria do MOD-1
+  (ausência é estado legítimo, valor errado é engano que precisa aparecer). Mais:
+  `release_id` (commit curto) no envelope do log, middleware que preenche o `req=`, e
+  **decisão explícita** sobre `/docs` por ambiente — fora de dev, fechado ou atrás de
+  autenticação.
+- **Dependências:** nenhuma; o M7 (cofre) consome o `APP_ENV` depois.
+- **Critério de aceite:** `APP_ENV=producao` + `SECRET_KEY` fraca → o processo **recusa
+  subir** com mensagem clara; toda linha de log traz `release=`; `/docs` fora de dev
+  não responde anônimo.
+- **Teste:** script novo de custo zero que sobe a app com ambiente controlado — limpando
+  e restaurando variáveis, como o `testar_parecer` faz; mutação por variável validada.
+- **Rollback:** `APP_ENV=dev` (ou ausente) restaura o comportamento atual.
+- **Esforço:** M.
+
+---
+
+### M20 — Avaliação documentada: token em `localStorage` × cookie `HttpOnly` (novo, 2026-08-15)
+
+- **Motivo:** o token JWT vive em `localStorage`, e o próprio `app.js` documenta desde a
+  criação que o padrão de produção é cookie `HttpOnly`+`SameSite`. Migrar não é troca de
+  lugar: o token deixa de ser legível por JS, o header `Authorization` morre, nasce a
+  necessidade de proteção CSRF própria, e renovação/logout mudam de forma.
+- **Entregável:** **decisão escrita, não código** — os dois desenhos com custo, o que
+  muda em renovação/expiração/logout, e o plano de migração se aprovada. Implementação
+  só com decisão do responsável.
+- **Dependências:** M6 — cookie `Secure` sem HTTPS não faz sentido.
+- **Critério de aceite:** documento de decisão datado; nenhuma linha de código muda
+  nesta avaliação.
+- **Esforço:** P.
+
+## 4. Ordem recomendada (refeita em 2026-08-15, com os itens novos)
 
 | Fase | Itens | Por quê |
 |---|---|---|
-| **0 — agora, sem servidor** | M12 (retenção), M8 parcial (cópia fora da máquina), M9 (readiness) | não dependem de plataforma e reduzem risco hoje |
+| **0a — agora, sem servidor (código)** | **M14 → M17 → M15 → M16 → M18 → M19** | bloqueadores de concorrência e configuração; não dependem de plataforma. M17 vem antes de M15/M16 porque os dois **escrevem estado** e precisam da escrita condicional para não brigar com worker atrasado |
+| **0b — agora, sem servidor (operação)** | M12 (retenção), M8 parcial (cópia fora da máquina), M9 (readiness) | não dependem de plataforma e reduzem risco hoje |
 | **1 — montar homologação** | M1, M4, M3, M5 | a ordem importa: supervisão antes de concorrência, banco antes de armazenamento |
-| **2 — endurecer** | M6, M7, M10 | HTTPS e segredos antes de qualquer acesso de terceiros |
+| **2 — endurecer** | M6, M7, M10, M20 (avaliação) | HTTPS e segredos antes de qualquer acesso de terceiros |
 | **3 — operar** | M2, M11, M8 completo, M13 | concorrência só depois de Postgres; DR só depois de backup testado |
+| **4 — homologação privada** | primeira subida, tratada como homologação fechada | os achados da primeira semana entram como itens novos deste plano, não como correção improvisada |
+
+**A trilha de qualidade linguística corre em paralelo e não é item deste plano.** O
+PRO-3 (corrigir o v2 — recuperar `CV-02` e `TERM-01` primeiro; artigos, regência e
+construção sintática depois — e remedir, ~US$ 2,30, já autorizado) e a Etapa 8 (três
+provedores contra o gabarito, ~US$ 3–5, já autorizada) seguem as regras de método
+registradas na v3.6/v3.7: mesma rodada, controle repetido, **uma variável por
+candidato**, regressão de custo zero antes de qualquer chamada paga, estimativa e
+autorização de custo antes da rodada real, e **promoção só fora da faixa de
+variabilidade** — o v1 continua campeão até número em contrário. Mudança de prompt
+**não pode ampliar** o que nasce auto-aplicável: a barreira é a política do APL-1, que
+não confia no campo `objetivo` da IA. Sequência sugerida: depois do M18 e antes da
+homologação privada, para a primeira subida estrear com o prompt decidido.
 
 ## 5. Sobre "Docker resolve" — e por que não resolve sozinho
 
