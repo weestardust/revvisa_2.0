@@ -99,6 +99,83 @@ a lista à mão divergir em silêncio.
 
 **Nada disto rodou com IA real** — a economia é calculada sobre os fragmentos.
 
+## O v2 foi medido, e o resultado foi empate (Etapa 5 — ✅ 2026-08-15)
+
+Quatro execucoes pagas na **mesma rodada**, lote 100, US$ 2,28, zero lotes
+perdidos. O criterio de promocao que o responsavel definiu — *aumentar a
+deteccao de erros reais* — **nao se sustenta**.
+
+| | v1 | v2 |
+|---|---|---|
+| apontamentos | 24,5 | **20,0** |
+| recall | 34,8% | 37,0% (faixas 30,4–39,1 e 30,4–43,5: **sobrepostas**) |
+| **piso de precisao** | 32–33% | **42–44%** (a unica medida sem sobreposicao) |
+| `objetivo_indevido` · regressoes | 0 · 0 | 0 · 0 |
+| custo · latencia | 0,5703 · 244 s | **0,5110 · 215 s** |
+
+- **O prompt maior nao custa entrada.** As quatro execucoes reportaram **50.441
+  tokens identicos**: os 1.465 chars a mais do v2 foram inteiros para o cache
+  (`cache_leitura` 13.600/17.000 → 16.036/20.045). Confirma a v3.6 por outro
+  caminho — quem manda no custo e a saida.
+- **O v2 fala menos e aponta melhor**, mas **troca o que acha**: passou a achar
+  `PREF-01` (prefixacao, familia com zero absoluto ate aqui) e `HIF-01`, e
+  perdeu `CV-02` (concordancia verbal) e `TERM-01`. **Artigo 0/3 e construcao
+  sintatica 0/3 seguem em zero nas DUAS versoes** — a instrucao explicita nao
+  bastou para elas.
+- **Recomendacao: corrigir o v2, nao promover nem descartar.** O padrao continua
+  **v1**. Ajustar o texto para recuperar `CV-02` e `TERM-01` sai mais barato que
+  comprar repeticao para confirmar um empate. Ficha completa em
+  [BASELINE-PROMPT-V1.md](docs/tecnico/BASELINE-PROMPT-V1.md).
+
+## A CI estava vermelha havia seis pushes, e o defeito era do teste (✅ 2026-08-15)
+
+`no such table: configuracoes_ia` de 12/08 a 15/08, enquanto a suite local
+imprimia 35 de 35 verdes. **Dois defeitos, a mesma familia, o mesmo dia:** o
+`testar_experimento_lote` resolvia provedor/modelo pelo **banco desta maquina**
+(a CI nao tem banco) e depois lia `IA_PRECOS_USD` do **`.env` desta maquina** (a
+CI nao tem `.env`), estourando `TypeError` entre dois `None`.
+
+E a armadilha do `testar_parecer`, **terceira vez no projeto**: teste que afirma
+o estado do ambiente de quem roda fica verde num lugar e vermelho no outro.
+Corrigido com duble de `config_ia.resolver` e com a tabela de precos **fixada no
+topo do script**, como o `testar_e2e` ja fazia desde o ROB-1.
+
+**O custo nao foi o vermelho — foi que cinco passos SEGUINTES ficaram cinza por
+seis execucoes**: piso de cobertura, `.env.example`, lint de documentos,
+acessibilidade e renderizador nao rodaram. Mesma forma do CI-1 (2026-08-05).
+
+**A verificacao que ficou nao repete a suite: ela LE o remoto.** A tentacao era
+acrescentar um "rodar tudo com banco vazio" ao `verificar.bat`, mas **a CI ja e
+o ambiente sem banco** — ela roda em maquina limpa a cada push, e o sinal
+existia. O que faltou nao foi verificacao, foi alguem olhar o resultado. A
+**secao 10 do `verificar.py`** mostra o status da ultima execucao em `master`, e
+degrada com aviso quando nao ha `gh` ou rede (nao poder perguntar e diferente de
+estar vermelho). Ela acusou o segundo defeito na primeira execucao.
+
+Para reproduzir a CI antes do push: **`git clone` do proprio repositorio numa
+pasta temporaria e rodar a suite la** — sem `.env`, sem banco, so o versionado.
+Feito em 2026-08-15: **35 de 35 verdes**.
+
+## O que o sistema faz com os dados, mapeado (Etapa 9 — ✅ 2026-08-14)
+
+Inventario de 15 categorias, **sem apagar, mover ou rotacionar nada**:
+[INVENTARIO-DE-DADOS.md](docs/tecnico/INVENTARIO-DE-DADOS.md). Tres achados:
+
+- **dois backups de `.env` contem segredo AINDA VALIDO** — um deles com os tres
+  (Anthropic, Gemini e `SECRET_KEY` atuais), e **criado por mim** ao fazer copia
+  antes de editar o arquivo. O procedimento esta certo e o efeito colateral
+  tambem e real: toda vez que se protege o `.env` de um erro de edicao, nasce
+  uma segunda copia do segredo em texto puro. A saida nao e parar de fazer
+  copia — e a copia nao conter o segredo;
+- **o OPS-7 tem uma segunda metade**: `GUIAS_DIR` continuou em
+  `tempfile.gettempdir()` quando o `SCORM_TEMP_DIR` saiu de la em 04/08. Os dois
+  guias registrados apontam para **arquivos que o Windows ja apagou**;
+- **retencao prometida ≠ executada**: 14 revisoes sem prazo (todas `Falha`, duas
+  com 45 MB cada), e `limpeza.py` so roda a mao.
+
+Plano de 8 acoes proposto, **nenhuma executada** — as que apagam dado esperam
+autorizacao item a item.
+
 ## A IA marcava o que podia ser escrito no pacote (APL-1 — ✅ 2026-08-14)
 
 Pedido do responsável: *"audite e fortaleça a política local que decide quais
@@ -1895,7 +1972,7 @@ foi recontado retroativamente — servem para ordem de grandeza, não para aritm
 | `verificar_acessibilidade.py` (15) | contraste calculado, rótulo, foco — o que se vê no fonte |
 | `verificar_acessibilidade_navegador.py` (60) | **P0.8** — teclado ponta a ponta, reflow em 320 px e zoom 200% no **Edge headless**, sobre a API no ar, nas 3 telas; login **sem mouse**; o modal do print leva, prende e devolve o foco. Cada detector se autotesta contra defeito plantado antes de medir. **A semeadura usa um nome de arquivo REAL desde 2026-08-05** (58 caracteres, sem espaço): com o nome curto anterior, o reflow da tela de resultados ficava verde sobre um defeito de 468 px. **Na CI é pulado por DECISÃO (2026-08-05), e ele diz que foi**: o runner TEM Edge, mas reflow e zoom são medidos em pixel e pixel depende da fonte — as do Linux não são as do usuário final. **Desde 2026-08-06 mede também a tela de Cadastro** (§5b), que nunca havia sido medida: a seção nova do CFG-1 passa em 320 px, e o painel INTEIRO não — 609 px, defeito pré-existente impresso como `[ACHADO]` (A11Y-1) |
 | `testar_aplicacao.py` (89) | RF-035 — aplica ajuste real e confere byte a byte; a **seção 9 é o ROB-2**: casos de borda da ancoragem (primeiro/último byte, multibyte, âncora duplicada, as duas recusas do `.srt`, a aspa simples do V.1) que levaram `ancoragem.py` de 47,7% para 96,6% |
-| `testar_regras.py` (59) | RF-013/014/041/042/051 — precedência e trava do system prompt |
+| `testar_regras.py` (80) | RF-013/014/041/042/051 — precedência e trava do system prompt |
 | `testar_guias.py` (56) | RF-011 — candidata **nunca** vira regra sozinha (dublê da API) |
 | `testar_ia.py` (152) | RF-052 — requisição campo a campo, Anthropic, Gemini e **OpenAI** (dublê). A **§12 é o PROV-1** (2026-08-06): Responses API com `input`/`text.format`/`output[]`, o dublê plantando um item de **raciocínio antes** da mensagem (quem pegar `output[0]` fica vermelho), o schema strict, o consumo que **não pode sair zero em silêncio** e a recusa explícita de PDF. **A §1 é o MOD-1** (2026-08-06): modelo de um provedor com o outro ligado é recusado **nos dois sentidos** — regra escrita de um lado só ficaria verde deixando passar o caso simétrico —, e o modelo de nome **desconhecido passa**, porque lista de modelos válidos envelhece e bloqueia modelo novo legítimo |
 | `testar_custos.py` (58) | P0.12 — aritmética, limiares, recusa no upload e **as etapas somam** |
@@ -1907,6 +1984,9 @@ foi recontado retroativamente — servem para ordem de grandeza, não para aritm
 | `testar_dicionario.py` (84) | **ORT-2 e ORT-3** — o VERO como veto. Trava que `suggest()` continua FORA (devolve "Revivo" para "Revvo"; custou 1.948 s para 20 palavras) e que a conferência da IA funciona nos **dois** sentidos: rebaixar tudo destruiria a aplicação automática, e um teste só do caso positivo ficaria verde com esse defeito. A §6 é a **validação cruzada** entre as camadas, nascida de `fôrma`. A **§4b é o ORT-3** (2026-08-06): as 7 falsas da #45 uma a uma, mais `feddback`/`managment`, que NÃO existem em inglês e seguem apontáveis. As palavras vão em **minúscula de propósito** — com `Storyboard` maiúsculo o filtro de nome próprio engolia a palavra antes, e o teste passava medindo outra coisa |
 | `testar_producao.py` (85) | **PROD-1** — o único filtro que DESCARTA material antes de qualquer verificação. Padrão largo demais aqui não levanta erro nem aparece na tela: faz o curso ser revisado pela metade com a revisão dizendo que terminou. **Mais da metade confere o que NÃO deve ser filtrado**; o colchete tem trava própria (é decisão, não esquecimento — `[Nome]` é personalização que o aluno lê); a §6 exige que o worker **chame** o filtro **e** que ele rode **antes** da IA, do ORT-1 e do ORT-2; e a §7 imprime tudo que cada padrão descarta, que é o procedimento de quem for acrescentar padrão |
 | `testar_imagem.py` (28) | **VIS-1** — a conta de blocos de token (já foi feita errada uma vez: o custo é por resolução, não por tamanho de arquivo) e o PNG com transparência, que é o formato dos prints do Storyline e levanta `OSError` como JPEG sem conversão — sem isso a análise visual morreria no melhor caso de uso do produto |
+| `testar_politica_aplicacao.py` (79) | **APL-1** — quem decide o que e ESCRITO no arquivo do cliente. A maior parte das verificacoes **planta `objetivo=true` de proposito** em categoria editorial e exige a recusa: era o furo real, com 52 reescritas que seriam gravadas no pacote. Tres niveis (apenas sugestao / individual / em massa), matriz por categoria x origem x portador |
+| `testar_regressao_linguistica.py` (109) | **MED-4** — o gabarito de regressao: 24 casos positivos (as 7 familias) e 17 negativos, com as reescritas que devem ser RECUSADAS. Distingue conserto de troca de erro: trocar 'geram' por 'geraram' acerta o lugar e e pior que nao achar |
+| `testar_experimento_lote.py` (64) | **MED-8/Etapa 5** — o arnes do experimento (lote e prompt), com duble. Trava que o padrao do sistema e RESTAURADO mesmo quando a execucao levanta, que lote perdido nao vira zero em silencio, e que sem terminal a execucao paga e RECUSADA. **Nao pode depender do banco nem do `.env` de quem roda** — foi o defeito que deixou a CI vermelha por seis pushes |
 | `testar_auth.py` (97) | A.3/S.3 — login, token, sessão, rate limit e cabeçalhos: o portão de entrada |
 | `testar_admin.py` (212) | RF-002 — cadastro, permissão e auditoria. **A §16 é o CFG-1** (2026-08-06): provedor e modelo por tipo de tarefa escolhidos na tela — precedência banco → `.env`, o cruzamento recusado **no campo** (400) e não na revisão, o aviso de modelo sem preço (que ficaria fora do teto do OPS-1), e a leitura do `app.js` provando que a **tela** chama o endpoint |
 | `testar_legendas.py` (26) | Fase 1 — sincronia do `.srt` (linha em branco e `-->` recusados) |
@@ -1918,7 +1998,7 @@ foi recontado retroativamente — servem para ordem de grandeza, não para aritm
 | `testar_escopo.py` (18) | quem envia escolhe o que revisar; "não pedi" ≠ "está desligado" |
 | `testar_cobertura.py` (40) | a tela **declara o que NÃO foi revisado**; rótulo de tela preenchido; reexpansão de ocorrências por âncora |
 | `testar_gabarito.py` | **MED-1** — o arnês que mede recall e precisão: planilha escrita e lida de volta (o comparador acha as colunas pelo nome, e um rename silencioso viraria "precisão não medida"), branco nunca contado como "sem erro", e o caractere de controle que o XLSX proíbe |
-| `testar_e2e.py` (95) | **ROB-1 — o caminho inteiro**: upload → worker em processo → apontamentos → triagem → aplicação → download, conferindo o arquivo entregue byte a byte, em PPTX, DOCX e SRT. Dublê de IA, sem Celery e sem Redis. **Validado por mutação** (4 mutações no cabeçalho do script). A **§5 é o caminho de volta** (2026-08-05): triagem parcial reaberta só a partir da lista, `total_pendentes` menor que o total (senão o filtro poderia estar desligado) e — a que pega o defeito real — **a TELA chama o endpoint**, conferido no `app.js`, porque endpoint sem chamador não aparece em asserção de API nenhuma. A **§6 é o CFG-1** (2026-08-06): a configuração escolhida na tela **chega ao worker** — fábrica-espiã capturando o par pedido, nos **dois** sentidos (com linha no banco, o par dela; sem linha, o `.env`). É a trava que o grep de fonte do `testar_ia` não dá: naquela, a string sobrevive nos outros blocos e a mutação passa verde |
+| `testar_e2e.py` (107) | **ROB-1 — o caminho inteiro**: upload → worker em processo → apontamentos → triagem → aplicação → download, conferindo o arquivo entregue byte a byte, em PPTX, DOCX e SRT. Dublê de IA, sem Celery e sem Redis. **Validado por mutação** (4 mutações no cabeçalho do script). A **§5 é o caminho de volta** (2026-08-05): triagem parcial reaberta só a partir da lista, `total_pendentes` menor que o total (senão o filtro poderia estar desligado) e — a que pega o defeito real — **a TELA chama o endpoint**, conferido no `app.js`, porque endpoint sem chamador não aparece em asserção de API nenhuma. A **§6 é o CFG-1** (2026-08-06): a configuração escolhida na tela **chega ao worker** — fábrica-espiã capturando o par pedido, nos **dois** sentidos (com linha no banco, o par dela; sem linha, o `.env`). É a trava que o grep de fonte do `testar_ia` não dá: naquela, a string sobrevive nos outros blocos e a mutação passa verde |
 | `verificar_env.py` (3) | **OPS-6** — o `.env.example` documenta **toda** variável que `app/` lê, e nenhuma que ele ignora. Achado de 2026-08-03: o código lia 58 e o exemplo documentava 31; faltavam blocos inteiros (`RENDER_*`, `IA_VISUAL_*`, os limites que contêm o SSRF) |
 | `medir_cobertura.py` | **TST-2** — cobertura de linha de `app/` com **piso que falha**: 75% no total (medido 83,3% em 2026-08-04) e pisos por módulo onde uma linha não exercitada custa algo a alguém (`ancoragem.py` ≥90%, `pacote.py` ≥75%, `progresso.py` ≥85%). Roda os scripts de novo, um processo por script, com `sys.monitoring` — **não** `settrace`, que é por thread e fez a auditoria descartar uma medição inteira |
 | `verificar_docs.py` | link quebrado entre os `.md` (não falha em lugar nenhum sozinho), **contagem de verificação sem data** (DOC-2) e, desde 2026-08-03, **afirmação de capacidade sem data** (DOC-4: "não está ligado", "é a única", "hoje só") — autotesta as duas regras antes de varrer |
