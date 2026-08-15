@@ -156,6 +156,78 @@ Para reproduzir a CI antes do push: **`git clone` do proprio repositorio numa
 pasta temporaria e rodar a suite la** — sem `.env`, sem banco, so o versionado.
 Feito em 2026-08-15: **35 de 35 verdes**.
 
+## A legenda saiu do worker, e um ciclo de import morreu junto (ARQ-1 — ✅ 2026-08-15)
+
+Primeira extração da Etapa 13, com a ordem inteira em
+[PLANO-DE-DECOMPOSICAO.md](docs/tecnico/PLANO-DE-DECOMPOSICAO.md). São 10.421
+linhas em quatro módulos (`tasks.py` 3.443 · `app.js` 3.185 · `admin.py` 2.060 ·
+`models.py` 1.733), e **a ordem de atacá-los não é por tamanho: é por contrato
+existente** — extrair código sem teste que o cubra fica verde porque nada olhava
+aquilo, e o defeito aparece na primeira revisão paga.
+
+Por isso o primeiro foi o `.srt`: quatro funções, três pontos de chamada, o
+único formato aceito que **não é container**, e **26 verificações já o cobriam**.
+
+- **O ganho não foi mover 137 linhas — foi desfazer um ciclo.** `pacote.py`
+  importava `_RE_SRT_TEMPO`, `_NOME_SRT_INTERNO` e `_ler_texto_srt` **de dentro
+  das funções que os usam**, e o comentário de lá dizia o motivo: `tasks.py`
+  importa `pacote.py`, então um import no topo fecharia o ciclo. Com o `.srt` em
+  módulo próprio o ciclo não existe mais, e os três subiram para o topo — que é
+  onde a dependência se enxerga.
+- **Medido:** `tasks.py` 3.443 → **3.307**; cobertura total **84,2% → 84,2%**
+  com as linhas cobertas subindo (7.602 → **7.607**); `extracao/srt.py` a 87,0%;
+  `testar_legendas` 26 → **32**; **32 de 32 scripts verdes**. A queda de 0,9
+  ponto **dentro** do `tasks.py` é aritmética: saíram 49 linhas executáveis, 42
+  delas cobertas — um bloco a 86% num arquivo de média 61%.
+- **A trava é IDENTIDADE DE OBJETO, não igualdade de resultado.** O defeito
+  clássico da decomposição é copiar e esquecer de apagar o original: as duas
+  cópias vivem, alguém edita uma, e divergem em silêncio. Igualdade não pega —
+  duas cópias iguais dão o mesmo resultado no dia da cópia, que é exatamente
+  quando ninguém procura. E a ausência da implementação no worker é conferida por
+  **árvore sintática**, não por grep de fonte, que já passou verde em três
+  mutações deste projeto.
+- **Uma das minhas mutações passou verde** (décima vez desta família): a sonda de
+  isolamento só **importava** o módulo, e ficou verde com
+  `from app.worker.tasks import ...` escrito **dentro** de `extrair` — import
+  adiado não aparece em `sys.modules` enquanto a função não roda. E o padrão não
+  era hipotético: **era exatamente o que o `pacote.py` fazia**. A sonda passou a
+  **executar as quatro funções** antes de perguntar.
+- **Dois defeitos do meu próprio levantamento:** a varredura procurou pelas
+  **funções** do SRT e não pelas **constantes**, então `_RE_SRT_TEMPO` em
+  `pacote.py` não apareceu e o worker quebrou no primeiro teste depois da
+  remoção; e escrevi "cobertura 84,2% → 84,3%" no plano **antes de medir**.
+
+**Achado de lado:** `_EXT_SRT` estava definido e **nunca era lido** em lugar
+nenhum da árvore. Saiu junto e não foi recriado — recriar seria mover lixo de
+lugar.
+
+## Duas pastas de material de cliente estavam fora do `.gitignore` (✅ 2026-08-15)
+
+`outputs/` e `.tmp_alpha_review/`, nascidas na medição da Operação Alpha,
+guardavam trechos do curso — a planilha de marcação, o `.ndjson` de inspeção e o
+`values.json` da conferência visual. **Um `git add -A` as teria versionado.**
+
+`*.png` cobria os prints e `*.xlsx` cobria a planilha; `values.json` e
+`*.inspect.ndjson`, que carregam **o mesmo texto**, não eram cobertos por nada.
+É o defeito que o comentário do próprio `.gitignore` descreve desde 2026-08-02, e
+desta vez já tinha acontecido. As duas entraram **como pasta**; nada foi apagado.
+
+## A CI ficou vermelha de novo, e a variável nova era minha (✅ 2026-08-15)
+
+`LOG_MAX_CHARS` nasceu em `app/core/log.py` (Etapa 12) e não foi declarada no
+`.env.example`. O `verificar_env` (OPS-6) acusou **no primeiro push** — que eu
+não fui olhar. É o "botão invisível" que o próprio OPS-6 nomeia: existe, muda o
+comportamento e quem faz deploy pelo repositório não sabe que existe.
+
+**O dano foi pequeno, e o motivo vale mais que o defeito:** o passo falhou em
+**46º de 50**, e só **um** passo real ficou cinza. Nas duas vezes anteriores
+desta família (CI-1 em 05/08 e a de seis pushes em 12/08) o que quebrou era o 12º
+de 39 e o 5º de 51, e dezenas de verificações não rodaram. A diferença é a ordem
+estabelecida naquela lição — passos caros e de navegador no fim. **A ordem não
+impede o vermelho; ela limita o que o vermelho esconde.** O que faltou continua
+sendo olhar o resultado: a §10 do `verificar.py` existe para isso e não foi
+rodada antes do push.
+
 ## O que o sistema faz com os dados, mapeado (Etapa 9 — ✅ 2026-08-14)
 
 Inventario de 15 categorias, **sem apagar, mover ou rotacionar nada**:
@@ -1989,7 +2061,7 @@ foi recontado retroativamente — servem para ordem de grandeza, não para aritm
 | `testar_experimento_lote.py` (64) | **MED-8/Etapa 5** — o arnes do experimento (lote e prompt), com duble. Trava que o padrao do sistema e RESTAURADO mesmo quando a execucao levanta, que lote perdido nao vira zero em silencio, e que sem terminal a execucao paga e RECUSADA. **Nao pode depender do banco nem do `.env` de quem roda** — foi o defeito que deixou a CI vermelha por seis pushes |
 | `testar_auth.py` (97) | A.3/S.3 — login, token, sessão, rate limit e cabeçalhos: o portão de entrada |
 | `testar_admin.py` (212) | RF-002 — cadastro, permissão e auditoria. **A §16 é o CFG-1** (2026-08-06): provedor e modelo por tipo de tarefa escolhidos na tela — precedência banco → `.env`, o cruzamento recusado **no campo** (400) e não na revisão, o aviso de modelo sem preço (que ficaria fora do teto do OPS-1), e a leitura do `app.js` provando que a **tela** chama o endpoint |
-| `testar_legendas.py` (26) | Fase 1 — sincronia do `.srt` (linha em branco e `-->` recusados) |
+| `testar_legendas.py` (32) | Fase 1 — sincronia do `.srt` (linha em branco e `-->` recusados). A **§7 é o ARQ-1** (2026-08-15): a extração saiu para `app/services/extracao/srt.py`, e a trava é **identidade de objeto** mais **árvore sintática** — igualdade de resultado não pega cópia esquecida, e grep de fonte já passou verde três vezes neste projeto. A sonda de isolamento **executa** as quatro funções antes de perguntar se o worker veio junto: a versão que só importava ficou verde com um import adiado dentro da função |
 | `testar_visual.py` (61) | Fase 2 — imagem nos dois dialetos + export de tradução |
 | `testar_parecer.py` (54) | parecer — critério não respondido não vira "atende"; `evidencia` obrigatória |
 | `testar_falhas.py` (121) | a causa da falha chega à tela; **todos os lotes perdidos = Falha**, não "Parcial" — e desde 2026-08-06 **com a CAUSA junto** (§4c: duas causas diferentes têm de produzir mensagens diferentes, senão texto chumbado passaria; §4d: quem **coleta** as causas, exercitando os dois ramos — o lote 1 roda antes do pool e os demais dentro dele, e a mutação mostrou que só o primeiro tinha cobertura); o **watchdog do ROB-4** com dublê do sinal de vida — inclusive o caso que proíbe o falso positivo (revisão de 40 min com batida de 12 s **não** avisa); a **§8 é o N.3** (`/status` não pode afirmar `status` terminal com `terminal: false`, conferido pela rota com o watchdog disparando, para os 10 valores do enum) e a **§9 é o N.4** (o módulo do sinal de vida inteiro, com dublê de Redis — inclusive o Redis fora do ar, em que nenhuma das 7 funções pode levantar) |
@@ -2140,7 +2212,17 @@ documento dizendo para que serve e para quem.
   igual na raiz); **não foram consolidados num só de propósito** — o valor deles é serem
   imutáveis e datados, e juntar tudo daria 3.000 linhas sem a cronologia, que é a parte
   útil quando alguém pergunta "por que isso é assim?".
-  A **v3.4 é a vigente** (2026-08-06, fim da noite): OpenAI como terceiro
+  A **v3.9 é a vigente** (2026-08-15): a Trilha 2 — o que o sistema faz com os
+  dados (inventário de 15 categorias, sem tocar em nada), com o que ele é feito
+  (quatro dependências diretas chegavam de carona), onde vai morar e como está
+  partido por dentro (log estruturado e a 1ª extração do `tasks.py`). Registra
+  os três achados fora do escopo pedido: a limpeza apagaria a captura de **três
+  revisões vivas**, duas pastas de material de cliente estavam fora do
+  `.gitignore`, e a CI estava vermelha por uma variável minha não declarada.
+  A v3.8 (2026-08-14): a política de aplicação deixou de confiar no campo
+  `objetivo` da IA — 52 reescritas editoriais seriam gravadas no pacote do
+  cliente porque o modelo marcou um booleano (APL-1).
+  A v3.4 (2026-08-06, fim da noite): OpenAI como terceiro
   provedor, no papel de segunda opinião mensurável — a promoção a principal é
   por tipo de análise e depende do gabarito. Registra também a diretriz de
   manter a navegação funcional como módulo separado.
