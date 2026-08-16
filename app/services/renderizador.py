@@ -168,6 +168,17 @@ class _Navegador:
         # como a pessoa que instalou o navegador.
         self._perfil = tempfile.mkdtemp(prefix="render_edge_")
 
+        # Falha daqui em diante NAO pode vazar: excecao dentro do __enter__
+        # nao dispara __exit__ nenhum (protocolo de context manager), e foi
+        # exatamente assim que esta maquina acumulou 674 processos Edge
+        # orfaos e 102 perfis de ~210 MB (13,9 GB) — medido em 2026-08-16.
+        try:
+            return self._abrir(executavel, porta)
+        except BaseException:
+            self._fechar()
+            raise
+
+    def _abrir(self, executavel: str, porta: int) -> "_Navegador":
         self._proc = subprocess.Popen(
             [
                 executavel,
@@ -224,24 +235,145 @@ class _Navegador:
                 self._http.get(f"{self._base}/json/version")
                 return self
             except httpx.HTTPError:
-                if self._proc.poll() is not None:
+                codigo = self._proc.poll()
+                # Sair com codigo 0 NAO e morte (2026-08-16, capturado em
+                # repro): o msedge.exe iniciado pelo Popen e um LANCADOR —
+                # entrega ao processo-navegador real e sai com 0 em
+                # segundos. Tratar essa saida como "encerrou sozinho" era o
+                # falso "timeout transitorio" deste modulo: o navegador
+                # estava subindo, e quem tinha saido era o lancador. Morte
+                # de verdade e codigo != 0 (flags recusados, crash) ou o
+                # CDP nunca responder ate o teto.
+                if codigo is not None and codigo != 0:
                     raise ErroRenderizacao(
                         "O navegador encerrou sozinho ao iniciar."
                     )
                 time.sleep(0.2)
-        raise ErroRenderizacao("O navegador nao respondeu em 30 segundos.")
+        raise ErroRenderizacao(
+            "O navegador nao respondeu em 30 segundos (o processo inicial "
+            "pode ter saido — e o comportamento de lancador — mas o CDP "
+            "nunca subiu)."
+        )
 
     def __exit__(self, *_exc) -> None:
+        self._fechar()
+
+    def _fechar(self) -> None:
+        """
+        Derruba o navegador INTEIRO e apaga o perfil descartavel.
+
+        O defeito original (2026-08-16, capturado em repro, nao deduzido): o
+        `terminate()` antigo nao matava NADA no Windows — o msedge.exe que o
+        Popen inicia e um LANCADOR que sai com codigo 0 em segundos, entao o
+        `if poll() is None` pulava o terminate, e a familia real (browser,
+        renderer, gpu, utility, crashpad) ficava viva para sempre. Medido
+        nesta maquina: 674 processos e 13,9 GB de perfis `render_edge_*`
+        acumulados, degradando o boot dos navegadores SEGUINTES (o "timeout
+        transitorio" que o testar_renderizador vinha sofrendo). E `taskkill
+        /PID <pid do Popen> /T` tambem nao serve: com o lancador morto, a
+        raiz da arvore nao existe mais.
+
+        Dois golpes, nesta ordem:
+
+        1. **`Browser.close` via CDP** — o navegador derruba a PROPRIA
+           familia, limpo e rapido, sem depender de arvore de processos;
+        2. **martelo por PERFIL (Windows)** — mata todo msedge cuja linha de
+           comando carrega o nome unico do perfil descartavel desta
+           instancia. E a unica identidade que sobrevive ao lancador morto.
+
+        No POSIX o terminate no Popen segue como aproximacao: la o consumidor
+        e o runner efemero da CI, e o processo morre com a maquina.
+        """
+        # 1. Gracioso, enquanto o canal CDP ainda existe.
+        self._pedir_browser_close()
         if self._http is not None:
-            self._http.close()
-        if self._proc is not None and self._proc.poll() is None:
-            self._proc.terminate()
             try:
+                self._http.close()
+            except Exception:  # pragma: no cover - fechar nunca derruba
+                pass
+            self._http = None
+
+        # 2. O martelo, para o que o gracioso nao alcancou (navegador
+        # pendurado, CDP que nunca subiu, boot que falhou no meio).
+        if os.name == "nt":
+            self._matar_familia_no_windows()
+            self._proc = None
+        elif self._proc is not None:  # pragma: no cover - POSIX/CI
+            try:
+                if self._proc.poll() is None:
+                    self._proc.terminate()
                 self._proc.wait(timeout=10)
-            except subprocess.TimeoutExpired:  # pragma: no cover
-                self._proc.kill()
+            except Exception:
+                try:
+                    self._proc.kill()
+                except Exception:
+                    pass
+            self._proc = None
+
         if self._perfil:
+            # A primeira tentativa pode perder a corrida com o SO liberando
+            # os arquivos da familia recem-morta; espera curta e segunda
+            # tentativa resolvem o caso comum. Se ainda assim ficar, o log
+            # acusa — perfil orfao silencioso foi o defeito original.
             shutil.rmtree(self._perfil, ignore_errors=True)
+            if os.path.isdir(self._perfil):
+                time.sleep(0.5)
+                shutil.rmtree(self._perfil, ignore_errors=True)
+            if os.path.isdir(self._perfil):
+                logger.warning(
+                    "Perfil descartavel do navegador nao pode ser removido: "
+                    "%s", self._perfil,
+                )
+            self._perfil = None
+
+    def _pedir_browser_close(self) -> None:
+        """`Browser.close` pelo websocket do NAVEGADOR (nao o da pagina)."""
+        if self._http is None:
+            return
+        try:
+            import websockets.sync.client as ws_cliente  # import local
+
+            dados = self._http.get(
+                f"{self._base}/json/version", timeout=3.0
+            ).json()
+            ws_url = dados.get("webSocketDebuggerUrl")
+            if not ws_url:
+                return
+            with ws_cliente.connect(ws_url, max_size=None) as ws:
+                ws.send('{"id": 1, "method": "Browser.close"}')
+            # Da um instante para a familia sair sozinha antes do martelo.
+            time.sleep(0.5)
+        except Exception:  # pragma: no cover - o martelo cobre o resto
+            pass
+
+    def _matar_familia_no_windows(self) -> None:
+        """
+        Mata todo msedge cuja linha de comando cita o perfil DESTA instancia.
+
+        Pelo PERFIL, e nao pelo PID: o pid do Popen e o do lancador, que ja
+        morreu; o nome unico do `mkdtemp` e a unica identidade que a familia
+        inteira carrega (--user-data-dir e herdado por renderer/gpu/utility).
+        """
+        base = os.path.basename(self._perfil or "")
+        if not base:
+            return
+        comando = (
+            "Get-CimInstance Win32_Process -Filter \"Name='msedge.exe'\" | "
+            f"Where-Object {{ $_.CommandLine -match '{base}' }} | "
+            "ForEach-Object { taskkill /PID $_.ProcessId /T /F 2>$null "
+            "| Out-Null }"
+        )
+        try:
+            subprocess.run(
+                ["powershell", "-NoProfile", "-Command", comando],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                timeout=60,
+            )
+        except Exception:  # pragma: no cover - ultimo recurso ja e o log
+            logger.warning(
+                "Nao foi possivel varrer a familia do navegador (perfil %s).",
+                base,
+            )
 
     @staticmethod
     def _esperar_dom_estabilizar(chamar) -> None:

@@ -40,6 +40,7 @@ da para fazer com ele. Ver `docs/requisitos/REQUISITOS-v2.3.md`.
 """
 
 import os
+import subprocess
 import sys
 import tempfile
 
@@ -140,10 +141,43 @@ def teste_ordem_na_ci() -> None:
            "~1.300 verificacoes nao executadas em 5 execucoes de 2026-08-05")
 
 
+def _perfis_no_temp() -> set[str]:
+    """Perfis descartaveis `render_edge_*` existentes AGORA no TEMP."""
+    raiz_temp = tempfile.gettempdir()
+    return {n for n in os.listdir(raiz_temp) if n.startswith("render_edge_")}
+
+
+def _processos_de_teste() -> int:
+    """
+    Quantos msedge com perfil de teste existem AGORA na maquina (-1 = sem
+    como medir — fora do Windows, ou PowerShell indisponivel).
+    """
+    if os.name != "nt":
+        return -1
+    try:
+        saida = subprocess.run(
+            ["powershell", "-NoProfile", "-Command",
+             "(Get-CimInstance Win32_Process -Filter \"Name='msedge.exe'\" "
+             "| Where-Object { $_.CommandLine -match 'render_edge_' }).Count"],
+            capture_output=True, text=True, timeout=90,
+        )
+        return int((saida.stdout or "0").strip() or 0)
+    except Exception:
+        return -1
+
+
 def main() -> int:
     print("=" * 70)
     print("CAPTURA DE TELA POR NAVEGADOR HEADLESS (P3)")
     print("=" * 70)
+
+    # Linha de base para a §8: a higiene e medida por DELTA desta execucao.
+    # Comparar com zero absoluto afirmaria o estado da maquina de quem roda
+    # (sobras de execucoes anteriores ao conserto, outra suite ao lado) — a
+    # armadilha do `testar_parecer`, em que este proprio teste caiu na
+    # primeira versao: 173 processos "vivos" que eram todos herdados.
+    perfis_no_inicio = _perfis_no_temp()
+    processos_no_inicio = _processos_de_teste()
 
     teste_ordem_na_ci()
 
@@ -154,8 +188,9 @@ def main() -> int:
            f"{renderizador.LARGURA}x{renderizador.ALTURA}")
     checar(renderizador.TIMEOUT_TELA > 0,
            "existe teto de tempo por tela",
-           "sem ele, uma pagina que nunca carrega trava a revisao inteira — "
-           "e o Celery deste projeto nao tem task_time_limit")
+           "sem ele, uma pagina que nunca carrega segura a revisao por horas "
+           "— o task_time_limit do Celery (M16) e de 2h, rede para outro tipo "
+           "de travamento")
     checar(1 <= renderizador.QUALIDADE_JPEG <= 100,
            "a qualidade do JPEG e valida")
     checar(renderizador.ESPERA_APOS_CARGA >= 0,
@@ -342,6 +377,58 @@ def main() -> int:
             f.write("<!doctype html><meta charset='utf-8'><body></body>")
         checar(renderizador.renderizar_pacote(oca, maximo=5) == [],
                "pagina sem texto e sem imagem continua recusada")
+
+    # --- 8. O navegador nao deixa orfao para tras (2026-08-16) --------------
+    # O defeito, medido nesta maquina: `terminate()` mata so o processo PAI
+    # do Edge (renderer/gpu/crashpad seguem vivos), os filhos seguram o
+    # perfil descartavel aberto e o rmtree falha EM SILENCIO — 674 processos
+    # e 13,9 GB de perfis `render_edge_*` acumulados no TEMP, derrubando de
+    # forma intermitente o boot dos navegadores seguintes (o "timeout
+    # transitorio" que este script vinha sofrendo). E excecao no __enter__
+    # nao dispara __exit__ nenhum: o boot que falha vazava tudo.
+    print("\n8. Higiene: processo e perfil nao vazam")
+
+    # 8a. Boot que FALHA limpa atras de si — roda em qualquer maquina: o
+    # "navegador" e um executavel que morre na hora (o proprio Python
+    # recusando os flags do Edge), que e a forma exata do caso real.
+    antes = _perfis_no_temp()
+    original_caminho = renderizador.caminho_do_edge
+    renderizador.caminho_do_edge = lambda: sys.executable
+    try:
+        try:
+            with renderizador._Navegador():
+                checar(False, "boot com executavel que morre deveria falhar")
+        except renderizador.ErroRenderizacao:
+            checar(True, "boot com executavel que morre falha com "
+                         "ErroRenderizacao (como o caso real)")
+        checar(_perfis_no_temp() == antes,
+               "e o perfil descartavel do boot FALHO e removido — excecao "
+               "no __enter__ nao dispara __exit__, entao a limpeza tem de "
+               "ser propria",
+               f"sobraram: {_perfis_no_temp() - antes}")
+    finally:
+        renderizador.caminho_do_edge = original_caminho
+
+    # 8b. Nas capturas REAIS desta execucao (secoes 5-7), nada ficou: nem
+    # perfil novo no TEMP, nem processo novo segurando perfil. Medido por
+    # DELTA contra a linha de base do inicio do script — zero absoluto
+    # afirmaria o estado da maquina (sobras anteriores ao conserto).
+    if caminho:
+        novos = _perfis_no_temp() - perfis_no_inicio
+        checar(not novos,
+               "as capturas reais desta execucao nao deixaram perfil orfao",
+               f"sobraram: {novos}")
+        vivos = _processos_de_teste()
+        if vivos == -1 or processos_no_inicio == -1:
+            checar(True, "processos do navegador: sem como medir aqui "
+                         "(fora do Windows) — o delta de perfis acima cobre")
+        else:
+            checar(vivos <= processos_no_inicio,
+                   "nenhum processo do navegador de teste NOVO sobreviveu a "
+                   "esta execucao — o fechamento derruba a familia inteira "
+                   "(Browser.close + varredura por perfil), nao so o "
+                   "lancador ja morto",
+                   f"no inicio: {processos_no_inicio}; agora: {vivos}")
 
     print("\n" + "=" * 70)
     total = _ok + len(_falhas)
