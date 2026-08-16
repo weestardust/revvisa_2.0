@@ -72,9 +72,25 @@ _ALVOS = (
 
 
 def _url_do_banco(url_servidor: str, banco: str) -> str:
-    """Troca o banco no fim da URL (postgresql+psycopg://.../<banco>)."""
-    base, _, _antigo = url_servidor.rpartition("/")
-    return f"{base}/{banco}"
+    """
+    Troca SO o banco na URL, preservando o resto.
+
+    Pelo parser do SQLAlchemy, e nao por corte de string (a primeira versao
+    fazia `rpartition("/")` e passou no Windows — onde o pgserver fala TCP e
+    a URL termina em `/postgres` — e QUEBROU na CI, onde o pgserver do Linux
+    entrega socket Unix com o caminho em query string:
+    `postgresql://...@/postgres?host=/tmp/pg-...`. O corte no ultimo `/`
+    mutilava o caminho do socket, e a testemunha do orquestrador acusou).
+    `render_as_string(hide_password=False)` porque `str(URL)` mascara a
+    senha com `***` — e `***` viraria a senha literal do subprocesso.
+    """
+    from sqlalchemy.engine import make_url
+
+    return (
+        make_url(url_servidor)
+        .set(database=banco)
+        .render_as_string(hide_password=False)
+    )
 
 
 def main() -> int:
