@@ -99,6 +99,51 @@ a lista à mão divergir em silêncio.
 
 **Nada disto rodou com IA real** — a economia é calculada sobre os fragmentos.
 
+## A Fase 1 começou: plataforma respondida e um Postgres virgem verde do zero (✅ 2026-08-16, tarde)
+
+As **quatro perguntas da §6 do plano** (abertas desde 03/08) foram respondidas
+pelo responsável e estão registradas com consequências no próprio plano:
+**exposto na internet** (HTTPS/M6 obrigatório desde o 1º dia; gatilho do M20),
+**mais de 2 usuários** (M3/M2 deixam de ser opcionais), **retenção de
+PRODUÇÃO 24 h, máx 48 h** (configurável por ambiente; o dev mantém 30 dias
+porque as baselines dependem do material histórico; 24 h exige granularidade
+de horas — fatia futura), **ele mesmo opera**. E a quinta: ele pensou em
+Firebase (destino do revvodesk, outro produto dele) — **parecer registrado:
+Firebase não roda este sistema** (worker de ~55 min, Redis, Postgres, 1 GB de
+upload, Chromium); se a casa é Google, o caminho é **GCP: Compute Engine VM +
+Cloud SQL Postgres**.
+
+**M3.1 executado no mesmo dia — um Postgres virgem fica verde do zero:**
+
+- `native_enum=False` em TUDO (56 `sa.Enum` das migrações + `_enum_col`):
+  VARCHAR + CHECK nos dois motores — tipo nativo quebrava nas cinco migrações
+  que recriam tabela para mudar enum. E `recreate="always"` virou **desvio de
+  dialeto**: no Postgres, recriar tabela morre em `DependentObjectsStillExist`
+  (visto ao vivo); lá a troca de enum é DDL direto no CHECK.
+- **Driver decidido: psycopg v3** (`postgresql+psycopg://`), dependência
+  real, os três lugares que divergiam alinhados.
+- **`testar_postgres` novo (11 verificações)**: sobe um PostgreSQL 16 REAL
+  embutido em modo usuário (`pgserver`, sem admin), roda a cadeia inteira de
+  migrações e prova o esquema — **o mesmo caminho nesta máquina e na CI**.
+  Prova inclusive **M17 e M18 no motor de produção**.
+- **Defeito real capturado na primeira execução: o `_reivindicar` do M15
+  reivindicava DUAS vezes no Postgres** — psycopg3 devolve `rowcount = -1`
+  para `INSERT..FROM SELECT` e `bool(-1)` é `True`; no SQLite era 1/0 e o
+  defeito ficava invisível. Consertado com `RETURNING` (determinístico nos
+  dois motores). 3 mutações acusadas — uma delas repetiu a lição da v4.1 no
+  teste novo (traceback mudo ganhou `except` que explica), e a mutação no
+  penúltimo elo da cadeia ficou verde por motivo legítimo (as trocas
+  posteriores curam o esquema final; o alvo justo é o último elo).
+- **Fica para o M3.2**: e2e/admin rodando contra Postgres; o corte real do
+  banco vem com M8/M10. Decisões na
+  [v4.2 §6](docs/requisitos/REQUISITOS-v4.2.md).
+
+**Também em 2026-08-16**: decisão B do responsável implementada (parcial que
+gera pacote CONTINUA parcial — §9 do `testar_e2e`), backup externo ativo em
+`D:\backups-revvo` (HD físico separado; `backup.py` passou a ler o `.env`,
+que ele nunca lia), limpeza agendada LIGADA em modo real por autorização
+explícita, e M4 parcial (AOF em runtime).
+
 ## A Fase 0b fechou: a operação parou de depender de alguém lembrar (✅ 2026-08-16)
 
 Continuação da Fase 0a, na ordem do plano: **M12 + M8 parcial + M9**, mesmo
@@ -2260,6 +2305,7 @@ foi recontado retroativamente — servem para ordem de grandeza, não para aritm
 | `testar_operacao.py` (26) | **M12 + M8 parcial** (2026-08-16) — a limpeza agendada nasce em MODO RELATÓRIO (nem o `.bat` nem o agendador ligam `--aplicar` sozinhos, cada um com mutação própria); o backup roda ANTES da limpeza; a cópia externa é VERIFICADA NO DESTINO, reprovada não fica com nome de backup, falha externa é exit 1 com a cópia local mantida, e sem destino o script avisa que o backup segue no MESMO disco |
 | `testar_gabarito.py` | **MED-1** — o arnês que mede recall e precisão: planilha escrita e lida de volta (o comparador acha as colunas pelo nome, e um rename silencioso viraria "precisão não medida"), branco nunca contado como "sem erro", e o caractere de controle que o XLSX proíbe |
 | `testar_e2e.py` (126) | **ROB-1 — o caminho inteiro**: upload → worker em processo → apontamentos → triagem → aplicação → download, conferindo o arquivo entregue byte a byte, em PPTX, DOCX e SRT. Dublê de IA, sem Celery e sem Redis. **Validado por mutação** (4 mutações no cabeçalho do script). A **§5 é o caminho de volta** (2026-08-05): triagem parcial reaberta só a partir da lista, `total_pendentes` menor que o total (senão o filtro poderia estar desligado) e — a que pega o defeito real — **a TELA chama o endpoint**, conferido no `app.js`, porque endpoint sem chamador não aparece em asserção de API nenhuma. A **§6 é o CFG-1** (2026-08-06): a configuração escolhida na tela **chega ao worker** — fábrica-espiã capturando o par pedido, nos **dois** sentidos (com linha no banco, o par dela; sem linha, o `.env`). É a trava que o grep de fonte do `testar_ia` não dá: naquela, a string sobrevive nos outros blocos e a mutação passa verde. A **§8 é o M14** (2026-08-15): a aplicação é única — dez pedidos concorrentes com threads de verdade geram **uma** tarefa (um 202, nove 409), a reentrega com revisão terminal é ignorada sem apagar o pacote, e a fila caindo depois da reivindicação reverte o estado. O dublê da §8 é um **gravador**, não o síncrono: o síncrono fecharia a janela por construção e a seção mediria outra coisa. A **§9 é a decisão B** (2026-08-16): revisão `Concluido Parcial` que gera pacote VOLTA a `Concluido Parcial` — o terminal de origem viaja como argumento da tarefa, e o download não depende do status |
+| `testar_postgres.py` (11) | **M3.1** (2026-08-16) — a cadeia INTEIRA de migrações contra um PostgreSQL 16 REAL (embutido via `pgserver`, o mesmo caminho local e na CI): as 14 tabelas nascem, TODO valor de enum grava (a falha prevista: 15 valores fora do CHECK), FK/CHECK valem, índices parciais existem, e **M17/M15 rodam no motor de produção** — foi ele que capturou o `rowcount = -1` do psycopg3 que fazia o reconciliador reivindicar em dobro. Sem pgserver e sem `TESTE_POSTGRES_URL`, pula dizendo que pulou |
 | `verificar_env.py` (3) | **OPS-6** — o `.env.example` documenta **toda** variável que `app/` lê, e nenhuma que ele ignora. Achado de 2026-08-03: o código lia 58 e o exemplo documentava 31; faltavam blocos inteiros (`RENDER_*`, `IA_VISUAL_*`, os limites que contêm o SSRF) |
 | `medir_cobertura.py` | **TST-2** — cobertura de linha de `app/` com **piso que falha**: 75% no total (medido 83,3% em 2026-08-04) e pisos por módulo onde uma linha não exercitada custa algo a alguém (`ancoragem.py` ≥90%, `pacote.py` ≥75%, `progresso.py` ≥85%). Roda os scripts de novo, um processo por script, com `sys.monitoring` — **não** `settrace`, que é por thread e fez a auditoria descartar uma medição inteira |
 | `verificar_docs.py` | link quebrado entre os `.md` (não falha em lugar nenhum sozinho), **contagem de verificação sem data** (DOC-2) e, desde 2026-08-03, **afirmação de capacidade sem data** (DOC-4: "não está ligado", "é a única", "hoje só") — autotesta as duas regras antes de varrer |

@@ -147,13 +147,63 @@ verificação no destino; falha externa silenciada em exit 0; `.bat` fixando
 `--aplicar`; worker fora do quadro do `/ready`; cache removido; `/ready`
 sempre 200; batida global sem TTL. **Todas acusadas com a causa impressa.**
 
-## 6. O que fica aberto
+## 6. M3.1 (mesmo dia, à tarde) — um Postgres virgem fica verde do zero
 
-- **`BACKUP_DIR_EXTERNO`**: mecanismo pronto; o destino é decisão do
-  responsável (M8 completa quando definido — e uma restauração cronometrada
-  continua sendo o critério final do M8).
-- **Ligar a limpeza (`--aplicar`)**: depois da semana de relatórios em
-  `C:\revvo-dados\logs\limpeza.log`, com o comando registrado na §1.
+Com as respostas da §6 do plano (">2 usuários" → Postgres obrigatório), a
+primeira fatia do M3 foi executada — **sem servidor nenhum**: o
+`testar_postgres` novo sobe um **PostgreSQL 16 real embutido, em modo
+usuário** (`pgserver`, sem instalação e sem admin), roda a cadeia INTEIRA de
+migrações do zero e prova o esquema — **o mesmo caminho nesta máquina e na
+CI**, para o teste não ficar verde só onde ninguém olha.
+
+- **`native_enum=False` em tudo** (56 `sa.Enum` nas migrações + `_enum_col`
+  do models): VARCHAR + CHECK nos dois motores. A alternativa (tipo nativo)
+  quebrava exatamente onde o plano previu: as cinco migrações que recriam
+  tabela para mudar enum não acrescentam rótulo a tipo nativo.
+- **`recreate="always"` virou desvio de dialeto**: no SQLite continua o
+  batch-recreate histórico; no Postgres, recriar tabela morre em
+  `DependentObjectsStillExist` (FKs dependentes — **visto ao vivo** no
+  primeiro `upgrade head`), então lá a troca de enum é DDL direto no CHECK,
+  que carrega o nome do próprio enum.
+- **Driver decidido e alinhado: psycopg v3** (`postgresql+psycopg://`) — os
+  três lugares que divergiam (requirements, `.env.example`, `database.py`)
+  dizem a mesma coisa, e o driver virou dependência real.
+- **Dois defeitos reais capturados na primeira execução contra o motor de
+  produção** — o motivo de o teste existir:
+  1. o `recreate="always"` derrubando `usuarios` com FKs dependentes (a
+     falha prevista pelo plano, agora com stack trace);
+  2. **o `_reivindicar` do M15 reivindicava DUAS vezes no Postgres**: o
+     psycopg3 devolve `rowcount = -1` para `INSERT..FROM SELECT`, e
+     `bool(-1)` é `True` — o reconciliador enfileiraria em dobro, a corrida
+     exata que o INSERT atômico existe para impedir. No SQLite o rowcount
+     era 1/0 e escondia o defeito. Consertado com `RETURNING` (determinístico
+     nos dois motores), e o `testar_falhas` §12 continua verde no SQLite.
+- **O que o script prova** (11 verificações): cadeia inteira de migrações do
+  zero; as 14 tabelas; **todos os 24 valores de `AcaoAuditoria` e os 10 de
+  `StatusRevisao` graváveis** (a falha prevista: 15 valores fora do CHECK);
+  FK e CHECK valendo; os 3 índices parciais (`postgresql_where`); e **M17 e
+  M15 rodando no motor de produção** (rowcount do UPDATE condicional e
+  atomicidade do INSERT condicional).
+- **Três mutações, três acusadas** — e uma delas repetiu a lição da v4.1 em
+  cima do teste novo: a primeira versão da seção de enums morria em
+  traceback mudo; ganhou o `except` que diz QUAL valor o CHECK recusou. E a
+  mutação no penúltimo elo da cadeia (77b) ficou **verde por motivo
+  legítimo**: as trocas posteriores recriam o CHECK completo e curam o
+  esquema final — o alvo justo é o último elo (c660), e isso está anotado no
+  próprio teste da rodada.
+- **Fica para o M3.2**: a suíte de comportamento (e2e, admin) rodando contra
+  Postgres, e o corte real do banco (com backup/`pg_dump`, M8/M10).
+
+## 7. O que fica aberto
+
+- ~~**`BACKUP_DIR_EXTERNO`**~~ **definido no mesmo dia** (decisão do
+  responsável: `D:\backups-revvo`, HD USB físico separado) — primeira cópia
+  externa gravada e verificada. De carona, o defeito: `backup.py` é
+  standalone e nunca lia o `.env`; passou a carregar. A restauração
+  cronometrada continua sendo o critério final do M8.
+- ~~**Ligar a limpeza (`--aplicar`)**~~ **ligada no mesmo dia, por
+  autorização explícita do responsável** (antes da semana de relatórios —
+  decisão dele; o relatório do dia mostrava 0 itens).
 - **Renderizador órfão** (§4): ~~pendência~~ **consertado em 2026-08-16**
   (commit `5be152c`) — ver a atualização na própria §4.
 - **M4 (Redis persistente), adiantado da Fase 1 em 2026-08-16**: AOF

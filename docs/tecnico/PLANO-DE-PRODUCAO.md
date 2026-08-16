@@ -93,7 +93,17 @@ Formato: **motivo · dependências · risco · critério de aceite · teste · r
 
 ---
 
-### M3 — PostgreSQL
+### M3 — PostgreSQL (🟡 FATIA 1 FEITA em 2026-08-16)
+
+> **M3.1 executado (v4.2 §6):** driver decidido e instalado (psycopg v3,
+> URLs alinhadas nos três lugares); `native_enum=False` em todas as
+> migrações e no modelo (VARCHAR + CHECK nos dois motores); as cinco
+> migrações de enum ganharam desvio de dialeto (no Postgres, troca de CHECK
+> por DDL direto — recriar tabela morre nas FKs dependentes, visto ao vivo);
+> e o `testar_postgres` roda a cadeia inteira contra um PostgreSQL 16 real
+> (embutido, mesmo caminho local e CI). Capturou e consertou o
+> `rowcount = -1` do psycopg no reconciliador (M15). **Falta (M3.2/corte):**
+> e2e/admin contra Postgres, backup `pg_dump` (M8) e o corte real com M10.
 
 - **Motivo:** o limite do SQLite não é volume, é **escritor concorrente**. Com o worker
   paralelo (M2) e mais de uma pessoa triando, `database is locked` aparece. Além disso,
