@@ -52,6 +52,7 @@ from app.db.models import (
 )
 from app.api.routers.relatorio import _garantir_nao_expirado
 from app.services import cobertura as svc_cobertura
+from app.services import reconciliador as svc_reconciliador
 from app.services.auditoria import registrar as registrar_auditoria
 from app.services.transicao import transicionar
 from app.services.permissoes import (
@@ -367,6 +368,15 @@ def _encerrar_se_abandonada(db: Session, revisao: RevisaoSCORM) -> bool:
 
     preso_em = revisao.status.value
     minutos = int(silencio // 60)
+
+    # M15: `Pendente` e o unico estado em que ha algo melhor a fazer do que
+    # declarar Falha — a tarefa nunca chegou ao worker (processo web morto
+    # entre o commit e o `.delay()`, ou fila que perdeu a mensagem), nada foi
+    # gasto, e re-enfileirar UMA vez resolve sem pedir novo upload. O
+    # reconciliador re-enfileira com marcador ATOMICO na auditoria e encerra
+    # com a causa escrita se a retentativa tambem nao for consumida.
+    if revisao.status is StatusRevisao.PENDENTE:
+        return svc_reconciliador.reconciliar_pendente(db, revisao, minutos)
     if fonte == "sem avanco":
         # Houve batida: o worker chegou a rodar e parou depois. Mandar "rode o
         # iniciar-worker.bat" aqui seria mandar procurar problema que nao

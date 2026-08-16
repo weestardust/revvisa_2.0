@@ -954,6 +954,142 @@ def teste_transicao_terminal(db, usuario, projeto) -> None:
         app.dependency_overrides.clear()
 
 
+# ---------------------------------------------------------------------------
+# 12. O reconciliador da publicacao (M15)
+# ---------------------------------------------------------------------------
+def teste_reconciliador(db, usuario, projeto) -> None:
+    """
+    M15 (2026-08-15). O residuo que ele fecha: a ordem nos pontos que
+    enfileiram e commit -> `.delay()`; o processo web morrendo ENTRE os dois
+    deixa a revisao `Pendente` sem tarefa nenhuma. O watchdog a encerrava aos
+    45 min mandando "envie o arquivo de novo" — e o arquivo esta integro, a
+    unica coisa perdida foi a MENSAGEM da fila.
+
+    O criterio de aceite do plano, palavra a palavra: matar o processo entre
+    commit e publicacao (simulado: revisao Pendente velha, fila vazia) -> a
+    revisao termina reconciliada; rodar o reconciliador duas vezes seguidas
+    nao duplica tarefa.
+
+    Tudo pela ROTA do /status — e o caminho do watchdog existente, e testar a
+    funcao isolada nao provaria que o ramo `Pendente` esta LIGADO nela.
+    """
+    print("\n12. Reconciliador da publicacao (M15)")
+
+    from fastapi.testclient import TestClient
+
+    from app.api.dependencies import get_current_active_user
+    from app.api.routers import revisoes as mod_rev
+    from app.db.database import get_db
+    from app.db.models import AcaoAuditoria, LogAuditoria
+    from app.main import app
+    from app.services import reconciliador as svc_rec
+
+    app.dependency_overrides[get_db] = lambda: db
+    app.dependency_overrides[get_current_active_user] = lambda: usuario
+    cliente_http = TestClient(app)
+
+    enfileiradas: list[int] = []
+    original_silencio = mod_rev.segundos_de_silencio
+    original_enfileirar = svc_rec._enfileirar_padrao
+    try:
+        # Sem batida (worker nunca tocou nela): o silencio cai para a idade.
+        mod_rev.segundos_de_silencio = lambda _id: None
+        svc_rec._enfileirar_padrao = enfileiradas.append
+
+        orfa = nova_revisao(db, usuario, projeto, StatusRevisao.PENDENTE)
+        orfa.data_criacao = datetime.now(timezone.utc) - timedelta(
+            minutes=mod_rev.MINUTOS_ABANDONO + 5
+        )
+        db.commit()
+        orfa_id = orfa.id
+
+        # --- 12a. Primeira passada: re-enfileira, NAO encerra --------------
+        s = cliente_http.get(f"/api/v1/revisoes/{orfa_id}/status").json()
+        checar(s["status"] == StatusRevisao.PENDENTE.value,
+               "Pendente orfa e RE-ENFILEIRADA, nao encerrada — o arquivo "
+               "esta integro e so a mensagem da fila se perdeu",
+               f"veio status={s['status']!r} erro={s.get('erro')!r}")
+        checar(enfileiradas == [orfa_id],
+               "a tarefa foi publicada de novo, uma vez",
+               f"enfileiradas={enfileiradas!r}")
+        marcador = svc_rec._marcador(db, orfa_id)
+        checar(marcador is not None
+               and marcador.acao is AcaoAuditoria.REVISAO_REPROCESSAR,
+               "o re-enfileiramento fica na AUDITORIA (primeiro uso real do "
+               "REVISAO_REPROCESSAR, no enum desde julho sem chamador)")
+        checar(marcador is not None and marcador.usuario_id is None
+               and "reconciliador" in (marcador.usuario_email or ""),
+               "assinado pelo sistema, nao por uma pessoa",
+               f"{marcador.usuario_email!r}" if marcador else "sem marcador")
+
+        # --- 12b. Segunda passada IMEDIATA: nao duplica (criterio) ---------
+        s = cliente_http.get(f"/api/v1/revisoes/{orfa_id}/status").json()
+        checar(s["status"] == StatusRevisao.PENDENTE.value
+               and enfileiradas == [orfa_id],
+               "rodar o reconciliador de novo NAO duplica a tarefa — o "
+               "marcador durou ao segundo polling")
+
+        # --- 12c. A reivindicacao e atomica pelo rowcount ------------------
+        outra = nova_revisao(db, usuario, projeto, StatusRevisao.PENDENTE)
+        checar(svc_rec._reivindicar(db, outra.id, "teste") is True
+               and svc_rec._reivindicar(db, outra.id, "teste") is False,
+               "quem insere 1 linha reivindica; quem insere 0 chegou depois "
+               "(INSERT..SELECT..WHERE NOT EXISTS, a familia do M14/M17)")
+
+        # --- 12d. Retentativa tambem nao consumida: encerra com a causa ----
+        db.query(LogAuditoria).filter(LogAuditoria.id == marcador.id).update(
+            {"data_evento": datetime.now(timezone.utc) - timedelta(
+                minutes=svc_rec.MINUTOS_RETENTATIVA + 5)},
+            synchronize_session=False)
+        db.commit()
+        s = cliente_http.get(f"/api/v1/revisoes/{orfa_id}/status").json()
+        checar(s["status"] == StatusRevisao.FALHA.value,
+               "re-enfileirada ha mais de uma janela e ainda Pendente: "
+               "agora sim encerra", f"veio status={s['status']!r}")
+        checar(s["erro"] and "re-enfileirada" in s["erro"]
+               and "iniciar-worker" in s["erro"],
+               "e a causa DIZ que a retentativa ja aconteceu — 'envie de "
+               "novo' sem isso faria o usuario pagar upload por problema "
+               "de fila", f"erro={s.get('erro')!r}")
+        checar(enfileiradas == [orfa_id],
+               "e nada foi enfileirado pela terceira vez")
+
+        # --- 12e. Fila indisponivel no re-enfileiramento: Falha explicada --
+        def enfileirar_quebrado(_id):
+            raise ConnectionError("broker fora do ar (de proposito)")
+
+        svc_rec._enfileirar_padrao = enfileirar_quebrado
+        sem_fila = nova_revisao(db, usuario, projeto, StatusRevisao.PENDENTE)
+        sem_fila.data_criacao = datetime.now(timezone.utc) - timedelta(
+            minutes=mod_rev.MINUTOS_ABANDONO + 5
+        )
+        db.commit()
+        s = cliente_http.get(f"/api/v1/revisoes/{sem_fila.id}/status").json()
+        checar(s["status"] == StatusRevisao.FALHA.value
+               and s["erro"] and "indisponivel" in s["erro"],
+               "fila fora do ar no re-enfileiramento vira Falha com a causa, "
+               "nao Pendente eterna", f"{s['status']!r}: {s.get('erro')!r}")
+
+        # --- 12f. Nao-Pendente NAO passa pelo reconciliador ----------------
+        # Um `Revisando IA` travado ja pagou lotes; re-executar do zero
+        # pagaria de novo. Para ele o encerramento do watchdog continua.
+        pagando = nova_revisao(db, usuario, projeto, StatusRevisao.REVISANDO_IA)
+        pagando.data_criacao = datetime.now(timezone.utc) - timedelta(
+            minutes=mod_rev.MINUTOS_ABANDONO + 5
+        )
+        db.commit()
+        svc_rec._enfileirar_padrao = enfileiradas.append
+        s = cliente_http.get(f"/api/v1/revisoes/{pagando.id}/status").json()
+        checar(s["status"] == StatusRevisao.FALHA.value
+               and pagando.id not in enfileiradas,
+               "Revisando IA abandonada e ENCERRADA (como sempre), nunca "
+               "re-enfileirada — reprocessar do zero pagaria os lotes de novo")
+    finally:
+        mod_rev.segundos_de_silencio = original_silencio
+        svc_rec._enfileirar_padrao = original_enfileirar
+        app.dependency_overrides.clear()
+
+
 def main() -> int:
     print("=" * 70)
     print("FALHA QUE CHEGA A QUEM CLICOU")
@@ -1403,6 +1539,7 @@ def main() -> int:
     teste_rota_captura(db, usuario, projeto)
     teste_progresso_com_duble()
     teste_transicao_terminal(db, usuario, projeto)
+    teste_reconciliador(db, usuario, projeto)
 
     db.close()
 
