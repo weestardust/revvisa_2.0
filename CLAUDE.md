@@ -99,6 +99,51 @@ a lista à mão divergir em silêncio.
 
 **Nada disto rodou com IA real** — a economia é calculada sobre os fragmentos.
 
+## A Fase 0b fechou: a operação parou de depender de alguém lembrar (✅ 2026-08-16)
+
+Continuação da Fase 0a, na ordem do plano: **M12 + M8 parcial + M9**, mesmo
+método (diagnóstico antes, mutação, suíte verde, um commit por assunto, CI
+conferida). **8 mutações, 8 acusadas. Zero migração, zero IA, `.env` intocado.**
+
+- **M12 (`scripts/agendar.py` + `verificar.py` §11)** — duas tarefas diárias
+  no Agendador do Windows: backup às 03:00 **antes** da limpeza às 03:30 (se a
+  limpeza errar um dia, a cópia daquele dia já existe). **A limpeza agendada
+  nasce em MODO RELATÓRIO** — registra em `C:\revvo-dados\logs\limpeza.log` o
+  que apagaria; ligar o modo destrutivo é `python -m scripts.agendar --aplicar
+  --limpeza-aplicar`, decisão do responsável depois da semana de relatórios, e
+  há mutação provando que nem o `.bat` nem o agendador o ligam sozinhos.
+- **M8 parcial (`scripts/backup.py`)** — cópia externa para
+  `BACKUP_DIR_EXTERNO`, **verificada NO DESTINO** (HD com setor ruim produz
+  arquivo de tamanho plausível e conteúdo quebrado); falha externa é ALTA
+  (exit 1) mas a cópia local fica; sem destino configurado o script avisa a
+  cada execução que o backup segue no MESMO disco. **Pendente do responsável:
+  escolher o destino** (outro disco) e definir a variável no `.env`.
+- **M9 (`app/core/prontidao.py` + `/ready`)** — "posso receber tráfego?"
+  olhando banco, Redis e worker, com cache curto (5 s, preço declarado) e o
+  corpo do 503 dizendo QUAL dependência caiu. A nota do plano ("reusar a
+  batida") **caiu pela metade na conferência**: a batida por revisão não
+  atesta worker OCIOSO — nasceu a **batida global** (`worker:batida`, thread
+  daemon do worker a cada 30 s, TTL 3×), extensão do mesmo mecanismo do
+  `progresso.py`. `/ready` fica **fora do OpenAPI** por decisão: 503 é o
+  contrato dele, e a varredura sem-5xx do `testar_rotas` enumera pelo schema;
+  o comportamento tem teste dedicado com dublês (§6 do `testar_ambiente`).
+  `/health` continua liveness puro — 200 mesmo com o Redis fora.
+
+**Achado de lado (registrado, conserto pendente):** o `testar_renderizador`
+falhava intermitente nesta máquina com "o navegador encerrou sozinho ao
+iniciar" — havia **674 processos Edge headless órfãos** (perfil
+`render_edge_*`) acumulados pelas execuções da suíte, degradando a máquina.
+Encerrados só os do perfil de teste (linha de comando conferida antes);
+o conserto real — o renderizador matar a própria árvore de processos ao sair,
+inclusive quando o boot falha — fica como pendência no `renderizador.py`.
+
+**Fase 0 (0a + 0b) COMPLETA.** Próximo pela ordem do plano: **Fase 1** (M1
+supervisão, M4 Redis persistente, M3 Postgres, M5 armazenamento — já dependem
+de plataforma). A trilha linguística (PRO-3/Etapa 8) segue disponível em
+sessão própria. Números: `testar_ambiente` 24 → **35**, `testar_operacao`
+**26** (novo), 35 scripts, cobertura **84,7%**. Decisões na
+[v4.2](docs/requisitos/REQUISITOS-v4.2.md).
+
 ## A trilha M15–M20 foi executada inteira, na ordem do plano (✅ 2026-08-15/16, noite e madrugada)
 
 Continuação direta do M14: as cinco fatias restantes da Fase 0a, **um commit
@@ -170,12 +215,11 @@ M17 leria o banco real da máquina na §4d do `testar_falhas` (verde só na CI �
 a forma exata do `testar_experimento_lote`); ganhou dublê de sessão na primeira
 execução local.
 
-**Fase 0a do plano de produção: COMPLETA.** Próximo da fila: Fase 0b (M12
-agendado, M8 parcial, M9 readiness) e a trilha linguística (PRO-3/Etapa 8),
-que corre em paralelo. Números: `testar_falhas` 121 → **168**, `testar_ia`
-152 → **162**, `testar_cobertura` 40 → **42**, `testar_ambiente` **24** (novo),
-33 scripts, cobertura **84,7%**. Decisões na
-[v4.1](docs/requisitos/REQUISITOS-v4.1.md).
+**Fase 0a do plano de produção: COMPLETA.** A Fase 0b (M12, M8 parcial, M9)
+**foi executada em seguida** — ver a seção acima. Números da 0a:
+`testar_falhas` 121 → **168**, `testar_ia` 152 → **162**, `testar_cobertura`
+40 → **42**, `testar_ambiente` **24** (novo), 33 scripts, cobertura **84,7%**.
+Decisões na [v4.1](docs/requisitos/REQUISITOS-v4.1.md).
 
 ## A auditoria externa foi conferida no código, e o M14 executado (✅ 2026-08-15, noite)
 
@@ -2199,7 +2243,8 @@ foi recontado retroativamente — servem para ordem de grandeza, não para aritm
 | `testar_renderizador.py` (32) | P3 — captura por navegador, pacote extraído, sondagem por `#N`; tela com rolagem é descartada; **na CI as que exigem Edge RODAM desde 2026-08-05** — o runner tem Edge e o que faltava era `--no-sandbox` (o Chromium não inicia como root); onde não há navegador, são puladas e ele diz que foram |
 | `testar_escopo.py` (18) | quem envia escolhe o que revisar; "não pedi" ≠ "está desligado" |
 | `testar_cobertura.py` (42) | a tela **declara o que NÃO foi revisado**; rótulo de tela preenchido; reexpansão de ocorrências por âncora; a **§6b é o M18** (2026-08-15): `Concluido Parcial` mostra a CAUSA dos lotes perdidos, e `erro` num `Concluido` inteiro NÃO vira linha de perda |
-| `testar_ambiente.py` (24) | **M19** (2026-08-15) — `APP_ENV` com a assimetria do MOD-1: ausência = dev, valor errado recusa em qualquer ambiente, fora de dev o boot é RECUSADO com a lista INTEIRA de problemas (SECRET_KEY, SQLite, Redis/banco, diretório, modelo sem preço). `/docs` fechado fora de dev (testado por subprocesso — a decisão é tomada na construção do app), `release=` no envelope e o middleware do `req=`. Toda variável mexida é salva e restaurada — este teste não pode afirmar o estado do `.env` de quem roda |
+| `testar_ambiente.py` (35) | **M19** (2026-08-15) — `APP_ENV` com a assimetria do MOD-1: ausência = dev, valor errado recusa em qualquer ambiente, fora de dev o boot é RECUSADO com a lista INTEIRA de problemas (SECRET_KEY, SQLite, Redis/banco, diretório, modelo sem preço). `/docs` fechado fora de dev (testado por subprocesso — a decisão é tomada na construção do app), `release=` no envelope e o middleware do `req=`. A **§6 é o M9** (2026-08-16): `/ready` com dublês das três dependências — worker sem batida global e batida velha dão 503 dizendo qual caiu, o cache curto segura a carga (e o preço declarado: queda demora até 5 s a aparecer), `/health` continua 200 com tudo fora, e o `/ready` fica FORA do OpenAPI porque 503 é o contrato dele. Toda variável mexida é salva e restaurada — este teste não pode afirmar o estado do `.env` de quem roda |
+| `testar_operacao.py` (26) | **M12 + M8 parcial** (2026-08-16) — a limpeza agendada nasce em MODO RELATÓRIO (nem o `.bat` nem o agendador ligam `--aplicar` sozinhos, cada um com mutação própria); o backup roda ANTES da limpeza; a cópia externa é VERIFICADA NO DESTINO, reprovada não fica com nome de backup, falha externa é exit 1 com a cópia local mantida, e sem destino o script avisa que o backup segue no MESMO disco |
 | `testar_gabarito.py` | **MED-1** — o arnês que mede recall e precisão: planilha escrita e lida de volta (o comparador acha as colunas pelo nome, e um rename silencioso viraria "precisão não medida"), branco nunca contado como "sem erro", e o caractere de controle que o XLSX proíbe |
 | `testar_e2e.py` (120) | **ROB-1 — o caminho inteiro**: upload → worker em processo → apontamentos → triagem → aplicação → download, conferindo o arquivo entregue byte a byte, em PPTX, DOCX e SRT. Dublê de IA, sem Celery e sem Redis. **Validado por mutação** (4 mutações no cabeçalho do script). A **§5 é o caminho de volta** (2026-08-05): triagem parcial reaberta só a partir da lista, `total_pendentes` menor que o total (senão o filtro poderia estar desligado) e — a que pega o defeito real — **a TELA chama o endpoint**, conferido no `app.js`, porque endpoint sem chamador não aparece em asserção de API nenhuma. A **§6 é o CFG-1** (2026-08-06): a configuração escolhida na tela **chega ao worker** — fábrica-espiã capturando o par pedido, nos **dois** sentidos (com linha no banco, o par dela; sem linha, o `.env`). É a trava que o grep de fonte do `testar_ia` não dá: naquela, a string sobrevive nos outros blocos e a mutação passa verde. A **§8 é o M14** (2026-08-15): a aplicação é única — dez pedidos concorrentes com threads de verdade geram **uma** tarefa (um 202, nove 409), a reentrega com revisão terminal é ignorada sem apagar o pacote, e a fila caindo depois da reivindicação reverte o estado. O dublê da §8 é um **gravador**, não o síncrono: o síncrono fecharia a janela por construção e a seção mediria outra coisa |
 | `verificar_env.py` (3) | **OPS-6** — o `.env.example` documenta **toda** variável que `app/` lê, e nenhuma que ele ignora. Achado de 2026-08-03: o código lia 58 e o exemplo documentava 31; faltavam blocos inteiros (`RENDER_*`, `IA_VISUAL_*`, os limites que contêm o SSRF) |

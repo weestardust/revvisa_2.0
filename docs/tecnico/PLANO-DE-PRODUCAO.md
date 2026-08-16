@@ -213,7 +213,14 @@ pena quando não há quem opere.
 
 ---
 
-### M8 — Backup externo e **restauração testada**
+### M8 — Backup externo e **restauração testada** (🟡 PARCIAL em 2026-08-16)
+
+> **Parcial executado em 2026-08-16 (v4.2):** `backup.py` ganhou a cópia
+> externa para `BACKUP_DIR_EXTERNO`, VERIFICADA no destino, com falha alta e
+> aviso diário quando o destino não está definido; agendado junto do M12.
+> **Pendente do responsável:** escolher o destino (outro disco) e definir a
+> variável no `.env`. A restauração completa cronometrada continua sendo o
+> critério final deste item — entra com o M3 (Postgres/`pg_dump`).
 
 - **Motivo:** hoje há 8 cópias **no mesmo disco** e **nenhuma restauração jamais testada**.
   Backup não restaurado é backup não verificado.
@@ -234,7 +241,16 @@ não como surpresa do dia do corte.
 
 ---
 
-### M9 — Liveness e readiness
+### M9 — Liveness e readiness (✅ FEITO em 2026-08-16)
+
+> **Executado em 2026-08-16 (v4.2).** `GET /ready` responde 503 dizendo QUAL
+> dependência caiu (banco, Redis, worker), com cache curto; `/health` segue
+> liveness puro. A nota de "reusar a batida" caiu pela metade na conferência:
+> a batida por revisão não atesta worker OCIOSO — nasceu a batida GLOBAL
+> (thread do worker, 30 s, TTL 3×), extensão do mesmo mecanismo do
+> `progresso.py`. `/ready` fora do OpenAPI por decisão (503 é o contrato
+> dele; a varredura sem-5xx enumera pelo schema). §6 do `testar_ambiente`,
+> 4 mutações acusadas.
 
 - **Motivo:** `GET /health` existe e responde `{"status":"ok"}` **sem olhar banco nem
   Redis** — e isso está certo para *liveness* (o processo respira). O que falta é
@@ -284,7 +300,15 @@ As duas decisões saem de graça do que existe.
 
 ---
 
-### M12 — Retenção executada
+### M12 — Retenção executada (✅ AGENDADA em 2026-08-16, em modo relatório)
+
+> **Executado em 2026-08-16 (v4.2):** tarefa diária `Revvo - limpeza diaria`
+> (03:30) no Agendador do Windows, **em modo relatório** — registra em
+> `C:\revvo-dados\logs\limpeza.log` o que apagaria. Depois da semana de
+> relatórios, ligar o modo real é decisão do responsável:
+> `python -m scripts.agendar --aplicar --limpeza-aplicar`. A §11 do
+> `verificar.py` acusa se as tarefas sumirem. `testar_operacao` (26
+> verificações, na CI), 4 mutações acusadas.
 
 - **Motivo:** a promessa é 30 dias; o executor é manual. E hoje sabemos que ele **tinha um
   defeito destrutivo** (apagaria capturas de revisões vivas), corrigido em 2026-08-15 com
@@ -543,7 +567,7 @@ volume e a exposição, mantendo o que o revisor consulta.
 | Fase | Itens | Por quê |
 |---|---|---|
 | **0a — agora, sem servidor (código)** | **M14 → M17 → M15 → M16 → M18 → M19 — ✅ COMPLETA (2026-08-15)** | bloqueadores de concorrência e configuração; não dependem de plataforma. M17 veio antes de M15/M16 porque os dois **escrevem estado** e precisam da escrita condicional para não brigar com worker atrasado. O M20 (avaliação) também está escrito — implementação junto do M6, se aprovada |
-| **0b — agora, sem servidor (operação)** | M12 (retenção), M8 parcial (cópia fora da máquina), M9 (readiness) | não dependem de plataforma e reduzem risco hoje |
+| **0b — agora, sem servidor (operação)** | M12 (retenção), M8 parcial (cópia fora da máquina), M9 (readiness) — **✅ COMPLETA (2026-08-16)**, pendências do responsável: destino do `BACKUP_DIR_EXTERNO` e ligar a limpeza após a semana de relatórios | não dependem de plataforma e reduzem risco hoje |
 | **1 — montar homologação** | M1, M4, M3, M5 | a ordem importa: supervisão antes de concorrência, banco antes de armazenamento |
 | **2 — endurecer** | M6, M7, M10, M20 (avaliação) | HTTPS e segredos antes de qualquer acesso de terceiros |
 | **3 — operar** | M2, M11, M8 completo, M13 | concorrência só depois de Postgres; DR só depois de backup testado |
