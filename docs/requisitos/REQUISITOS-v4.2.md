@@ -218,6 +218,15 @@ nada muda — **é a mesma suíte, byte a byte, noutro motor**.
   fatia (cada script ignorando a URL) são acusadas exatamente por ela.
 - Mesmo desenho do M3.1: roda **nesta máquina e na CI** pelo mesmo caminho
   (`pgserver`); sem ele e sem `TESTE_POSTGRES_URL`, pula dizendo.
+- **A CI ficou vermelha no primeiro push do M3.2, e o vermelho era o desenho
+  funcionando**: o orquestrador trocava o banco na URL cortando no último
+  `/` — funciona no Windows (pgserver fala TCP) e mutila a URL de **socket
+  Unix** que o pgserver do Linux entrega (`?host=/tmp/...`). Quem acusou foi
+  a própria testemunha, no primeiro push, com a causa legível no log.
+  Conserto pelo parser de URL do SQLAlchemy (provado contra as duas formas
+  antes do push), com `render_as_string(hide_password=False)` — `str(URL)`
+  mascara a senha com `***`, e o subprocesso a receberia como senha literal.
+  Commit `a780843`, CI verde em seguida.
 
 **Retenção em horas** — o trabalho que a resposta 3 da §6 criou ("24 h em
 produção, máx 48 h"): a retenção contava em DIAS, e 24 h não se escreve
