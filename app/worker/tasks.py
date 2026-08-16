@@ -77,6 +77,7 @@ from datetime import datetime, timedelta, timezone
 import anthropic
 import httpx
 from bs4 import BeautifulSoup
+from celery.exceptions import SoftTimeLimitExceeded
 
 from app.core.celery_app import celery_app
 from app.core.armazenamento import PREFIXO_CAPTURA_SALVA, SCORM_TEMP_DIR
@@ -2273,6 +2274,13 @@ def _executar_lotes(
     except RevisaoCancelada:
         # Pedido explicito do usuario: propaga, igual aos lotes 2+ abaixo.
         raise
+    except SoftTimeLimitExceeded:
+        # M16: o aviso de tempo do Celery chega como excecao DENTRO do que
+        # estiver rodando na thread principal — inclusive aqui. Sem este
+        # `raise`, o except largo abaixo o contaria como "lote perdido" e a
+        # revisao continuaria rodando ate o limite HARD matar o processo em
+        # silencio, que e exatamente o desfecho sem causa que o M16 fecha.
+        raise
     except Exception as e:
         # Mesmo tratamento dos lotes 2+ (auditoria tecnica, achado W.2): antes,
         # uma excecao aqui (ex.: resposta da IA sem bloco de texto, JSON
@@ -2331,6 +2339,13 @@ def _executar_lotes(
                     # Antes de `Exception`, senao o cancelamento seria contado
                     # como lote perdido e a revisao terminaria como PARCIAL.
                     cancelada = True
+                except SoftTimeLimitExceeded:
+                    # M16: mesma regra do lote 1 — o sinal de tempo dispara
+                    # na thread principal, que esta exatamente neste
+                    # `futuro.result()`. Sair do `with` espera as threads em
+                    # voo terminarem o lote corrente (pago de qualquer
+                    # forma); o que nao pode e o sinal virar "lote perdido".
+                    raise
                 except Exception as e:
                     # Um lote perdido nao pode descartar os outros. Antes,
                     # qualquer falha abortava a revisao inteira e jogava fora
@@ -3252,6 +3267,25 @@ def processar_scorm_task(self, tarefa_id: int) -> dict:
             db, revisao,
             "Nao foi possivel falar com a API de IA (rede ou tempo esgotado). "
             "Verifique a conexao e tente de novo.",
+        )
+        raise
+
+    except SoftTimeLimitExceeded:
+        # M16: a revisao estourou o tempo maximo (task_soft_time_limit). O
+        # soft existe exatamente para ESTE bloco poder rodar: gravar a causa
+        # e encerrar como Falha explicavel antes de o limite hard matar o
+        # processo sem despedida. O consumo ja foi registrado pelo `finally`
+        # de `_revisar_fragmentos` — o que foi gasto, foi gasto.
+        logger.error(
+            "Revisao %s: tempo maximo de processamento excedido "
+            "(task_soft_time_limit).", tarefa_id,
+        )
+        _marcar_falha(
+            db, revisao,
+            "A revisao excedeu o tempo maximo de processamento e foi "
+            "encerrada. Pacotes muito grandes podem exigir ajuste dos "
+            "limites (CELERY_SOFT_TIME_LIMIT) — fale com quem opera o "
+            "sistema antes de reenviar.",
         )
         raise
 

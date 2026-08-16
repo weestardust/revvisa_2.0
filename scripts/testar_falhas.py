@@ -1090,6 +1090,134 @@ def teste_reconciliador(db, usuario, projeto) -> None:
         app.dependency_overrides.clear()
 
 
+# ---------------------------------------------------------------------------
+# 13. Tempo maximo de tarefa: config coerente e soft que nao vira silencio (M16)
+# ---------------------------------------------------------------------------
+def teste_limites_de_tempo(db, usuario, projeto) -> None:
+    """
+    M16 (2026-08-15). Medido antes da correcao: `broker_transport_options`
+    nao era definido — valia o padrao do transporte Redis, 3.600 s de
+    visibility_timeout — e nao havia time limit nenhum. Com `acks_late=True`,
+    tarefa que passe de 1 h e REENTREGUE pelo broker enquanto a primeira
+    ainda roda (a #43, legitima, levou ~55 min: a um fio), e as duas
+    execucoes pagam IA de verdade.
+
+    O defeito que quase nasceu junto, achado no diagnostico: o
+    SoftTimeLimitExceeded do Celery dispara DENTRO do que estiver rodando —
+    e o except largo de cada lote (que existe para um lote perdido nao
+    descartar os outros) o engoliria como "lote perdido", e a revisao
+    continuaria ate o limite HARD matar o processo sem causa gravada. O
+    aviso de tempo virava exatamente o silencio que ele existe para evitar.
+    """
+    print("\n13. Limites de tempo do Celery (M16)")
+
+    from celery.exceptions import SoftTimeLimitExceeded
+
+    import app.worker.tasks as tasks
+    from app.core import celery_app as mod_celery
+
+    conf = mod_celery.celery_app.conf
+
+    # --- A config existe e e coerente -----------------------------------
+    visibility = (conf.broker_transport_options or {}).get("visibility_timeout")
+    checar(visibility is not None,
+           "visibility_timeout e definido (o padrao do transporte, 3600 s, "
+           "reentrega a tarefa legitima mais longa em plena execucao)")
+    checar(bool(conf.task_soft_time_limit) and bool(conf.task_time_limit),
+           "soft e hard time limits definidos")
+    checar(conf.task_soft_time_limit < conf.task_time_limit < (visibility or 0),
+           "a ordem e invariante: soft < hard < visibility",
+           f"soft={conf.task_soft_time_limit} hard={conf.task_time_limit} "
+           f"visibility={visibility}")
+    checar(conf.task_soft_time_limit > 60 * 60,
+           "o soft fica ACIMA da revisao legitima mais longa medida "
+           "(~55 min): limite que mata trabalho saudavel e o defeito da "
+           "revisao #43, nao protecao")
+    checar((visibility or 0) > 3600,
+           "o visibility subiu do padrao de 1 h que causava a reentrega")
+
+    # --- O soft NAO vira 'lote perdido' ----------------------------------
+    # `_executar_lotes` real, provedor que estoura o tempo no lote: o sinal
+    # tem de SUBIR, nao virar parcial. Duble de sessao e de Redis pelos
+    # mesmos motivos da §12.
+    from sqlalchemy.orm import sessionmaker as mod_sessionmaker
+
+    from app.core import progresso as prog
+
+    class ProvedorQueEstoura:
+        """Estoura o tempo num lote escolhido — os outros passam vazios."""
+
+        nome = "dubla"
+        modelo = "dubla-1"
+        ERROS_TRANSIENTES: tuple = ()
+
+        def __init__(self, estoura_em: int) -> None:
+            self.estoura_em = estoura_em
+
+        def revisar_lote(self, system_prompt, lote, numero_lote):
+            if numero_lote == self.estoura_em:
+                raise SoftTimeLimitExceeded()
+            return []
+
+        def fechar(self):
+            pass
+
+    rev_13 = nova_revisao(db, usuario, projeto)
+    guardada_sessao = tasks.SessionLocal
+    guardado_cliente = prog._cliente
+    tasks.SessionLocal = mod_sessionmaker(bind=db.get_bind())
+    prog._cliente = _RedisFalso()
+    try:
+        lotes_falsos = [[{"id": 1, "arquivo": "a.html", "texto": "x"}],
+                        [{"id": 2, "arquivo": "a.html", "texto": "y"}]]
+        # Nos DOIS caminhos, porque sao dois `except` diferentes: o lote 1
+        # roda sozinho antes do pool (cache do prompt) e os demais dentro
+        # dele — a licao da §4d, onde so o primeiro tinha cobertura.
+        for estoura_em, onde in ((1, "no lote 1, antes do pool"),
+                                 (2, "no pool dos lotes 2+")):
+            try:
+                tasks._executar_lotes(
+                    ProvedorQueEstoura(estoura_em), "PROMPT", lotes_falsos,
+                    rev_13.id,
+                )
+                checar(False, f"SoftTimeLimitExceeded {onde} SOBE em vez "
+                              "de virar 'lote perdido'")
+            except SoftTimeLimitExceeded:
+                checar(True, f"SoftTimeLimitExceeded {onde} SOBE em vez "
+                             "de virar 'lote perdido'")
+
+        # --- E no nivel da TAREFA, vira Falha com a causa ----------------
+        # A tarefa inteira, em processo, com a extracao estourando o tempo:
+        # o handler grava a causa que a tela mostra. Sem ele, o generico
+        # de "erro inesperado" mandaria procurar o traceback no log — e o
+        # hard limit nem traceback deixa.
+        pendente = nova_revisao(db, usuario, projeto, StatusRevisao.PENDENTE)
+        original_extrair = tasks._validar_e_extrair_pacote
+
+        def extrair_que_estoura(*_a, **_k):
+            raise SoftTimeLimitExceeded()
+
+        tasks._validar_e_extrair_pacote = extrair_que_estoura
+        try:
+            resultado = tasks.processar_scorm_task.apply(args=[pendente.id])
+            checar(resultado.failed(),
+                   "a tarefa termina como FAILURE no Celery (o hard limit "
+                   "que viria depois nao a encontraria fingindo sucesso)")
+        finally:
+            tasks._validar_e_extrair_pacote = original_extrair
+        db.expire_all()
+        depois = db.get(RevisaoSCORM, pendente.id)
+        checar(depois.status is StatusRevisao.FALHA,
+               "e a revisao termina Falha, nao presa em Extraindo",
+               f"status={depois.status.value}")
+        checar(bool(depois.erro) and "tempo maximo" in depois.erro,
+               "com a CAUSA gravada — 'excedeu o tempo maximo', nao o "
+               "generico de erro inesperado", f"erro={depois.erro!r}")
+    finally:
+        tasks.SessionLocal = guardada_sessao
+        prog._cliente = guardado_cliente
+
+
 def main() -> int:
     print("=" * 70)
     print("FALHA QUE CHEGA A QUEM CLICOU")
@@ -1540,6 +1668,7 @@ def main() -> int:
     teste_progresso_com_duble()
     teste_transicao_terminal(db, usuario, projeto)
     teste_reconciliador(db, usuario, projeto)
+    teste_limites_de_tempo(db, usuario, projeto)
 
     db.close()
 

@@ -20,9 +20,12 @@ Variaveis de ambiente:
     CELERY_RESULT_BACKEND -> resultados de tarefas (default: redis://localhost:6379/0)
 """
 
+import logging
 import os
 
 from celery import Celery
+
+logger = logging.getLogger(__name__)
 
 # Broker e backend no MESMO Redis local (db 0), conforme definido para o MVP.
 # Em producao, basta apontar as variaveis de ambiente para o Redis gerenciado.
@@ -37,6 +40,48 @@ celery_app = Celery(
     # autodiscovery — explicito e a prova de erros de import.
     include=["app.worker.tasks"],
 )
+
+# ---------------------------------------------------------------------------
+# Tempo maximo de tarefa e reentrega (M16, 2026-08-15)
+# ---------------------------------------------------------------------------
+# Ate o M16 nada disto era definido, e o padrao do transporte Redis e
+# visibility_timeout de 3.600 s. Com `task_acks_late=True`, tarefa que passe
+# de 1 h e REENTREGUE pelo broker enquanto a primeira ainda roda — e o projeto
+# ja registrou revisao legitima de ~55 min (a #43, US$ 1,02, 111 apontamentos),
+# a um fio do teto. As duas execucoes gastariam dinheiro de verdade, e a soma
+# dupla do consumo em redelivery e deliberada (as duas foram pagas): o que se
+# ataca aqui e a OCORRENCIA da reentrega, nao a contabilidade.
+#
+# Os tres numeros sao dimensionados juntos, e a ordem e invariante:
+#
+#     soft (2 h)  <  hard (2 h 10)  <  visibility (3 h)
+#
+# - `soft`: acima da tarefa legitima mais longa medida (~55 min) com folga de
+#   ~2x. Ao estourar, o worker recebe SoftTimeLimitExceeded DENTRO da tarefa e
+#   consegue gravar a causa e encerrar como Falha explicavel — ver o handler
+#   em `worker/tasks.py`.
+# - `hard`: a rede contra processo pendurado que nem o soft acorda. Vem logo
+#   acima do soft: a diferenca e so o tempo de gravar o desfecho.
+# - `visibility`: ~3x a tarefa mais longa. Precisa ser MAIOR que o hard,
+#   senao o broker reentrega uma tarefa que ainda vai ser morta pelo limite.
+#
+# ATENCAO (Windows/dev): o pool `solo` nao implementa time limits — aqui eles
+# sao inertes e valem no prefork do Linux (M1/M2). O visibility_timeout vale
+# em qualquer pool, porque quem reentrega e o broker.
+VISIBILITY_TIMEOUT: int = int(os.getenv("CELERY_VISIBILITY_TIMEOUT", str(3 * 60 * 60)))
+SOFT_TIME_LIMIT: int = int(os.getenv("CELERY_SOFT_TIME_LIMIT", str(2 * 60 * 60)))
+TIME_LIMIT: int = int(os.getenv("CELERY_TIME_LIMIT", str(2 * 60 * 60 + 10 * 60)))
+
+if not (SOFT_TIME_LIMIT < TIME_LIMIT < VISIBILITY_TIMEOUT):
+    # Aviso, nao excecao: este modulo e importado tambem pela API (via
+    # routers -> worker.tasks), e derrubar o boot por configuracao de fila e
+    # decisao do M19 (validacao de startup por ambiente), nao daqui.
+    logger.warning(
+        "Limites de tempo do Celery incoerentes: esperado soft (%d) < hard "
+        "(%d) < visibility (%d). Tarefa longa pode ser reentregue em "
+        "paralelo ou morta sem causa gravada.",
+        SOFT_TIME_LIMIT, TIME_LIMIT, VISIBILITY_TIMEOUT,
+    )
 
 # ---------------------------------------------------------------------------
 # Configuracao
@@ -62,6 +107,15 @@ celery_app.conf.update(
     worker_prefetch_multiplier=1,
     # Se o processo do worker for morto (OOM, etc.), devolve a tarefa a fila.
     task_reject_on_worker_lost=True,
+    # M16: reentrega do broker e limites de tempo — numeros e porques no
+    # bloco acima. `soft` avisa dentro da tarefa; `hard` mata; `visibility`
+    # e o prazo do broker para considerar a mensagem perdida.
+    # M16: reentrega do broker e limites de tempo — numeros e porques no
+    # bloco acima. `soft` avisa dentro da tarefa; `hard` mata; `visibility`
+    # e o prazo do broker para considerar a mensagem perdida.
+    broker_transport_options={"visibility_timeout": VISIBILITY_TIMEOUT},
+    task_soft_time_limit=SOFT_TIME_LIMIT,
+    task_time_limit=TIME_LIMIT,
 
     # --- Observabilidade --------------------------------------------------
     # Estado STARTED visivel no backend: o dashboard distingue "na fila"
