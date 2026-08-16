@@ -348,7 +348,15 @@ volume e a exposição, mantendo o que o revisor consulta.
 
 ---
 
-### M15 — Reconciliador da publicação (novo, 2026-08-15)
+### M15 — Reconciliador da publicação (novo, 2026-08-15 — ✅ FEITO na madrugada seguinte)
+
+> **Executado em 2026-08-15 (commit `e730756`), depois do M17 como a ordem
+> exigia.** `Pendente` órfã é re-enfileirada UMA vez (marcador atômico na
+> auditoria — primeiro uso real do `REVISAO_REPROCESSAR`, órfão desde julho) e
+> encerrada com causa se a retentativa não for consumida. Acionável pelo
+> watchdog do `/status` e por `scripts/reconciliar.py` (modo relatório por
+> padrão). Prova: §12 do `testar_falhas`, 3 mutações acusadas. Detalhes na
+> [v4.1](../requisitos/REQUISITOS-v4.1.md).
 
 - **Motivo:** a ordem é commit → `.delay()` nos três pontos que enfileiram. Os dois
   uploads **já tratam** a falha do `.delay()` — revisão vira `Falha`, arquivo removido,
@@ -374,7 +382,15 @@ volume e a exposição, mantendo o que o revisor consulta.
 
 ---
 
-### M16 — `visibility_timeout` e time limits explícitos (novo, 2026-08-15)
+### M16 — `visibility_timeout` e time limits explícitos (novo, 2026-08-15 — ✅ FEITO na madrugada seguinte)
+
+> **Executado em 2026-08-15 (commit `43b91ed`).** soft 2 h < hard 2 h 10 <
+> visibility 3 h, sobrescrevíveis por env e com a ordem travada por teste. O
+> achado do diagnóstico: `SoftTimeLimitExceeded` seria ENGOLIDO como "lote
+> perdido" pelo except largo — três handlers novos fazem o sinal subir e virar
+> `Falha` com causa (via M17). No pool `solo` do Windows os time limits são
+> inertes; valem no prefork (M1/M2). §13 do `testar_falhas`, 4 mutações
+> acusadas. Detalhes na [v4.1](../requisitos/REQUISITOS-v4.1.md).
 
 - **Motivo:** medido — `broker_transport_options` não é definido, então vale o padrão do
   transporte Redis: **3.600 s**. O projeto já registrou revisão legítima de ~55 min
@@ -400,7 +416,16 @@ volume e a exposição, mantendo o que o revisor consulta.
 
 ---
 
-### M17 — Estados terminais não regridem (novo, 2026-08-15)
+### M17 — Estados terminais não regridem (novo, 2026-08-15 — ✅ FEITO na madrugada seguinte)
+
+> **Executado em 2026-08-15 (commit `752095c`), primeiro da sequência porque
+> M15 e M16 escrevem estado.** Ponto único de escrita condicional em
+> `services/transicao.py` (terminal não regride; reafirmação idempotente
+> permitida; conflito vira log); o checkpoint do worker relê o BANCO quando o
+> Redis não tem o pedido — o Redis acelera, o banco decide. A reivindicação do
+> M14 fica fora por desenho (é a única saída legítima de um terminal). §11 do
+> `testar_falhas`, 5 mutações acusadas. Detalhes na
+> [v4.1](../requisitos/REQUISITOS-v4.1.md).
 
 - **Motivo:** conferido — `_atualizar_status` atribui e commita **sem olhar o estado
   atual**. Duas consequências reais, as duas medidas no código: o worker que termina
@@ -421,7 +446,17 @@ volume e a exposição, mantendo o que o revisor consulta.
 
 ---
 
-### M18 — Retentativa simétrica e causa na perda parcial (novo, 2026-08-15)
+### M18 — Retentativa simétrica e causa na perda parcial (novo, 2026-08-15 — ✅ FEITO na madrugada seguinte)
+
+> **Executado em 2026-08-15 (commit `3f710bd`).** A Anthropic ganhou o MESMO
+> mecanismo do Gemini/OpenAI (`ErroTransienteIA` para 429/500/502/503/504,
+> igualdade dos três conjuntos travada por teste; multiplicação com o retry do
+> SDK aceita e documentada). E a causa dos lotes perdidos passou a persistir
+> em `erro` TAMBÉM no `Concluido Parcial` — na mesma escrita condicional do
+> status (M17) — e a aparecer no quadro de cobertura. §13 do `testar_ia`, §4c
+> do `testar_falhas`, §6b do `testar_cobertura`; 4 mutações acusadas (duas
+> melhoraram o teste antes de morrer). Detalhes na
+> [v4.1](../requisitos/REQUISITOS-v4.1.md).
 
 - **Motivo:** a retentativa por lote **existe** — 3 tentativas com backoff exponencial —
   outra alegação da auditoria que o código desmente pela metade. O que é real
@@ -443,7 +478,18 @@ volume e a exposição, mantendo o que o revisor consulta.
 
 ---
 
-### M19 — Validação de startup, ambiente explícito e `release_id` (novo, 2026-08-15)
+### M19 — Validação de startup, ambiente explícito e `release_id` (novo, 2026-08-15 — ✅ FEITO na madrugada seguinte)
+
+> **Executado em 2026-08-15.** `app/core/ambiente.py`: APP_ENV com a
+> assimetria do MOD-1 aplicada três vezes (ausência = dev; valor errado recusa
+> em qualquer ambiente; fora de dev falha alto com a lista INTEIRA de
+> problemas). Valida na API (evento de startup) E no worker
+> (`worker_process_init`) — o caso da SECRET_KEY efêmera divergente exige os
+> dois. `/docs` fora de dev: FECHADO, não atrás de autenticação (decisão no
+> código). `release=` em toda linha de log e o `req=` com o chamador que nunca
+> teve (middleware ASGI). `testar_ambiente` novo (24 verificações, na CI e no
+> `medir_cobertura`); 7 mutações acusadas. Detalhes na
+> [v4.1](../requisitos/REQUISITOS-v4.1.md).
 
 - **Motivo:** conferido — não há validação nenhuma no startup; `SECRET_KEY` ausente vira
   **chave efêmera por processo** com um `warnings.warn` — em produção, API e worker
@@ -471,7 +517,14 @@ volume e a exposição, mantendo o que o revisor consulta.
 
 ---
 
-### M20 — Avaliação documentada: token em `localStorage` × cookie `HttpOnly` (novo, 2026-08-15)
+### M20 — Avaliação documentada: token em `localStorage` × cookie `HttpOnly` (novo, 2026-08-15 — ✅ AVALIAÇÃO ESCRITA na madrugada seguinte)
+
+> **Documento de decisão em
+> [AVALIACAO-TOKEN-COOKIE.md](AVALIACAO-TOKEN-COOKIE.md)** (2026-08-15),
+> nenhuma linha de código alterada — que é o critério de aceite. Proposta:
+> migrar para cookie `HttpOnly`+`SameSite`+`Secure` **no marco do M6 (HTTPS)**,
+> nem antes nem depois, com o plano de migração em cinco passos. A
+> implementação depende de decisão do responsável.
 
 - **Motivo:** o token JWT vive em `localStorage`, e o próprio `app.js` documenta desde a
   criação que o padrão de produção é cookie `HttpOnly`+`SameSite`. Migrar não é troca de
@@ -489,7 +542,7 @@ volume e a exposição, mantendo o que o revisor consulta.
 
 | Fase | Itens | Por quê |
 |---|---|---|
-| **0a — agora, sem servidor (código)** | **M14 → M17 → M15 → M16 → M18 → M19** | bloqueadores de concorrência e configuração; não dependem de plataforma. M17 vem antes de M15/M16 porque os dois **escrevem estado** e precisam da escrita condicional para não brigar com worker atrasado |
+| **0a — agora, sem servidor (código)** | **M14 → M17 → M15 → M16 → M18 → M19 — ✅ COMPLETA (2026-08-15)** | bloqueadores de concorrência e configuração; não dependem de plataforma. M17 veio antes de M15/M16 porque os dois **escrevem estado** e precisam da escrita condicional para não brigar com worker atrasado. O M20 (avaliação) também está escrito — implementação junto do M6, se aprovada |
 | **0b — agora, sem servidor (operação)** | M12 (retenção), M8 parcial (cópia fora da máquina), M9 (readiness) | não dependem de plataforma e reduzem risco hoje |
 | **1 — montar homologação** | M1, M4, M3, M5 | a ordem importa: supervisão antes de concorrência, banco antes de armazenamento |
 | **2 — endurecer** | M6, M7, M10, M20 (avaliação) | HTTPS e segredos antes de qualquer acesso de terceiros |
