@@ -611,14 +611,42 @@ O mesmo vale para "nuvem" e "Postgres gerenciado": são boas escolhas que **troc
 de operação por dependência e custo mensal**, e nenhuma delas responde sozinha às perguntas
 de backup, segredo e restauração.
 
-## 6. As quatro perguntas que decidem o tamanho de tudo
+## 6. As quatro perguntas que decidem o tamanho de tudo — RESPONDIDAS (2026-08-16)
 
-Já estavam na §6c do plano de evolução e continuam sem resposta:
+Estavam na §6c do plano de evolução desde 2026-08-03; o responsável respondeu
+em 2026-08-16, e cada resposta muda um pedaço do plano:
 
-1. **fica na rede da Revvo ou exposto na internet?** — exposto: HTTPS obrigatório, SSO sobe
-   de prioridade, rate limit em mais rotas;
-2. **quantas pessoas usam ao mesmo tempo?** — mais de duas: Postgres deixa de ser opcional;
-3. **por quanto tempo o conteúdo de cliente fica no servidor?** — contrato exigindo
-   criptografia em repouso muda o requisito de disco;
-4. **quem opera quando falhar?** — se não for você, o guia de operação (DOC-3) passa de
-   "bom ter" a pré-requisito.
+1. **fica na rede da Revvo ou exposto na internet?** → **"servidor da empresa,
+   mas online"** — exposto. Consequências: **HTTPS (M6) é obrigatório desde o
+   primeiro dia** da homologação; o M20 (cookie `HttpOnly`) ganha o gatilho
+   que a avaliação previu; rate limit em mais rotas sobe de prioridade. A
+   autenticação continua a própria do sistema (login/JWT), por decisão dele —
+   SSO não exigido por ora.
+2. **quantas pessoas usam ao mesmo tempo?** → **"mais do que 2"** — **M3
+   (Postgres) e M2 (worker concorrente) deixam de ser opcionais** e passam à
+   frente na prática: o SQLite e o pool `solo` não atendem o requisito.
+3. **por quanto tempo o conteúdo de cliente fica no servidor?** → **24 h, com
+   gordura máxima de 48 h** (decisão de produto: *"a ideia é que tudo seja
+   feito na hora — revisou, conferiu, aprovou, gerou; se quiser rodar de novo
+   depois, sobe outro arquivo"*). MUITO mais curto que os 30 dias atuais.
+   Implementação: retenção **configurável por ambiente** — produção nasce com
+   24 h para material e pacote; o dev desta máquina mantém 30 dias, porque as
+   baselines de medição (v3.5/v3.6) dependem do material das revisões
+   históricas. Item de trabalho: a retenção hoje é contada em DIAS
+   (`RETENCAO_RELATORIO_DIAS`); 24 h exige granularidade de horas no
+   `limpeza.py`/`tasks.py` — entra como fatia própria antes da homologação.
+4. **quem opera quando falhar?** → **o próprio responsável.** O guia de
+   operação (DOC-3) volta a ser "bom ter", não pré-requisito.
+
+**5 (plataforma): "vai para o mesmo lugar do revvodesk — acho que Firebase."**
+Registro do parecer técnico dado na hora: **Firebase não roda este sistema**.
+Firebase Hosting serve páginas estáticas e Functions são processos curtos —
+este sistema precisa de worker Python de longa duração (revisão legítima de
+~55 min), Redis, Postgres, disco para uploads de até 1 GB e um
+Chromium/Edge instalado para o renderizador. Nada disso cabe no modelo
+Firebase. **Se a casa é Google, o caminho natural é o Google Cloud da mesma
+conta**: uma **VM (Compute Engine)** rodando API + worker + Redis (M1 vira
+systemd), **Cloud SQL (Postgres)** respondendo M3/M8 com backup gerenciado, e
+o Chromium na VM para o renderizador (a §5 deste plano já anota o custo do
+`--no-sandbox` em Linux). O Firebase pode continuar sendo o lugar do
+revvodesk — são produtos com formatos diferentes, não uma escolha errada lá.
