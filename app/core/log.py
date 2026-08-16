@@ -60,6 +60,7 @@ import contextvars
 import logging
 import os
 import re
+import subprocess
 import uuid
 
 # --- Contexto de correlacao ------------------------------------------------
@@ -74,6 +75,36 @@ _requisicao: contextvars.ContextVar[str] = contextvars.ContextVar(
 # Limite do que uma unica linha de log pode carregar. Mensagem gigante costuma
 # ser conteudo vazando por engano — e um log que ninguem consegue ler nao e log.
 MAX_CHARS_MENSAGEM = int(os.getenv("LOG_MAX_CHARS", "2000"))
+
+# M19: identificacao da versao em execucao, carimbada em toda linha. Sem ela,
+# "o log de ontem" e "o codigo de ontem" sao afirmacoes independentes — e num
+# incidente a primeira pergunta e sempre "qual versao estava no ar?".
+_RELEASE: str = ""
+
+
+def _descobrir_release() -> str:
+    """
+    RELEASE_ID do ambiente (o deploy define), ou o commit curto do git.
+
+    Fallback vazio, nunca excecao: maquina sem git (imagem enxuta) loga sem
+    `release=`, e o M19 exige a variavel definida fora de dev — o campo
+    ausente em producao e defeito de deploy, nao deste modulo.
+    """
+    bruto = os.getenv("RELEASE_ID", "").strip()
+    if bruto:
+        return bruto[:40]
+    try:
+        raiz = os.path.dirname(os.path.dirname(os.path.dirname(
+            os.path.abspath(__file__))))
+        saida = subprocess.run(
+            ["git", "rev-parse", "--short", "HEAD"],
+            capture_output=True, text=True, timeout=3, cwd=raiz,
+        )
+        if saida.returncode == 0:
+            return saida.stdout.strip()[:40]
+    except Exception:  # pragma: no cover - sem git nao e erro
+        pass
+    return ""
 
 # Padroes de SEGREDO por formato do valor, nao por nome da variavel. Nome erra
 # nos dois sentidos: `senha_hash` nao e segredo (e hash) e `valor` pode ser.
@@ -192,6 +223,10 @@ class FormatadorEstruturado(logging.Formatter):
             f"nivel={record.levelname}",
             f"logger={record.name}",
         ]
+        # M19: a versao em execucao, em TODA linha — e o campo que permite
+        # correlacionar "o log de ontem" com "o codigo de ontem".
+        if _RELEASE:
+            partes.append(f"release={_RELEASE}")
         for campo in ("revisao", "etapa", "req"):
             if ctx.get(campo):
                 partes.append(f"{campo}={ctx[campo]}")
@@ -203,6 +238,30 @@ class FormatadorEstruturado(logging.Formatter):
         return linha
 
 
+class ContextoDeRequisicao:
+    """
+    Middleware ASGI puro que carimba um id de requisicao no contexto (M19).
+
+    `nova_requisicao()` existia desde a Etapa 12 SEM NENHUM CHAMADOR na API —
+    o envelope previa o campo `req=` e nenhuma linha de request o carregava
+    (a familia do FEAT-13: capacidade sem consumidor). ASGI puro pelo mesmo
+    motivo do `CabecalhosDeSeguranca`: nada de `BaseHTTPMiddleware`, que
+    interferiria no streaming do ZIP/XLSX.
+
+    O contexto e por tarefa asyncio (contextvars), entao requisicoes
+    concorrentes nao misturam ids — e ele atravessa o threadpool dos
+    endpoints sincronos, porque o Starlette propaga o contexto para a thread.
+    """
+
+    def __init__(self, app) -> None:
+        self._app = app
+
+    async def __call__(self, scope, receive, send) -> None:
+        if scope.get("type") == "http":
+            nova_requisicao()
+        await self._app(scope, receive, send)
+
+
 def configurar(nivel: int = logging.INFO) -> None:
     """
     Instala o formatador e o filtro no logger raiz.
@@ -211,6 +270,10 @@ def configurar(nivel: int = logging.INFO) -> None:
     processos separados, mas os testes importam os dois no mesmo processo, e
     handler duplicado imprime tudo em dobro.
     """
+    global _RELEASE
+    if not _RELEASE:
+        _RELEASE = _descobrir_release()
+
     raiz = logging.getLogger()
     raiz.setLevel(nivel)
 

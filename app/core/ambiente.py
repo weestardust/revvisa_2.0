@@ -1,0 +1,216 @@
+"""
+core/ambiente.py
+================
+
+Ambiente explicito e validacao de startup (M19, 2026-08-15).
+
+O que existia antes, conferido no codigo: NENHUMA validacao no boot. O caso
+mais caro era o `SECRET_KEY` ausente virar chave efemera por processo com um
+`warnings.warn` — em producao, API e worker gerariam chaves DIFERENTES, e todo
+token seria invalido entre processos: um sintoma incompreensivel de fora
+("login funciona, upload da 401"), a quilometros da causa. Nao havia nocao de
+ambiente, e `/docs`, `/redoc` e `/openapi.json` eram publicos
+incondicionalmente.
+
+A regra e a assimetria do MOD-1:
+
+- **Ausencia e estado legitimo.** `APP_ENV` nao definido = `dev`, e em dev a
+  validacao NAO impede a maquina de subir — ela degrada com os avisos que ja
+  existem. Uma validacao que exigisse configuracao completa em dev quebraria
+  as dezenas de scripts de custo zero que importam a app sem `.env` (a CI e o
+  exemplo permanente).
+- **Valor errado e engano que precisa aparecer.** `APP_ENV=prod` (digitado
+  errado) recusa o boot em QUALQUER ambiente, em vez de cair em `dev` por
+  silencio — cair em dev abriria `/docs` e desligaria a validacao exatamente
+  na maquina que mais precisa dela.
+- **Fora de dev, falha ALTO e com a lista INTEIRA.** Quem configura um
+  servidor conserta os cinco problemas de uma vez; reportar so o primeiro
+  transforma o boot num ciclo de tentativa-e-erro.
+
+Em dev as checagens de conexao nem rodam: cada `connect_timeout` de 2 s,
+multiplicado pelos 30+ scripts que importam a app na suite, viraria minutos de
+espera para validar um ambiente que por definicao pode estar incompleto.
+"""
+
+import logging
+import os
+
+logger = logging.getLogger(__name__)
+
+AMBIENTES_VALIDOS = ("dev", "homolog", "producao")
+
+# Tamanho minimo do SECRET_KEY fora de dev. 32 chars e o piso de um
+# `openssl rand -hex 16`; o roteiro do projeto sempre gerou com `-hex 32`
+# (64 chars). Abaixo disso e senha de gente, nao chave de HMAC.
+_MINIMO_SECRET = 32
+
+
+def ambiente() -> str:
+    """
+    O ambiente declarado. Levanta RuntimeError para valor DESCONHECIDO.
+
+    O raise acontece em qualquer ambiente, inclusive no import de quem chama:
+    `APP_ENV=prod` caindo em `dev` por silencio abriria `/docs` e desligaria a
+    validacao justamente onde ela mais importa.
+    """
+    bruto = os.getenv("APP_ENV", "").strip().lower()
+    if not bruto:
+        return "dev"
+    if bruto not in AMBIENTES_VALIDOS:
+        raise RuntimeError(
+            f"APP_ENV={bruto!r} nao e um ambiente conhecido "
+            f"(validos: {', '.join(AMBIENTES_VALIDOS)}). Corrija a variavel "
+            "— cair em 'dev' por silencio desligaria a validacao de startup "
+            "exatamente na maquina que mais precisa dela."
+        )
+    return bruto
+
+
+def e_dev() -> bool:
+    return ambiente() == "dev"
+
+
+def _problemas() -> list[str]:
+    """
+    As checagens de prontidao, cada uma devolvendo frase acionavel.
+
+    Cada checagem e blindada: um erro INESPERADO dentro dela vira problema
+    reportado com o texto original, nunca um traceback sem contexto — o boot
+    recusado precisa dizer por que.
+    """
+    problemas: list[str] = []
+
+    # --- 1. SECRET_KEY presente e forte ----------------------------------
+    # Le o AMBIENTE, nao `security.SECRET_KEY`: quando a variavel falta, o
+    # modulo de seguranca ja gerou uma chave efemera valida — olhar para ela
+    # esconderia exatamente o problema.
+    segredo = os.getenv("SECRET_KEY", "").strip()
+    if not segredo:
+        problemas.append(
+            "SECRET_KEY ausente: cada processo geraria uma chave efemera "
+            "propria e nenhum token valeria entre API e worker. Gere com "
+            "`openssl rand -hex 32` e defina no ambiente."
+        )
+    elif len(segredo) < _MINIMO_SECRET:
+        problemas.append(
+            f"SECRET_KEY fraca ({len(segredo)} caracteres; minimo "
+            f"{_MINIMO_SECRET}): chave curta de HMAC e forca bruta viavel, "
+            "e quem a forja emite token de AdminGlobal sem senha e sem log."
+        )
+
+    # --- 2. Banco nao pode ser SQLite ------------------------------------
+    url_banco = os.getenv("DATABASE_URL", "sqlite:///./scorm_review.db")
+    if url_banco.startswith("sqlite"):
+        problemas.append(
+            "DATABASE_URL aponta para SQLite: o limite dele e escritor "
+            "concorrente, e fora de dev ha worker e API escrevendo juntos. "
+            "Use PostgreSQL (M3 do plano de producao)."
+        )
+    else:
+        # --- 3. Banco alcancavel (so quando nao e o SQLite ja recusado) --
+        try:
+            from sqlalchemy import create_engine, text
+
+            motor = create_engine(url_banco, connect_args={"connect_timeout": 3})
+            try:
+                with motor.connect() as conexao:
+                    conexao.execute(text("SELECT 1"))
+            finally:
+                motor.dispose()
+        except Exception as e:
+            problemas.append(
+                f"Banco inalcancavel em DATABASE_URL: {type(e).__name__}: "
+                f"{str(e)[:200]}"
+            )
+
+    # --- 4. Redis alcancavel ----------------------------------------------
+    try:
+        import redis as mod_redis
+
+        cliente = mod_redis.Redis.from_url(
+            os.getenv("CELERY_BROKER_URL", "redis://localhost:6379/0"),
+            socket_connect_timeout=3, socket_timeout=3,
+        )
+        try:
+            cliente.ping()
+        finally:
+            try:
+                cliente.close()
+            except Exception:
+                pass
+    except Exception as e:
+        problemas.append(
+            f"Redis (fila do Celery) inalcancavel em CELERY_BROKER_URL: "
+            f"{type(e).__name__}: {str(e)[:200]}"
+        )
+
+    # --- 5. Diretorio de trabalho gravavel --------------------------------
+    try:
+        from app.core.armazenamento import SCORM_TEMP_DIR
+
+        os.makedirs(SCORM_TEMP_DIR, exist_ok=True)
+        sonda = os.path.join(SCORM_TEMP_DIR, ".sonda_startup")
+        with open(sonda, "w", encoding="utf-8") as f:
+            f.write("ok")
+        os.remove(sonda)
+    except Exception as e:
+        problemas.append(
+            f"SCORM_TEMP_DIR nao e gravavel ({type(e).__name__}: "
+            f"{str(e)[:200]}): todo upload falharia na gravacao do arquivo."
+        )
+
+    # --- 6. Modelo configurado sem preco -----------------------------------
+    # Sem preco em IA_PRECOS_USD a revisao roda e fica FORA da soma do teto
+    # mensal — o freio do OPS-1 para de contar exatamente o que se acabou de
+    # ligar. A tela do CFG-1 avisa sem bloquear; no boot de producao, bloqueia.
+    try:
+        from app.services import config_ia as svc_config_ia
+        from app.services.custos import tabela_precos
+
+        tabela = tabela_precos()
+        for tipo in (svc_config_ia.TIPO_TEXTO, svc_config_ia.TIPO_VISUAL,
+                     svc_config_ia.TIPO_GUIA):
+            try:
+                _prov, modelo = svc_config_ia.resolver(tipo)
+            except Exception as e:
+                problemas.append(
+                    f"Configuracao de IA de '{tipo}' nao pode ser resolvida: "
+                    f"{type(e).__name__}: {str(e)[:200]}"
+                )
+                continue
+            if modelo and modelo not in tabela:
+                problemas.append(
+                    f"Modelo de '{tipo}' ({modelo}) sem preco em "
+                    "IA_PRECOS_USD: a revisao rodaria fora da soma do teto "
+                    "mensal (OPS-1). Acrescente o preco ou troque o modelo."
+                )
+    except Exception as e:  # pragma: no cover - blindagem da propria checagem
+        problemas.append(
+            f"Checagem de precos de IA falhou: {type(e).__name__}: "
+            f"{str(e)[:200]}"
+        )
+
+    return problemas
+
+
+def validar_startup() -> None:
+    """
+    Valida o processo no boot. Fora de dev, recusa subir com a lista inteira.
+
+    Chamada pela API (evento de startup do FastAPI) e pelo worker (sinal
+    `worker_process_init` do Celery) — os DOIS processos, porque o caso mais
+    caro (SECRET_KEY efemera divergente) so aparece quando ambos sobem.
+    """
+    env = ambiente()  # valor invalido levanta aqui, em qualquer ambiente
+    if env == "dev":
+        # Dev degrada com aviso — e os avisos ja existem (security.py avisa
+        # a SECRET_KEY efemera; o CFG-1 avisa modelo sem preco na tela).
+        return
+    problemas = _problemas()
+    if problemas:
+        raise RuntimeError(
+            f"APP_ENV={env}: o processo NAO vai subir com "
+            f"{len(problemas)} problema(s) de configuracao:\n- "
+            + "\n- ".join(problemas)
+        )
+    logger.info("APP_ENV=%s: validacao de startup passou.", env)

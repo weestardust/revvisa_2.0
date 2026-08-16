@@ -24,6 +24,7 @@ import logging
 import os
 
 from celery import Celery
+from celery.signals import worker_process_init
 
 logger = logging.getLogger(__name__)
 
@@ -125,3 +126,20 @@ celery_app.conf.update(
     # tabela RevisaoSCORM, nao no Redis.
     result_expires=60 * 60 * 24,
 )
+
+
+@worker_process_init.connect
+def _validar_ambiente_do_worker(**_kwargs) -> None:
+    """
+    M19: o worker valida o ambiente ao subir, como a API no evento de startup.
+
+    No SINAL, e nao no import: este modulo e importado tambem pela API e pelos
+    scripts de verificacao, e a validacao no import rodaria as checagens de
+    conexao dezenas de vezes por suite. O sinal dispara so no processo do
+    worker de verdade. O caso que exige validar os DOIS processos e o mais
+    caro do M19: SECRET_KEY ausente gera chave efemera POR PROCESSO, e API e
+    worker subiriam com chaves diferentes — sintoma incompreensivel de fora.
+    """
+    from app.core import ambiente as amb
+
+    amb.validar_startup()

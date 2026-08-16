@@ -21,18 +21,24 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.api.routers import admin, auth, relatorio, revisoes, upload
+from app.core import ambiente as amb
 from app.core.cabecalhos import CabecalhosDeSeguranca
 
 # Log em nivel INFO: e assim que as mensagens do worker e da auditoria
 # aparecem no terminal.
 #
 # Desde 2026-08-15 o formato e estruturado (`app/core/log.py`): cada linha
-# carrega `revisao=`, `etapa=` e `req=` quando o contexto existe, e um filtro
+# carrega `revisao=`, `etapa=`, `req=` e `release=` quando existem, e um filtro
 # redige chave, token e senha ANTES de imprimir. As 149 mensagens do projeto
 # nao foram tocadas — o que mudou e o envelope, nao o texto.
 from app.core import log as log_estruturado   # noqa: E402
 
 log_estruturado.configurar(logging.INFO)
+
+# M19: APP_ENV invalido derruba o import de proposito — `APP_ENV=prod`
+# (digitado errado) caindo em `dev` por silencio abriria o /docs e desligaria
+# a validacao exatamente na maquina que mais precisa dela.
+_EM_DEV = amb.e_dev()
 
 app = FastAPI(
     title="Revisao Linguistica de SCORM",
@@ -41,13 +47,41 @@ app = FastAPI(
         "Base: Caderno de Requisitos v1.0 + adendos v1.1 e v1.2."
     ),
     version="0.6.0",
+    # M19 — decisao explicita sobre a documentacao interativa: fora de dev,
+    # FECHADA (e nao atras de autenticacao). O /openapi.json descreve o
+    # contorno inteiro da API — rotas, campos, formatos — e e material de
+    # reconhecimento para quem ainda nem tem senha; e Swagger atras de login
+    # exigiria rota propria com sessao, custo que nao se paga para uma tela
+    # de desenvolvimento. Quem precisar dela em homologacao roda uma copia
+    # local com APP_ENV=dev.
+    docs_url="/docs" if _EM_DEV else None,
+    redoc_url="/redoc" if _EM_DEV else None,
+    openapi_url="/openapi.json" if _EM_DEV else None,
 )
+
+
+@app.on_event("startup")
+def _validar_ambiente() -> None:
+    """
+    M19: fora de dev, o processo RECUSA subir com configuracao quebrada.
+
+    No evento de startup, e nao no import: os scripts de verificacao importam
+    `app.main` as dezenas (TestClient sem lifespan nao dispara isto), e o
+    uvicorn aborta o boot quando o evento levanta — que e o comportamento
+    pedido: melhor nao subir do que subir aceitando upload que nunca processa.
+    O worker faz a mesma validacao pelo sinal `worker_process_init`.
+    """
+    amb.validar_startup()
 
 # Cabecalhos de defesa do navegador (SEG-4) em TODA resposta — inclusive nos
 # 401/403/404 e na pagina estatica, que sao servidos por caminhos diferentes e
 # escapariam de qualquer solucao feita router a router. O porque de cada
 # diretiva (e a divida do `unsafe-inline`) esta em `app/core/cabecalhos.py`.
 app.add_middleware(CabecalhosDeSeguranca)
+
+# M19: id de requisicao no contexto de log — o `req=` do envelope existia
+# desde a Etapa 12 sem nenhum chamador na API. ASGI puro, como o de cima.
+app.add_middleware(log_estruturado.ContextoDeRequisicao)
 
 # Ordem dos routers e irrelevante para o roteamento; agrupa a documentacao.
 app.include_router(auth.router)

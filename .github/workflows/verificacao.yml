@@ -179,6 +179,18 @@ jobs:
       - name: Log estruturado e redacao de segredo
         run: python -m scripts.testar_log
 
+      # AMBIENTE E STARTUP (M19, 2026-08-15). Fora de dev o processo RECUSA
+      # subir com configuracao quebrada — o caso mais caro era SECRET_KEY
+      # ausente virar chave efemera POR PROCESSO: API e worker com chaves
+      # diferentes e todo token invalido entre eles, um sintoma
+      # incompreensivel de fora. Tambem: APP_ENV desconhecido recusado (cair
+      # em dev por silencio desligaria a validacao onde ela mais importa),
+      # /docs fechado fora de dev, `release=` e `req=` no envelope do log.
+      # A propria CI e o caso de uso do modo dev: sem .env, sem banco, e a
+      # app precisa continuar importavel.
+      - name: Ambiente explicito e validacao de startup (M19)
+        run: python -m scripts.testar_ambiente
+
       # Precedência de regras (RF-014) é regra de negócio SILENCIOSA: quando
       # quebra, não há exception nem log vermelho — a IA só passa a receber a
       # recomendação errada. Inclui a trava de regressão do system prompt.
