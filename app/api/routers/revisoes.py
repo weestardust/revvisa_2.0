@@ -30,6 +30,7 @@ from sqlalchemy.orm import Session
 
 from app.api.dependencies import get_current_active_user
 from app.core.progresso import (
+    limpar_cancelamento,
     limpar_detalhe,
     obter_detalhe,
     pedir_cancelamento,
@@ -52,6 +53,7 @@ from app.db.models import (
 from app.api.routers.relatorio import _garantir_nao_expirado
 from app.services import cobertura as svc_cobertura
 from app.services.auditoria import registrar as registrar_auditoria
+from app.services.transicao import transicionar
 from app.services.permissoes import (
     restringir_aos_projetos_visiveis,
     validar_acesso_revisao,
@@ -363,29 +365,38 @@ def _encerrar_se_abandonada(db: Session, revisao: RevisaoSCORM) -> bool:
     if silencio is None or silencio < MINUTOS_ABANDONO * 60:
         return False
 
-    revisao.status = StatusRevisao.FALHA
+    preso_em = revisao.status.value
     minutos = int(silencio // 60)
     if fonte == "sem avanco":
         # Houve batida: o worker chegou a rodar e parou depois. Mandar "rode o
         # iniciar-worker.bat" aqui seria mandar procurar problema que nao
         # existe — a janela pode estar aberta e o processo morto no meio.
-        revisao.erro = (
+        motivo = (
             f"A revisao passou {minutos} minutos sem nenhum avanco e foi "
             "encerrada. O processamento comecou e parou no meio: confira a "
             "janela do worker, que deve ter registrado o motivo."
         )
     else:
         # Nenhuma batida em momento nenhum: o caso comum e o worker fora do ar.
-        revisao.erro = (
+        motivo = (
             f"A revisao ficou {minutos} minutos sem nenhum sinal de "
             "processamento e foi encerrada. A causa mais comum e o worker nao "
             "estar em execucao — rode iniciar-worker.bat e envie o arquivo de "
             "novo."
         )
-    db.commit()
+    # M17: escrita CONDICIONAL. Se o worker concluiu entre a leitura la em
+    # cima e esta linha, encerrar agora sobrescreveria um `Concluido` legitimo
+    # com `Falha` — a regressao exata que o M17 proibe. Quem afetou 0 linhas
+    # nao encerrou nada, e o /status derivara do estado verdadeiro.
+    if not transicionar(
+        db, revisao, StatusRevisao.FALHA,
+        valores={"erro": motivo},
+        apenas_de=_ESTADOS_EM_ANDAMENTO,
+    ):
+        return False
     logger.warning(
         "Revisao %s encerrada por abandono: %d min em '%s' sem concluir.",
-        revisao.id, MINUTOS_ABANDONO, revisao.status.value,
+        revisao.id, MINUTOS_ABANDONO, preso_em,
     )
     return True
 
@@ -601,6 +612,11 @@ def cancelar_revisao(
     lote em curso e pago mas nenhum dos seguintes e — e o custo interrompido
     de verdade, nao apenas o rotulo na tela.
 
+    Desde o M17 (2026-08-15) o Redis so ACELERA; quem decide e o banco: a
+    `Falha` gravada aqui e relida pelo worker nos mesmos checkpoints, entao
+    um restart do Redis (que apaga o pedido — TTL de 6 h) nao faz mais o
+    worker concluir por cima do cancelamento.
+
     Matar a tarefa (`revoke(terminate=True)`) seria pior: no Windows o pool
     obrigatorio e `solo`, entao terminar mata o worker inteiro, e com
     `task_acks_late=True` a tarefa morta volta para a fila e o pacote e
@@ -624,8 +640,27 @@ def cancelar_revisao(
     # diz "cancelada" e o worker segue gastando.
     pedido_entregue = pedir_cancelamento(revisao_id)
 
-    revisao.status = StatusRevisao.FALHA
+    # M17: o encerramento e um UPDATE condicional — a checagem la em cima e
+    # consultiva, e o worker pode ter concluido nesta janela. A transacao de
+    # leitura fecha antes da escrita pela mesma regra do M14: no SQLite,
+    # transacao que leu e depois escreve promove a trava com outro escritor
+    # ativo e pode receber `database is locked` imediato.
     db.commit()
+    if not transicionar(
+        db, revisao, StatusRevisao.FALHA, apenas_de=_ESTADOS_EM_ANDAMENTO
+    ):
+        # A revisao terminou entre a checagem e a escrita. Cancelar agora
+        # regrediria um terminal — e o pedido depositado no Redis, que o
+        # worker ja nao vai consumir, e removido para nao abortar um futuro
+        # reprocessamento desta mesma revisao.
+        limpar_cancelamento(revisao_id)
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                f"A revisao terminou ('{revisao.status.value}') antes do "
+                "cancelamento ser efetivado, e nao foi cancelada."
+            ),
+        )
     limpar_detalhe(revisao_id)  # remove "Analisando lote X de Y" da tela
 
     registrar_auditoria(

@@ -695,6 +695,265 @@ def teste_progresso_com_duble() -> None:
         prog._cliente = guardado
 
 
+# ---------------------------------------------------------------------------
+# 11. Estados terminais nao regridem, e o banco decide o cancelamento (M17)
+# ---------------------------------------------------------------------------
+def teste_transicao_terminal(db, usuario, projeto) -> None:
+    """
+    M17 (2026-08-15). Dois defeitos conferidos no codigo antes da correcao:
+
+    1. `_atualizar_status` (e mais quatro escritores) atribuia e commitava sem
+       olhar o estado atual — o worker que terminava DEPOIS de um cancelamento
+       sobrescrevia a `Falha` com `Concluido`, e a `Falha` do watchdog caia do
+       mesmo jeito, por uma conclusao atrasada.
+    2. O pedido de cancelamento vive so no Redis (TTL de 6 h). Um restart do
+       Redis apaga o pedido, e o worker seguia ate o fim — pagando lotes de
+       uma revisao que o usuario ja mandou parar.
+
+    A correcao tem duas metades, e as duas sao testadas aqui: a escrita
+    condicional num ponto unico (`services/transicao.py`), e o checkpoint do
+    worker relendo o BANCO quando o Redis nao tem o pedido — o Redis acelera,
+    o banco decide.
+    """
+    print("\n11. Estados terminais nao regridem (M17)")
+
+    import logging as mod_logging
+
+    from sqlalchemy.orm import sessionmaker as mod_sessionmaker
+
+    import app.worker.tasks as tasks
+    from app.api.routers import revisoes as mod_rev
+    from app.core import progresso as prog
+    from app.core.erros import RevisaoCancelada
+    from app.services import transicao as svc_transicao
+
+    # --- O ponto unico, caso a caso --------------------------------------
+    # Cancelada (Falha) e o worker conclui depois: permanece Falha, e o
+    # conflito vira LOG — nao excecao, que derrubaria o `finally` de limpeza
+    # de quem chegou atrasado.
+    registros: list[str] = []
+
+    class _Coletor(mod_logging.Handler):
+        def emit(self, record):
+            registros.append(record.getMessage())
+
+    coletor = _Coletor()
+    log_transicao = mod_logging.getLogger("app.services.transicao")
+    nivel_anterior = log_transicao.level
+    log_transicao.addHandler(coletor)
+    log_transicao.setLevel(mod_logging.INFO)
+    try:
+        cancelada = nova_revisao(db, usuario, projeto, StatusRevisao.FALHA)
+        ok = svc_transicao.transicionar(db, cancelada, StatusRevisao.CONCLUIDO)
+        checar(ok is False,
+               "concluir uma revisao ja em Falha e RECUSADO (o defeito "
+               "original: o worker ressuscitava a revisao cancelada)")
+        db.expire_all()
+        checar(db.get(RevisaoSCORM, cancelada.id).status is StatusRevisao.FALHA,
+               "e o banco continua dizendo Falha")
+        checar(cancelada.status is StatusRevisao.FALHA,
+               "o objeto em memoria foi sincronizado com a verdade (a sessao "
+               "do app nao expira no commit — sem isso, o leitor seguinte "
+               "veria o valor velho)")
+        checar(any("RECUSADA" in m for m in registros),
+               "o conflito vira LOG — quem perdeu a corrida fica sabendo",
+               f"registros={registros!r}")
+
+        # Reafirmar o MESMO terminal e permitido: e como o desfecho do
+        # cancelamento grava o motivo sobre a Falha que o endpoint escreveu.
+        ok = svc_transicao.transicionar(
+            db, cancelada, StatusRevisao.FALHA,
+            valores={"erro": "Revisao cancelada a pedido do usuario."})
+        db.expire_all()
+        depois = db.get(RevisaoSCORM, cancelada.id)
+        checar(ok is True
+               and depois.erro == "Revisao cancelada a pedido do usuario.",
+               "reafirmar a mesma Falha e permitido e grava o motivo "
+               "(idempotente por desenho)", f"erro={depois.erro!r}")
+    finally:
+        log_transicao.removeHandler(coletor)
+        log_transicao.setLevel(nivel_anterior)
+
+    # Terminal DIFERENTE tambem nao regride — e a transicao recusada nao
+    # grava NEM os valores extras: o motivo descreveria um desfecho que
+    # nao aconteceu.
+    concluida = nova_revisao(db, usuario, projeto, StatusRevisao.CONCLUIDO)
+    ok = svc_transicao.transicionar(
+        db, concluida, StatusRevisao.FALHA,
+        valores={"erro": "isto nao pode ser gravado"})
+    db.expire_all()
+    depois = db.get(RevisaoSCORM, concluida.id)
+    checar(ok is False and depois.status is StatusRevisao.CONCLUIDO,
+           "um terminal nao vira OUTRO terminal (Concluido nao cai para "
+           "Falha por watchdog atrasado)")
+    checar(depois.erro is None,
+           "transicao recusada nao grava nem o motivo",
+           f"erro={depois.erro!r}")
+
+    # O caminho feliz continua andando — o M17 nao pode travar o pipeline.
+    andando = nova_revisao(db, usuario, projeto, StatusRevisao.EXTRAINDO)
+    checar(svc_transicao.transicionar(
+               db, andando, StatusRevisao.REVISANDO_IA) is True
+           and andando.status is StatusRevisao.REVISANDO_IA,
+           "transicao normal (nao-terminal -> nao-terminal) segue passando")
+
+    # `apenas_de`: a arma do watchdog e do cancelamento, que so encerram o
+    # que ainda anda.
+    pronta = nova_revisao(db, usuario, projeto, StatusRevisao.CONCLUIDO)
+    checar(svc_transicao.transicionar(
+               db, pronta, StatusRevisao.FALHA,
+               apenas_de=mod_rev._ESTADOS_EM_ANDAMENTO) is False,
+           "`apenas_de` recusa origem fora da lista")
+
+    # E o worker passa pelo ponto unico: `_atualizar_status` era o escritor
+    # do defeito original.
+    cancelada2 = nova_revisao(db, usuario, projeto, StatusRevisao.FALHA)
+    tasks._atualizar_status(db, cancelada2, StatusRevisao.CONCLUIDO)
+    db.expire_all()
+    checar(db.get(RevisaoSCORM, cancelada2.id).status is StatusRevisao.FALHA,
+           "`_atualizar_status` (worker) respeita o terminal")
+
+    # --- O watchdog contra o worker que conclui na janela -----------------
+    # A corrida real: o watchdog LE 'Revisando IA', o worker COMMITA
+    # 'Concluido', o watchdog ESCREVE 'Falha' — regressao. Reproduzida com o
+    # objeto DESATUALIZADO de proposito: o UPDATE por baixo do objeto deixa o
+    # atributo em memoria para tras, que e exatamente o que a corrida faz.
+    presa = nova_revisao(db, usuario, projeto, StatusRevisao.REVISANDO_IA)
+    _ = presa.status  # carrega o atributo (vai ficar velho de proposito)
+    db.query(RevisaoSCORM).filter(RevisaoSCORM.id == presa.id).update(
+        {"status": StatusRevisao.CONCLUIDO}, synchronize_session=False)
+    original_silencio = mod_rev.segundos_de_silencio
+    mod_rev.segundos_de_silencio = (
+        lambda _id: mod_rev.MINUTOS_ABANDONO * 60 * 10.0)
+    try:
+        encerrou = mod_rev._encerrar_se_abandonada(db, presa)
+    finally:
+        mod_rev.segundos_de_silencio = original_silencio
+    db.expire_all()
+    final = db.get(RevisaoSCORM, presa.id)
+    checar(encerrou is False,
+           "watchdog que perdeu a corrida NAO diz que encerrou")
+    checar(final.status is StatusRevisao.CONCLUIDO,
+           "a conclusao que chegou primeiro FICA — o watchdog nao a regride",
+           f"status={final.status.value}")
+    checar(final.erro is None,
+           "e nenhum motivo de abandono foi gravado sobre a revisao concluida")
+
+    # --- O checkpoint do worker: o Redis acelera, o banco decide ----------
+    guardado_cliente = prog._cliente
+    guardada_sessao = tasks.SessionLocal
+    try:
+        # Redis VIVO e SEM o pedido — e o estado depois de um restart.
+        prog._cliente = _RedisFalso()
+        tasks.SessionLocal = mod_sessionmaker(bind=db.get_bind())
+
+        ja_falha = nova_revisao(db, usuario, projeto, StatusRevisao.FALHA)
+        try:
+            tasks._abortar_se_cancelada(ja_falha.id, "antes do lote 3")
+            checar(False, "checkpoint aborta quando o banco diz Falha")
+        except RevisaoCancelada:
+            checar(True, "cancelamento sobrevive ao restart do Redis: o "
+                         "pedido morre la, a Falha esta no banco")
+
+        viva = nova_revisao(db, usuario, projeto, StatusRevisao.REVISANDO_IA)
+        try:
+            tasks._abortar_se_cancelada(viva.id, "antes do lote 3")
+            checar(True, "revisao em andamento NAO e abortada pelo banco")
+        except RevisaoCancelada:
+            checar(False, "revisao em andamento NAO e abortada pelo banco",
+                   "o checkpoint abortou uma revisao viva — todo lote de "
+                   "toda revisao morreria no primeiro checkpoint")
+
+        # O Redis continua ACELERANDO: pedido presente aborta na hora,
+        # sem depender da leitura do banco.
+        prog._cliente.dados[prog._chave_cancelamento(viva.id)] = "1"
+        try:
+            tasks._abortar_se_cancelada(viva.id, "antes do lote 4")
+            checar(False, "pedido no Redis segue abortando (o caminho rapido)")
+        except RevisaoCancelada:
+            checar(True, "pedido no Redis segue abortando (o caminho rapido)")
+
+        # Banco indisponivel NAO vira cancelamento: falha para False, como o
+        # proprio Redis — abortar trabalho pago exige certeza.
+        prog._cliente = _RedisFalso()
+        tasks.SessionLocal = lambda: (_ for _ in ()).throw(
+            RuntimeError("banco fora do ar (de proposito)"))
+        try:
+            tasks._abortar_se_cancelada(ja_falha.id, "antes do lote 5")
+            checar(True, "banco indisponivel nao aborta (falha para False)")
+        except Exception as e:  # noqa: BLE001 - e exatamente o que nao pode
+            checar(False, "banco indisponivel nao aborta (falha para False)",
+                   f"{type(e).__name__}: {e}")
+    finally:
+        prog._cliente = guardado_cliente
+        tasks.SessionLocal = guardada_sessao
+
+    # --- O desfecho do cancelamento nao apaga o motivo do watchdog --------
+    do_watchdog = nova_revisao(db, usuario, projeto, StatusRevisao.FALHA)
+    db.query(RevisaoSCORM).filter(RevisaoSCORM.id == do_watchdog.id).update(
+        {"erro": "A revisao passou 45 minutos sem nenhum avanco e foi "
+                 "encerrada."},
+        synchronize_session=False)
+    db.commit()
+    tasks._registrar_cancelamento(db, do_watchdog.id)
+    db.expire_all()
+    depois = db.get(RevisaoSCORM, do_watchdog.id)
+    checar("45 minutos" in (depois.erro or ""),
+           "o motivo do watchdog NAO e trocado por 'cancelada a pedido' — "
+           "nao foi o que houve", f"erro={depois.erro!r}")
+
+    sem_motivo = nova_revisao(db, usuario, projeto, StatusRevisao.FALHA)
+    tasks._registrar_cancelamento(db, sem_motivo.id)
+    db.expire_all()
+    checar(db.get(RevisaoSCORM, sem_motivo.id).erro
+           == "Revisao cancelada a pedido do usuario.",
+           "sem motivo anterior, o desfecho grava o do cancelamento")
+
+    intacta = nova_revisao(db, usuario, projeto, StatusRevisao.CONCLUIDO)
+    tasks._registrar_cancelamento(db, intacta.id)
+    db.expire_all()
+    depois = db.get(RevisaoSCORM, intacta.id)
+    checar(depois.status is StatusRevisao.CONCLUIDO and depois.erro is None,
+           "desfecho de cancelamento sobre revisao CONCLUIDA nao toca nada "
+           "(redelivery atrasado)")
+
+    # --- O endpoint de cancelar tambem perde a corrida com elegancia ------
+    from fastapi.testclient import TestClient
+
+    from app.api.dependencies import get_current_active_user
+    from app.db.database import get_db
+    from app.main import app
+
+    app.dependency_overrides[get_db] = lambda: db
+    app.dependency_overrides[get_current_active_user] = lambda: usuario
+    cliente_http = TestClient(app)
+    guardado_cliente = prog._cliente
+    prog._cliente = _RedisFalso()
+    try:
+        corrida = nova_revisao(db, usuario, projeto, StatusRevisao.REVISANDO_IA)
+        _ = corrida.status  # atributo carregado (vai ficar velho)
+        db.query(RevisaoSCORM).filter(RevisaoSCORM.id == corrida.id).update(
+            {"status": StatusRevisao.CONCLUIDO}, synchronize_session=False)
+        # SEM commit e SEM expirar: a pre-checagem do endpoint le o objeto
+        # velho do identity map e passa — como na corrida real. Quem decide
+        # e o UPDATE condicional.
+        r = cliente_http.post(f"/api/v1/revisoes/{corrida.id}/cancelar")
+        checar(r.status_code == 409,
+               "cancelamento que perdeu a corrida responde 409, nao um "
+               "'cancelada' falso", f"{r.status_code}: {r.text}")
+        db.expire_all()
+        final = db.get(RevisaoSCORM, corrida.id)
+        checar(final.status is StatusRevisao.CONCLUIDO,
+               "e a conclusao NAO foi regredida para Falha")
+        checar(prog._chave_cancelamento(corrida.id)
+               not in prog._cliente.dados,
+               "o pedido orfao depositado no Redis foi removido — senao "
+               "abortaria um reprocessamento futuro desta revisao")
+    finally:
+        prog._cliente = guardado_cliente
+        app.dependency_overrides.clear()
+
+
 def main() -> int:
     print("=" * 70)
     print("FALHA QUE CHEGA A QUEM CLICOU")
@@ -916,9 +1175,22 @@ def main() -> int:
     prov = ProvedorQueSempreQuebra()
     lotes_falsos = [[{"id": i, "arquivo": "a.html", "texto": "x"}]
                     for i in range(1, 4)]
-    _ap, perdidos, total_lotes, causas_reais = tasks._executar_lotes(
-        prov, "PROMPT", lotes_falsos, 1
-    )
+    # O checkpoint de cancelamento dentro de `_executar_lotes` rele o BANCO
+    # desde o M17 — e `tasks.SessionLocal` aponta para o banco REAL desta
+    # maquina, onde a revisao de id igual ao passado aqui pode ser terminal
+    # (na CI, sem banco, ficaria verde: a armadilha exata do
+    # `testar_experimento_lote`). Duble de sessao para o banco DESTE teste,
+    # e uma revisao propria, em andamento.
+    from sqlalchemy.orm import sessionmaker as _sessionmaker
+    rev_4d = nova_revisao(db, usuario, projeto)  # REVISANDO_IA
+    _sessao_original = tasks.SessionLocal
+    tasks.SessionLocal = _sessionmaker(bind=db.get_bind())
+    try:
+        _ap, perdidos, total_lotes, causas_reais = tasks._executar_lotes(
+            prov, "PROMPT", lotes_falsos, rev_4d.id
+        )
+    finally:
+        tasks.SessionLocal = _sessao_original
     checar(perdidos == 3 and total_lotes == 3,
            "os 3 lotes sao contados como perdidos", f"{perdidos}/{total_lotes}")
     checar(len(causas_reais) == 3,
@@ -1130,6 +1402,7 @@ def main() -> int:
     teste_status_coerente(db, usuario, projeto)
     teste_rota_captura(db, usuario, projeto)
     teste_progresso_com_duble()
+    teste_transicao_terminal(db, usuario, projeto)
 
     db.close()
 

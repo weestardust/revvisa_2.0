@@ -40,6 +40,7 @@ from app.db.models import AcaoAuditoria, RevisaoSCORM, StatusRevisao, Usuario
 from app.services import baixador, custos
 from app.services.auditoria import registrar as registrar_auditoria
 from app.services.permissoes import validar_acesso_projeto
+from app.services.transicao import transicionar
 from app.worker.tasks import processar_scorm_task
 
 logger = logging.getLogger(__name__)
@@ -320,10 +321,18 @@ def upload_scorm(
         processar_scorm_task.delay(revisao.id)
     except Exception:
         logger.exception("Broker indisponivel ao enfileirar revisao %s.", revisao.id)
-        revisao.status = StatusRevisao.FALHA
-        db.commit()
-        if os.path.exists(caminho_temp):
-            os.remove(caminho_temp)
+        # M17: pelo ponto unico, condicionada a `Pendente` — se por alguma via
+        # o worker ja pegou a revisao (o `.delay()` pode falhar DEPOIS de
+        # publicar), o arquivo passa a pertencer ao processamento e nao e
+        # removido daqui.
+        if transicionar(
+            db, revisao, StatusRevisao.FALHA,
+            valores={"erro": "Nao foi possivel enfileirar o processamento "
+                             "(fila indisponivel)."},
+            apenas_de=(StatusRevisao.PENDENTE,),
+        ):
+            if os.path.exists(caminho_temp):
+                os.remove(caminho_temp)
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Servico de processamento indisponivel. Tente novamente em instantes.",
@@ -427,10 +436,15 @@ def upload_por_url(
         processar_scorm_task.delay(revisao.id)
     except Exception:
         logger.exception("Broker indisponivel ao enfileirar revisao %s.", revisao.id)
-        revisao.status = StatusRevisao.FALHA
-        db.commit()
-        if os.path.exists(caminho_temp):
-            os.remove(caminho_temp)
+        # M17: mesma regra do upload de arquivo — ver o comentario de la.
+        if transicionar(
+            db, revisao, StatusRevisao.FALHA,
+            valores={"erro": "Nao foi possivel enfileirar o processamento "
+                             "(fila indisponivel)."},
+            apenas_de=(StatusRevisao.PENDENTE,),
+        ):
+            if os.path.exists(caminho_temp):
+                os.remove(caminho_temp)
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Servico de processamento indisponivel. Tente novamente em instantes.",

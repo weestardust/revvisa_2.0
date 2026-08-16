@@ -105,6 +105,7 @@ from app.services import producao as svc_producao
 from app.services import prompts as svc_prompts
 from app.services import renderizador as svc_render
 from app.services import traducao as svc_traducao
+from app.services import transicao as svc_transicao
 from app.services.criterios import _obter_criterios_ativos
 from app.services.custos import Uso, registrar_consumo
 from app.services.regras import (
@@ -361,15 +362,63 @@ _MINIFICADO_ESPACOS_MIN: float = float(os.getenv("MINIFICADO_ESPACOS_MIN", "0.09
 # entao todo uso existente — por exemplo `scripts/perfilar.py` — segue valendo.
 
 
+def _terminal_no_banco(revisao_id: int) -> bool:
+    """
+    O status da revisao ja e terminal? (M17 — a memoria DURAVEL do pedido.)
+
+    Sessao PROPRIA e curta, nunca a da tarefa: este ponto de verificacao roda
+    tambem dentro das threads do paralelismo de IA, e sessao compartilhada
+    entre threads foi exatamente o defeito intermitente do arnes do M14
+    (lazy-loads concorrentes na mesma sessao).
+
+    Banco indisponivel devolve False, pelo MESMO motivo do Redis em
+    `cancelamento_pedido`: abortar trabalho pago exige certeza, e a
+    indisponibilidade transitoria custa no maximo alguns centavos de lote.
+    """
+    db = None
+    try:
+        db = SessionLocal()
+        atual = (
+            db.query(RevisaoSCORM.status)
+            .filter(RevisaoSCORM.id == revisao_id)
+            .scalar()
+        )
+        return atual in svc_transicao.ESTADOS_TERMINAIS
+    except Exception:
+        return False
+    finally:
+        if db is not None:
+            try:
+                db.close()
+            except Exception:  # pragma: no cover - fechar nunca pode derrubar
+                pass
+
+
 def _abortar_se_cancelada(revisao_id: int, onde: str) -> None:
     """
     Ponto de verificacao do cancelamento cooperativo.
+
+    M17 (2026-08-15): o Redis ACELERA, o banco DECIDE. O pedido de cancelar
+    vive no Redis com TTL de 6 h — um restart do Redis o apaga, e ate aqui o
+    worker seguia pagando lotes de uma revisao que o usuario mandou parar. O
+    endpoint de cancelamento grava `Falha` no banco ANTES de avisar o Redis,
+    entao o status terminal e a memoria duravel do pedido: quando o Redis nao
+    tem nada, o banco e consultado. Vale tambem para a `Falha` do watchdog e
+    para redelivery de tarefa cuja revisao ja terminou — em todos os casos,
+    continuar seria trabalhar num resultado que o M17 impede de ser gravado.
 
     Chamado nas fronteiras baratas do processamento — nunca no meio de uma
     chamada a API, que ja esta paga e cujo resultado deve ser aproveitado.
     """
     if cancelamento_pedido(revisao_id):
         logger.info("Revisao %s: cancelamento atendido em '%s'.", revisao_id, onde)
+        raise RevisaoCancelada(onde)
+    if _terminal_no_banco(revisao_id):
+        logger.info(
+            "Revisao %s: status terminal lido do BANCO em '%s' (o Redis nao "
+            "tinha o pedido — restart, TTL ou watchdog). Encerrando.",
+            revisao_id, onde,
+        )
         raise RevisaoCancelada(onde)
 
 
@@ -2576,10 +2625,16 @@ def _persistir_apontamentos(
 # Tarefa principal
 # ---------------------------------------------------------------------------
 def _atualizar_status(db, revisao: RevisaoSCORM, status: StatusRevisao) -> None:
-    """Persiste a transicao de status imediatamente (visivel no dashboard)."""
-    revisao.status = status
-    db.commit()
-    logger.info("Revisao %s -> status '%s'", revisao.id, status.value)
+    """
+    Persiste a transicao de status imediatamente (visivel no dashboard).
+
+    Desde o M17 (2026-08-15) a escrita e CONDICIONAL e mora em
+    `services/transicao.py`: estado terminal nao regride. O worker que
+    termina depois de um cancelamento (ou do encerramento pelo watchdog) tem
+    a conclusao recusada e registrada em log — antes, ele a sobrescrevia em
+    silencio, e a revisao "cancelada" renascia como `Concluido`.
+    """
+    svc_transicao.transicionar(db, revisao, status)
 
 
 def _marcar_falha(db, revisao: RevisaoSCORM | None, motivo: str) -> None:
@@ -2598,9 +2653,34 @@ def _marcar_falha(db, revisao: RevisaoSCORM | None, motivo: str) -> None:
     if revisao is None:
         return
     db.rollback()
-    revisao.status = StatusRevisao.FALHA
-    revisao.erro = motivo[:500]
-    db.commit()
+    # Status e motivo na MESMA escrita condicional (M17): se a revisao ja
+    # esta noutro terminal (`Concluido` de uma corrida perdida), nem o motivo
+    # e gravado — ele descreveria uma falha que nao virou o desfecho.
+    svc_transicao.transicionar(
+        db, revisao, StatusRevisao.FALHA, valores={"erro": motivo[:500]}
+    )
+
+
+def _registrar_cancelamento(db, tarefa_id: int) -> None:
+    """
+    Desfecho de uma revisao cancelada: `Falha` + motivo, SEM apagar motivo
+    ja escrito (M17).
+
+    O endpoint de cancelar grava a `Falha` sem motivo (quem sabe onde parou e
+    o worker, que escreve aqui). Ja o watchdog grava a `Falha` COM o motivo do
+    abandono — e nesse caso este worker atrasado NAO deve trocar a explicacao
+    por "cancelada a pedido do usuario", que nao foi o que houve. E numa
+    revisao que terminou `Concluido` (redelivery atrasado), a transicao e
+    recusada inteira e nada e tocado.
+    """
+    db.rollback()
+    revisao = db.get(RevisaoSCORM, tarefa_id)
+    if revisao is None:
+        return
+    valores = {}
+    if not revisao.erro:
+        valores["erro"] = "Revisao cancelada a pedido do usuario."
+    svc_transicao.transicionar(db, revisao, StatusRevisao.FALHA, valores=valores)
 
 
 @celery_app.task(name="scorm.processar", bind=True, max_retries=0)
@@ -3100,21 +3180,17 @@ def processar_scorm_task(self, tarefa_id: int) -> dict:
         #
         # O status E reescrito como Falha, e nao deixado como esta. A tentacao
         # aqui e "nao mexer, o endpoint ja decidiu" — mas essa versao deixou as
-        # revisoes presas em 'Extraindo': o worker define EXTRAINDO ao comecar,
-        # sobrescrevendo o Falha do endpoint, e sem reescrever aqui a revisao
-        # terminaria num estado intermediario para sempre. Escrever Falha e
-        # idempotente com o que o endpoint gravou.
+        # revisoes presas em 'Extraindo': o worker define EXTRAINDO ao comecar
+        # (antes do M17, sobrescrevendo o Falha do endpoint), e sem reescrever
+        # aqui a revisao terminaria num estado intermediario para sempre.
+        # Desde o M17 a reescrita e o `_registrar_cancelamento`: reafirmar a
+        # mesma Falha e permitido (grava o motivo que so o worker sabe), e o
+        # motivo de um watchdog que chegou primeiro e preservado.
         logger.info("Revisao %s cancelada pelo usuario (%s).", tarefa_id, e)
-        db.rollback()
         if revisao is not None:
-            revisao = db.get(RevisaoSCORM, tarefa_id)
-            if revisao is not None:
-                revisao.status = StatusRevisao.FALHA
-                # Cancelamento nao e erro, mas cai no mesmo status `Falha` — e
-                # sem esta linha a tela mostrava, para um cancelamento pedido
-                # pelo proprio usuario, o mesmo texto de "algo deu errado".
-                revisao.erro = "Revisao cancelada a pedido do usuario."
-                db.commit()
+            _registrar_cancelamento(db, tarefa_id)
+        else:
+            db.rollback()
         return {
             "revisao_id": tarefa_id,
             "status": "cancelada",
@@ -3303,12 +3379,18 @@ def aplicar_ajustes_task(self, revisao_id: int) -> dict:
         if revisao is not None:
             db.rollback()
             revisao = db.get(RevisaoSCORM, revisao_id)
-            revisao.caminho_pacote_revisado = None
-            revisao.resumo_aplicacao = json.dumps(
-                {"erro": str(e)}, ensure_ascii=False
+            # Volta ao terminal de relatorio pronto — condicional (M17): se a
+            # revisao foi cancelada no meio (Falha), fica cancelada, e o
+            # resumo da recusa nao e gravado sobre um desfecho que nao vale.
+            svc_transicao.transicionar(
+                db, revisao, StatusRevisao.CONCLUIDO,
+                valores={
+                    "caminho_pacote_revisado": None,
+                    "resumo_aplicacao": json.dumps(
+                        {"erro": str(e)}, ensure_ascii=False
+                    ),
+                },
             )
-            revisao.status = StatusRevisao.CONCLUIDO
-            db.commit()
         return {"revisao_id": revisao_id, "status": "recusado", "erro": str(e)}
 
     except Exception:
@@ -3316,11 +3398,16 @@ def aplicar_ajustes_task(self, revisao_id: int) -> dict:
         if revisao is not None:
             db.rollback()
             revisao = db.get(RevisaoSCORM, revisao_id)
-            revisao.resumo_aplicacao = json.dumps(
-                {"erro": "Falha inesperada ao gerar o pacote."}, ensure_ascii=False
+            # Condicional pelo mesmo motivo do ErroPacote acima (M17).
+            svc_transicao.transicionar(
+                db, revisao, StatusRevisao.CONCLUIDO,
+                valores={
+                    "resumo_aplicacao": json.dumps(
+                        {"erro": "Falha inesperada ao gerar o pacote."},
+                        ensure_ascii=False,
+                    ),
+                },
             )
-            revisao.status = StatusRevisao.CONCLUIDO
-            db.commit()
         raise
 
     finally:
