@@ -14,7 +14,7 @@ Responsabilidades deste modulo:
        e tambem nas tarefas Celery (garante fechamento da sessao).
 
 Exemplos de DATABASE_URL:
-    PostgreSQL : postgresql+psycopg2://usuario:senha@localhost:5432/scorm_review
+    PostgreSQL : postgresql+psycopg://usuario:senha@localhost:5432/scorm_review
     SQLite     : sqlite:///./scorm_review.db
 """
 
@@ -66,7 +66,7 @@ engine = create_engine(DATABASE_URL, **_engine_kwargs)
 # de fora, testariam um banco com regra diferente da que o app usa — que e
 # exatamente o tipo de divergencia que este item veio fechar.
 #
-# O `isinstance` e a checagem de dialeto: para Postgres/psycopg2 o listener nao
+# O `isinstance` e a checagem de dialeto: para Postgres/psycopg o listener nao
 # faz nada (la a FK ja e aplicada), entao migrar de banco nao exige tocar aqui.
 @event.listens_for(Engine, "connect")
 def _ligar_foreign_keys_sqlite(dbapi_connection, connection_record) -> None:

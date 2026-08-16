@@ -334,16 +334,26 @@ def _enum_col(enum_cls, nome: str) -> Enum:
     Fabrica de colunas Enum que persistem o VALOR legivel do membro.
 
     `create_constraint=True` (auditoria tecnica, achado D.2): sem isto, um
-    banco SEM enum nativo (SQLite, usado em dev) grava o campo como VARCHAR
-    livre, sem checagem nenhuma — um bug que grava status invalido passa
-    silencioso em dev e so estoura em producao (Postgres, `native_enum=True`
-    por padrao, onde o mesmo campo vira ENUM de verdade). Esta flag faz o
-    SQLAlchemy emitir um CHECK constraint para bancos sem enum nativo; em
-    Postgres nao tem efeito (o ENUM nativo ja garante isso sozinho).
+    banco sem checagem gravaria o campo como VARCHAR livre — um bug que
+    grava status invalido passaria silencioso.
+
+    `native_enum=False` (M3, 2026-08-16): o mesmo desenho nos DOIS motores —
+    VARCHAR + CHECK, em vez de tipo ENUM nativo no Postgres. A troca e
+    deliberada e resolve um problema medido: cinco migracoes deste projeto
+    alteram enums com `recreate="always"` (o contorno do ALTER TABLE do
+    SQLite), e recriar a tabela NAO acrescenta rotulo a um tipo nativo — num
+    Postgres virgem, `upgrade head` entregaria um esquema em que 15 valores
+    de `AcaoAuditoria` nao existem no tipo, e a auditoria falharia na
+    primeira gravacao. Com VARCHAR + CHECK os dois bancos se comportam
+    identicos, o CHECK da a mesma garantia de integridade do tipo nativo, e
+    as migracoes historicas rodam do zero em qualquer um. O preco (abrir mao
+    do tipo nativo, que a versao anterior desta docstring citava como
+    garantia de producao) foi aceito no plano de producao, item M3 — a
+    garantia real continua existindo, so muda de mecanismo.
     """
     return Enum(
         enum_cls, name=nome, values_callable=lambda e: [m.value for m in e],
-        create_constraint=True,
+        create_constraint=True, native_enum=False,
     )
 
 

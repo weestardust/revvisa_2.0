@@ -75,17 +75,22 @@ spylls>=0.1.7
 # revisor recebia achado visual sem print.
 Pillow>=10.0
 
-# --- Driver do PostgreSQL: NAO instalado, e a ausencia e deliberada ---------
-# O `.env.example` documenta Postgres como destino (a §6c do plano de evolucao
-# trata da migracao), e nenhum driver esta instalado: `psycopg`, `psycopg2` e
-# `asyncpg` foram os tres conferidos em 2026-08-15, todos ausentes. Migrar hoje
-# pararia na primeira conexao.
+# --- Driver do PostgreSQL (M3, dependencia desde 2026-08-16) ----------------
+# psycopg v3 e o driver ESCOLHIDO — a URL e `postgresql+psycopg://...`, e os
+# tres lugares que a exemplificam (este arquivo, `.env.example` e
+# `app/db/database.py`) dizem a mesma coisa desde 2026-08-16; ate entao o
+# requirements recomendava v3 e os outros dois exemplificavam psycopg2, e as
+# duas URLs NAO sao intercambiaveis. `[binary]` traz a roda pre-compilada
+# (sem build no Windows). Virou dependencia real porque a resposta da §6 do
+# plano de producao ("mais de 2 usuarios simultaneos") tornou o Postgres
+# obrigatorio, e o `testar_postgres` da CI exercita as migracoes contra um
+# Postgres de verdade a cada push.
+psycopg[binary]>=3.2
+
+# Para VALIDAR Postgres localmente sem instalar nada (o `testar_postgres`
+# sobe um PostgreSQL embutido, em modo usuario, quando nao ha TESTE_POSTGRES_URL):
 #
-# Nao entra como dependencia obrigatoria porque instalar um driver de banco que
-# ninguem usa custa build no Windows e nao compra nada. Quando a migracao
-# acontecer, o comando e:
+#     pip install pgserver
 #
-#     pip install "psycopg[binary]>=3.2"
-#
-# e esta linha vira dependencia normal. Registrado aqui, e nao so no plano,
-# porque e aqui que alguem vai procurar no dia do deploy.
+# NAO e dependencia de deploy — em producao o banco e um servico de verdade
+# (Cloud SQL, pela decisao de plataforma da §6), nao um embutido.

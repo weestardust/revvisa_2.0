@@ -61,7 +61,7 @@ def _tabela_auditoria(valores: tuple[str, ...]) -> sa.Table:
                   sa.ForeignKey("usuarios.id", ondelete="SET NULL"), nullable=True),
         sa.Column("usuario_email", sa.String(255), nullable=False),
         sa.Column("acao", sa.Enum(*valores, name="acao_auditoria",
-                                  create_constraint=True), nullable=False),
+                                  create_constraint=True, native_enum=False), nullable=False),
         sa.Column("recurso", sa.String(128), nullable=False),
         sa.Column("detalhe", sa.Text, nullable=True),
         sa.Column("data_evento", sa.DateTime(timezone=True),
@@ -70,13 +70,24 @@ def _tabela_auditoria(valores: tuple[str, ...]) -> sa.Table:
 
 
 def _trocar_enum(de: tuple[str, ...], para: tuple[str, ...]) -> None:
+    # M3 (2026-08-16): fora do SQLite, recriar a tabela e desnecessario e
+    # PERIGOSO — no Postgres, derrubar a tabela esbarra nas FKs dependentes
+    # (DependentObjectsStillExist, visto ao vivo no primeiro `upgrade head`
+    # contra um Postgres virgem). La, mudar o conjunto aceito e trocar o
+    # CHECK por DDL direto: com `native_enum=False` o CHECK carrega o NOME
+    # do enum, entao o alvo e conhecido e estavel.
+    if op.get_bind().dialect.name != "sqlite":
+        op.drop_constraint("acao_auditoria", "logs_auditoria", type_="check")
+        op.create_check_constraint(
+            "acao_auditoria", "logs_auditoria", sa.column("acao").in_(para))
+        return
     with op.batch_alter_table("logs_auditoria", schema=None,
                               copy_from=_tabela_auditoria(de),
                               recreate="always") as batch:
         batch.alter_column(
             "acao",
-            existing_type=sa.Enum(*de, name="acao_auditoria", create_constraint=True),
-            type_=sa.Enum(*para, name="acao_auditoria", create_constraint=True),
+            existing_type=sa.Enum(*de, name="acao_auditoria", create_constraint=True, native_enum=False),
+            type_=sa.Enum(*para, name="acao_auditoria", create_constraint=True, native_enum=False),
             existing_nullable=False,
         )
     for nome, coluna in _INDICES:

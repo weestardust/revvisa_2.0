@@ -122,9 +122,16 @@ def _reivindicar(db: Session, revisao_id: int, detalhe: str) -> bool:
     stmt = tabela.insert().from_select(
         ["usuario_email", "acao", "recurso", "detalhe"], origem
     )
-    resultado = db.execute(stmt)
+    # RETURNING, e nao rowcount (M3, capturado em 2026-08-16 no primeiro
+    # Postgres de verdade): para INSERT..FROM SELECT o psycopg3 devolve
+    # rowcount = -1, e `bool(-1)` e True — o reconciliador acharia que
+    # reivindicou DUAS vezes e enfileiraria em dobro, exatamente a corrida
+    # que este INSERT existe para impedir. No SQLite o rowcount era 1/0 e o
+    # defeito ficava invisivel. Contar as linhas DEVOLVIDAS e deterministico
+    # nos dois motores.
+    inseridos = db.execute(stmt.returning(tabela.c.id)).fetchall()
     db.commit()
-    return bool(resultado.rowcount)
+    return len(inseridos) == 1
 
 
 def _enfileirar_padrao(revisao_id: int) -> None:

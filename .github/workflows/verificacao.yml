@@ -127,6 +127,20 @@ jobs:
       - name: Integridade referencial e índices (BD-1/BD-2)
         run: python -m scripts.testar_banco
 
+      # POSTGRES DE VERDADE (M3, 2026-08-16). A resposta da §6 do plano de
+      # producao ("mais de 2 usuarios simultaneos") tornou o Postgres
+      # obrigatorio, e este passo roda a cadeia INTEIRA de migracoes contra
+      # um PostgreSQL 16 real (embutido em modo usuario via pgserver — o
+      # MESMO caminho que roda na maquina de desenvolvimento, para o teste
+      # nao ficar verde so onde ninguem olha). Ja pegou dois defeitos reais
+      # na primeira execucao: o recreate="always" derrubando tabela com FK
+      # dependente, e o rowcount -1 do psycopg no INSERT..FROM SELECT do
+      # reconciliador (bool(-1) = True: reivindicacao dupla).
+      - name: Postgres de verdade — migracoes e esquema do zero (M3)
+        run: |
+          pip install pgserver
+          python -m scripts.testar_postgres
+
       # O CSS é gerado por script (P0.9 — não usamos a CDN do Tailwind).
       # Se alguém acrescenta uma classe no HTML e esquece de regerar, a tela
       # sai sem estilo em produção. Este passo transforma isso em build vermelho.
