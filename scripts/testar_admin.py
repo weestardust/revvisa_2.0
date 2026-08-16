@@ -79,11 +79,18 @@ def secao(titulo: str) -> None:
 
 def montar():
     """Banco em memoria + TestClient com admin autenticado."""
-    engine = create_engine(
-        "sqlite://",
-        connect_args={"check_same_thread": False},
-        poolclass=StaticPool,
-    )
+    # M3.2 (2026-08-16): com TESTE_DATABASE_URL, o cadastro inteiro roda
+    # contra esse banco (o orquestrador passa um Postgres real e VAZIO).
+    # Sem ela, o sqlite em memoria de sempre.
+    url_de_teste = os.getenv("TESTE_DATABASE_URL", "").strip()
+    if url_de_teste:
+        engine = create_engine(url_de_teste)
+    else:
+        engine = create_engine(
+            "sqlite://",
+            connect_args={"check_same_thread": False},
+            poolclass=StaticPool,
+        )
     Base.metadata.create_all(engine)
     db = sessionmaker(bind=engine)()
 

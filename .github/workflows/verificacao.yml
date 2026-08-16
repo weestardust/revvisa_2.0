@@ -141,6 +141,16 @@ jobs:
           pip install pgserver
           python -m scripts.testar_postgres
 
+      # M3.2 (2026-08-16): as suites de COMPORTAMENTO (e2e completo e admin)
+      # rodando contra o mesmo PostgreSQL 16 real, cada uma num banco
+      # recem-criado — e com TESTEMUNHA: o orquestrador confere que os dados
+      # aterrissaram NO Postgres, senao um script que ignorasse a URL rodaria
+      # no sqlite e o verde nao provaria nada (mutacao propria acusa).
+      - name: Postgres de verdade — e2e e admin no outro motor (M3.2)
+        run: |
+          pip install pgserver
+          python -m scripts.testar_postgres_suite
+
       # O CSS é gerado por script (P0.9 — não usamos a CDN do Tailwind).
       # Se alguém acrescenta uma classe no HTML e esquece de regerar, a tela
       # sai sem estilo em produção. Este passo transforma isso em build vermelho.

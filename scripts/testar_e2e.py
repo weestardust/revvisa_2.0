@@ -106,9 +106,17 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 # ---------------------------------------------------------------------------
 _TMP = tempfile.mkdtemp(prefix="e2e_revvo_")
 
+# M3.2 (2026-08-16): com TESTE_DATABASE_URL definida, o caminho INTEIRO roda
+# contra esse banco (o orquestrador `testar_postgres_suite` passa um
+# PostgreSQL real e VAZIO) — e onde SQLite e Postgres divergem de verdade
+# (LIKE, locking, tipos frouxos), e um E2E que so exercita o motor de dev
+# certificaria o banco errado. Sem a variavel, o sqlite proprio de sempre.
+_URL_DE_TESTE = os.getenv("TESTE_DATABASE_URL", "").strip()
+
 _AMBIENTE = {
     # Banco proprio: nunca toca o `scorm_review.db` de quem roda.
-    "DATABASE_URL": "sqlite:///" + os.path.join(_TMP, "e2e.db").replace("\\", "/"),
+    "DATABASE_URL": _URL_DE_TESTE
+    or "sqlite:///" + os.path.join(_TMP, "e2e.db").replace("\\", "/"),
     # Uploads, extracao e pacote gerado ficam aqui.
     "SCORM_TEMP_DIR": os.path.join(_TMP, "scorms"),
     # Lote pequeno de proposito: com 2 textos por lote os fixtures geram
@@ -1125,6 +1133,25 @@ def teste_caminho_de_volta(db, cli, projeto) -> None:
         "a linha diz ATE QUANDO da para reabrir — a pergunta de quem perdeu "
         "uma revisao nao e 'quais existem?', e 'a minha ainda da?'",
         repr(linha.get("data_expiracao")),
+    )
+
+    # Retencao em HORAS (2026-08-16, decisao da §6 do plano): o carimbo usa
+    # RETENCAO_RELATORIO_HORAS — producao roda com 24 h; aqui, sem a
+    # variavel, valem os 30 dias de sempre (720 h). Um carimbo que voltasse
+    # a contar DIAS com o numero de horas (720 DIAS) estoura a janela; um
+    # fixo em 30 dias ignoraria a variavel que a producao vai usar.
+    from datetime import datetime as _dt
+    from datetime import timezone as _tz
+
+    expira = _dt.fromisoformat(str(linha["data_expiracao"]))
+    if expira.tzinfo is None:
+        expira = expira.replace(tzinfo=_tz.utc)
+    delta_horas = (expira - _dt.now(_tz.utc)).total_seconds() / 3600
+    checar(
+        abs(delta_horas - tasks.RETENCAO_RELATORIO_HORAS) < 1.0,
+        "o prazo e RETENCAO_RELATORIO_HORAS a frente da conclusao — a "
+        "retencao conta em horas desde a decisao de 24 h da producao",
+        f"delta={delta_horas:.1f}h esperado={tasks.RETENCAO_RELATORIO_HORAS}h",
     )
 
     # --- Reabrir: e o mesmo caminho do fim do processamento (status -> ...
