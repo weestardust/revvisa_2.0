@@ -238,6 +238,40 @@ for nome in ("scorm_review.db", ".env", "requirements.txt"):
 shutil.rmtree(_TMP, ignore_errors=True)
 
 # --------------------------------------------------------------------------
+# 6. Retencao em HORAS (decisao da §6 do plano, 2026-08-16)
+# --------------------------------------------------------------------------
+# A producao roda com 24 h ("tudo e feito na hora"); o dev fica nos 30 dias
+# porque as baselines de medicao dependem do material historico. A variavel
+# nova RETENCAO_RELATORIO_HORAS tem precedencia; a antiga (DIAS) segue
+# valendo sozinha — quebrar quem ja configurou dias seria regressao gratis.
+bloco("6. Retencao em horas (24 h de producao)")
+
+from app.worker.tasks import _retencao_relatorio_horas  # noqa: E402
+
+_guardadas = {v: os.environ.get(v)
+              for v in ("RETENCAO_RELATORIO_HORAS", "RETENCAO_RELATORIO_DIAS")}
+try:
+    for _nome in _guardadas:
+        os.environ.pop(_nome, None)
+    checar("sem variavel nenhuma, valem os 30 dias de sempre (720 h)",
+           _retencao_relatorio_horas() == 720)
+    os.environ["RETENCAO_RELATORIO_DIAS"] = "15"
+    checar("DIAS continua valendo sozinha (15 dias -> 360 h)",
+           _retencao_relatorio_horas() == 360)
+    os.environ["RETENCAO_RELATORIO_HORAS"] = "24"
+    checar("HORAS vence DIAS — e assim que a producao fixa as 24 h",
+           _retencao_relatorio_horas() == 24)
+    os.environ["RETENCAO_RELATORIO_HORAS"] = ""
+    checar("HORAS vazia cai para DIAS — vazio nao pode virar 0 h de retencao",
+           _retencao_relatorio_horas() == 360)
+finally:
+    for _nome, _valor in _guardadas.items():
+        if _valor is None:
+            os.environ.pop(_nome, None)
+        else:
+            os.environ[_nome] = _valor
+
+# --------------------------------------------------------------------------
 print("\n" + "=" * 70)
 if _falhas:
     print(f"  {len(_falhas)} de {_total} verificacoes FALHARAM:")

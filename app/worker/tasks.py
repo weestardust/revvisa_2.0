@@ -177,8 +177,25 @@ logger = logging.getLogger(__name__)
 # Um .zip de 1GB com taxa de compressao anomala (ex.: 100:1) e rejeitado.
 MAX_EXTRACTED_BYTES: int = int(os.getenv("MAX_EXTRACTED_BYTES", str(5 * 1024**3)))
 
-# Retencao do relatorio em dias (RNF-009).
+# Retencao do relatorio (RNF-009), com granularidade de HORAS desde
+# 2026-08-16: a decisao de produto da §6 do plano fixou a retencao de
+# PRODUCAO em 24 h (gordura maxima de 48 h) — "tudo e feito na hora" — e
+# 24 h nao se escreve numa variavel que so conta dias. Precedencia:
+# RETENCAO_RELATORIO_HORAS vence; ausente, vale RETENCAO_RELATORIO_DIAS
+# (o dev desta maquina fica nos 30 dias de sempre, porque as baselines de
+# medicao dependem do material das revisoes historicas).
 RETENCAO_RELATORIO_DIAS: int = int(os.getenv("RETENCAO_RELATORIO_DIAS", "30"))
+
+
+def _retencao_relatorio_horas() -> int:
+    """A precedencia, em funcao, para o teste exercitar sem reimportar tudo."""
+    horas = int(os.getenv("RETENCAO_RELATORIO_HORAS", "0") or "0")
+    if horas > 0:
+        return horas
+    return int(os.getenv("RETENCAO_RELATORIO_DIAS", "30")) * 24
+
+
+RETENCAO_RELATORIO_HORAS: int = _retencao_relatorio_horas()
 
 # Extensoes varridas (RF-008/RF-009).
 _EXT_HTML = {".html", ".htm"}
@@ -3195,10 +3212,11 @@ def processar_scorm_task(self, tarefa_id: int) -> dict:
         logger.info("Revisao %s: %d apontamento(s) gravado(s).", revisao.id, total)
 
         # ---------------------------------- 7. Conclusao
-        # Retencao de 30 dias do relatorio (RNF-009): o job de limpeza usa
-        # este campo. Calculado no momento da conclusao, nao do upload.
+        # Retencao do relatorio (RNF-009): o job de limpeza usa este campo.
+        # Calculado no momento da conclusao, nao do upload — e em HORAS
+        # desde 2026-08-16 (producao roda com 24 h; dev segue em 30 dias).
         revisao.data_expiracao = datetime.now(timezone.utc) + timedelta(
-            days=RETENCAO_RELATORIO_DIAS
+            hours=RETENCAO_RELATORIO_HORAS
         )
         # Parcial quando o teto de lotes cortou parte do pacote: o relatorio
         # e valido, mas nao cobre tudo — e o usuario precisa saber disso.
