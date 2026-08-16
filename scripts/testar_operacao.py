@@ -1,0 +1,259 @@
+"""
+scripts/testar_operacao.py
+==========================
+
+M12 (retencao agendada) e M8 parcial (copia de backup fora da maquina) —
+custo zero, sem tocar o Agendador de Tarefas de verdade e sem tocar o banco
+real.
+
+    python -m scripts.testar_operacao
+
+O que este teste trava, e por que cada trava importa:
+
+1. **A limpeza agendada nasce em MODO RELATORIO.** O M12 exige uma semana de
+   relatorios antes de o modo que APAGA material de cliente ser ligado — e a
+   troca e decisao do responsavel. O defeito que esta secao impede e o mais
+   barato de cometer: alguem "simplifica" o agendamento passando `--aplicar`
+   direto, e a primeira noticia e material apagado as 3 da manha.
+
+2. **A copia externa e VERIFICADA no destino.** Um HD externo com setor ruim
+   ou uma rede que corta a transferencia produzem arquivo com tamanho
+   plausivel e conteudo quebrado — o backup que so falha no dia em que e
+   usado. E a falha da copia externa e ALTA (exit 1), porque "copia externa
+   que parou de acontecer" e invisivel ate o desastre.
+
+3. **Destino nao configurado avisa, nao finge.** Sem `BACKUP_DIR_EXTERNO` o
+   backup continua no MESMO disco do banco — o script diz isso em toda
+   execucao, em vez de deixar "backup roda todo dia" soar como "backup esta
+   fora da maquina".
+
+Disciplina de ambiente (a armadilha do `testar_parecer`): toda variavel e
+todo atributo de modulo mexidos aqui sao salvos e restaurados no `finally`.
+"""
+
+import contextlib
+import io
+import os
+import sqlite3
+import sys
+import tempfile
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+_ok = 0
+_falhas: list[str] = []
+
+
+def checar(condicao: bool, descricao: str, detalhe: str = "") -> bool:
+    global _ok
+    if condicao:
+        _ok += 1
+        print(f"  [OK]    {descricao}")
+    else:
+        _falhas.append(descricao)
+        print(f"  [FALHA] {descricao}")
+        if detalhe:
+            print(f"          {detalhe}")
+    return condicao
+
+
+def teste_agendamento() -> None:
+    print("\n1. O agendamento constroi as tarefas certas (M12)")
+    from scripts import agendar
+
+    lista = agendar.comandos()
+    checar(len(lista) == 2, "duas tarefas: backup e limpeza")
+
+    por_nome = {cmd[cmd.index("/TN") + 1]: cmd for cmd in lista}
+    backup = next((c for n, c in por_nome.items() if "backup" in n.lower()), None)
+    limpeza = next((c for n, c in por_nome.items() if "limpeza" in n.lower()), None)
+    checar(backup is not None and limpeza is not None,
+           "uma tarefa de backup e uma de limpeza, com nome que diz o que sao")
+
+    for cmd in lista:
+        checar("/F" in cmd and "DAILY" in cmd,
+               f"{cmd[cmd.index('/TN') + 1]}: diaria e idempotente (/F — "
+               "rodar o agendador duas vezes nao duplica tarefa)")
+
+    # A TRAVA DO M12: a limpeza agendada NAO apaga por padrao.
+    alvo_limpeza = limpeza[limpeza.index("/TR") + 1]
+    checar("--aplicar" not in alvo_limpeza,
+           "a limpeza agendada nasce em MODO RELATORIO (sem --aplicar) — a "
+           "semana de relatorios do criterio do M12",
+           f"/TR={alvo_limpeza!r}")
+
+    # E o modo destrutivo existe, mas so EXPLICITAMENTE.
+    lista_aplicar = agendar.comandos(limpeza_aplicar=True)
+    limpeza_aplicar = next(
+        c for c in lista_aplicar
+        if "limpeza" in c[c.index("/TN") + 1].lower()
+    )
+    checar("--aplicar" in limpeza_aplicar[limpeza_aplicar.index("/TR") + 1],
+           "a troca para o modo que APAGA e explicita (--limpeza-aplicar)")
+    alvo_backup = next(
+        c for c in lista_aplicar if "backup" in c[c.index("/TN") + 1].lower()
+    )
+    checar("--aplicar" not in alvo_backup[alvo_backup.index("/TR") + 1],
+           "e ela nao vaza para a tarefa de backup")
+
+    # O backup roda ANTES da limpeza: se a limpeza apagar errado um dia, a
+    # copia daquele dia ja existe.
+    hora = {c[c.index("/TN") + 1]: c[c.index("/ST") + 1] for c in lista}
+    horas = sorted(hora.items(), key=lambda kv: kv[1])
+    checar("backup" in horas[0][0].lower(),
+           "o backup roda ANTES da limpeza", f"{hora!r}")
+
+
+def teste_alvos_bat() -> None:
+    print("\n2. Os alvos .bat existem e registram no log")
+    for nome, modulo in (("backup-diario.bat", "scripts.backup"),
+                         ("limpeza-diaria.bat", "scripts.limpeza")):
+        caminho = os.path.join(RAIZ, nome)
+        if not checar(os.path.isfile(caminho), f"{nome} existe na raiz"):
+            continue
+        with open(caminho, encoding="utf-8") as f:
+            corpo = f.read()
+        checar(f"-m {modulo}" in corpo, f"{nome} chama {modulo}")
+        checar(">>" in corpo and "%time%" in corpo,
+               f"{nome} ANEXA ao log com carimbo — 'registra o que apagou' e "
+               "metade do criterio do M12, e uma tarefa das 3h so fala por log")
+        checar("%*" in corpo,
+               f"{nome} repassa argumentos — e o agendador quem decide o modo")
+    with open(os.path.join(RAIZ, "limpeza-diaria.bat"), encoding="utf-8") as f:
+        corpo = f.read()
+    # O .bat pode CITAR --aplicar em comentario (rem) — o que nao pode e
+    # passa-lo no comando. Olha-se so a linha que executa o python.
+    linha_exec = next(l for l in corpo.splitlines()
+                      if "-m scripts.limpeza" in l)
+    checar("--aplicar" not in linha_exec,
+           "o .bat da limpeza nao fixa --aplicar — o modo vem da tarefa",
+           linha_exec)
+
+
+def _banco_valido(caminho: str) -> None:
+    con = sqlite3.connect(caminho)
+    try:
+        con.execute("CREATE TABLE demo (id INTEGER PRIMARY KEY, x TEXT)")
+        con.execute("INSERT INTO demo (x) VALUES ('ola')")
+        con.commit()
+    finally:
+        con.close()
+
+
+def teste_copia_externa() -> None:
+    print("\n3. A copia externa e verificada no destino (M8 parcial)")
+    from scripts import backup
+
+    guardado_pasta = backup.PASTA_BACKUP
+    guardado_db = os.environ.get("DATABASE_URL")
+    guardado_ext = os.environ.get("BACKUP_DIR_EXTERNO")
+    tmp = tempfile.mkdtemp(prefix="teste-operacao-")
+    try:
+        origem = os.path.join(tmp, "banco.db")
+        _banco_valido(origem)
+        local = os.path.join(tmp, "local")
+        externo = os.path.join(tmp, "externo")
+        os.makedirs(local)
+        backup.PASTA_BACKUP = local
+        os.environ["DATABASE_URL"] = "sqlite:///" + origem.replace("\\", "/")
+
+        # --- Caminho feliz: local + externa, as duas verificadas ----------
+        os.environ["BACKUP_DIR_EXTERNO"] = externo
+        saida = io.StringIO()
+        with contextlib.redirect_stdout(saida):
+            codigo = backup.main([])
+        checar(codigo == 0, "backup com destino externo configurado sai 0",
+               saida.getvalue()[-300:])
+        checar(len(backup.copias_existentes(local)) == 1
+               and len(backup.copias_existentes(externo)) == 1,
+               "a copia existe NOS DOIS lugares")
+        copia_ext = backup.copias_existentes(externo)[0][0]
+        ok, _ = backup.integridade_ok(copia_ext)
+        checar(ok, "e a copia externa abre e passa no integrity_check")
+
+        # --- Sem destino: avisa alto, nao finge ---------------------------
+        del os.environ["BACKUP_DIR_EXTERNO"]
+        saida = io.StringIO()
+        with contextlib.redirect_stdout(saida):
+            codigo = backup.main([])
+        checar(codigo == 0
+               and "BACKUP_DIR_EXTERNO nao configurado" in saida.getvalue()
+               and "MESMO disco" in saida.getvalue(),
+               "sem destino externo o backup local segue, e o aviso diz que "
+               "a copia esta no MESMO disco do banco", saida.getvalue()[-300:])
+
+        # --- Transporte que corrompe: reprovada e removida ----------------
+        os.environ["BACKUP_DIR_EXTERNO"] = externo
+        lixo = os.path.join(tmp, backup.PREFIXO + "lixo")
+        with open(lixo, "w", encoding="utf-8") as f:
+            f.write("isto nao e um banco")
+        resultado, detalhe = backup.copiar_para_externo(lixo)
+        checar(resultado is False and "REPROVADA" in detalhe,
+               "arquivo que chega quebrado ao destino e REPROVADO — a "
+               "verificacao roda NA COPIA EXTERNA, nao na origem", detalhe)
+        checar(not os.path.exists(os.path.join(externo, os.path.basename(lixo))),
+               "e a copia quebrada nao fica com nome de backup no destino")
+
+        # --- Destino inalcancavel: falha ALTA, copia local fica -----------
+        bloqueio = os.path.join(tmp, "arquivo-no-lugar-da-pasta")
+        with open(bloqueio, "w", encoding="utf-8") as f:
+            f.write("x")
+        os.environ["BACKUP_DIR_EXTERNO"] = os.path.join(bloqueio, "sub")
+        antes = len(backup.copias_existentes(local))
+        # O carimbo do nome tem precisao de SEGUNDO (o script e desenhado
+        # para rodar uma vez por dia); duas execucoes no mesmo segundo
+        # sobrescrevem o mesmo nome e a contagem nao sobe — defeito do
+        # arnes, nao do produto.
+        import time as mod_time
+        mod_time.sleep(1.1)
+        saida = io.StringIO()
+        with contextlib.redirect_stdout(saida):
+            codigo = backup.main([])
+        checar(codigo == 1 and "FALHA NA COPIA EXTERNA" in saida.getvalue(),
+               "destino inalcancavel sai 1 — no Agendador, e o historico da "
+               "tarefa que acusa a copia externa parada", saida.getvalue()[-300:])
+        checar(len(backup.copias_existentes(local)) == antes + 1,
+               "e a copia LOCAL daquela execucao foi mantida (uma copia e "
+               "melhor que nenhuma)")
+
+        # --- Retencao externa nunca esvazia a pasta ------------------------
+        os.environ["BACKUP_DIR_EXTERNO"] = externo
+        apagadas = backup.aplicar_retencao(0, externo)
+        checar(len(backup.copias_existentes(externo)) >= 1,
+               "a retencao externa preserva sempre a copia mais recente",
+               f"apagadas={apagadas!r}")
+    finally:
+        backup.PASTA_BACKUP = guardado_pasta
+        for nome, valor in (("DATABASE_URL", guardado_db),
+                            ("BACKUP_DIR_EXTERNO", guardado_ext)):
+            if valor is None:
+                os.environ.pop(nome, None)
+            else:
+                os.environ[nome] = valor
+
+
+def main() -> int:
+    print("=" * 70)
+    print("OPERACAO AGENDADA: RETENCAO E BACKUP FORA DA MAQUINA (M12 + M8)")
+    print("=" * 70)
+
+    teste_agendamento()
+    teste_alvos_bat()
+    teste_copia_externa()
+
+    print("\n" + "=" * 70)
+    if _falhas:
+        print(f"{_ok} verificacoes OK, {len(_falhas)} FALHA(S):")
+        for f in _falhas:
+            print(f"  - {f}")
+        print("=" * 70)
+        return 1
+    print(f"TODAS AS {_ok} VERIFICACOES PASSARAM.")
+    print("=" * 70)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

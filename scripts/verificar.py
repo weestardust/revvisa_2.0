@@ -560,6 +560,45 @@ def verificar_ci_no_remoto() -> bool:
     return False
 
 
+def verificar_tarefas_agendadas() -> bool:
+    """
+    As tarefas diarias do M12/M8 existem no Agendador? (2026-08-16)
+
+    A retencao de 30 dias era promessa com executor MANUAL — o inventario de
+    dados achou 14 revisoes sem prazo e 837 MB sem replica. As tarefas
+    `Revvo - backup diario` (03:00) e `Revvo - limpeza diaria` (03:30, modo
+    relatorio) fecham metade disso; esta secao acusa quando elas sumirem
+    (formatacao da maquina, troca de usuario), porque tarefa agendada e
+    exatamente o tipo de coisa que some sem barulho.
+
+    Degrada com aviso fora do Windows ou sem `schtasks` — nao poder perguntar
+    e diferente de nao existir.
+    """
+    print("\n11. TAREFAS AGENDADAS (M12 retencao + M8 backup)")
+    try:
+        from scripts.agendar import estado_atual
+    except Exception as e:  # pragma: no cover - import quebrado e falha real
+        print(f"{VERMELHO} scripts/agendar.py nao importa: {e}")
+        return False
+
+    estados = estado_atual()
+    tudo_ok = True
+    for nome, estado in estados.items():
+        if estado == "criada":
+            print(f"{VERDE} {nome}: agendada")
+        elif estado.startswith("sem como consultar"):
+            print(f"{AVISO} {nome}: {estado} (fora do Windows?)")
+        else:
+            tudo_ok = False
+            print(f"{VERMELHO} {nome}: {estado}")
+            print("           -> rode: python -m scripts.agendar --aplicar")
+    if tudo_ok:
+        print("           logs em C:\\revvo-dados\\logs\\ (limpeza em modo")
+        print("           RELATORIO; trocar para --aplicar e decisao do")
+        print("           responsavel apos a semana de relatorios)")
+    return tudo_ok
+
+
 def main() -> None:
     print("=" * 68)
     print("DIAGNOSTICO DO AMBIENTE - Revisao Linguistica de SCORM")
@@ -576,6 +615,7 @@ def main() -> None:
         verificar_css(),
         verificar_env_da_maquina(),
         verificar_ci_no_remoto(),
+        verificar_tarefas_agendadas(),
     ]
 
     print("\n" + "=" * 68)

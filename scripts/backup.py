@@ -46,6 +46,7 @@ diferente, e a retencao cuida do resto.
 import argparse
 import glob
 import os
+import shutil
 import sqlite3
 import sys
 import time
@@ -57,6 +58,22 @@ RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PASTA_BACKUP = os.path.join(RAIZ, "backups")
 DIAS_RETENCAO_PADRAO = 7
 PREFIXO = "scorm_review.db.auto-"
+
+
+def dir_externo() -> str:
+    """
+    Destino da copia FORA DA MAQUINA (M8 parcial, 2026-08-16).
+
+    O plano de producao mediu o risco em uma frase: "8 copias no MESMO
+    disco". Disco que morre leva o banco e os backups juntos. `BACKUP_DIR_
+    EXTERNO` aponta para outro lugar — HD externo, pasta de rede — e quem o
+    define e o responsavel (a escolha do destino e dele; este script so
+    recusa trabalhar em silencio quando ele nao existe).
+
+    Lido em funcao, nao no import: o agendador roda este modulo todo dia, e
+    a variavel pode ganhar valor sem ninguem reiniciar nada.
+    """
+    return os.getenv("BACKUP_DIR_EXTERNO", "").strip()
 
 
 def caminho_do_banco() -> str:
@@ -78,10 +95,10 @@ def caminho_do_banco() -> str:
     return caminho if os.path.isabs(caminho) else os.path.join(RAIZ, caminho)
 
 
-def copias_existentes() -> list[tuple[str, float, int]]:
+def copias_existentes(pasta: str | None = None) -> list[tuple[str, float, int]]:
     """(caminho, mtime, bytes) de cada copia automatica, da mais nova para a antiga."""
     achadas = []
-    for caminho in glob.glob(os.path.join(PASTA_BACKUP, PREFIXO + "*")):
+    for caminho in glob.glob(os.path.join(pasta or PASTA_BACKUP, PREFIXO + "*")):
         try:
             st = os.stat(caminho)
         except OSError:
@@ -154,15 +171,18 @@ def fazer_copia(origem: str) -> str:
     return destino
 
 
-def aplicar_retencao(dias: int) -> list[str]:
+def aplicar_retencao(dias: int, pasta: str | None = None) -> list[str]:
     """
     Apaga copias mais velhas que `dias`, **preservando sempre a mais recente**.
 
     A guarda da ultima copia nao e detalhe: se o script parar de rodar por duas
     semanas e alguem o executar depois, sem a guarda a retencao apagaria a unica
     copia que existe antes de a nova ser verificada.
+
+    `pasta` (M8 parcial): a mesma politica vale para o destino EXTERNO — duas
+    politicas de retencao divergiriam em silencio.
     """
-    existentes = copias_existentes()
+    existentes = copias_existentes(pasta)
     if len(existentes) <= 1:
         return []
     limite = time.time() - dias * 86400
@@ -175,6 +195,45 @@ def aplicar_retencao(dias: int) -> list[str]:
             except OSError:
                 pass
     return apagadas
+
+
+def copiar_para_externo(copia_verificada: str) -> tuple[bool | None, str]:
+    """
+    Leva a copia JA VERIFICADA para fora da maquina (M8 parcial).
+
+    Devolve (resultado, detalhe): `None` = destino nao configurado (o aviso e
+    de quem chama); `False` = configurado e FALHOU — e falha tem de ser alta,
+    porque "copia externa que nao aconteceu" so e descoberta no dia do
+    desastre; `True` = copiada e verificada NO DESTINO.
+
+    A verificacao roda na COPIA EXTERNA, nao na origem: um HD externo com
+    setor ruim ou uma rede que corta a transferencia produzem um arquivo com
+    tamanho plausivel e conteudo quebrado — o pior tipo de backup. So a copia
+    local ja verificada entra aqui, entao qualquer diferenca e do transporte.
+    """
+    destino_dir = dir_externo()
+    if not destino_dir:
+        return None, (
+            "BACKUP_DIR_EXTERNO nao configurado: o backup continua no MESMO "
+            "disco do banco (M8 parcial pendente do destino, que e decisao "
+            "do responsavel)."
+        )
+    try:
+        os.makedirs(destino_dir, exist_ok=True)
+        destino = os.path.join(destino_dir, os.path.basename(copia_verificada))
+        shutil.copy2(copia_verificada, destino)
+        ok, detalhe = integridade_ok(destino)
+        if not ok:
+            # Copia externa quebrada nao fica com nome de backup — mesma
+            # regra da copia local.
+            try:
+                os.remove(destino)
+            except OSError:
+                pass
+            return False, f"copia externa REPROVADA no destino ({detalhe})"
+    except OSError as e:
+        return False, f"nao foi possivel copiar para {destino_dir!r}: {e}"
+    return True, destino
 
 
 def main(argv=None) -> int:
@@ -253,6 +312,27 @@ def main(argv=None) -> int:
 
     restantes = copias_existentes()
     print(f"\n  {len(restantes)} copia(s) automatica(s) em backups/")
+
+    # ------------------------------------------------ M8 parcial (2026-08-16)
+    # A copia externa acontece DEPOIS da verificacao local: so arquivo bom
+    # viaja. Falha aqui nao apaga a copia local (uma copia e melhor que
+    # nenhuma), mas o processo sai com erro — no Agendador de Tarefas, e o
+    # historico da tarefa que acusa, e "copia externa que parou de acontecer"
+    # nao pode ser silencioso.
+    externo, detalhe = copiar_para_externo(destino)
+    if externo is None:
+        print(f"\n  ATENCAO: {detalhe}")
+    elif externo is False:
+        print(f"\n  FALHA NA COPIA EXTERNA: {detalhe}")
+        print("  A copia LOCAL desta execucao esta integra e foi mantida.")
+        print("=" * 70)
+        return 1
+    else:
+        print(f"\n  copia externa verificada: {detalhe}")
+        apagadas_fora = aplicar_retencao(args.reter, dir_externo())
+        if apagadas_fora:
+            print(f"  retencao externa: {len(apagadas_fora)} copia(s) "
+                  f"apagada(s)")
     print("=" * 70)
     return 0
 

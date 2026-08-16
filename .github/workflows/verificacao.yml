@@ -191,6 +191,17 @@ jobs:
       - name: Ambiente explicito e validacao de startup (M19)
         run: python -m scripts.testar_ambiente
 
+      # OPERACAO AGENDADA (M12 + M8 parcial, 2026-08-16). A trava principal:
+      # a tarefa de limpeza agendada nasce em MODO RELATORIO — o modo que
+      # APAGA material de cliente so entra por decisao explicita do
+      # responsavel, depois da semana de relatorios que o M12 exige. E a
+      # copia externa do backup e VERIFICADA no destino (HD com setor ruim
+      # produz arquivo de tamanho plausivel e conteudo quebrado — o backup
+      # que so falha no dia em que e usado), com falha ALTA quando o destino
+      # configurado nao responde.
+      - name: Operacao agendada — retencao e backup fora da maquina (M12/M8)
+        run: python -m scripts.testar_operacao
+
       # Precedência de regras (RF-014) é regra de negócio SILENCIOSA: quando
       # quebra, não há exception nem log vermelho — a IA só passa a receber a
       # recomendação errada. Inclui a trava de regressão do system prompt.
