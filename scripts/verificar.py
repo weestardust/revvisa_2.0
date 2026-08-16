@@ -67,6 +67,17 @@ def verificar_redis() -> bool:
         r.ping()
         versao = r.info("server").get("redis_version", "?")
         print(f"{VERDE} Redis respondendo (versao {versao}).")
+        # M4 (2026-08-16): sem AOF, a fila vive em memoria + snapshot — um
+        # restart perde tarefas enfileiradas e a revisao fica Pendente para
+        # sempre (o sintoma que o watchdog avisa e o M15 reconcilia). O AOF
+        # foi ligado em runtime; se ele aparecer desligado aqui, ou o servico
+        # reiniciou sem a config persistida, ou alguem o desligou.
+        if r.info("persistence").get("aof_enabled") != 1:
+            print(f"{AVISO} AOF desligado: a fila NAO sobrevive a restart do "
+                  "Redis (M4).")
+            print("           -> agora:      CONFIG SET appendonly yes")
+            print("           -> persistir:  edite memurai.conf (admin): "
+                  "appendonly yes")
         return True
     except Exception as e:  # pragma: no cover - diagnostico
         print(f"{VERMELHO} Porta 6379 aberta, mas nao e um Redis valido: {e}")

@@ -113,10 +113,23 @@ navegador NOVO. É a causa provável dos "timeouts transitórios" locais do
 Foram encerrados **apenas** os processos do perfil de teste (conferido pela
 linha de comando antes de matar — o Edge de navegação do responsável não usa
 esse perfil); o `testar_renderizador` voltou a verde na execução seguinte.
-**O conserto de verdade — o renderizador garantir a morte da árvore de
-processos ao sair, inclusive quando o próprio boot falha — fica REGISTRADO
-como pendência** (`renderizador.py`), fora desta fatia: mexer em gestão de
-processo de navegador é mudança própria, com arnês próprio.
+
+**Atualização de 2026-08-16, horas depois: o conserto foi feito na mesma
+data** (commit `5be152c`), quando o responsável relatou a perda de ~30 GB e a
+investigação capturou a causa raiz em repro: o `msedge.exe` que o `Popen`
+inicia é um **lançador** — sai com código 0 em segundos, entregando ao
+processo-navegador real. O `terminate()` do `__exit__` nunca matou nada (o
+`if poll() is None` via o lançador já morto e pulava), a família inteira
+ficava viva segurando o perfil, e o `__enter__` tratava a saída do lançador
+como "encerrou sozinho" — o falso "timeout transitório". Conserto em três
+peças: `Browser.close` via CDP (o navegador derruba a própria família),
+varredura por PERFIL no Windows (a única identidade que sobrevive ao
+lançador morto) e `__enter__` que limpa antes de subir a exceção. §8 nova do
+`testar_renderizador` (32 → 36), medindo por **delta** — a primeira versão
+comparou com zero absoluto e acusou 173 processos herdados: a armadilha do
+`testar_parecer`, pega na primeira execução. Duas mutações, duas acusadas.
+Verificado: **zero** processos de teste vivos após a execução completa
+(antes: ~170 por execução); **14,3 GB recuperados**.
 
 ## 5. Números e prova
 
@@ -141,7 +154,16 @@ sempre 200; batida global sem TTL. **Todas acusadas com a causa impressa.**
   continua sendo o critério final do M8).
 - **Ligar a limpeza (`--aplicar`)**: depois da semana de relatórios em
   `C:\revvo-dados\logs\limpeza.log`, com o comando registrado na §1.
-- **Renderizador órfão** (§4): pendência nova, registrada.
+- **Renderizador órfão** (§4): ~~pendência~~ **consertado em 2026-08-16**
+  (commit `5be152c`) — ver a atualização na própria §4.
+- **M4 (Redis persistente), adiantado da Fase 1 em 2026-08-16**: AOF
+  **ligado em runtime** (`CONFIG SET appendonly yes`, `aof_enabled: 1`,
+  escritas ok) no Memurai 7.2.5 desta máquina. O `CONFIG REWRITE` falhou e a
+  edição direta do `memurai.conf` exige admin — **persistir a config é passo
+  do responsável** (uma linha, em PowerShell admin); sem isso, um restart do
+  serviço volta ao `no`. O `verificar.py` §1 passou a AVISAR quando o AOF
+  aparecer desligado. O teste completo do critério (fila sobrevivendo a
+  restart) fica para depois da persistência.
 - **`Concluido Parcial` → `Concluido` após aplicar** (v4.0): segue pendente
   de decisão de produto.
 - **Fase 0 completa (0a + 0b).** Próximo pela ordem do plano: **Fase 1**

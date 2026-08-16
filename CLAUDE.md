@@ -129,13 +129,25 @@ conferida). **8 mutações, 8 acusadas. Zero migração, zero IA, `.env` intocad
   o comportamento tem teste dedicado com dublês (§6 do `testar_ambiente`).
   `/health` continua liveness puro — 200 mesmo com o Redis fora.
 
-**Achado de lado (registrado, conserto pendente):** o `testar_renderizador`
-falhava intermitente nesta máquina com "o navegador encerrou sozinho ao
-iniciar" — havia **674 processos Edge headless órfãos** (perfil
-`render_edge_*`) acumulados pelas execuções da suíte, degradando a máquina.
-Encerrados só os do perfil de teste (linha de comando conferida antes);
-o conserto real — o renderizador matar a própria árvore de processos ao sair,
-inclusive quando o boot falha — fica como pendência no `renderizador.py`.
+**Achado de lado, CONSERTADO no mesmo dia (2026-08-16, commit `5be152c`):**
+o `testar_renderizador` falhava intermitente com "o navegador encerrou
+sozinho ao iniciar", e a perda de ~30 GB relatada pelo responsável levou à
+causa: **674 processos Edge headless órfãos e 13,9 GB de perfis
+`render_edge_*`** acumulados pelas execuções da suíte. Raiz capturada em
+repro: o `msedge.exe` do `Popen` é um **lançador** que sai com código 0 em
+segundos — o `terminate()` nunca matou nada (`if poll() is None` pulava), e
+a saída do lançador era lida como morte do navegador. Conserto: `Browser.
+close` via CDP + varredura por PERFIL (a única identidade que sobrevive ao
+lançador morto) + `__enter__` que limpa antes de subir. §8 do
+`testar_renderizador` (32 → 36), por **delta** contra a linha de base (zero
+absoluto acusou 173 processos herdados — a armadilha do `testar_parecer`,
+pega na primeira execução); 2 mutações acusadas. Zero processos vivos após a
+execução; 14,3 GB recuperados.
+
+**M4 adiantado (2026-08-16):** AOF do Redis (Memurai) **ligado em runtime**;
+persistir no `memurai.conf` exige admin e ficou com o responsável (sem isso,
+restart do serviço volta ao `no`). O `verificar.py` §1 avisa quando o AOF
+estiver desligado.
 
 **Fase 0 (0a + 0b) COMPLETA.** Próximo pela ordem do plano: **Fase 1** (M1
 supervisão, M4 Redis persistente, M3 Postgres, M5 armazenamento — já dependem
