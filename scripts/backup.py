@@ -55,6 +55,18 @@ from datetime import datetime, timedelta, timezone
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+# Este script e standalone de proposito (nao importa `app`), entao ninguem
+# carrega o `.env` por ele — e foi assim que o BACKUP_DIR_EXTERNO recem-criado
+# ficou invisivel na primeira execucao real (2026-08-16): a variavel estava no
+# arquivo que o script nao lia. Mesma carga do `app/__init__`, sem override:
+# variavel ja definida no ambiente (o caso dos testes) continua valendo.
+try:
+    from dotenv import load_dotenv
+
+    load_dotenv(os.path.join(RAIZ, ".env"))
+except Exception:  # pragma: no cover - sem dotenv, o ambiente decide sozinho
+    pass
 PASTA_BACKUP = os.path.join(RAIZ, "backups")
 DIAS_RETENCAO_PADRAO = 7
 PREFIXO = "scorm_review.db.auto-"

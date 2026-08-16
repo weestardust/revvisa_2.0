@@ -834,7 +834,15 @@ def aplicar_ajustes(
         # subir a API passaria a exigir o Celery carregado.
         from app.worker.tasks import aplicar_ajustes_task
 
-        aplicar_ajustes_task.delay(revisao_id)
+        # O terminal de ORIGEM viaja com a tarefa (decisao B do responsavel,
+        # 2026-08-16): revisao `Concluido Parcial` que gera pacote volta a
+        # `Concluido Parcial` — ate aqui ela virava `Concluido`, e o marcador
+        # de parcialidade sumia: quem olhasse depois leria cobertura total
+        # numa revisao que nunca cobriu tudo. Vai como argumento, e nao como
+        # coluna, porque a reivindicacao do M14 ja apagou o status de origem
+        # da tabela, e o redelivery do Celery reentrega a MESMA mensagem com
+        # os MESMOS argumentos — a informacao sobrevive ao crash do worker.
+        aplicar_ajustes_task.delay(revisao_id, status_anterior.value)
     except Exception:
         # Fila indisponivel (ou qualquer falha entre a reivindicacao e a
         # publicacao): devolver o estado que existia, senao a revisao fica

@@ -164,8 +164,17 @@ sempre 200; batida global sem TTL. **Todas acusadas com a causa impressa.**
   serviço volta ao `no`. O `verificar.py` §1 passou a AVISAR quando o AOF
   aparecer desligado. O teste completo do critério (fila sobrevivendo a
   restart) fica para depois da persistência.
-- **`Concluido Parcial` → `Concluido` após aplicar** (v4.0): segue pendente
-  de decisão de produto.
+- **`Concluido Parcial` → `Concluido` após aplicar** (v4.0): **decidido em
+  2026-08-16 — opção B do responsável, parcial continua parcial.** Gerar o
+  pacote não muda quanto do material foi revisado, e o `Concluido` de antes
+  apagava exatamente essa marca ("ausência de marca = cobertura total", a
+  família de leitura mais cara do projeto). O terminal de ORIGEM viaja como
+  argumento da tarefa de aplicação — o M14 já apagou o status de origem da
+  tabela na reivindicação, e o redelivery do Celery reentrega a mesma
+  mensagem com os mesmos argumentos, então a informação sobrevive a crash de
+  worker sem coluna nova (zero migração). O download não depende do status
+  (`pacote_pronto` = arquivo em disco), conferido antes de mexer. §9 nova do
+  `testar_e2e` (120 → 126) com a tarefa REAL em processo; 1 mutação acusada.
 - **Fase 0 completa (0a + 0b).** Próximo pela ordem do plano: **Fase 1**
   (M1 supervisão, M4 Redis persistente, M3 Postgres, M5 armazenamento) — já
   com dependência de plataforma; e a **trilha linguística** (PRO-3/Etapa 8)

@@ -1509,6 +1509,75 @@ def teste_aplicacao_unica(db, cli, tarefa_aplicar, usuario) -> None:
             db.commit()
 
 
+def teste_parcial_continua_parcial(db, cli, tarefa_aplicar) -> None:
+    """
+    Secao 9 — decisao B do responsavel (2026-08-16): gerar o pacote nao apaga
+    a parcialidade.
+
+    O achado (v4.0, aberto ate aqui): revisao `Concluido Parcial` que gerava
+    pacote terminava `Concluido` — o marcador sumia, e quem olhasse depois
+    leria cobertura total numa revisao que nunca cobriu tudo. "Ausencia de
+    marca = cobertura total" e a familia de leitura mais cara deste projeto
+    (a mesma do 'Concluido Parcial com zero apontamentos').
+
+    A informacao viaja como ARGUMENTO da tarefa (o M14 ja apagou o status de
+    origem da tabela na reivindicacao, e o redelivery reentrega a mesma
+    mensagem com os mesmos argumentos), entao esta secao usa a tarefa REAL
+    em processo — o que ela prova e o caminho inteiro: endpoint le a origem,
+    passa, e a tarefa volta para ela.
+    """
+    secao("9. Parcial que gera pacote CONTINUA parcial (decisao B)")
+
+    rev = (
+        db.query(RevisaoSCORM)
+        .filter(
+            RevisaoSCORM.status == StatusRevisao.CONCLUIDO,
+            RevisaoSCORM.caminho_pacote_revisado.isnot(None),
+        )
+        .order_by(RevisaoSCORM.id.desc())
+        .first()
+    )
+    if not checar(rev is not None,
+                  "ha revisao concluida com pacote para exercitar"):
+        return
+    rev_id = rev.id
+    try:
+        # A mesma revisao, agora como PARCIAL (e o que a #34/#36 seriam se
+        # tivessem relatorio): aplicar de novo deve REGERAR o pacote e voltar
+        # ao MESMO terminal de origem.
+        rev.status = StatusRevisao.CONCLUIDO_PARCIAL
+        db.commit()
+
+        r = cli.post(f"/api/v1/revisoes/{rev_id}/aplicar")
+        checar(r.status_code == 202,
+               "aplicar sobre um Concluido Parcial e aceito (esta em "
+               "_ESTADOS_APLICAVEIS)", f"{r.status_code}: {r.text}")
+        db.expire_all()
+        rev = db.get(RevisaoSCORM, rev_id)
+        checar(rev.status == StatusRevisao.CONCLUIDO_PARCIAL,
+               "ao final, a revisao VOLTA a Concluido Parcial — o pacote nao "
+               "muda quanto do material foi revisado",
+               f"status={rev.status.value}")
+        checar(bool(rev.caminho_pacote_revisado)
+               and os.path.exists(rev.caminho_pacote_revisado),
+               "e o pacote foi gerado e esta em disco")
+        s = cli.get(f"/api/v1/revisoes/{rev_id}/status").json()
+        checar(s["pacote_pronto"] is True and s["terminal"] is True,
+               "a tela ve pacote pronto NUM terminal parcial — o download "
+               "nao depende do status, depende do arquivo existir")
+        pacote = cli.get(f"/api/v1/revisoes/{rev_id}/pacote")
+        checar(pacote.status_code == 200,
+               "o download do pacote funciona com a revisao parcial",
+               f"{pacote.status_code}")
+    finally:
+        # As secoes seguintes nao herdam o estado desta.
+        db.expire_all()
+        rev = db.get(RevisaoSCORM, rev_id)
+        if rev is not None and rev.status != StatusRevisao.CONCLUIDO:
+            rev.status = StatusRevisao.CONCLUIDO
+            db.commit()
+
+
 # ---------------------------------------------------------------------------
 def main() -> int:
     print("=" * 70)
@@ -1545,6 +1614,7 @@ def main() -> int:
         # mais recente COM pacote gerado, e as secoes seguintes criam
         # revisoes sem pacote que mudariam o "mais recente".
         teste_aplicacao_unica(db, cli, tarefa_aplicar, _usuario)
+        teste_parcial_continua_parcial(db, cli, tarefa_aplicar)
 
         teste_sem_achado(db, cli, projeto)
         teste_todos_os_lotes_perdidos(db, cli, projeto)

@@ -3355,13 +3355,20 @@ def processar_scorm_task(self, tarefa_id: int) -> dict:
 # Geracao do pacote revisado (RF-035)
 # ---------------------------------------------------------------------------
 @celery_app.task(name="scorm.aplicar", bind=True, max_retries=0)
-def aplicar_ajustes_task(self, revisao_id: int) -> dict:
+def aplicar_ajustes_task(self, revisao_id: int, terminal_origem: str | None = None) -> dict:
     """
     Escreve os ajustes APROVADOS numa copia do pacote e remonta o .zip.
 
     Tarefa separada do processamento, e nao uma etapa dele, porque acontece
     depois de uma decisao humana: o revisor tria os apontamentos e so entao
     pede a geracao (fluxo invertido da v1.3). Podem passar dias entre as duas.
+
+    `terminal_origem` (decisao B do responsavel, 2026-08-16): o status
+    terminal de onde o endpoint reivindicou a revisao (`Concluido` ou
+    `Concluido Parcial`). E para ele que a revisao VOLTA ao final — ate aqui
+    toda aplicacao terminava `Concluido`, e o marcador de parcialidade sumia.
+    Opcional com padrao None (= `Concluido`) para mensagem antiga na fila
+    nao quebrar o worker novo.
 
     A logica de escrita e validacao mora em `app/services/pacote.py`; aqui fica
     o que e proprio da tarefa: transicao de status, progresso na tela, limpeza
@@ -3373,6 +3380,20 @@ def aplicar_ajustes_task(self, revisao_id: int) -> dict:
     revisao: RevisaoSCORM | None = None
     pasta = os.path.join(SCORM_TEMP_DIR, f"aplicar_{revisao_id}")
     destino = os.path.join(SCORM_TEMP_DIR, f"revisado_{revisao_id}.zip")
+
+    # So os dois terminais de relatorio pronto sao origens legitimas; valor
+    # inesperado cai para `Concluido` COM log — e argumento interno nosso,
+    # nao configuracao de usuario, entao a assimetria do MOD-1 nao se aplica:
+    # falhar a revisao por um argumento que nos mesmos montamos puniria o
+    # usuario por defeito nosso.
+    final_de_volta = StatusRevisao.CONCLUIDO
+    if terminal_origem == StatusRevisao.CONCLUIDO_PARCIAL.value:
+        final_de_volta = StatusRevisao.CONCLUIDO_PARCIAL
+    elif terminal_origem not in (None, StatusRevisao.CONCLUIDO.value):
+        logger.warning(
+            "Revisao %s: terminal_origem inesperado (%r); a revisao voltara "
+            "a 'Concluido'.", revisao_id, terminal_origem,
+        )
 
     try:
         revisao = db.get(RevisaoSCORM, revisao_id)
@@ -3427,9 +3448,10 @@ def aplicar_ajustes_task(self, revisao_id: int) -> dict:
         revisao.caminho_pacote_revisado = destino
         revisao.resumo_aplicacao = json.dumps(resumo, ensure_ascii=False)
         revisao.data_aplicacao = datetime.now(timezone.utc)
-        # Volta ao estado terminal de relatorio pronto: a revisao continua
-        # consultavel, agora com um pacote disponivel.
-        _atualizar_status(db, revisao, StatusRevisao.CONCLUIDO)
+        # Volta ao estado terminal DE ORIGEM (decisao B, 2026-08-16): parcial
+        # continua parcial — gerar o pacote nao muda quanto do material foi
+        # revisado, e o "Concluido" de antes apagava exatamente essa marca.
+        _atualizar_status(db, revisao, final_de_volta)
         logger.info(
             "Revisao %s: pacote revisado gerado (%d de %d ajustes, %d arquivos).",
             revisao_id, resumo["aplicados"], resumo["aprovados"],
@@ -3444,11 +3466,11 @@ def aplicar_ajustes_task(self, revisao_id: int) -> dict:
         if revisao is not None:
             db.rollback()
             revisao = db.get(RevisaoSCORM, revisao_id)
-            # Volta ao terminal de relatorio pronto — condicional (M17): se a
+            # Volta ao terminal DE ORIGEM — condicional (M17): se a
             # revisao foi cancelada no meio (Falha), fica cancelada, e o
             # resumo da recusa nao e gravado sobre um desfecho que nao vale.
             svc_transicao.transicionar(
-                db, revisao, StatusRevisao.CONCLUIDO,
+                db, revisao, final_de_volta,
                 valores={
                     "caminho_pacote_revisado": None,
                     "resumo_aplicacao": json.dumps(
@@ -3463,9 +3485,10 @@ def aplicar_ajustes_task(self, revisao_id: int) -> dict:
         if revisao is not None:
             db.rollback()
             revisao = db.get(RevisaoSCORM, revisao_id)
-            # Condicional pelo mesmo motivo do ErroPacote acima (M17).
+            # Condicional pelo mesmo motivo do ErroPacote acima (M17), e de
+            # volta ao terminal de ORIGEM pela mesma razao do caminho feliz.
             svc_transicao.transicionar(
-                db, revisao, StatusRevisao.CONCLUIDO,
+                db, revisao, final_de_volta,
                 valores={
                     "resumo_aplicacao": json.dumps(
                         {"erro": "Falha inesperada ao gerar o pacote."},
