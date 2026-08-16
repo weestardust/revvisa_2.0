@@ -22,6 +22,7 @@ Variaveis de ambiente:
 
 import logging
 import os
+import time
 
 from celery import Celery
 from celery.signals import worker_process_init
@@ -126,6 +127,37 @@ celery_app.conf.update(
     # tabela RevisaoSCORM, nao no Redis.
     result_expires=60 * 60 * 24,
 )
+
+
+@worker_process_init.connect
+def _iniciar_batida_do_worker(**_kwargs) -> None:
+    """
+    M9: a thread que mantem a batida GLOBAL do worker no Redis.
+
+    O readiness (`/ready`) precisa responder "ha worker para o proximo
+    upload?", e a batida por revisao nao cobre worker OCIOSO — ele nao
+    escreve nada. Uma thread daemon bate a cada `BATIDA_WORKER_INTERVALO`
+    (TTL de 3x): worker morto deixa a chave expirar e o /ready acusa em ate
+    ~2 intervalos, sem nenhuma sonda ativa contra o processo.
+
+    Daemon de proposito: ela nao pode segurar o shutdown do worker. E toda
+    escrita passa pelo `progresso`, cuja regra de ouro — nunca levantar —
+    vale aqui dobrado: uma thread que morre por oscilacao de Redis apagaria
+    o sinal de vida de um worker perfeitamente saudavel.
+    """
+    import threading
+
+    from app.core import progresso
+
+    def _bater_para_sempre() -> None:
+        while True:
+            progresso.bater_worker()
+            time.sleep(progresso.BATIDA_WORKER_INTERVALO)
+
+    progresso.bater_worker()  # a primeira batida sai ja no boot
+    threading.Thread(
+        target=_bater_para_sempre, name="batida-worker", daemon=True
+    ).start()
 
 
 @worker_process_init.connect

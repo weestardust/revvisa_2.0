@@ -141,6 +141,58 @@ def limpar_detalhe(revisao_id: int) -> None:
 
 
 # ---------------------------------------------------------------------------
+# Batida GLOBAL do worker (M9, 2026-08-16)
+# ---------------------------------------------------------------------------
+# A batida por revisao (acima) diz "o worker estava vivo trabalhando NESTA
+# revisao" — e um worker OCIOSO nao escreve nada, entao ela nao serve para a
+# pergunta do readiness ("ha worker para o proximo upload?"). O plano de
+# producao sugeria reusar a batida existente; a conferencia no codigo mostrou
+# esse limite, e a saida foi ESTENDER o mecanismo: uma chave global, escrita
+# por uma thread do proprio worker (ver `celery_app.py`), lida pelo /ready.
+#
+# TTL de 3x o intervalo de escrita: uma batida perdida por oscilacao de rede
+# nao derruba o readiness; tres seguidas significam worker morto de verdade.
+BATIDA_WORKER_INTERVALO = int(os.getenv("WORKER_BATIDA_INTERVALO_SEGUNDOS", "30"))
+_TTL_BATIDA_WORKER = BATIDA_WORKER_INTERVALO * 3
+_CHAVE_BATIDA_WORKER = "worker:batida"
+
+
+def bater_worker() -> None:
+    """Sinal de vida GLOBAL do worker. Nunca levanta (regra de ouro daqui)."""
+    con = _conexao()
+    if con is None:
+        return
+    try:
+        con.set(_CHAVE_BATIDA_WORKER, str(time.time()), ex=_TTL_BATIDA_WORKER)
+    except Exception:  # pragma: no cover - degradacao silenciosa
+        pass
+
+
+def segundos_de_silencio_do_worker() -> float | None:
+    """
+    Quanto tempo desde a ultima batida GLOBAL de algum worker.
+
+    `None` = nao ha como saber (Redis fora, ou nenhum worker bateu ainda —
+    inclusive porque a chave expirou: worker morto ha mais que o TTL e
+    worker que nunca subiu sao indistinguiveis aqui, e para o readiness dao
+    na mesma). Mesma semantica do `segundos_de_silencio` por revisao.
+    """
+    con = _conexao()
+    if con is None:
+        return None
+    try:
+        bruto = con.get(_CHAVE_BATIDA_WORKER)
+    except Exception:  # pragma: no cover - degradacao silenciosa
+        return None
+    if not bruto:
+        return None
+    try:
+        return max(0.0, time.time() - float(bruto))
+    except (TypeError, ValueError):
+        return None
+
+
+# ---------------------------------------------------------------------------
 # Cancelamento cooperativo
 # ---------------------------------------------------------------------------
 # A API deposita um pedido de cancelamento; o worker o consulta nos pontos

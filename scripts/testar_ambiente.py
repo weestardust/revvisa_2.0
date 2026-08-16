@@ -293,6 +293,143 @@ def teste_docs_por_ambiente() -> None:
            f"stdout={saida.stdout!r} stderr={saida.stderr[-300:]!r}")
 
 
+class _RedisDeProntidao:
+    """Redis de mentira minimo para o readiness: get/set/ping/delete."""
+
+    def __init__(self, falhar: bool = False) -> None:
+        self.dados: dict[str, str] = {}
+        self.expiracoes: dict[str, int] = {}
+        self.falhar = falhar
+
+    def _talvez(self) -> None:
+        if self.falhar:
+            raise ConnectionError("Redis de mentira fora do ar (de proposito)")
+
+    def ping(self):
+        self._talvez()
+        return True
+
+    def set(self, chave, valor, ex=None):
+        self._talvez()
+        self.dados[chave] = str(valor)
+        if ex is not None:
+            self.expiracoes[chave] = ex
+        return True
+
+    def get(self, chave):
+        self._talvez()
+        return self.dados.get(chave)
+
+    def delete(self, chave):
+        self._talvez()
+        return 1 if self.dados.pop(chave, None) is not None else 0
+
+    def exists(self, chave):
+        self._talvez()
+        return 1 if chave in self.dados else 0
+
+
+def teste_readiness() -> None:
+    """
+    M9 (2026-08-16). `/health` diz "o processo respira"; o `/ready` responde
+    a pergunta que faltava — "posso receber trafego?" — olhando banco, Redis
+    e a batida GLOBAL do worker. Sem ele, um balanceador manda upload para
+    uma instancia que aceita o arquivo e nunca o processa.
+
+    Tudo com duble de Redis: o Redis real desta maquina deixaria o teste
+    verde aqui e vermelho na CI (a armadilha do `testar_parecer`), e a
+    batida de um worker real de verdade vazaria para dentro das assercoes.
+    """
+    print("\n6. Readiness: /ready responde 'posso receber trafego?' (M9)")
+
+    import time as mod_time
+
+    from fastapi.testclient import TestClient
+
+    from app.core import progresso as prog
+    from app.core import prontidao
+    from app.main import app
+
+    cliente_http = TestClient(app)
+    guardado_cliente = prog._cliente
+    guardado_cache = prontidao._cache
+    try:
+        # --- Tudo de pe: 200 --------------------------------------------
+        falso = _RedisDeProntidao()
+        prog._cliente = falso
+        prog.bater_worker()          # o worker "acabou de bater"
+        prontidao._cache = None
+        r = cliente_http.get("/ready")
+        corpo = r.json()
+        checar(r.status_code == 200 and corpo["pronto"] is True,
+               "banco + Redis + worker vivos respondem 200",
+               f"{r.status_code}: {corpo}")
+        checar(corpo["banco"] == "ok" and corpo["redis"] == "ok"
+               and corpo["worker"] == "ok",
+               "e o corpo diz o estado de CADA dependencia — 503 sem dizer "
+               "qual caiu mandaria o operador procurar as tres")
+
+        # A batida global e escrita com TTL: worker morto deixa a chave
+        # expirar sozinha, sem sonda ativa contra o processo.
+        checar(falso.expiracoes.get(prog._CHAVE_BATIDA_WORKER, 0) > 0,
+               "a batida global do worker expira sozinha (TTL)")
+
+        # --- Worker sumiu: 503 dizendo isso -------------------------------
+        falso.dados.pop(prog._CHAVE_BATIDA_WORKER, None)
+        prontidao._cache = None
+        r = cliente_http.get("/ready")
+        checar(r.status_code == 503 and "worker" in str(r.json()).lower(),
+               "sem batida de worker: 503 — instancia que aceita upload e "
+               "nunca processa e o cenario que o /ready existe para evitar",
+               f"{r.status_code}: {r.json()}")
+
+        # --- Batida VELHA (Redis restaurado de snapshot): 503 --------------
+        falso.dados[prog._CHAVE_BATIDA_WORKER] = str(
+            mod_time.time() - prontidao.WORKER_SILENCIO_MAX - 60)
+        prontidao._cache = None
+        r = cliente_http.get("/ready")
+        checar(r.status_code == 503 and "batida velha" in r.json()["worker"],
+               "batida presente mas velha tambem e worker fora",
+               f"{r.json()}")
+
+        # --- Redis fora: 503, e o /health continua 200 ---------------------
+        prog._cliente = _RedisDeProntidao(falhar=True)
+        prontidao._cache = None
+        r = cliente_http.get("/ready")
+        checar(r.status_code == 503,
+               "Redis fora do ar: 503 (sem fila, o .delay() do upload falha)")
+        checar(cliente_http.get("/health").status_code == 200,
+               "e o /health continua 200 — liveness e OUTRA pergunta, e um "
+               "supervisor que reiniciasse o processo por causa do Redis "
+               "derrubaria a instancia saudavel")
+
+        # --- O cache curto segura a carga ----------------------------------
+        # Volta tudo ao verde e preenche o cache; derruba o Redis em seguida:
+        # dentro da janela o /ready responde do cache (200), e a reavaliacao
+        # forcada ve a queda. Sem o cache, um balanceador batendo a cada
+        # segundo faria o proprio check virar carga no banco.
+        vivo = _RedisDeProntidao()
+        prog._cliente = vivo
+        prog.bater_worker()
+        prontidao._cache = None
+        checar(cliente_http.get("/ready").status_code == 200,
+               "quadro verde preenchendo o cache")
+        prog._cliente = _RedisDeProntidao(falhar=True)
+        checar(cliente_http.get("/ready").status_code == 200,
+               "dentro da janela de cache a resposta vem do cache — o preco "
+               "declarado: a queda demora ate READY_CACHE_SEGUNDOS a aparecer")
+        checar(prontidao.avaliar(forcar=True)["pronto"] is False,
+               "e a reavaliacao forcada ve a queda na hora")
+
+        # --- /ready e para balanceador: sem token, fora do schema ----------
+        checar("/ready" not in app.openapi()["paths"],
+               "o /ready fica FORA do OpenAPI — 503 e o contrato dele, e a "
+               "varredura sem-5xx do testar_rotas enumera pelo schema")
+    finally:
+        prog._cliente = guardado_cliente
+        prontidao._cache = guardado_cache
+
+
 def main() -> int:
     print("=" * 70)
     print("AMBIENTE EXPLICITO E VALIDACAO DE STARTUP (M19)")
@@ -309,6 +446,7 @@ def main() -> int:
         teste_release_no_log()
         teste_middleware_de_requisicao()
         teste_docs_por_ambiente()
+        teste_readiness()
     finally:
         _definir(**guardadas)
 

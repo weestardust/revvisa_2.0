@@ -97,9 +97,27 @@ def health() -> dict:
     Responde se a API esta no ar.
 
     Nao verifica banco nem Redis de proposito: e um teste de liveness, usado
-    para saber se o processo web esta respondendo.
+    para saber se o processo web esta respondendo. A outra pergunta — "posso
+    receber trafego?" — e o /ready abaixo (M9).
     """
     return {"status": "ok"}
+
+
+# M9 (2026-08-16): readiness. `include_in_schema=False` por DUAS decisoes:
+# (1) e endpoint de infraestrutura para balanceador, nao API de produto — a
+# mesma razao da pagina inicial; (2) responder 503 e o CONTRATO dele quando
+# banco/Redis/worker estao fora, e a varredura do `testar_rotas` (que enumera
+# pelo OpenAPI) exige que nenhuma rota GET devolva 5xx — o comportamento do
+# /ready tem teste DEDICADO no `testar_ambiente`, com dubles das tres
+# dependencias.
+@app.get("/ready", include_in_schema=False)
+def ready() -> "JSONResponse":
+    from fastapi.responses import JSONResponse
+
+    from app.core import prontidao
+
+    quadro = prontidao.avaliar()
+    return JSONResponse(quadro, status_code=200 if quadro["pronto"] else 503)
 
 
 # ---------------------------------------------------------------------------
