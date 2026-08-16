@@ -194,6 +194,42 @@ CI**, para o teste não ficar verde só onde ninguém olha.
 - **Fica para o M3.2**: a suíte de comportamento (e2e, admin) rodando contra
   Postgres, e o corte real do banco (com backup/`pg_dump`, M8/M10).
 
+## 6b. M3.2 e a retenção em horas (mesmo dia, fim da tarde)
+
+**M3.2 — as suítes de comportamento no outro motor.** O M3.1 provou o
+esquema; faltava a pergunta seguinte: *o sistema se comporta igual lá?* O
+`testar_postgres_suite` (novo) roda **`testar_e2e` inteiro (127
+verificações — inclusive os dez fios concorrentes do M14) e `testar_admin`
+inteiro (212)** contra um PostgreSQL 16 real, cada um num banco
+**recém-criado** (`DROP/CREATE DATABASE` por script — resto de execução
+anterior mudaria o resultado). Os dois scripts ganharam a variável
+`TESTE_DATABASE_URL`: com ela, trocam o sqlite pelo banco recebido; sem ela,
+nada muda — **é a mesma suíte, byte a byte, noutro motor**.
+
+- **Resultado da primeira execução: as duas suítes passam inteiras.** O
+  investimento anterior em portabilidade (índices com `postgresql_where`,
+  escrita condicional por rowcount, nada de SQL cru) pagou — a única
+  divergência real entre motores encontrada até aqui foi o `rowcount = -1`
+  do M3.1, já consertada.
+- **A testemunha é a parte que não é opcional**: o orquestrador confere que
+  os dados **aterrissaram no Postgres** (`revisoes_scorm`/`usuarios` com
+  linhas) — sem isso, um script que ignorasse a URL rodaria no sqlite de
+  sempre e o "passa no Postgres" não provaria nada. As duas mutações da
+  fatia (cada script ignorando a URL) são acusadas exatamente por ela.
+- Mesmo desenho do M3.1: roda **nesta máquina e na CI** pelo mesmo caminho
+  (`pgserver`); sem ele e sem `TESTE_POSTGRES_URL`, pula dizendo.
+
+**Retenção em horas** — o trabalho que a resposta 3 da §6 criou ("24 h em
+produção, máx 48 h"): a retenção contava em DIAS, e 24 h não se escreve
+nisso. `RETENCAO_RELATORIO_HORAS` (nova, precedência sobre a antiga; a
+antiga segue valendo sozinha — quebrar quem configurou dias seria regressão
+grátis; vazia não vira 0 h de retenção) e o carimbo de `data_expiracao`
+passou a contar horas. O dev continua nos 30 dias (720 h) por padrão — as
+baselines dependem do material histórico; **produção nasce com
+`RETENCAO_RELATORIO_HORAS=24` no `.env` de lá**. Testes: seção 6 do
+`testar_limpeza` (precedência, 26 → 30) e o delta do carimbo no `testar_e2e`
+(126 → 127). Quatro mutações da dupla M3.2+retenção, todas acusadas.
+
 ## 7. O que fica aberto
 
 - ~~**`BACKUP_DIR_EXTERNO`**~~ **definido no mesmo dia** (decisão do

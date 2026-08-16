@@ -102,8 +102,14 @@ Formato: **motivo · dependências · risco · critério de aceite · teste · r
 > por DDL direto — recriar tabela morre nas FKs dependentes, visto ao vivo);
 > e o `testar_postgres` roda a cadeia inteira contra um PostgreSQL 16 real
 > (embutido, mesmo caminho local e CI). Capturou e consertou o
-> `rowcount = -1` do psycopg no reconciliador (M15). **Falta (M3.2/corte):**
-> e2e/admin contra Postgres, backup `pg_dump` (M8) e o corte real com M10.
+> `rowcount = -1` do psycopg no reconciliador (M15).
+>
+> **M3.2 também FEITA (mesmo dia):** `testar_e2e` (127) e `testar_admin`
+> (212) rodam INTEIROS contra o Postgres a cada push, cada um num banco
+> recém-criado, com testemunha de que os dados aterrissaram lá
+> (`testar_postgres_suite`). As duas suítes passaram de primeira. **Falta
+> (corte):** backup `pg_dump` (M8), migração dos dados e o corte real com
+> M10 — depende do Cloud SQL existir (decisão de plataforma da §6).
 
 - **Motivo:** o limite do SQLite não é volume, é **escritor concorrente**. Com o worker
   paralelo (M2) e mais de uma pessoa triando, `database is locked` aparece. Além disso,
