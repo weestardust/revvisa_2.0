@@ -71,6 +71,7 @@ from app.db.models import (
     PaletaMarca,
     ProjetoCurso,
     RevisaoSCORM,
+    StatusRevisao,
 )
 
 logger = logging.getLogger(__name__)
@@ -399,6 +400,17 @@ def descrever(db: Session, revisao: RevisaoSCORM) -> dict:
         linha = _linha_de_instrucao_de_producao(revisao)
         if linha:
             nao_revisado.append(linha)
+
+    # M18 (2026-08-15): num `Concluido Parcial`, a CAUSA dos lotes perdidos.
+    # O worker passou a grava-la em `revisao.erro` na mesma escrita do status
+    # — ate entao ela morria no log, e este quadro dizia que parte nao foi
+    # revisada sem conseguir dizer POR QUE. A causa muda a decisao de quem
+    # le: pico transiente que ja passou pede re-envio; conta sem credito vai
+    # repetir. Derivado do que esta gravado, como todo o resto daqui.
+    if revisao.status is StatusRevisao.CONCLUIDO_PARCIAL and revisao.erro:
+        nao_revisado.append(
+            f"Parte do material, e o motivo ficou registrado: {revisao.erro}"
+        )
 
     return {
         "formato": formato,

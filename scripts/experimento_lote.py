@@ -276,7 +276,7 @@ def executar_uma(material: dict, tamanho: int, *, fabrica=None,
             tasks.criar_provedor = criar
 
         inicio = time.monotonic()
-        apontamentos, parcial = tasks._revisar_fragmentos(
+        apontamentos, parcial, _perda = tasks._revisar_fragmentos(
             material["_vivos"], material["regras"], revisao_id,
             criterios=material["criterios"], ao_consumir=ao_consumir,
             versao_prompt=versao_prompt,

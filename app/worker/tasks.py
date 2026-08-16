@@ -2100,7 +2100,7 @@ def _revisar_fragmentos(
     criterios: dict | None = None,
     ao_consumir: "Callable[[str, str, Uso], None] | None" = None,
     versao_prompt: str | None = None,
-) -> tuple[list[dict], bool]:
+) -> tuple[list[dict], bool, str | None]:
     """
     Orquestra a revisao: deduplica, divide em lotes e consolida os apontamentos.
 
@@ -2111,12 +2111,16 @@ def _revisar_fragmentos(
     provedor le a sua do ambiente.
 
     Returns:
-        (apontamentos, parcial) — `parcial=True` quando o teto de lotes foi
-        atingido e parte do pacote nao chegou a ser analisada.
+        (apontamentos, parcial, perda) — `parcial=True` quando o teto de
+        lotes foi atingido ou algum lote se perdeu; `perda` (M18) e o texto
+        que explica os lotes PERDIDOS, com a causa classificada do primeiro.
+        Ate o M18 essa causa so chegava a tela quando TODOS os lotes caiam;
+        num `Concluido Parcial` ela morria no log do worker — e "parcial sem
+        motivo" e primo do "Concluido Parcial com zero apontamentos".
     """
     if not fragmentos:
         logger.info("Nenhum fragmento revisavel encontrado; pulando etapa de IA.")
-        return [], False
+        return [], False, None
 
     representantes, _ = _deduplicar(fragmentos)
     economia = len(fragmentos) - len(representantes)
@@ -2188,6 +2192,7 @@ def _revisar_fragmentos(
         # quando a revisao termina por cancelamento ou falha.
         provedor.fechar()
 
+    perda: str | None = None
     if lotes_perdidos:
         logger.warning(
             "Revisao %s: %d de %d lote(s) nao pudera(m) ser revisado(s). "
@@ -2195,6 +2200,19 @@ def _revisar_fragmentos(
             revisao_id, lotes_perdidos, total,
         )
         parcial = True
+        # M18: a causa dos lotes perdidos PERSISTE tambem no parcial. O mesmo
+        # tradutor da falha total — a primeira causa, classificada — porque o
+        # revisor de um parcial decide se re-envia agora ou aceita o
+        # relatorio, e essa decisao muda conforme a causa (pico transiente
+        # que ja passou x conta sem credito que vai repetir).
+        causa_txt = ""
+        if causas:
+            causa_txt = (" Causa do primeiro lote perdido: "
+                         + classificar_erro_de_ia(causas[0]).mensagem)
+        perda = (
+            f"{lotes_perdidos} de {total} lote(s) de texto nao foram "
+            f"revisados.{causa_txt}"
+        )
 
     # TODOS os lotes perdidos nao e conclusao parcial: e falha total, com nome
     # de sucesso. Achado em 2026-08-01 olhando o historico — as revisoes #34 e
@@ -2226,7 +2244,7 @@ def _revisar_fragmentos(
             f"nao respondeu a nenhuma das chamadas.{detalhe}"
         )
 
-    return apontamentos, parcial
+    return apontamentos, parcial, perda
 
 
 def _executar_lotes(
@@ -2639,7 +2657,10 @@ def _persistir_apontamentos(
 # ---------------------------------------------------------------------------
 # Tarefa principal
 # ---------------------------------------------------------------------------
-def _atualizar_status(db, revisao: RevisaoSCORM, status: StatusRevisao) -> None:
+def _atualizar_status(
+    db, revisao: RevisaoSCORM, status: StatusRevisao,
+    valores: dict | None = None,
+) -> None:
     """
     Persiste a transicao de status imediatamente (visivel no dashboard).
 
@@ -2648,8 +2669,11 @@ def _atualizar_status(db, revisao: RevisaoSCORM, status: StatusRevisao) -> None:
     termina depois de um cancelamento (ou do encerramento pelo watchdog) tem
     a conclusao recusada e registrada em log — antes, ele a sobrescrevia em
     silencio, e a revisao "cancelada" renascia como `Concluido`.
+
+    `valores` (M18): colunas extras gravadas na MESMA escrita condicional —
+    transicao recusada nao grava nada delas, que e o comportamento certo.
     """
-    svc_transicao.transicionar(db, revisao, status)
+    svc_transicao.transicionar(db, revisao, status, valores=valores)
 
 
 def _marcar_falha(db, revisao: RevisaoSCORM | None, motivo: str) -> None:
@@ -2871,7 +2895,7 @@ def processar_scorm_task(self, tarefa_id: int) -> dict:
             revisao.prompt_versao = versao_prompt
             db.commit()
             logger.info("Revisao %s: system prompt %s.", tarefa_id, versao_prompt)
-            apontamentos, parcial = _revisar_fragmentos(
+            apontamentos, parcial, perda = _revisar_fragmentos(
                 fragmentos, regras, tarefa_id, criterios=criterios,
                 ao_consumir=_gravar_consumo, versao_prompt=versao_prompt,
             )
@@ -2881,7 +2905,7 @@ def processar_scorm_task(self, tarefa_id: int) -> dict:
             # integridade) continuam rodando — elas nao sao "revisao de texto"
             # e nao custam nada, entao suprimi-las so tiraria informacao de
             # graca de quem pediu menos.
-            apontamentos, parcial = [], False
+            apontamentos, parcial, perda = [], False, None
             logger.info(
                 "Revisao %s: revisao de texto NAO pedida; nenhum lote de texto "
                 "sera enviado a IA.", revisao.id,
@@ -3179,7 +3203,14 @@ def processar_scorm_task(self, tarefa_id: int) -> dict:
         # Parcial quando o teto de lotes cortou parte do pacote: o relatorio
         # e valido, mas nao cobre tudo — e o usuario precisa saber disso.
         final = StatusRevisao.CONCLUIDO_PARCIAL if parcial else StatusRevisao.CONCLUIDO
-        _atualizar_status(db, revisao, final)
+        # M18: a causa dos lotes perdidos vai para `erro` NA MESMA escrita
+        # condicional do status. Ate aqui `erro` so era preenchido na Falha;
+        # num parcial a causa morria no log do worker, e o quadro de
+        # cobertura dizia "parte nao foi revisada" sem conseguir dizer por que.
+        _atualizar_status(
+            db, revisao, final,
+            valores={"erro": perda[:500]} if perda else None,
+        )
         limpar_detalhe(tarefa_id)
         return {
             "revisao_id": revisao.id,

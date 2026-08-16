@@ -357,6 +357,33 @@ def main() -> int:
     checar(len(dedup) == 3,
            "a mesma ancora repetida nao vira ocorrencia extra")
 
+    # --- 6b. Parcial com a causa (M18, 2026-08-15) --------------------------
+    # O worker passou a gravar em `erro` a causa dos lotes perdidos TAMBEM no
+    # `Concluido Parcial` — antes ela morria no log, e este quadro dizia que
+    # parte nao foi revisada sem conseguir dizer por que. A causa muda a
+    # decisao de quem le: pico transiente ja passou (re-envie); conta sem
+    # credito vai repetir (nao adianta re-enviar).
+    print("\n6b. Concluido Parcial mostra a CAUSA dos lotes perdidos (M18)")
+    r_parcial = nova_revisao(db, usuario, projeto, "curso-parcial.pptx")
+    r_parcial.status = StatusRevisao.CONCLUIDO_PARCIAL
+    r_parcial.erro = ("2 de 5 lote(s) de texto nao foram revisados. Causa do "
+                      "primeiro lote perdido: A conta de IA esta sem credito.")
+    db.commit()
+    q_parcial = cobertura.descrever(db, r_parcial)
+    checar("sem credito" in texto_de(q_parcial)
+           and "2 de 5" in texto_de(q_parcial),
+           "o quadro traz a causa gravada, com a contagem de lotes")
+
+    # E a linha NAO vaza para revisao concluida inteira: `erro` preenchido
+    # num `Concluido` e residuo historico ou defeito — cita-lo como "parte
+    # nao revisada" inventaria uma perda que nao houve.
+    r_ok = nova_revisao(db, usuario, projeto, "curso-inteiro.pptx")
+    r_ok.erro = "residuo que nao deve aparecer"
+    db.commit()
+    q_ok = cobertura.descrever(db, r_ok)
+    checar("residuo" not in texto_de(q_ok),
+           "revisao Concluido (inteira) nao ganha linha de perda")
+
     # --- 7. Robustez -------------------------------------------------------
     print("\n7. Robustez")
     r_vazia = nova_revisao(db, usuario, projeto, "sem-apontamento.pptx")

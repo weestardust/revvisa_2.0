@@ -1400,12 +1400,30 @@ def main() -> int:
         # ja pago. Causa registrada NAO muda isso — ha relatorio a entregar.
         tasks._executar_lotes = executar_falso(
             1, 3, [Exception("Your credit balance is too low.")])
-        _apont, parcial = tasks._revisar_fragmentos(
+        _apont, parcial, perda = tasks._revisar_fragmentos(
             [{"id": 1, "arquivo": "a.html", "texto": "x"}],
             [], 1, criterios=None, ao_consumir=None,
         )
         checar(parcial is True,
                "1 de 3 lotes perdidos continua sendo PARCIAL (nao vira falha)")
+        # M18: e a CAUSA nao morre mais no log — ela volta para quem chamou,
+        # classificada, e o worker a grava em `erro` junto com o status.
+        # Antes so a falha TOTAL tinha causa; o parcial dizia "parte nao foi
+        # revisada" sem dizer por que, e a decisao de re-enviar ou aceitar o
+        # relatorio depende exatamente disso.
+        checar(perda is not None and "1 de 3" in perda,
+               "a perda parcial volta com a contagem", f"perda={perda!r}")
+        checar(perda is not None and "credito" in perda,
+               "e com a causa CLASSIFICADA do primeiro lote perdido",
+               f"perda={perda!r}")
+        # Sem lote perdido, nao ha o que explicar.
+        tasks._executar_lotes = executar_falso(0, 3)
+        _apont, parcial, perda = tasks._revisar_fragmentos(
+            [{"id": 1, "arquivo": "a.html", "texto": "x"}],
+            [], 1, criterios=None, ao_consumir=None,
+        )
+        checar(parcial is False and perda is None,
+               "sem lote perdido, nao ha texto de perda (erro fica limpo)")
     finally:
         tasks._executar_lotes = original
 

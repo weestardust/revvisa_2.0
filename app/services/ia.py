@@ -659,12 +659,25 @@ class ProvedorAnthropic(ProvedorIA):
 
     nome = "anthropic"
     ERROS_TRANSIENTES = (
+        # M18 (2026-08-15): `ErroTransienteIA` entrou aqui para fechar uma
+        # ASSIMETRIA medida — Gemini e OpenAI retentavam 429/500/502/503/504
+        # e a Anthropic nao: esses status ficavam por conta do retry interno
+        # do SDK e, esgotado ele, o lote morria de vez. Ver o except em
+        # `revisar_lote`. A multiplicacao de esperas (o SDK retenta 2x por
+        # dentro ANTES de esta camada ver o erro; ela tenta 3x por fora) e
+        # conhecida e aceita: e a mesma que os erros de conexao abaixo ja
+        # tinham, e o pior caso sao 9 requisicoes baratas de resposta rapida.
+        ErroTransienteIA,
         httpx.RemoteProtocolError,
         httpx.ReadError,
         httpx.ReadTimeout,
         httpx.WriteError,
         anthropic.APIConnectionError,
     )
+
+    # Os MESMOS status do Gemini e da OpenAI, de proposito: a simetria e o
+    # ponto — tres provedores, uma regra de "vale repetir".
+    _STATUS_TRANSIENTES = (429, 500, 502, 503, 504)
 
     def __init__(self, modelo: str, client: Any | None = None):
         """
@@ -698,26 +711,41 @@ class ProvedorAnthropic(ProvedorIA):
         if _IA_THINKING:
             extras["thinking"] = {"type": _IA_THINKING}
 
-        with self._client.messages.stream(
-            model=self.modelo,
-            max_tokens=MAX_TOKENS_IA,
-            system=[
-                {
-                    "type": "text",
-                    "text": system_prompt,
-                    "cache_control": {"type": "ephemeral"},
-                }
-            ],
-            output_config=output_config,
-            **extras,
-            messages=[
-                {
-                    "role": "user",
-                    "content": INSTRUCAO_USUARIO + json.dumps(lote, ensure_ascii=False),
-                }
-            ],
-        ) as stream:
-            response = stream.get_final_message()
+        try:
+            with self._client.messages.stream(
+                model=self.modelo,
+                max_tokens=MAX_TOKENS_IA,
+                system=[
+                    {
+                        "type": "text",
+                        "text": system_prompt,
+                        "cache_control": {"type": "ephemeral"},
+                    }
+                ],
+                output_config=output_config,
+                **extras,
+                messages=[
+                    {
+                        "role": "user",
+                        "content": INSTRUCAO_USUARIO + json.dumps(lote, ensure_ascii=False),
+                    }
+                ],
+            ) as stream:
+                response = stream.get_final_message()
+        except anthropic.APIStatusError as e:
+            # M18: status transiente vira `ErroTransienteIA`, o mesmo
+            # mecanismo do Gemini e da OpenAI — e `revisar_lote_com_retentativa`
+            # repete o lote com backoff. Sem isto, um 529/503 de pico da
+            # Anthropic que sobrevivesse ao retry do SDK virava lote perdido
+            # definitivo, enquanto o mesmo status no Gemini era repetido.
+            # Status NAO transiente (400 de credito, 401 de chave) segue
+            # subindo cru: retenta-lo cobraria de novo uma recusa certa.
+            if e.status_code in self._STATUS_TRANSIENTES:
+                raise ErroTransienteIA(
+                    f"Lote {numero_lote}: anthropic respondeu HTTP "
+                    f"{e.status_code} (transiente)."
+                ) from e
+            raise
 
         # Guardas de stop_reason ANTES de ler o conteudo:
         if response.stop_reason == "refusal":

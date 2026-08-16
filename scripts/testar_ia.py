@@ -1102,6 +1102,132 @@ def teste_openai_guia_recusa() -> None:
 
 
 # ---------------------------------------------------------------------------
+# 13. M18: a retentativa e SIMETRICA entre os tres provedores
+# ---------------------------------------------------------------------------
+class ClienteAnthropicQueRecusa:
+    """`messages.stream` levanta APIStatusError com o status pedido."""
+
+    def __init__(self, status: int):
+        import httpx as mod_httpx
+
+        self._status = status
+        self._httpx = mod_httpx
+        self.chamadas = 0
+        self.fechado = False
+        self.messages = self
+
+    def stream(self, **kwargs):
+        import anthropic as mod_anthropic
+
+        self.chamadas += 1
+        resposta = self._httpx.Response(
+            self._status,
+            request=self._httpx.Request(
+                "POST", "https://api.anthropic.com/v1/messages"
+            ),
+        )
+        raise mod_anthropic.APIStatusError(
+            f"HTTP {self._status} simulado pelo teste",
+            response=resposta,
+            body=None,
+        )
+
+    def close(self):
+        self.fechado = True
+
+
+def teste_retentativa_anthropic() -> None:
+    """
+    M18 (2026-08-15). A assimetria medida antes da correcao: Gemini e OpenAI
+    traduziam 429/500/502/503/504 em `ErroTransienteIA` (a camada de
+    retentativa repete o lote com backoff), e a Anthropic NAO — esses status
+    ficavam por conta do retry interno do SDK e, esgotado ele, o lote morria
+    de vez. O mesmo pico de 503 era repetido num provedor e definitivo no
+    outro, e ninguem escolheu isso.
+    """
+    secao("13. M18: status transiente da Anthropic repete, como nos outros dois")
+
+    import anthropic as mod_anthropic
+
+    # Cada status transiente vira ErroTransienteIA — o MESMO mecanismo (e o
+    # mesmo conjunto de status) do Gemini e da OpenAI. O `except` do status
+    # cru existe porque tirar UM numero do conjunto derrubava o script em
+    # traceback ANTES da checagem de simetria logo abaixo — mutacao acusada
+    # so pelo exit code, sem nenhuma linha dizendo o que quebrou.
+    for status in (429, 500, 502, 503, 504):
+        cliente = ClienteAnthropicQueRecusa(status)
+        provedor = ia.ProvedorAnthropic("claude-sonnet-5", client=cliente)
+        try:
+            provedor.revisar_lote(PROMPT, LOTE, 9)
+            checar(False, f"HTTP {status} deveria virar ErroTransienteIA")
+        except ia.ErroTransienteIA as e:
+            checar(str(status) in str(e) and "Lote 9" in str(e),
+                   f"HTTP {status} vira ErroTransienteIA (repetivel), com o "
+                   "numero do lote", str(e))
+        except mod_anthropic.APIStatusError:
+            checar(False,
+                   f"HTTP {status} vira ErroTransienteIA (repetivel), com o "
+                   "numero do lote",
+                   f"subiu cru — o {status} saiu de _STATUS_TRANSIENTES?")
+
+    checar(ia.ErroTransienteIA in ia.ProvedorAnthropic.ERROS_TRANSIENTES,
+           "ErroTransienteIA esta na lista que a camada de retentativa "
+           "observa — a assimetria era exatamente esta linha")
+    checar(ia.ProvedorAnthropic._STATUS_TRANSIENTES
+           == ia.ProvedorGemini._STATUS_TRANSIENTES
+           == ia.ProvedorOpenAI._STATUS_TRANSIENTES,
+           "os tres provedores usam o MESMO conjunto de status transientes: "
+           "a simetria e o ponto, e tres listas divergiriam em silencio")
+
+    # Status NAO transiente sobe cru: 400 e a conta sem credito ou o schema
+    # recusado — repetir pagaria tres vezes pela mesma recusa certa.
+    cliente_400 = ClienteAnthropicQueRecusa(400)
+    provedor = ia.ProvedorAnthropic("claude-sonnet-5", client=cliente_400)
+    try:
+        provedor.revisar_lote(PROMPT, LOTE, 9)
+        checar(False, "HTTP 400 deveria subir cru (APIStatusError)")
+    except ia.ErroTransienteIA:
+        checar(False, "HTTP 400 deveria subir cru (APIStatusError)",
+               "virou transiente — a revisao pagaria 3x pela mesma recusa")
+    except mod_anthropic.APIStatusError:
+        checar(cliente_400.chamadas == 1,
+               "HTTP 400 (credito, chave, schema) sobe cru e sem repeticao")
+
+    # De ponta a ponta: com 503 persistente, a camada repete o lote 3 vezes
+    # antes de desistir — antes do M18 era UMA chamada e lote perdido.
+    import time as _time
+
+    dormiu: list[float] = []
+    original_sleep = _time.sleep
+    ia.time.sleep = lambda s: dormiu.append(s)
+    try:
+        cliente_503 = ClienteAnthropicQueRecusa(503)
+        provedor = ia.ProvedorAnthropic("claude-sonnet-5", client=cliente_503)
+        try:
+            ia.revisar_lote_com_retentativa(provedor, PROMPT, LOTE, 9)
+            checar(False, "503 persistente vira ErroProcessamento no teto")
+        except ErroProcessamento:
+            checar(cliente_503.chamadas == 3,
+                   "o lote com 503 e tentado 3 vezes pela camada (antes do "
+                   "M18: 1 chamada e lote perdido)",
+                   f"chamadas={cliente_503.chamadas}")
+        except ia.ErroTransienteIA:
+            # E o que acontece se ErroTransienteIA sair de ERROS_TRANSIENTES:
+            # a camada nao o reconhece, ele atravessa sem nenhuma repeticao, e
+            # um teste sem este ramo morreria em traceback em vez de explicar.
+            checar(False,
+                   "o lote com 503 e tentado 3 vezes pela camada (antes do "
+                   "M18: 1 chamada e lote perdido)",
+                   "ErroTransienteIA atravessou a camada sem ser retentado — "
+                   "ele saiu de ProvedorAnthropic.ERROS_TRANSIENTES?")
+        checar(dormiu == [2, 4],
+               "com o backoff progressivo de sempre (2s, 4s)",
+               f"esperas: {dormiu}")
+    finally:
+        ia.time.sleep = original_sleep
+
+
+# ---------------------------------------------------------------------------
 def main() -> int:
     print("=" * 70)
     print("TESTE DA CAMADA DE PROVEDOR DE IA (P7.1 / RF-052) — CUSTO ZERO")
@@ -1123,6 +1249,7 @@ def main() -> int:
     teste_erros_openai()
     teste_openai_na_camada()
     teste_openai_guia_recusa()
+    teste_retentativa_anthropic()
 
     print("\n" + "=" * 70)
     if _falhas:
