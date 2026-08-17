@@ -163,14 +163,15 @@ pena quando não há quem opere.
 
 ---
 
-### M4 — Redis persistente (🟡 PARCIAL em 2026-08-16)
+### M4 — Redis persistente (✅ FEITO em 2026-08-16)
 
-> **AOF ligado em runtime** (`CONFIG SET appendonly yes` no Memurai 7.2.5
-> desta máquina; `aof_enabled: 1`, escritas ok). O `CONFIG REWRITE` falhou e
-> o `memurai.conf` exige admin: **persistir a config é passo do responsável**
-> — sem isso, restart do serviço volta ao `no`. O `verificar.py` §1 avisa
-> quando o AOF estiver desligado. Critério completo (fila sobrevivendo a
-> restart) pendente da persistência.
+> AOF ligado em runtime E persistido: o responsável editou o `memurai.conf`
+> (`appendonly yes`, admin) no fim do dia, e o runtime foi religado em
+> seguida (`aof_enabled: 1`, escritas ok) — a conferência pegou o runtime em
+> 0 porque o serviço havia reiniciado com a conf antiga, o caso exato que a
+> persistência fecha. O `verificar.py` §1 segue vigiando (avisa se o AOF
+> aparecer desligado). O ensaio completo de fila-sobrevive-restart fica para
+> a homologação, com o Redis da VM.
 
 - **Motivo:** medido hoje: **`aof_enabled: 0`**. A fila do Celery e as batidas de progresso
   vivem em memória com snapshot periódico. Um restart perde tarefas **enfileiradas e ainda

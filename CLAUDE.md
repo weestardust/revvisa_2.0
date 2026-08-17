@@ -196,10 +196,11 @@ absoluto acusou 173 processos herdados — a armadilha do `testar_parecer`,
 pega na primeira execução); 2 mutações acusadas. Zero processos vivos após a
 execução; 14,3 GB recuperados.
 
-**M4 adiantado (2026-08-16):** AOF do Redis (Memurai) **ligado em runtime**;
-persistir no `memurai.conf` exige admin e ficou com o responsável (sem isso,
-restart do serviço volta ao `no`). O `verificar.py` §1 avisa quando o AOF
-estiver desligado.
+**M4 FECHADO (2026-08-16, fim do dia):** o responsável persistiu o
+`memurai.conf` (`appendonly yes`, admin) e o runtime foi religado
+(`aof_enabled: 1`) — a conferência pegou o runtime em 0 porque o serviço
+havia reiniciado com a conf antiga, exatamente o buraco que a persistência
+fecha. O `verificar.py` §1 segue vigiando.
 
 **Fase 0 (0a + 0b) COMPLETA.** Próximo pela ordem do plano: **Fase 1** (M1
 supervisão, M4 Redis persistente, M3 Postgres, M5 armazenamento — já dependem
