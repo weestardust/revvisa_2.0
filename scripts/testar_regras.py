@@ -239,7 +239,14 @@ def main() -> int:
     # (recall 47,8%, precisao 79,4%, US$ 0,5417 na #53) foi produzido pelo v1.
     print("\n6b. Versionamento do prompt: v1 e v2 travados SEPARADAMENTE")
     SHA_V1 = "8b45986c7737b7d90bad57c42ed7af514bd59dd253c54c54bcfb004f95e8fa24"
-    SHA_V2 = "023d1c9800297eccbb069134b744d041dc9805305d7143ec2f9c7126f6d1bdfc"
+    # O v2 foi editado UMA vez desde que nasceu: PRO-3, 2026-08-17, para
+    # recuperar CV-02 e TERM-01 sem perder PREF-01/HIF-01 (adendo v4.3). A
+    # edicao no lugar foi possivel porque NENHUMA revisao real gravou
+    # `prompt_versao='v2'` — medido no banco antes de editar. O sha da Etapa 5
+    # era 023d1c9800297eccbb069134b744d041dc9805305d7143ec2f9c7126f6d1bdfc e
+    # esta preservado na baseline. A partir da primeira revisao real com v2,
+    # editar de novo passa a exigir versao NOVA.
+    SHA_V2 = "8d5b853683f5f28b7014a5c57332bb96bd232e5fda7dd68f031fe8220f8144e1"
 
     def _sha(texto: str) -> str:
         return hashlib.sha256(texto.encode()).hexdigest()
@@ -287,6 +294,14 @@ def main() -> int:
         ("nome proprio", "a lista do que NAO e erro"),
         ("classe CSS", "idem — foi 51% do relatorio em 2026-08-06"),
         ("objetivo=true somente", "escrita no pacote do cliente"),
+        # Os quatro acrescimos do PRO-3 (2026-08-17), um marcador por familia
+        # que a correcao existe para recuperar ou destravar:
+        ("NUCLEO do sujeito", "CV-02 perdido nas 2 execucoes do v2 da Etapa 5"),
+        ("aponte a inconsistencia como Terminologia",
+         "TERM-01 vetado pela exclusao de estrangeirismo"),
+        ("evidencia suficiente por si so",
+         "a barra de evidencia nao pode engolir erro gramatical"),
+        ("construcao sintatica", "0/3 nas duas versoes; nao tinha item proprio"),
     ):
         checar(exigido in v2, f"v2 traz '{exigido}' ({motivo})")
     checar("nao devolva nada alem dos apontamentos" in v2,

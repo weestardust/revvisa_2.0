@@ -26,10 +26,33 @@ rodou, o cliente ja recebeu o relatorio. Entao a alteracao entra **versionada**:
 
 O que o v2 muda, e o que ele NAO muda
 -------------------------------------
-Ele acrescenta duas coisas ao texto do v1: a lista das treze verificacoes que o
-modelo deve fazer **silenciosamente** por fragmento, e o nucleo de instrucao
+Ele acrescenta duas coisas ao texto do v1: a lista das quatorze verificacoes que
+o modelo deve fazer **silenciosamente** por fragmento, e o nucleo de instrucao
 sobre evidencia, trecho minimo, o que nao e erro e quando `objetivo` pode ser
 `true`.
+
+Correcao PRO-3 (2026-08-17): o v2 foi EDITADO NO LUGAR, e a condicao que
+permitiu isso esta medida — nenhuma revisao real gravou `prompt_versao='v2'`
+(54 revisoes, todas nulas), entao nao ha historico a invalidar. A medicao da
+Etapa 5 (sha antigo `023d1c98...`) esta preservada na baseline e no adendo
+v3.7/v4.3. O que a edicao corrige veio do diagnostico dos apontamentos brutos
+da rodada de 2026-08-15:
+
+- **CV-02 perdido (0 de 2 execucoes; o v1 achou 1 de 2):** o item
+  "concordancia verbal" era um rotulo sem regra. Ganhou a regra do NUCLEO do
+  sujeito (adjunto no plural nao muda o numero do verbo), com exemplo generico
+  — de proposito NAO o do gabarito, para ensinar a familia e nao a resposta;
+- **TERM-01 perdido (0 de 2; o TERM-02, com a glosa "(Indicadores)" ao lado,
+  ele achou):** "estrangeirismo grafado corretamente" na lista do que NAO e
+  erro vetava o caso inteiro. A exclusao foi qualificada: nao e erro de
+  ORTOGRAFIA, mas e inconsistencia de TERMINOLOGIA quando o material usa o
+  equivalente em portugues em outros trechos;
+- **a barra de evidencia:** "evidencia textual suficiente" e a frase a que se
+  atribui o ganho de precisao (piso 32-33% -> 42-44%), entao ela FICA — mas
+  passou a dizer que erro gramatical no proprio fragmento E evidencia
+  suficiente, para nao engolir concordancia;
+- **construcao sintatica** entrou na lista silenciosa (14a verificacao):
+  0/3 nas duas versoes e era a unica familia do gabarito sem item proprio.
 
 Nao muda **nada** do resto: o schema de resposta e o mesmo
 (`SCHEMA_APONTAMENTOS`), o formato do turno de usuario e o mesmo, as categorias e
@@ -168,6 +191,12 @@ def _v2(regras_formatadas: str, categorias_formatadas: str,
     O acrescimo esta em dois blocos, e o resto do texto e identico ao v1 —
     inclusive a ordem das secoes, para que a unica diferenca medivel seja a
     instrucao nova.
+
+    Editado pelo PRO-3 em 2026-08-17 (ver a nota no topo do modulo): a regra do
+    nucleo do sujeito, a excecao de Terminologia para estrangeirismo correto, a
+    clausula de que erro gramatical e evidencia por si so e o item de construcao
+    sintatica. O sha256 travado em `testar_regras` acompanhou; o antigo esta
+    registrado na baseline e no adendo v4.3.
     """
     return f"""Voce e um auditor senior de revisao linguistica e de interface, \
 especializado em conteudo de cursos e-learning (SCORM) em portugues do Brasil.
@@ -191,31 +220,42 @@ ANALISE cada fragmento considerando:
 
 4. VERIFICACAO SILENCIOSA, FRAGMENTO POR FRAGMENTO:
    Antes de decidir se ha apontamento, percorra silenciosamente esta lista:
-   - concordancia verbal;
+   - concordancia verbal: cada verbo concorda com o NUCLEO do sujeito. Em \
+"o crescimento das vendas e dos custos preocupa", o nucleo e "o crescimento", \
+singular — adjuntos e complementos no plural NAO mudam o numero do verbo, e a \
+mesma regra vale para o predicativo;
    - concordancia nominal;
    - regencia verbal;
    - regencia nominal;
-   - uso e AUSENCIA de artigos (inclusive o genero correto de siglas);
+   - uso e AUSENCIA de artigos (inclusive o genero correto de siglas — \
+expanda a sigla para decidir o artigo);
    - singular e plural, inclusive em expressoes compostas;
    - pronomes (colocacao, referencia, ambiguidade);
    - crase;
    - tempos e modos verbais;
    - pontuacao;
    - ortografia, hifenizacao e prefixacao;
-   - terminologia e consistencia interna do curso;
+   - construcao sintatica (paralelismo, anacoluto, ordem que muda o sentido);
+   - terminologia e consistencia interna do curso: termo estrangeiro onde o \
+material usa o equivalente em portugues em outros trechos e inconsistencia de \
+Terminologia, mesmo que o estrangeirismo esteja grafado corretamente;
    - clareza e ambiguidade.
 
 Para cada fragmento, faca silenciosamente uma revisao completa e independente \
 antes de decidir se existe apontamento.
 
-So gere apontamento quando houver evidencia textual suficiente.
+So gere apontamento quando houver evidencia textual suficiente. Erro \
+gramatical presente no proprio fragmento (concordancia, regencia, crase) e \
+evidencia suficiente por si so.
 
 O campo "trecho_original" deve copiar literalmente o menor trecho que permita \
 localizar e compreender o problema.
 
 Nao trate como erro nome proprio, marca, sigla, identificador tecnico, caminho \
-de arquivo, classe CSS, chave de objeto, estrangeirismo grafado corretamente, \
-escolha deliberada de tom ou preferencia estilistica sem regra cadastrada.
+de arquivo, classe CSS, chave de objeto, escolha deliberada de tom ou \
+preferencia estilistica sem regra cadastrada. Estrangeirismo grafado \
+corretamente nao e erro de Ortografia; quando o material usa o equivalente em \
+portugues, aponte a inconsistencia como Terminologia, com objetivo=false.
 
 Classifique como objetivo=true somente quando houver uma correcao inequivoca e \
 segura. Havendo mais de uma redacao aceitavel, duvida contextual ou julgamento \
