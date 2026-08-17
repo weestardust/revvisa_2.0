@@ -448,6 +448,157 @@ checar("o experimento normaliza as versoes ANTES de preparar o material",
 
 
 # --------------------------------------------------------------------------
+# 7c. A dimensao de PROVEDOR (2026-08-17, Etapa 8)
+# --------------------------------------------------------------------------
+bloco("7c. Comparar provedores na mesma rodada")
+
+checar("a chave sem provedor sai IGUAL a de antes da Etapa 8 "
+       "(os JSONs de 2026-08-12/15 usam o formato de duas partes)",
+       exp.chave_config("v1", 100) == "v1|100"
+       and exp.chave_config(None, 100) == "padrao|100")
+checar("a chave com provedor declara o par completo",
+       exp.chave_config("v1", 100, "gemini:gemini-3.5-flash")
+       == "v1|gemini:gemini-3.5-flash|100")
+checar("a ordenacao aceita chaves de 2 e de 3 partes na MESMA tabela",
+       sorted(["v1|100", "v1|gemini:g-1|100", "v2|100"], key=exp._ordem_chave)
+       == ["v1|100", "v1|gemini:g-1|100", "v2|100"])
+
+# O par pedido tem de chegar a fabrica DE PRODUCAO — nao basta aparecer no
+# relatorio. O teste substitui `tasks.criar_provedor` por um gravador ANTES de
+# chamar `executar_uma` com `fabrica=None` (o caminho pago): o embrulho da
+# Etapa 8 captura essa fabrica como "original" e tem de repassar o par do
+# experimento, nao o par resolvido pela configuracao.
+pares_pedidos: list[tuple] = []
+
+
+def _fabrica_gravadora(nome, modelo):
+    pares_pedidos.append((nome, modelo))
+    inst = exp._fabrica_duble(GAB, semente=42)()
+    inst.nome, inst.modelo = nome, modelo
+    return inst
+
+
+_original_criar = tasks.criar_provedor
+ex_prov = None
+try:
+    tasks.criar_provedor = _fabrica_gravadora
+    # O except explica em vez de deixar o traceback subir (licao do M18:
+    # mutacao acusada por traceback e mutacao meio-acusada). Se o embrulho
+    # repassar o par RESOLVIDO em vez do pedido, a testemunha levanta aqui.
+    try:
+        ex_prov = exp.executar_uma(MATERIAL, 60, fabrica=None, revisao_id=0,
+                                   provedor_par=("gemini", "gemini-3.5-flash"))
+    except RuntimeError as e:
+        checar("a execucao com provedor pedido conclui sem divergencia",
+               False, f"a testemunha acusou: {e}")
+finally:
+    tasks.criar_provedor = _original_criar
+
+checar("o par (provedor, modelo) do experimento CHEGA a fabrica real",
+       pares_pedidos == [("gemini", "gemini-3.5-flash")],
+       f"a fabrica recebeu {pares_pedidos}")
+checar("a execucao registra o provedor pedido",
+       ex_prov is not None and ex_prov["provedor_pedido"] == "gemini")
+checar("...e o consumo reporta o provedor que respondeu",
+       ex_prov is not None and ex_prov["provedor"] == "gemini",
+       str(ex_prov and ex_prov["provedor"]))
+checar("depois da execucao, `criar_provedor` volta ao que era",
+       tasks.criar_provedor is _original_criar)
+
+# A TESTEMUNHA: se quem responde nao e quem foi pedido, a execucao FALHA em vez
+# de medir um provedor sob o rotulo de outro. Sem ela, uma regressao no
+# embrulho deixaria os tres "provedores" rodando no da configuracao e as tres
+# colunas sairiam iguais, com cara de medicao valida.
+def _fabrica_traidora(nome, modelo):                    # noqa: ARG001
+    inst = exp._fabrica_duble(GAB, semente=42)()
+    inst.nome, inst.modelo = "anthropic", "claude-sonnet-5"
+    return inst
+
+
+try:
+    tasks.criar_provedor = _fabrica_traidora
+    try:
+        exp.executar_uma(MATERIAL, 60, fabrica=None, revisao_id=0,
+                         provedor_par=("gemini", "gemini-3.5-flash"))
+        checar("provedor que respondeu != pedido -> a execucao FALHA", False,
+               "a divergencia passou em silencio")
+    except RuntimeError as e:
+        checar("provedor que respondeu != pedido -> a execucao FALHA",
+               "gemini" in str(e) and "anthropic" in str(e), str(e))
+finally:
+    tasks.criar_provedor = _original_criar
+
+# Com dimensao de provedor no laco, cada par vira configuracao propria.
+res_prov = {"por_tamanho": {}}
+exp.rodar_experimento(
+    res_prov, MATERIAL, GAB, [60], 1, pago=False,
+    fabrica_por_execucao=lambda tamanho, i: exp._fabrica_duble(GAB, semente=9),
+    prompts=("v1",),
+    provedores=(("anthropic", "claude-sonnet-5"), ("gemini", "gemini-3.5-flash")),
+)
+checar("cada provedor vira uma configuracao propria no resultado",
+       set(res_prov["por_tamanho"])
+       == {"v1|anthropic:claude-sonnet-5|60", "v1|gemini:gemini-3.5-flash|60"},
+       str(set(res_prov["por_tamanho"])))
+
+checar("a estimativa de custo aceita modelo por configuracao "
+       "(a soma da tela de confirmacao nao pode valer so para o .env)",
+       exp.estimar_custo({**MATERIAL, "modelo": "sem-preco"}, 100, 1,
+                         "claude-sonnet-5") is not None)
+
+fonte_prov = fonte
+checar("o experimento valida os provedores ANTES de preparar o material "
+       "(par cruzado e a #47; tem de parar na linha de comando)",
+       fonte_prov.index("provedor_dono_do_modelo")
+       < fonte_prov.index("material = preparar("))
+
+
+# --------------------------------------------------------------------------
+# 7d. O teto de GASTO REAL (a rodada nao pode estourar o autorizado)
+# --------------------------------------------------------------------------
+bloco("7d. Teto de gasto real")
+
+# O dublê padrao nao tem preco (custo None), o que e correto em si — mas para
+# exercitar o freio e preciso de custo real acumulando. Este dublê responde
+# como claude-sonnet-5, que esta na tabela fixada no topo DESTE script.
+def _fabrica_com_preco(tamanho, i):                     # noqa: ARG001
+    def criar():
+        inst = exp._fabrica_duble(GAB, semente=77)()
+        inst.nome, inst.modelo = "anthropic", "claude-sonnet-5"
+        return inst
+    return criar
+
+
+res_teto = {"por_tamanho": {}}
+exp.rodar_experimento(res_teto, MATERIAL, GAB, [60], 2, pago=False,
+                      fabrica_por_execucao=_fabrica_com_preco,
+                      prompts=("v1", "v2"), teto_usd=0.000001)
+execs_por_chave = {k: len(d["execucoes"])
+                   for k, d in res_teto["por_tamanho"].items()}
+checar("a PRIMEIRA execucao roda (o teto e de gasto ja feito, nao de medo)",
+       execs_por_chave.get("v1|60") == 1, str(execs_por_chave))
+checar("atingido o teto, as demais execucoes NAO rodam",
+       sum(execs_por_chave.values()) == 1, str(execs_por_chave))
+checar("cada execucao pulada e DECLARADA, com o teto e o gasto no motivo",
+       sum(1 for f in res_teto["falhas"] if "teto de gasto" in f) == 3,
+       str(res_teto.get("falhas")))
+checar("a configuracao cortada inteira aparece na tabela com zero execucoes, "
+       "em vez de sumir", "v2|60" in res_teto["por_tamanho"]
+       and res_teto["por_tamanho"]["v2|60"]["execucoes"] == [])
+checar("o gasto real acumulado fica no registro",
+       res_teto.get("gasto_real_usd", 0) > 0, str(res_teto.get("gasto_real_usd")))
+
+res_sem_teto = {"por_tamanho": {}}
+exp.rodar_experimento(res_sem_teto, MATERIAL, GAB, [60], 1, pago=False,
+                      fabrica_por_execucao=_fabrica_com_preco,
+                      prompts=("v1", "v2"), teto_usd=None)
+checar("sem teto configurado, nada e pulado (o freio e opcional, nao surdo)",
+       all(len(d["execucoes"]) == 1
+           for d in res_sem_teto["por_tamanho"].values())
+       and not any("teto" in f for f in res_sem_teto.get("falhas", [])))
+
+
+# --------------------------------------------------------------------------
 # 8. Execucao que falha nao pode levar o experimento (nem o que ja foi pago)
 # --------------------------------------------------------------------------
 bloco("8. Resiliencia: trabalho pago nao se descarta")

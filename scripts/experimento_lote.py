@@ -8,6 +8,11 @@ Experimento controlado: **o tamanho do lote muda a qualidade da revisao?**
     python -m scripts.experimento_lote --executar           # PAGO, pede confirmacao
     python -m scripts.experimento_lote --tamanhos 20,50,100 --repeticoes 2
 
+Desde 2026-08-14 ele tambem compara VERSOES DE PROMPT (`--prompts v1,v2`, Etapa
+5) e desde 2026-08-17 PROVEDORES (`--provedores nome:modelo,...`, Etapa 8) — o
+arnes e o mesmo porque as regras sao as mesmas: mesma rodada, controle repetido,
+uma variavel por comparacao. `--teto-usd` e o freio de gasto real da rodada.
+
 Hoje `IA_TAMANHO_LOTE` vale **100** e nunca foi medido. O numero veio de uma
 escolha de 2026-07 e sobreviveu por inercia — e ele mexe em duas coisas de uma
 vez: quantos fragmentos a IA analisa por chamada (atencao) e quantas vezes o
@@ -151,7 +156,8 @@ def preparar(revisao_id: int) -> dict:
     }
 
 
-def estimar_custo(material: dict, tamanho: int, repeticoes: int) -> float | None:
+def estimar_custo(material: dict, tamanho: int, repeticoes: int,
+                  modelo: str | None = None) -> float | None:
     """
     Estimativa GROSSEIRA, e declarada como tal, para a tela de confirmacao.
 
@@ -160,6 +166,10 @@ def estimar_custo(material: dict, tamanho: int, repeticoes: int) -> float | None
     enviado; muda quantas vezes o system prompt viaja. A saida e projetada
     constante — e o item mais incerto da conta, porque e justamente o que o
     experimento quer descobrir.
+
+    `modelo` existe para a dimensao de provedores (Etapa 8): cada configuracao
+    estima com a SUA tabela de preco, senao a soma da tela de confirmacao
+    valeria so para o provedor do `.env`.
     """
     from app.services.custos import Uso, calcular_custo
 
@@ -168,7 +178,8 @@ def estimar_custo(material: dict, tamanho: int, repeticoes: int) -> float | None
     tokens_prompt = material["prompt_chars"] // 3     # ~3 chars por token em pt-BR
     entrada = material["chars_texto"] // 3 + tokens_prompt * lotes
     saida = 42_963 * reps // 436
-    custo = calcular_custo(material["modelo"], Uso(entrada=entrada, saida=saida))
+    custo = calcular_custo(modelo or material["modelo"],
+                           Uso(entrada=entrada, saida=saida))
     return None if custo is None else custo * repeticoes
 
 
@@ -237,7 +248,8 @@ def _fabrica_duble(gabarito: dict, semente: int):
 # Uma execução
 # ---------------------------------------------------------------------------
 def executar_uma(material: dict, tamanho: int, *, fabrica=None,
-                 revisao_id: int = 0, versao_prompt: str | None = None) -> dict:
+                 revisao_id: int = 0, versao_prompt: str | None = None,
+                 provedor_par: tuple[str, str] | None = None) -> dict:
     """
     Roda a orquestracao real com UMA configuracao, medindo tudo.
 
@@ -247,6 +259,16 @@ def executar_uma(material: dict, tamanho: int, *, fabrica=None,
     `versao_prompt` chega ate `_revisar_fragmentos`, que ja sabia receber a
     versao desde o PRO-1 — o experimento nao precisou de porta nova, so passou a
     usar a que ja existia. `None` deixa valer a configuracao do ambiente.
+
+    `provedor_par` e a dimensao da Etapa 8: um `(nome, modelo)` que substitui o
+    par resolvido por `config_ia.resolver`, pela MESMA tecnica do tamanho de
+    lote — troca em memoria, restauracao no `finally`, banco e `.env` intocados.
+    A troca envolve a fabrica REAL, entao o MOD-1 continua valendo: um par
+    cruzado e recusado antes da primeira chamada paga. E ha TESTEMUNHA: se o
+    consumo reportar um provedor diferente do pedido, a execucao FALHA em vez de
+    medir um provedor dizendo que mediu outro — sem ela, uma regressao no
+    embrulho deixaria os tres "provedores" rodando no da configuracao, e as tres
+    colunas da tabela sairiam iguais com cara de medicao valida.
     """
     import hashlib
 
@@ -274,6 +296,15 @@ def executar_uma(material: dict, tamanho: int, *, fabrica=None,
             def criar(nome, modelo):                    # noqa: ARG001
                 return instancia
             tasks.criar_provedor = criar
+        elif provedor_par is not None:
+            nome_pedido, modelo_pedido = provedor_par
+
+            def criar(nome, modelo):                    # noqa: ARG001
+                # Ignora o par resolvido pela configuracao e constroi o do
+                # experimento — na fabrica DE PRODUCAO, para que a recusa de
+                # cruzamento (MOD-1) e a leitura de credencial sigam as mesmas.
+                return original_fabrica(nome_pedido, modelo_pedido)
+            tasks.criar_provedor = criar
 
         inicio = time.monotonic()
         apontamentos, parcial, _perda = tasks._revisar_fragmentos(
@@ -295,12 +326,24 @@ def executar_uma(material: dict, tamanho: int, *, fabrica=None,
     custo = calcular_custo(modelo, uso)
     lotes_esperados = max(1, -(-material["representantes"] // tamanho))
 
+    # TESTEMUNHA do provedor (Etapa 8): `ao_consumir` recebe `provedor.nome` da
+    # INSTANCIA que respondeu, nao do pedido. Divergir prova que o embrulho nao
+    # embrulhou, e ai o numero desta execucao nao mede o que a chave diz.
+    if provedor_par is not None and fabrica is None and consumo.get("provedor") \
+            and consumo["provedor"] != provedor_par[0]:
+        raise RuntimeError(
+            f"quem respondeu foi '{consumo['provedor']}', mas a configuracao "
+            f"pedia '{provedor_par[0]}' — a execucao foi descartada porque "
+            f"mediria um provedor sob o rotulo de outro."
+        )
+
     prompts = prompt_visto.get("prompts") or []
     hashes = {hashlib.sha256(p.encode()).hexdigest() for p in prompts}
 
     return {
         "tamanho_lote": tamanho,
         "versao_prompt": versao_prompt or "(configurado)",
+        "provedor_pedido": provedor_par[0] if provedor_par else "(configurado)",
         "lotes_esperados": lotes_esperados,
         "lotes_vistos": prompt_visto.get("lotes_vistos"),
         "lotes_perdidos": coletor.perdidos,
@@ -353,15 +396,26 @@ def avaliar_execucao(execucao: dict, gabarito: dict) -> dict:
     }
 
 
-def chave_config(versao: str | None, tamanho: int) -> str:
-    """Identidade de uma configuracao medida: `<prompt>|<lote>`."""
-    return f"{versao or 'padrao'}|{tamanho}"
+def chave_config(versao: str | None, tamanho: int,
+                 provedor: str | None = None) -> str:
+    """
+    Identidade de uma configuracao medida: `<prompt>|<lote>` ou, quando ha
+    dimensao de provedor, `<prompt>|<provedor:modelo>|<lote>`.
+
+    Sem provedor a chave sai IGUAL a de antes da Etapa 8, de proposito: os JSONs
+    das rodadas de 2026-08-12/15 usam o formato de duas partes, e quem compara
+    rodadas nao pode precisar de tradutor.
+    """
+    if provedor is None:
+        return f"{versao or 'padrao'}|{tamanho}"
+    return f"{versao or 'padrao'}|{provedor}|{tamanho}"
 
 
 def rodar_experimento(resultados: dict, material: dict, gabarito: dict,
                       tamanhos, repeticoes: int, *, pago: bool,
                       ao_gravar=lambda: None, fabrica_por_execucao=None,
-                      prompts=(None,)) -> dict:
+                      prompts=(None,), provedores=(None,),
+                      teto_usd: float | None = None) -> dict:
     """
     O laco do experimento, separado de `main` para poder ser exercitado.
 
@@ -374,43 +428,79 @@ def rodar_experimento(resultados: dict, material: dict, gabarito: dict,
     `fabrica_por_execucao(tamanho, indice)` permite ao teste decidir qual
     execucao falha. Em producao, `None`: modo pago usa o provedor de verdade e
     modo simulacao usa o dublê.
+
+    `provedores` (Etapa 8): tuplas `(nome, modelo)`, ou `(None,)` para valer a
+    configuracao — que e o comportamento de sempre.
+
+    `teto_usd` e freio de GASTO REAL, nao de estimativa: somando o custo das
+    execucoes ja concluidas, a proxima so dispara se o teto nao foi atingido.
+    As puladas entram em `falhas` uma a uma — "faltou" e diferente de "deu
+    zero", e uma tabela sem a coluna do provedor mais caro precisa dizer por
+    que ela nao existe.
     """
     falhas: list[str] = []
-    # O prompt fica no laco de FORA e o tamanho no de dentro. Assim as
-    # configuracoes de uma mesma rodada ficam intercaladas no tempo em vez de
-    # agrupadas: se o modelo derivar durante a rodada — medido na v3.6, 8,7
-    # pontos de recall entre rodadas separadas por 35 minutos —, a deriva se
-    # distribui entre as versoes, em vez de cair inteira sobre a ultima.
-    for versao in prompts:
-        for tamanho in tamanhos:
-            execucoes: list[dict] = []
-            chave = chave_config(versao, tamanho)
-            for i in range(repeticoes):
-                if fabrica_por_execucao is not None:
-                    f = fabrica_por_execucao(tamanho, i)
-                else:
-                    f = None if pago else _fabrica_duble(gabarito, semente=1000 + i)
-                print(f"  ... prompt {versao or 'padrao'}, lote {tamanho}, "
-                      f"execucao {i + 1}/{repeticoes}")
-                try:
-                    ex = executar_uma(material, tamanho, fabrica=f, revisao_id=0,
-                                      versao_prompt=versao)
-                    ex["avaliacao"] = avaliar_execucao(ex, gabarito)
-                    execucoes.append(ex)
-                except Exception as e:            # noqa: BLE001
-                    # Uma execucao que morre nao pode levar o experimento
-                    # inteiro. O motivo entra no registro: "faltou" e diferente
-                    # de "deu zero".
-                    motivo = (f"prompt {versao or 'padrao'}, lote {tamanho}, "
-                              f"execucao {i + 1}: {type(e).__name__}: {e}")
-                    print(f"      FALHOU — {motivo}")
-                    falhas.append(motivo)
-                resultados["por_tamanho"][chave] = {
-                    "execucoes": execucoes,
-                    "variabilidade": variabilidade(execucoes) if execucoes else None,
-                }
-                resultados["falhas"] = falhas
-                ao_gravar()
+    gasto_real = 0.0
+    teto_atingido = False
+    # ORDEM DOS LACOS: provedor fora, prompt no meio, tamanho dentro. Duas
+    # razoes medidas. (1) A comparacao mais sensivel ao ruido de rodada e a de
+    # PROMPT (8,7 pontos entre rodadas na v3.6), entao as versoes de um mesmo
+    # provedor ficam adjacentes no tempo; provedores distintos sao APIs
+    # distintas e nao compartilham a deriva de um modelo. (2) Se o teto de
+    # gasto interromper a rodada, o corte tira provedores INTEIROS do fim da
+    # fila — nunca a metade de uma comparacao de prompt.
+    for prov in provedores:
+        rotulo_prov = f"{prov[0]}:{prov[1]}" if prov else None
+        for versao in prompts:
+            for tamanho in tamanhos:
+                execucoes: list[dict] = []
+                chave = chave_config(versao, tamanho, rotulo_prov)
+                for i in range(repeticoes):
+                    rotulo = (f"prompt {versao or 'padrao'}, "
+                              f"provedor {rotulo_prov or 'configurado'}, "
+                              f"lote {tamanho}, execucao {i + 1}")
+                    if teto_atingido or (
+                            teto_usd is not None and gasto_real >= teto_usd):
+                        teto_atingido = True
+                        motivo = (f"{rotulo}: NAO RODOU — teto de gasto de "
+                                  f"US$ {teto_usd:.2f} atingido "
+                                  f"(gasto real US$ {gasto_real:.4f})")
+                        print(f"      PULADA — {motivo}")
+                        falhas.append(motivo)
+                        resultados["por_tamanho"].setdefault(chave, {
+                            "execucoes": execucoes,
+                            "variabilidade": None,
+                        })
+                        resultados["falhas"] = falhas
+                        ao_gravar()
+                        continue
+                    if fabrica_por_execucao is not None:
+                        f = fabrica_por_execucao(tamanho, i)
+                    else:
+                        f = None if pago else _fabrica_duble(gabarito,
+                                                             semente=1000 + i)
+                    print(f"  ... {rotulo}/{repeticoes}")
+                    try:
+                        ex = executar_uma(material, tamanho, fabrica=f,
+                                          revisao_id=0, versao_prompt=versao,
+                                          provedor_par=prov)
+                        ex["avaliacao"] = avaliar_execucao(ex, gabarito)
+                        execucoes.append(ex)
+                        gasto_real += ex["custo_usd"] or 0.0
+                    except Exception as e:            # noqa: BLE001
+                        # Uma execucao que morre nao pode levar o experimento
+                        # inteiro. O motivo entra no registro: "faltou" e
+                        # diferente de "deu zero".
+                        motivo = f"{rotulo}: {type(e).__name__}: {e}"
+                        print(f"      FALHOU — {motivo}")
+                        falhas.append(motivo)
+                    resultados["por_tamanho"][chave] = {
+                        "execucoes": execucoes,
+                        "variabilidade": variabilidade(execucoes)
+                        if execucoes else None,
+                    }
+                    resultados["falhas"] = falhas
+                    resultados["gasto_real_usd"] = round(gasto_real, 4)
+                    ao_gravar()
     return resultados
 
 
@@ -494,11 +584,16 @@ def _confirmar(total_estimado: float | None, plano: str,
 
 
 def _ordem_chave(chave: str):
-    """Ordena `v1|100` por (prompt, lote), tolerando chave sem prompt."""
-    if "|" in chave:
-        versao, tamanho = chave.split("|", 1)
-        return (versao, int(tamanho))
-    return ("", int(chave))
+    """
+    Ordena `v1|100` por (prompt, lote) e `v1|prov:modelo|100` por
+    (prompt, provedor, lote), tolerando chave sem prompt.
+    """
+    partes = chave.split("|")
+    if len(partes) == 3:
+        return (partes[0], partes[1], int(partes[2]))
+    if len(partes) == 2:
+        return (partes[0], "", int(partes[1]))
+    return ("", "", int(chave))
 
 
 def _tabela(resultados: dict) -> None:
@@ -565,6 +660,15 @@ def main(argv=None) -> int:
     p.add_argument("--prompts", default=None,
                    help="versoes do system prompt a comparar, ex.: v1,v2. "
                         "Omitido, usa a configuracao vigente (IA_PROMPT_VERSAO)")
+    p.add_argument("--provedores", default=None,
+                   help="provedores a comparar, como pares nome:modelo — ex.: "
+                        "anthropic:claude-sonnet-5,gemini:gemini-3.5-flash. "
+                        "Omitido, usa a configuracao vigente (Etapa 8)")
+    p.add_argument("--teto-usd", dest="teto_usd", type=float, default=None,
+                   help="freio de GASTO REAL: quando a soma do custo das "
+                        "execucoes concluidas atinge este valor, as restantes "
+                        "sao puladas e declaradas, em vez de estourar o "
+                        "orcamento autorizado")
     p.add_argument("--executar", action="store_true",
                    help="CHAMA A API PAGA (pede confirmacao no terminal)")
     p.add_argument("--autorizado-por", dest="autorizado_por", default=None,
@@ -585,6 +689,42 @@ def main(argv=None) -> int:
                         for v in args.prompts.split(",") if v.strip())
     else:
         prompts = (None,)
+
+    # Os provedores tambem param na linha de comando: nome desconhecido e par
+    # cruzado (modelo de um sob o nome de outro, o defeito da #47) sao recusados
+    # com as MESMAS regras da fabrica (MOD-1), antes de extrair qualquer coisa.
+    if args.provedores:
+        from app.services import ia as svc_ia
+        provedores = []
+        for item in args.provedores.split(","):
+            item = item.strip()
+            if not item:
+                continue
+            nome, sep, modelo = item.partition(":")
+            nome, modelo = nome.strip().lower(), modelo.strip()
+            if not sep or not modelo:
+                raise SystemExit(
+                    f"--provedores: '{item}' nao tem modelo. O formato e "
+                    f"nome:modelo — o experimento nao adivinha modelo, pela "
+                    f"mesma razao do MOD-1 (adivinhar e silencioso; recusar "
+                    f"e reversivel)."
+                )
+            if nome not in svc_ia.provedores_conhecidos():
+                raise SystemExit(
+                    f"--provedores: '{nome}' nao e um provedor conhecido "
+                    f"(disponiveis: {', '.join(svc_ia.provedores_conhecidos())})."
+                )
+            dono = svc_ia.provedor_dono_do_modelo(modelo)
+            if dono is not None and dono != nome:
+                raise SystemExit(
+                    f"--provedores: o modelo '{modelo}' pertence a '{dono}', "
+                    f"nao a '{nome}' — e o cruzamento da #47, recusado antes "
+                    f"de qualquer chamada."
+                )
+            provedores.append((nome, modelo))
+        provedores = tuple(provedores) or ((None,))
+    else:
+        provedores = (None,)
 
     from scripts.regressao_linguistica import carregar, validar
 
@@ -608,19 +748,31 @@ def main(argv=None) -> int:
         f"  provedor/modelo ..... {material['provedor']}/{material['modelo']}",
         f"  tamanhos ............ {tamanhos}",
         f"  prompts ............. {[v or '(configurado)' for v in prompts]}",
+        f"  provedores .......... "
+        f"{[f'{p[0]}:{p[1]}' if p else '(configurado)' for p in provedores]}",
         f"  repeticoes .......... {args.repeticoes} por configuracao",
+        f"  teto de gasto real .. "
+        + (f"US$ {args.teto_usd:.2f}" if args.teto_usd is not None
+           else "(nenhum)"),
         f"  gabarito ............ {len(gabarito['casos'])} casos, "
         f"{len(gabarito['negativos'])} negativos",
     ]
-    for t in tamanhos:
-        lotes = max(1, -(-material["representantes"] // t))
-        est = estimar_custo(material, t, args.repeticoes)
-        plano.append(f"    lote {t:>3}: {lotes:>3} chamada(s) x {args.repeticoes} = "
-                     f"{lotes * args.repeticoes:>3} chamadas, "
-                     f"~US$ {est:.2f}" if est is not None else "")
+    total = 0.0
+    for prov in provedores:
+        modelo_est = prov[1] if prov else None
+        rotulo_prov = f"{prov[0]}:{prov[1]}" if prov else "(configurado)"
+        for t in tamanhos:
+            lotes = max(1, -(-material["representantes"] // t))
+            est = estimar_custo(material, t, args.repeticoes, modelo_est)
+            est_total = None if est is None else est * len(prompts)
+            total += est_total or 0
+            plano.append(
+                f"    {rotulo_prov:>34} lote {t:>3}: {lotes:>3} chamada(s) x "
+                f"{args.repeticoes} x {len(prompts)} prompt(s) = "
+                f"{lotes * args.repeticoes * len(prompts):>3} chamadas"
+                + (f", ~US$ {est_total:.2f}" if est_total is not None
+                   else ", custo desconhecido (modelo sem preco)"))
     texto_plano = "\n".join(plano)
-
-    total = sum((estimar_custo(material, t, args.repeticoes) or 0) for t in tamanhos)
     if args.executar:
         _confirmar(total, texto_plano, args.autorizado_por)
         fabrica = None
@@ -636,6 +788,10 @@ def main(argv=None) -> int:
         "autorizado_por": args.autorizado_por if args.executar else None,
         "material": {k: v for k, v in material.items() if not k.startswith("_")},
         "tamanhos": tamanhos,
+        "prompts": [v or "(configurado)" for v in prompts],
+        "provedores": [f"{p[0]}:{p[1]}" if p else "(configurado)"
+                       for p in provedores],
+        "teto_usd": args.teto_usd,
         "repeticoes": args.repeticoes,
         "por_tamanho": {},
     }
@@ -656,7 +812,13 @@ def main(argv=None) -> int:
             json.dump(resultados, fh, ensure_ascii=False, indent=1, default=str)
 
     rodar_experimento(resultados, material, gabarito, tamanhos, args.repeticoes,
-                      pago=args.executar, ao_gravar=gravar, prompts=prompts)
+                      pago=args.executar, ao_gravar=gravar, prompts=prompts,
+                      provedores=provedores, teto_usd=args.teto_usd)
+
+    if resultados.get("gasto_real_usd") is not None:
+        print(f"\n  GASTO REAL DA RODADA: US$ {resultados['gasto_real_usd']:.4f}"
+              + (f" (teto: US$ {args.teto_usd:.2f})"
+                 if args.teto_usd is not None else ""))
 
     medidos = [t for t, d in resultados["por_tamanho"].items() if d["execucoes"]]
     _tabela(resultados)
