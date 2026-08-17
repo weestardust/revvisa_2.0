@@ -136,3 +136,62 @@ O padrão continua **v1**. Dois caminhos, e o segundo é o que eu faria:
    `CV-02` e `TERM-01` caíram junto com a instrução nova, e o texto do v2 não diz nada que
    justifique perder concordância verbal. É mais barato ajustar o texto do que comprar
    repetição para confirmar um empate.
+
+---
+
+## PRO-3 + Etapa 8 — medidos em 2026-08-17, na mesma rodada
+
+O caminho 2 foi executado: o v2 foi **corrigido no lugar** (possível porque nenhuma
+revisão real gravou `prompt_versao='v2'` — 54 revisões, todas nulas; sha novo
+`8d5b8536…`, o antigo `023d1c98…` fica registrado acima) e remedido contra o v1 na
+mesma rodada em que os **três provedores** rodaram contra o gabarito. 12 execuções
+pagas, lote 100, mesmo pacote (#53), zero lotes perdidos, **US$ 4,72** (teto de gasto
+real de US$ 8, não atingido). Decisões e leituras na
+[v4.3](../requisitos/REQUISITOS-v4.3.md).
+
+### v1 × v2 corrigido (anthropic/claude-sonnet-5, n=2)
+
+| | **v1** | **v2 corrigido** |
+|---|---|---|
+| apontamentos (média) | 28,5 | 26,5 |
+| recall médio | **37,0%** | 34,8% |
+| faixa entre execuções | 30,4–43,5% | **17,4–52,2%** |
+| piso de precisão | 28–31% | 17–40% |
+| regressões · objetivo indevido | 0 · 0 | 0 · 0 |
+| falsos positivos novos | 1 (NEG-07, numa exec.) | **0** |
+| tokens de entrada | 50.441 (idênticos) | 50.441 |
+| custo médio | US$ 0,5986 | **US$ 0,5725** |
+
+**O PRO-3 fez o que prometeu, caso a caso:** `TERM-01` 0/2 → **2/2** (o v1 nesta
+rodada: 1/2), `CV-02` 0/2 → **1/2** (o v1 nesta rodada: **0/2**), `CV-01` → 2/2,
+`HIF-01` mantido 2/2, `PREF-01` mantido 1/2 — e `REG-01` achado **pela primeira vez
+em qualquer medição** (1/2). Em troca, `MAI-01` caiu a 0/2 e `TIP-02` a 0/2.
+
+**E a promoção continua sem base:** 34,8% × 37,0% é empate dentro dos 8,7 pontos de
+ruído, e a faixa do v2 corrigido — **34,8 pontos entre duas execuções idênticas**
+(17,4% e 52,2%, o pior e o melhor números já medidos para lote 100) — é o maior
+desvio da série. Com n=2, escolher entre v1 e v2 seria sorteio. **O padrão segue v1.**
+
+### Os três provedores contra o gabarito (prompt v1, n=2)
+
+| | anthropic `claude-sonnet-5` | gemini `gemini-3.5-flash` | openai `gpt-5.6-terra` |
+|---|---|---|---|
+| recall médio (faixa) | **37,0%** (30,4–43,5) | 28,3% (26,1–30,4) | 32,6% (26,1–39,1) |
+| apontamentos (média) | 28,5 | 24,5 | 29,0 |
+| piso de precisão | 28–31% | 24–29% | 19–33% |
+| regressões | 0 | 0 | 0 |
+| **objetivo indevido** | **0** | 0 | **3** (ANG-01; PREF-01, SINT-02) |
+| Regra do Cliente (RC-01) | **2/2** | 1/2 | 0/2 |
+| tokens de saída (média) | ~49.000 | ~29.700 | ~13.400 |
+| custo médio por execução | US$ 0,5986 | US$ 0,3395 (−43%) | US$ 0,2524 (−58%) |
+| latência média | ~227 s | ~75 s | ~86 s |
+
+**Cada um enxerga uma família que os outros não:** o Gemini achou `CV-01` e `CV-02`
+**2/2** (concordância verbal — o ponto fraco do Sonnet nesta rodada) e registrou o
+**primeiro acerto de artigo de todas as medições** (`ART-01`, uma vez); a OpenAI achou
+`SINT-01/02/03` (construção sintática, **zero absoluto** em todas as medições
+anteriores de qualquer provedor) e a tipografia `TIP-01/02/03`. Nenhuma diferença de
+recall sai da faixa de ruído. A OpenAI é a única que produz **objetivo indevido** —
+apontamento que nasceria auto-aplicável sem correção única segura — o que a
+desqualifica como revisora principal enquanto isso não mudar; como segunda opinião,
+é a mais barata da mesa.

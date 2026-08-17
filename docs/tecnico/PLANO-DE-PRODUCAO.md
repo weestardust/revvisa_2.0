@@ -609,6 +609,16 @@ variabilidade** — o v1 continua campeão até número em contrário. Mudança 
 não confia no campo `objetivo` da IA. Sequência sugerida: depois do M18 e antes da
 homologação privada, para a primeira subida estrear com o prompt decidido.
 
+**✅ EXECUTADA em 2026-08-17, numa rodada só (US$ 4,72 de US$ 8 autorizados):**
+o conserto do v2 entregou caso a caso (TERM-01 0/2→2/2, CV-02 recuperado) e a
+promoção continua sem base (34,8% × 37,0%, dentro do ruído; o v2 variou 34,8
+pontos entre duas execuções idênticas). Os três provedores medidos: anthropic
+lidera e é o único 2/2 em Regra do Cliente; a OpenAI (1ª execução real) acha
+construção sintática — zero absoluto de todos até aqui — mas produz objetivo
+indevido, o que a desqualifica como principal. **O prompt decidido para a
+primeira subida é o v1, com anthropic.** Decisões e tabelas na
+[v4.3](../requisitos/REQUISITOS-v4.3.md).
+
 ## 5. Sobre "Docker resolve" — e por que não resolve sozinho
 
 Container empacota a aplicação. Ele **não** resolve, e cada um destes exige decisão própria:

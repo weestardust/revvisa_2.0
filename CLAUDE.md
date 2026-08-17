@@ -339,6 +339,59 @@ volta para ele; §9 do `testar_e2e`. As fatias M17 → M15 → M16 → M18 → M
 **foram executadas na madrugada seguinte** — ver a seção acima. Decisões na
 [v4.0](docs/requisitos/REQUISITOS-v4.0.md).
 
+## A trilha linguística rodou inteira: PRO-3 + Etapa 8, uma rodada, US$ 4,72 (✅ 2026-08-17)
+
+Autorização do responsável na sessão (~US$ 2,30 + ~US$ 3–5, teto US$ 8).
+**12 execuções pagas, zero lotes perdidos, gasto real US$ 4,7166** — fora do
+teto mensal, declarado. Regras da v3.6/v3.7 aplicadas: mesma rodada, controle
+repetido (`v1|anthropic|100`, 4ª medição, coerente com as três anteriores),
+regressão de custo zero verde antes de pagar. Decisões na
+[v4.3](docs/requisitos/REQUISITOS-v4.3.md); números completos também na
+[baseline](docs/tecnico/BASELINE-PROMPT-V1.md).
+
+- **PRO-3 — o v2 foi corrigido NO LUGAR** (nenhuma revisão real gravou
+  `prompt_versao='v2'`; sha novo `8d5b8536…` travado na CI, o antigo
+  preservado na baseline). O diagnóstico veio dos apontamentos brutos da
+  Etapa 5: **o TERM-01 era VETADO pelo próprio v2** ("estrangeirismo grafado
+  corretamente" + barra de evidência), e "concordância verbal" era rótulo sem
+  regra. Quatro edições (regra do núcleo do sujeito com exemplo genérico —
+  ensinar a família, não a resposta; exceção de Terminologia com
+  `objetivo=false`, nada novo nasce auto-aplicável; erro gramatical é
+  evidência por si só; construção sintática na lista, 14ª verificação).
+- **O conserto entregou caso a caso** (TERM-01 0/2→**2/2**, CV-02 0/2→**1/2**
+  com o v1 em 0/2 nesta rodada, CV-01 2/2, HIF-01 mantido 2/2, REG-01 achado
+  **pela primeira vez em qualquer medição**; MAI-01 e TIP-02 caíram a 0/2) —
+  **e a promoção continua sem base**: recall médio 34,8% × 37,0%, dentro dos
+  8,7 pontos de ruído, e o v2 corrigido variou **34,8 pontos entre duas
+  execuções idênticas** (17,4%–52,2%), o maior desvio da série. Zero
+  regressão, zero objetivo indevido, zero falso positivo (v1 teve 1), −4% de
+  custo. **O padrão segue v1**; promover exigirá n≥4 na mesma rodada.
+- **Etapa 8 — os três provedores, mesma rodada, prompt v1:** anthropic
+  **37,0%** (30,4–43,5) · openai 32,6% (26,1–39,1) · gemini 28,3%
+  (26,1–30,4) — faixas sobrepostas, nenhuma troca justificada. **Cada um
+  enxerga uma família que os outros não:** gemini acha concordância verbal
+  2/2 e registrou o primeiro acerto de artigo da história (ART-01, uma vez);
+  openai acha **construção sintática** (zero absoluto de todos até aqui) e
+  tipografia, a US$ 0,25/execução — mas é **a única que produz objetivo
+  indevido** (3 em 2 execuções), o que a desqualifica como principal
+  enquanto não mudar; anthropic foi o único **2/2 em Regra do Cliente**
+  na rodada de 2026-08-17.
+  Recomendação registrada: anthropic segue principal; segunda opinião por
+  tipo (openai: sintaxe/tipografia; gemini: concordância) é decisão de
+  produto, sem código novo — o CFG-1 já escolhe provedor por tipo.
+- **Primeira execução real da OpenAI no projeto:** o adaptador PROV-1
+  (2026-08-06) estreou funcionando — Responses API ok, `usage` veio com o
+  nome esperado, consumo contado, zero lotes perdidos. US$ 0,91.
+- **Artigos: 0/3 nas 12 execuções** — insensível a provedor, prompt e ruído.
+  Se a família importa, o caminho provável é camada determinística ou
+  gabarito maior, não prompt.
+- **O arnês ganhou a dimensão de provedor e um freio:** `--provedores
+  nome:modelo` (embrulha a fábrica DE PRODUÇÃO — MOD-1 continua valendo, com
+  TESTEMUNHA de que quem respondeu é quem foi pedido) e `--teto-usd` (freio
+  de gasto REAL; as puladas são declaradas uma a uma). `testar_experimento_lote`
+  64 → **81**; `testar_regras` 80 → **84**; 5 mutações, 5 acusadas com causa
+  impressa.
+
 ## O v2 foi medido, e o resultado foi empate (Etapa 5 — ✅ 2026-08-15)
 
 Quatro execucoes pagas na **mesma rodada**, lote 100, US$ 2,28, zero lotes
@@ -366,6 +419,8 @@ deteccao de erros reais* — **nao se sustenta**.
   **v1**. Ajustar o texto para recuperar `CV-02` e `TERM-01` sai mais barato que
   comprar repeticao para confirmar um empate. Ficha completa em
   [BASELINE-PROMPT-V1.md](docs/tecnico/BASELINE-PROMPT-V1.md).
+  **Executada em 2026-08-17 (PRO-3)** — ver a seção acima: o conserto entregou
+  caso a caso e a promoção continua sem base; o padrão segue v1.
 
 ## A CI estava vermelha havia seis pushes, e o defeito era do teste (✅ 2026-08-15)
 
@@ -553,7 +608,9 @@ US$ 0,5417, lote 100, `claude-sonnet-5`, commit `0179da3`).
   **continua sendo o padrão**. O v2 tem sha256 `023d1c98…` e é 1.465 chars maior.
   A formatação de regras/categorias/critérios **não mudou de lugar** — é o que
   permitiu preservar o v1 sem mover mais nada.
-- **O v2 acrescenta dois blocos e nada mais:** as treze verificações que o modelo
+- **O v2 acrescenta dois blocos e nada mais** (desde o PRO-3 de 2026-08-17 são
+  **quatorze** verificações e o sha é `8d5b8536…` — ver a seção da trilha
+  linguística acima)**:** as treze verificações que o modelo
   deve fazer **silenciosamente** por fragmento (com `uso e AUSÊNCIA de artigos`,
   `prefixação` e `regência nominal` nomeadas de propósito — são as famílias que
   deram **zero nas três revisões medidas**) e o núcleo de instrução sobre
@@ -2284,7 +2341,7 @@ foi recontado retroativamente — servem para ordem de grandeza, não para aritm
 | `verificar_acessibilidade.py` (15) | contraste calculado, rótulo, foco — o que se vê no fonte |
 | `verificar_acessibilidade_navegador.py` (60) | **P0.8** — teclado ponta a ponta, reflow em 320 px e zoom 200% no **Edge headless**, sobre a API no ar, nas 3 telas; login **sem mouse**; o modal do print leva, prende e devolve o foco. Cada detector se autotesta contra defeito plantado antes de medir. **A semeadura usa um nome de arquivo REAL desde 2026-08-05** (58 caracteres, sem espaço): com o nome curto anterior, o reflow da tela de resultados ficava verde sobre um defeito de 468 px. **Na CI é pulado por DECISÃO (2026-08-05), e ele diz que foi**: o runner TEM Edge, mas reflow e zoom são medidos em pixel e pixel depende da fonte — as do Linux não são as do usuário final. **Desde 2026-08-06 mede também a tela de Cadastro** (§5b), que nunca havia sido medida: a seção nova do CFG-1 passa em 320 px, e o painel INTEIRO não — 609 px, defeito pré-existente impresso como `[ACHADO]` (A11Y-1) |
 | `testar_aplicacao.py` (89) | RF-035 — aplica ajuste real e confere byte a byte; a **seção 9 é o ROB-2**: casos de borda da ancoragem (primeiro/último byte, multibyte, âncora duplicada, as duas recusas do `.srt`, a aspa simples do V.1) que levaram `ancoragem.py` de 47,7% para 96,6% |
-| `testar_regras.py` (80) | RF-013/014/041/042/051 — precedência e trava do system prompt |
+| `testar_regras.py` (84) | RF-013/014/041/042/051 — precedência e trava do system prompt. A §6b trava sha256 ABSOLUTO de cada versão; desde o PRO-3 (2026-08-17) o sha do v2 é `8d5b8536…` (o antigo está em comentário, com a regra: a partir da primeira revisão real com v2, editar de novo exige versão nova) e há um marcador por família recuperada |
 | `testar_guias.py` (56) | RF-011 — candidata **nunca** vira regra sozinha (dublê da API) |
 | `testar_ia.py` (162) | RF-052 — requisição campo a campo, Anthropic, Gemini e **OpenAI** (dublê). A **§13 é o M18** (2026-08-15): status transiente da Anthropic vira `ErroTransienteIA` como nos outros dois, os três conjuntos de status são IGUAIS por asserção, 400 sobe cru sem repetição, e o lote com 503 é tentado 3 vezes pela camada. A **§12 é o PROV-1** (2026-08-06): Responses API com `input`/`text.format`/`output[]`, o dublê plantando um item de **raciocínio antes** da mensagem (quem pegar `output[0]` fica vermelho), o schema strict, o consumo que **não pode sair zero em silêncio** e a recusa explícita de PDF. **A §1 é o MOD-1** (2026-08-06): modelo de um provedor com o outro ligado é recusado **nos dois sentidos** — regra escrita de um lado só ficaria verde deixando passar o caso simétrico —, e o modelo de nome **desconhecido passa**, porque lista de modelos válidos envelhece e bloqueia modelo novo legítimo |
 | `testar_custos.py` (58) | P0.12 — aritmética, limiares, recusa no upload e **as etapas somam** |
@@ -2298,7 +2355,7 @@ foi recontado retroativamente — servem para ordem de grandeza, não para aritm
 | `testar_imagem.py` (28) | **VIS-1** — a conta de blocos de token (já foi feita errada uma vez: o custo é por resolução, não por tamanho de arquivo) e o PNG com transparência, que é o formato dos prints do Storyline e levanta `OSError` como JPEG sem conversão — sem isso a análise visual morreria no melhor caso de uso do produto |
 | `testar_politica_aplicacao.py` (79) | **APL-1** — quem decide o que e ESCRITO no arquivo do cliente. A maior parte das verificacoes **planta `objetivo=true` de proposito** em categoria editorial e exige a recusa: era o furo real, com 52 reescritas que seriam gravadas no pacote. Tres niveis (apenas sugestao / individual / em massa), matriz por categoria x origem x portador |
 | `testar_regressao_linguistica.py` (109) | **MED-4** — o gabarito de regressao: 24 casos positivos (as 7 familias) e 17 negativos, com as reescritas que devem ser RECUSADAS. Distingue conserto de troca de erro: trocar 'geram' por 'geraram' acerta o lugar e e pior que nao achar |
-| `testar_experimento_lote.py` (64) | **MED-8/Etapa 5** — o arnes do experimento (lote e prompt), com duble. Trava que o padrao do sistema e RESTAURADO mesmo quando a execucao levanta, que lote perdido nao vira zero em silencio, e que sem terminal a execucao paga e RECUSADA. **Nao pode depender do banco nem do `.env` de quem roda** — foi o defeito que deixou a CI vermelha por seis pushes |
+| `testar_experimento_lote.py` (81) | **MED-8/Etapa 5/Etapa 8** — o arnes do experimento (lote, prompt e provedor), com duble. Trava que o padrao do sistema e RESTAURADO mesmo quando a execucao levanta, que lote perdido nao vira zero em silencio, e que sem terminal a execucao paga e RECUSADA. **Nao pode depender do banco nem do `.env` de quem roda** — foi o defeito que deixou a CI vermelha por seis pushes. A **§7c e a Etapa 8** (2026-08-17): o par provedor:modelo pedido CHEGA a fabrica de producao, a TESTEMUNHA falha a execucao se quem respondeu nao for quem foi pedido (sem ela, os tres "provedores" rodariam no da configuracao com as tres colunas iguais), e a chave sem provedor sai IGUAL a de antes. A **§7d e o teto de gasto REAL** (`--teto-usd`): a primeira execucao roda, as demais sao puladas E declaradas uma a uma |
 | `testar_auth.py` (97) | A.3/S.3 — login, token, sessão, rate limit e cabeçalhos: o portão de entrada |
 | `testar_admin.py` (212) | RF-002 — cadastro, permissão e auditoria. **A §16 é o CFG-1** (2026-08-06): provedor e modelo por tipo de tarefa escolhidos na tela — precedência banco → `.env`, o cruzamento recusado **no campo** (400) e não na revisão, o aviso de modelo sem preço (que ficaria fora do teto do OPS-1), e a leitura do `app.js` provando que a **tela** chama o endpoint |
 | `testar_legendas.py` (32) | Fase 1 — sincronia do `.srt` (linha em branco e `-->` recusados). A **§7 é o ARQ-1** (2026-08-15): a extração saiu para `app/services/extracao/srt.py`, e a trava é **identidade de objeto** mais **árvore sintática** — igualdade de resultado não pega cópia esquecida, e grep de fonte já passou verde três vezes neste projeto. A sonda de isolamento **executa** as quatro funções antes de perguntar se o worker veio junto: a versão que só importava ficou verde com um import adiado dentro da função |
@@ -2456,7 +2513,17 @@ documento dizendo para que serve e para quem.
   igual na raiz); **não foram consolidados num só de propósito** — o valor deles é serem
   imutáveis e datados, e juntar tudo daria 3.000 linhas sem a cronologia, que é a parte
   útil quando alguém pergunta "por que isso é assim?".
-  A **v4.0 é a vigente** (2026-08-15, noite): a auditoria de uma ferramenta
+  A **v4.3 é a vigente** (2026-08-17): a trilha de qualidade linguística —
+  PRO-3 (o v2 corrigido no lugar, com o diagnóstico saído dos apontamentos
+  brutos da Etapa 5) e Etapa 8 (os três provedores contra o gabarito) numa
+  rodada só de 12 execuções, US$ 4,72. O conserto entregou caso a caso e a
+  promoção continua sem base; **o padrão segue v1 + anthropic**.
+  A v4.2 (2026-08-16): Fase 0b completa e o começo da Fase 1 no mesmo dia —
+  respostas da §6, M3.1/M3.2 (Postgres real na CI), retenção em horas,
+  decisão B, o vazamento do renderizador.
+  A v4.1 (2026-08-15/16): a trilha M15–M20 executada inteira, um commit por
+  fatia.
+  A v4.0 (2026-08-15, noite): a auditoria de uma ferramenta
   externa conferida no código antes de entrar (1 confirmada, 4 parciais, 2
   falsas nas consequências), fundida como **M14–M20** do plano de produção em
   vez de programa paralelo; e o **M14 executado** — a aplicação passou a ser
