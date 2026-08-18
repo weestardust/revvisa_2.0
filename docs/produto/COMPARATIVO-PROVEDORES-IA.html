@@ -1,0 +1,388 @@
+<title>Comparativo de provedores de IA — qualidade e custo da revisão</title>
+
+<style>
+  :root {
+    --paper:   #f6f7f9;
+    --surface: #ffffff;
+    --text:    #16202e;
+    --muted:   #5a6a80;
+    --rule:    #d9dee7;
+    --ink:     #0f2557;
+    --gold:    #b45309;
+    --gold-bg: #fdf6ec;
+    --green:   #047857;
+    --green-bg:#eefaf4;
+    --red:     #b91c1c;
+    --red-bg:  #fdf0ef;
+    --shadow:  0 1px 2px rgba(15,37,87,.06), 0 8px 24px rgba(15,37,87,.05);
+
+    --display: Georgia, "Iowan Old Style", "Palatino Linotype", "Book Antiqua", serif;
+    --body: "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+    --mono: ui-monospace, "Cascadia Mono", Consolas, "DejaVu Sans Mono", monospace;
+  }
+
+  body {
+    margin: 0;
+    background: var(--paper);
+    color: var(--text);
+    font-family: var(--body);
+    font-size: 16px;
+    line-height: 1.6;
+    -webkit-font-smoothing: antialiased;
+  }
+  .folha { max-width: 48rem; margin: 0 auto; padding: 2.5rem 1.5rem 4rem; }
+
+  .selo {
+    display: flex; justify-content: space-between; gap: 1rem; flex-wrap: wrap;
+    font-size: .78rem; color: var(--muted);
+    text-transform: uppercase; letter-spacing: .06em;
+    border-bottom: 1px solid var(--rule); padding-bottom: .6rem;
+  }
+  h1 {
+    font-family: var(--display); font-size: 2rem; line-height: 1.2;
+    color: var(--ink); margin: 1rem 0 .3rem;
+  }
+  .sub { color: var(--muted); margin: 0 0 1.6rem; font-size: .95rem; }
+  h2 {
+    font-family: var(--display); font-size: 1.3rem; color: var(--ink);
+    margin: 2.2rem 0 .6rem; border-bottom: 1px solid var(--rule);
+    padding-bottom: .25rem;
+  }
+  h3 { font-size: 1rem; margin: 1.4rem 0 .4rem; }
+  p, li { margin: .45rem 0; }
+  b { color: var(--ink); }
+  code { font-family: var(--mono); font-size: .85em; }
+
+  table {
+    width: 100%; border-collapse: collapse; margin: .8rem 0 1.1rem;
+    background: var(--surface); box-shadow: var(--shadow);
+    font-size: .88rem;
+  }
+  th, td { border: 1px solid var(--rule); padding: .45rem .6rem; text-align: left; vertical-align: top; }
+  th { background: var(--paper); color: var(--ink); font-weight: 600; }
+  td.n, th.n { text-align: right; white-space: nowrap; }
+  .melhor { color: var(--green); font-weight: 700; }
+  .pior   { color: var(--red); font-weight: 700; }
+
+  .aviso {
+    background: var(--gold-bg); border-left: 4px solid var(--gold);
+    padding: .7rem .9rem; margin: 1rem 0; box-shadow: var(--shadow);
+    font-size: .92rem;
+  }
+  .destaque {
+    background: var(--green-bg); border-left: 4px solid var(--green);
+    padding: .7rem .9rem; margin: 1rem 0; box-shadow: var(--shadow);
+    font-size: .92rem;
+  }
+  .nota { color: var(--muted); font-size: .85rem; }
+
+  @media print {
+    :root {
+      --paper: #ffffff; --surface: #ffffff; --text: #10161f;
+      --muted: #4b5768; --rule: #c8cfda; --ink: #0f2557;
+      --gold: #8a4108; --gold-bg: #ffffff;
+      --green: #04613f; --green-bg: #ffffff;
+      --red: #8f1414; --red-bg: #ffffff;
+      --shadow: none;
+    }
+    body { font-size: 10.5pt; line-height: 1.5; background: #fff; }
+    .folha { max-width: none; padding: 0; }
+    h1 { font-size: 22pt; }
+    h2 { font-size: 14pt; page-break-after: avoid; }
+    h3 { page-break-after: avoid; }
+    .aviso, .destaque, table { page-break-inside: avoid; box-shadow: none; }
+    thead { display: table-header-group; }
+    tr { page-break-inside: avoid; }
+    .quebra { page-break-before: always; }
+    a { text-decoration: none; color: inherit; }
+  }
+</style>
+
+<div class="folha">
+
+  <header>
+    <p class="selo">
+      <span>Revvo · <b>uso interno</b></span>
+      <span>18 de agosto de 2026</span>
+      <span>medição paga de 17/08/2026 · US$ 4,72</span>
+    </p>
+    <h1>Comparativo de provedores de IA</h1>
+    <p class="sub">Qualidade e custo da revisão de texto — Anthropic (Claude Sonnet 5) ·
+    OpenAI (GPT-5.6 Terra) · Google (Gemini 3.5 Flash). Câmbio de referência:
+    R$ 5,30/US$. Registro técnico completo: <code>docs/requisitos/REQUISITOS-v4.3.md</code>.</p>
+  </header>
+
+  <h2>Resumo para a diretoria</h2>
+
+  <p><b>O que foi medido.</b> O mesmo curso real (SCORM, 48 telas) foi revisado
+  pelas três IAs que o sistema já sabe usar, <b>duas vezes cada</b>, na mesma
+  janela de tempo, contra uma lista de <b>23 erros reais</b> que uma revisão
+  humana já havia catalogado nesse material. Mede-se: quantos erros cada IA
+  acha, quanto custa e se ela comete o erro perigoso — marcar como
+  "aplicável automaticamente" uma sugestão sem correção segura.</p>
+
+  <table>
+    <thead>
+      <tr><th></th><th>Anthropic (Claude)</th><th>OpenAI (GPT)</th><th>Google (Gemini)</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>Erros conhecidos achados (média)</td>
+          <td class="melhor">37%</td><td>33%</td><td>28%</td></tr>
+      <tr><td>Marcou como auto-aplicável sem segurança</td>
+          <td class="melhor">0</td><td class="pior">3 vezes ⚠</td><td>0</td></tr>
+      <tr><td>Seguiu a regra cadastrada do cliente</td>
+          <td class="melhor">2 de 2</td><td>0 de 2</td><td>1 de 2</td></tr>
+      <tr><td>Custo por revisão de texto</td>
+          <td>US$ 0,60 (~R$ 3,20)</td><td class="melhor">US$ 0,25 (~R$ 1,35)</td><td>US$ 0,34 (~R$ 1,80)</td></tr>
+      <tr><td>Tempo de resposta</td>
+          <td>~4 min</td><td>~1,5 min</td><td>~1,5 min</td></tr>
+    </tbody>
+  </table>
+
+  <p><b>Cada IA é boa numa coisa diferente — confirmado com número.</b> A
+  Claude tem a melhor cobertura geral e foi a única a respeitar a regra
+  cadastrada do cliente nas duas execuções. O Gemini foi o único a achar os
+  dois erros de concordância verbal e o primeiro erro de artigo já detectado.
+  O GPT foi o único a achar erros de construção de frase (família que nenhuma
+  IA havia achado) e é o mais barato — mas foi o único a marcar sugestões
+  inseguras como auto-aplicáveis, o que o <b>desqualifica como revisor
+  principal</b> por ora (a política de aplicação do sistema bloqueia a escrita
+  automática nesses casos; o risco é contido, mas existe).</p>
+
+  <div class="destaque">
+    <b>Combinar vale mais que repetir.</b> Calculado sobre os dados brutos da medição:
+    <table>
+      <thead><tr><th>Cenário (revisão de texto, mesmo curso)</th>
+        <th class="n">erros achados</th><th class="n">custo</th></tr></thead>
+      <tbody>
+        <tr><td>1 provedor, 1 rodada (Claude — o padrão em 18/08/2026)</td>
+            <td class="n">37%</td><td class="n">US$ 0,60 · R$ 3,20</td></tr>
+        <tr><td>O mesmo provedor 2× + união dos achados (Claude)</td>
+            <td class="n">52%</td><td class="n">US$ 1,20 · R$ 6,40</td></tr>
+        <tr><td><b>Os 3 provedores 1× cada + documento único deduplicado</b></td>
+            <td class="n"><b>60%</b> (52–65%)</td><td class="n"><b>US$ 1,19 · R$ 6,30</b></td></tr>
+      </tbody>
+    </table>
+    Pelo <b>mesmo preço</b> de rodar a Claude duas vezes, a rodada tripla acha
+    mais — os erros que cada IA enxerga são <b>complementares</b>, não repetidos.
+  </div>
+
+  <p><b>Recomendação.</b> (1) A Claude segue como revisora principal — melhor
+  cobertura, zero risco de escrita indevida, única a seguir regra de cliente.
+  (2) O melhor upgrade de qualidade por real gasto é a <b>revisão tripla com
+  documento único</b>: os achados repetidos colapsam num item só, com a marca
+  "2 ou 3 IAs concordam" como sinal de confiança. Isso é <b>viável e ainda não
+  construído</b> (18/08/2026) — é decisão de produto. (3) O custo de IA
+  <b>não é o gargalo</b> (R$ 3 a 6 por curso); o custo real é o <b>tempo do
+  revisor na triagem</b>, que no cenário triplo cresce de ~28 para ~66 itens.</p>
+
+  <div class="aviso">
+    <b>Limite honesto desta medição:</b> os percentuais valem sobre os 23 erros
+    conhecidos de UM material, com duas execuções por configuração — servem
+    para comparar provedores e cenários entre si, não como promessa de
+    cobertura. E mesmo o melhor cenário deixa erros na mesa: <b>7 dos 23 erros
+    conhecidos (30%) não foram achados por IA nenhuma</b> nesta rodada.
+  </div>
+
+  <h2 class="quebra">1. O que exatamente foi feito</h2>
+
+  <p>O sistema revisa cursos usando uma IA por vez, escolhida na tela de
+  configuração. Até 16/08/2026, só Anthropic e Google haviam feito revisões
+  reais; a OpenAI estava integrada desde 06/08 e estreou nesta medição.
+  Em 17/08/2026, com autorização e teto de gasto (US$ 8), rodou-se um
+  experimento controlado:</p>
+  <ul>
+    <li><b>mesmo material</b> — curso real de 48 telas, o mesmo de todas as
+      medições desde 12/08;</li>
+    <li><b>mesmo gabarito</b> — 23 erros reais catalogados por revisão humana
+      (concordância, regência, artigos, hífen, terminologia, tipografia…),
+      mais 17 "pegadinhas": trechos corretos que a IA NÃO deve apontar;</li>
+    <li><b>três provedores, duas execuções cada</b> — a IA varia de resposta
+      entre execuções idênticas (medido: até 8,7 pontos percentuais), então
+      execução única não compara nada;</li>
+    <li><b>duas versões do texto de instrução (prompt)</b> — a histórica (v1)
+      e uma corrigida nesta rodada (v2). Deu empate técnico; o sistema segue
+      com a v1.</li>
+  </ul>
+  <p>Custo total do experimento: <b>US$ 4,72</b>, dentro do teto autorizado.</p>
+
+  <h2>2. Perfil de cada provedor</h2>
+
+  <table>
+    <thead>
+      <tr><th></th><th>Anthropic<br><code>claude-sonnet-5</code></th>
+      <th>OpenAI<br><code>gpt-5.6-terra</code></th>
+      <th>Google<br><code>gemini-3.5-flash</code></th></tr>
+    </thead>
+    <tbody>
+      <tr><td>Erros achados (média de 2 execuções)</td>
+          <td class="melhor">37,0%</td><td>32,6%</td><td>28,3%</td></tr>
+      <tr><td>Faixa entre execuções</td>
+          <td>30,4–43,5%</td><td>26,1–39,1%</td><td>26,1–30,4%</td></tr>
+      <tr><td>Apontamentos por execução</td>
+          <td>~28,5</td><td>~29,0</td><td>~24,5</td></tr>
+      <tr><td><b>Objetivo indevido</b> (sugestão insegura auto-aplicável)</td>
+          <td class="melhor">0</td><td class="pior">3 em 2 execuções</td><td>0</td></tr>
+      <tr><td>Regra cadastrada do cliente</td>
+          <td class="melhor">2/2</td><td>0/2</td><td>1/2</td></tr>
+      <tr><td>Reescrita errada com cara de conserto</td>
+          <td>0</td><td>0</td><td>0</td></tr>
+      <tr><td>Custo médio por execução</td>
+          <td class="n">US$ 0,5986</td><td class="n">US$ 0,2524</td><td class="n">US$ 0,3395</td></tr>
+      <tr><td>Custo por ponto de cobertura</td>
+          <td class="n">US$ 0,0162</td><td class="n melhor">US$ 0,0077</td><td class="n">US$ 0,0120</td></tr>
+      <tr><td>Latência</td>
+          <td>~227 s</td><td>~86 s</td><td>~75 s</td></tr>
+    </tbody>
+  </table>
+
+  <h3>O que só cada um achou (nas duas execuções)</h3>
+  <ul>
+    <li><b>Anthropic:</b> prefixação (<i>"super baixa" → "superbaixa"</i>).
+      Maior cobertura geral e única 2/2 na regra do cliente — a família de
+      apontamento que carrega aprovação em massa.</li>
+    <li><b>Google:</b> os dois casos de concordância verbal (2/2 — a família
+      mais fraca da Claude nesta rodada) e o primeiro acerto de artigo de
+      todas as medições. O mais estável (menor variação entre execuções).</li>
+    <li><b>OpenAI:</b> construção sintática — família com zero absoluto em
+      todas as medições anteriores, de qualquer provedor — e a tipografia
+      completa. Escreve 3,6× menos tokens que a Claude para o mesmo número de
+      apontamentos, por isso custa menos da metade.</li>
+  </ul>
+
+  <div class="aviso">
+    <b>A ressalva do GPT, com todas as letras:</b> nas duas execuções ele
+    marcou 3 sugestões como auto-aplicáveis em casos <b>sem correção única
+    segura</b> — algo que Claude e Gemini não fizeram nenhuma vez. A política
+    de aplicação do sistema (APL-1, 14/08/2026) não confia nesse campo e
+    bloqueia a escrita automática, então o dano é contido — mas um provedor
+    principal não pode depender da rede de proteção. Enquanto esse
+    comportamento não mudar, o papel do GPT é segunda opinião.
+  </div>
+
+  <p><b>Achados por 2 ou mais provedores</b> (11 dos 23): concordância
+  nominal, hífen, maiúscula, regra do cliente, regência nominal,
+  singular/plural, terminologia e as três tipografias — concordância entre
+  IAs independentes é um sinal de confiança utilizável na triagem.
+  <b>Nenhum provedor achou</b> (7 dos 23): os dois estrangeirismos, dois dos
+  três artigos, uma regência, uma construção sintática e a terminologia
+  redundante. Artigos: <b>0/3 em 12 execuções</b> — se essa família importa,
+  o caminho provável é verificação por código, não IA.</p>
+
+  <h2 class="quebra">3. Os cenários de combinação</h2>
+
+  <p><i>"É possível os três revisarem o mesmo projeto e sair um documento
+  único, com os repetidos colapsados?"</i> — <b>Sim, é viável; em 18/08/2026
+  ainda não está construído.</b> Os números abaixo foram calculados unindo os
+  achados reais das execuções pagas (deduplicação por arquivo + trecho
+  idêntico — piso conservador: a sobreposição real tende a ser maior e a
+  lista final, menor):</p>
+
+  <table>
+    <thead><tr><th>Cenário</th><th class="n">erros achados</th>
+      <th class="n">itens na triagem</th><th class="n">custo (texto)</th></tr></thead>
+    <tbody>
+      <tr><td>Claude 1× (padrão em 18/08/2026)</td><td class="n">37,0% (30–43)</td><td class="n">~28</td><td class="n">US$ 0,60</td></tr>
+      <tr><td>Gemini 1×</td><td class="n">28,3%</td><td class="n">~25</td><td class="n">US$ 0,34</td></tr>
+      <tr><td>GPT 1×</td><td class="n">32,6%</td><td class="n">~29</td><td class="n">US$ 0,25</td></tr>
+      <tr><td>Claude 2× + união</td><td class="n">52,2%</td><td class="n">~44</td><td class="n">US$ 1,20</td></tr>
+      <tr><td>Gemini 2× + união</td><td class="n">43,5%</td><td class="n">~41</td><td class="n">US$ 0,68</td></tr>
+      <tr><td>GPT 2× + união</td><td class="n">43,5%</td><td class="n">~44</td><td class="n">US$ 0,50</td></tr>
+      <tr><td><b>Os três 1× + união</b></td><td class="n"><b>59,8% (52–65)</b></td><td class="n">~66 (59–74)</td><td class="n"><b>US$ 1,19</b></td></tr>
+    </tbody>
+  </table>
+
+  <ul>
+    <li><b>Repetir o mesmo provedor já rende</b> (a união captura a variação
+      entre execuções): Claude 2× sobe de 37% para 52%. Mas é o jeito caro —
+      pelo mesmo US$ 1,19–1,20, <b>a rodada tripla rende mais (60%)</b>,
+      somando famílias que o provedor repetido nunca acha.</li>
+    <li><b>O preço escondido é a triagem</b>: ~66 itens contra ~28. Em média
+      ~15 apontamentos repetidos colapsam na deduplicação, e o item "achado
+      por 2 ou 3 IAs" chega com selo de consenso — tende a acelerar a decisão
+      por item, mas o volume total aproximadamente dobra.</li>
+  </ul>
+
+  <p><b>O que já existe para construir o documento único</b> (18/08/2026):
+  cada apontamento carrega uma âncora — a identidade de "um lugar no arquivo",
+  que já deduplica ocorrências dentro de uma revisão; a tela de configuração
+  já escolhe provedor por tipo de análise; a política de aplicação já decide
+  o que pode ser escrito sem confiar no campo da IA. <b>O que falta:</b>
+  disparar os N provedores na mesma revisão, fundir por âncora, marcar o
+  consenso e apresentar uma lista só. É funcionalidade nova — decisão de
+  produto.</p>
+
+  <h2>4. O detalhe financeiro</h2>
+
+  <table>
+    <thead><tr><th>Modelo</th><th class="n">entrada (US$/milhão de tokens)</th>
+      <th class="n">saída (US$/milhão)</th></tr></thead>
+    <tbody>
+      <tr><td><code>claude-sonnet-5</code></td><td class="n">2,00</td>
+          <td class="n">10,00 — <b>promocional até 31/08/2026; vira 3/15 em 01/09</b></td></tr>
+      <tr><td><code>gemini-3.5-flash</code></td><td class="n">1,50</td><td class="n">9,00</td></tr>
+      <tr><td><code>gpt-5.6-terra</code></td><td class="n">2,00</td><td class="n">12,00</td></tr>
+    </tbody>
+  </table>
+
+  <p><b>Por que o GPT custa menos mesmo com tabela mais cara:</b> o custo é
+  dominado pela SAÍDA, e o GPT escreve ~13 mil tokens onde a Claude escreve
+  ~49 mil, para o mesmo número de apontamentos.</p>
+
+  <p><b>Projeção mensal (20 revisões de texto/mês):</b></p>
+  <table>
+    <thead><tr><th>Cenário</th><th class="n">US$/mês</th><th class="n">R$/mês (aprox.)</th></tr></thead>
+    <tbody>
+      <tr><td>Claude 1× (padrão)</td><td class="n">12,00</td><td class="n">64</td></tr>
+      <tr><td>Rodada tripla</td><td class="n">23,80</td><td class="n">126</td></tr>
+      <tr><td>Claude 1× após o reajuste de 01/09/2026</td><td class="n">~18,00</td><td class="n">~95</td></tr>
+      <tr><td>Tripla após o reajuste</td><td class="n">~29,70</td><td class="n">~157</td></tr>
+    </tbody>
+  </table>
+
+  <p class="nota">O teto configurado é US$ 50/mês por provedor; nenhum cenário
+  chega perto. Estes valores são da revisão de <b>texto</b>; análise visual de
+  telas e parecer andragógico são opcionais e somam por fora (medido em
+  02/08/2026: revisão completa de um curso de 173 telas ≈ US$ 1,90 ≈ R$ 10).</p>
+
+  <h2>5. Limites desta medição</h2>
+  <ol>
+    <li><b>O gabarito tem 23 erros de UM material.</b> Os percentuais comparam
+      provedores e cenários entre si; não são promessa de cobertura geral. As
+      famílias "exclusivas" têm 1–3 casos cada — evidência direcional, não
+      estatística.</li>
+    <li><b>n=2 por configuração.</b> As diferenças de recall entre provedores
+      estão dentro da faixa de ruído medida (8,7 pontos); as diferenças de
+      comportamento (objetivo indevido, regra do cliente, famílias exclusivas)
+      são qualitativas e mais confiáveis que os percentuais.</li>
+    <li><b>Recall não é precisão.</b> A precisão item a item exige julgamento
+      humano; foi medida em 12/08/2026 para a Claude (79,4% no total; 100%
+      considerando só os apontamentos da IA) e não foi medida para os outros
+      dois.</li>
+    <li><b>Os cenários de união foram CALCULADOS dos dados brutos</b>, não
+      executados como produto.</li>
+  </ol>
+
+  <h2>6. Decisões em aberto (da diretoria/responsável)</h2>
+  <ol>
+    <li><b>Construir a revisão multi-provedor com documento único?</b> Custo
+      de IA ~R$ 6,30/curso; triagem ~2× maior; ganho medido de +23 pontos de
+      cobertura sobre o padrão. Alternativa menor: segunda opinião seletiva
+      por tipo (GPT para sintaxe/tipografia, Gemini para concordância) — a
+      tela já permite escolher provedor por tipo desde 06/08/2026.</li>
+    <li><b>Artigos e estrangeirismos:</b> nenhuma IA cobre. Se importam, o
+      caminho é camada determinística (código), custo zero por revisão.</li>
+    <li><b>Reajuste do Sonnet em 01/09/2026:</b> manter Claude custa +50% a
+      partir daí (ainda irrisório em valor absoluto). A alternativa barata
+      (GPT) está desqualificada como principal pelo objetivo indevido,
+      enquanto não mudar.</li>
+  </ol>
+
+  <p class="nota">Fonte dos números: rodada paga de 17/08/2026 (12 execuções,
+  arnês <code>scripts/experimento_lote.py</code>, gabarito
+  <code>fixtures/gabarito-linguistico.json</code>). Registro técnico:
+  <code>docs/requisitos/REQUISITOS-v4.3.md</code> e
+  <code>docs/tecnico/BASELINE-PROMPT-V1.md</code>. Versão texto deste
+  documento: <code>docs/produto/COMPARATIVO-PROVEDORES-IA.md</code>.</p>
+
+</div>
