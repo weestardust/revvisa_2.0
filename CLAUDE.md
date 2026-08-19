@@ -339,6 +339,42 @@ volta para ele; §9 do `testar_e2e`. As fatias M17 → M15 → M16 → M18 → M
 **foram executadas na madrugada seguinte** — ver a seção acima. Decisões na
 [v4.0](docs/requisitos/REQUISITOS-v4.0.md).
 
+## O primeiro cliente real no catálogo: GOL, 33 regras, 488 ajustes mapeados (✅ 2026-08-18)
+
+Pedido do responsável: analisar os 4 documentos de ajuste da GOL (em
+`dados-cliente/gol/`, fora do Git), **registrar as regras do cliente** e mapear
+tudo para o sistema. Zero IA, zero migração, zero mudança em `app/` — a rodada
+usou o que o P1.5/P1.6 construíram. Decisões na
+[v4.4](docs/requisitos/REQUISITOS-v4.4.md); análise completa (conteúdo de
+cliente) em `dados-cliente/gol/ANALISE-GOL.md`.
+
+- **Cliente `GOL` (id 3), 4 projetos, 33 regras (ids 17–49)** — extraídas dos
+  slides de "Padronizações" dos documentos de ajuste e cadastradas pelos
+  **endpoints reais do Admin com auditoria**, não por SQL. 32 no nível do
+  cliente, 1 no do projeto Orange Cap. **Nada nasceu auto-aplicável em
+  massa** (nenhum Termo Proibido com substituto: as maiúsculas do Tom de Voz
+  dependem de contexto). Precedência conferida DEPOIS do cadastro: a regra
+  GOL `horas` sobrepõe a homônima da casa só para a GOL; nada vazou entre
+  projetos nem entre clientes.
+- **488 cartões de ajuste classificados** (multi-rótulo, heurística
+  declarada): linguístico 221 · padronização GOL 195 · áudio/vídeo 170 ·
+  reescrita 139 · visual 49 · funcional 12. **83% tocam texto alcançável pela
+  revisão de texto.** A padronização GOL protege nos dois sentidos: num
+  cartão real a QA sugeriu caixa baixa em "companhias" e levou "Padrão da
+  GOL." de resposta — sem as regras, a IA cometeria o mesmo falso positivo.
+- **Pontuação em legenda (`LEG>>`) é revisável HOJE**: são vírgulas/pontos em
+  legendas de vídeo e o `.srt` é aceito desde a Fase 1 — o próprio template
+  GOL manda entregar srt. **Lettering/locução (170) é o maior bloco fora de
+  alcance** — Fase 4, agora com número que a dimensiona.
+- **Links da Articulate NÃO são entrada** (sondados em 2026-08-18: casca
+  vazia sem JavaScript) — reconfirma a v2.0 §4.3; o caminho para os cursos
+  corrigidos é o export ZIP/SCORM, que o pipeline já aceita. Nenhuma linha de
+  código de link foi escrita.
+- **Pendências do responsável:** exportar os 4 cursos (habilita o replantio →
+  gabarito GOL e a 1ª revisão real com as regras, ~US$ 0,60/curso); enviar o
+  "Tom de Voz GOL 2022.pdf" para virar guia (RF-011); ajustar severidades na
+  tela se quiser.
+
 ## A trilha linguística rodou inteira: PRO-3 + Etapa 8, uma rodada, US$ 4,72 (✅ 2026-08-17)
 
 Autorização do responsável na sessão (~US$ 2,30 + ~US$ 3–5, teto US$ 8).
@@ -2513,7 +2549,11 @@ documento dizendo para que serve e para quem.
   igual na raiz); **não foram consolidados num só de propósito** — o valor deles é serem
   imutáveis e datados, e juntar tudo daria 3.000 linhas sem a cronologia, que é a parte
   útil quando alguém pergunta "por que isso é assim?".
-  A **v4.3 é a vigente** (2026-08-17): a trilha de qualidade linguística —
+  A **v4.4 é a vigente** (2026-08-18): o primeiro cliente real no catálogo —
+  GOL cadastrada (4 projetos, 33 regras via Admin com auditoria), os 488
+  cartões de ajuste mapeados (83% alcançáveis pela revisão de texto) e os
+  links da Articulate confirmados como não-entrada.
+  A v4.3 (2026-08-17): a trilha de qualidade linguística —
   PRO-3 (o v2 corrigido no lugar, com o diagnóstico saído dos apontamentos
   brutos da Etapa 5) e Etapa 8 (os três provedores contra o gabarito) numa
   rodada só de 12 execuções, US$ 4,72. O conserto entregou caso a caso e a
