@@ -1127,6 +1127,22 @@ revisão de verdade na Anthropic segue pendente — e é o teste que falta.
   junto**. Branch `master` nos dois. O arranjo é `origin` com **duas URLs de push**: um
   `git push` alimenta os dois, e se um falhar o git reclama — a alternativa (lembrar de
   empurrar em dois lugares) é a que falha em silêncio. `fetch` vem da base.
+  **A ordem das URLs não é acidental: a base vem PRIMEIRO**, a pedido do responsável — se
+  o backup falhar, o repositório de onde sai o deploy já está atualizado. O inverso
+  deixaria o deploy esperando por um problema do backup.
+  **Migração feita em 2026-08-26** (commit `ce8e512`): 135 commits, os três SHAs
+  conferidos idênticos (local, base e backup) logo depois.
+  **Actions fica LIGADO só na base:** o backup é cópia, e a CI ali seria a mesma
+  verificação rodando de novo — ~6 min por push consumindo cota, e um segundo sinal
+  verde/vermelho para alguém perguntar "qual dos dois é a verdade?". Desligado em
+  2026-08-26; religar é
+  `gh api -X PUT repos/igormag/sistema-revisao-ia/actions/permissions -F enabled=true`.
+  **A §12 do `verificar.py` compara os espelhos** — a proteção contra o risco real do
+  arranjo, que é o push ir pela metade e divergir em silêncio. Ela lê as URLs da
+  CONFIGURAÇÃO, não de uma lista escrita no código; discordância ENTRE OS REMOTOS é
+  vermelha, e commit local não empurrado é informativo — alarme falso ensina a ignorar
+  verificação. Provada em cenário isolado com dois repositórios de mentira: 5 casos,
+  inclusive a divergência forçada e o "sem espelho".
   **A dívida está declarada, não esquecida:** o repositório canônico mora numa conta
   pessoal de terceiro, então quem pode tornar público, arquivar ou apagar é o dono, não a
   Revvo — o espelho protege o histórico (se o outro sumir, o código continua aqui) e não

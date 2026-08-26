@@ -12,6 +12,7 @@ Ou, no Windows, duplo clique em `verificar.bat`.
 
 import json
 import os
+import re
 import socket
 import sqlite3
 import subprocess
@@ -610,6 +611,106 @@ def verificar_tarefas_agendadas() -> bool:
     return tudo_ok
 
 
+def verificar_espelhos_do_git() -> bool:
+    """
+    Os remotos de push estao no mesmo commit? (2026-08-26)
+
+    Desde 2026-08-26 um `git push` alimenta DOIS repositorios: a base, na conta
+    de quem provisiona o servidor, e o backup, na do responsavel. O git empurra
+    as URLs em SEQUENCIA — se a segunda falhar (token expirado, rede, 2FA), a
+    primeira JA FOI, e o aviso passa uma vez no meio de uma saida que ninguem
+    le duas vezes. Dai esta secao: espelho conferido so no dia em que o
+    principal cai nao e backup, e esperanca.
+
+    As URLs vem da CONFIGURACAO, nao de uma lista escrita aqui — acrescentar ou
+    tirar um espelho passa a ser refletido sozinho. Lista a mao divergindo em
+    silencio da realidade e defeito que este projeto ja teve (a lista de
+    scripts do `medir_cobertura`, achada em 2026-08-06).
+
+    O que e VERMELHO: os remotos discordarem ENTRE SI. Commit local ainda nao
+    empurrado e INFORMATIVO, nao falha — trabalho em andamento e o estado
+    normal de quem programa, e alarme falso ensina a ignorar a verificacao.
+    Degrada com aviso sem rede ou sem acesso: nao poder perguntar e diferente
+    de estar divergente (a regra que a secao 10 ja segue).
+    """
+    print("\n12. ESPELHOS DO GIT (base + backup)")
+
+    def _git(*args: str) -> str | None:
+        try:
+            r = subprocess.run(
+                ["git", *args], capture_output=True, text=True,
+                timeout=25, encoding="utf-8", errors="replace",
+            )
+        except (FileNotFoundError, subprocess.TimeoutExpired, OSError):
+            return None
+        return r.stdout.strip() if r.returncode == 0 else None
+
+    def _nome(url: str) -> str:
+        # Separa por "/" E por "\": um espelho pode ser um caminho local (HD
+        # externo, pasta de rede), e ali o separador do Windows e a barra
+        # invertida — sem isto a linha da divergencia sai com o caminho
+        # inteiro, justamente quando ela precisa ser lida rapido.
+        pedaco = re.split(r"[\\/]", url.rstrip("/\\"))[-1]
+        return pedaco.removesuffix(".git") or url
+
+    local = _git("rev-parse", "HEAD")
+    if local is None:
+        print(f"{AVISO} Nao consegui falar com o `git` nesta pasta.")
+        return True
+
+    linhas = _git("config", "--get-all", "remote.origin.pushurl") or ""
+    urls = [u.strip() for u in linhas.splitlines() if u.strip()]
+    if not urls:
+        # Sem pushurl proprio, o push usa a URL de fetch — um remoto so.
+        unica = _git("config", "--get", "remote.origin.url")
+        urls = [unica] if unica else []
+
+    if len(urls) < 2:
+        print(f"{AVISO} Ha apenas UM destino de push configurado: nao existe")
+        print("           espelho fora desta maquina. Ver a linha \"Git\" do")
+        print("           CLAUDE.md para o arranjo esperado.")
+        return True
+
+    achados = {url: (_git("ls-remote", url, "refs/heads/master") or "") for url in urls}
+    shas = {url: (saida.split()[0] if saida else None) for url, saida in achados.items()}
+
+    mudos = [u for u, s in shas.items() if s is None]
+    for u in mudos:
+        print(f"{AVISO} Nao consegui consultar {_nome(u)} (sem rede ou sem acesso).")
+    if len(mudos) == len(urls):
+        print("           Isto NAO e uma falha — nao poder perguntar e")
+        print("           diferente de estar divergente.")
+        return True
+
+    distintos = {s for s in shas.values() if s}
+    if len(distintos) > 1:
+        print(f"{VERMELHO} Os espelhos DIVERGIRAM — um push foi pela metade:")
+        for u, s in shas.items():
+            print(f"           {_nome(u):26s} {s[:8] if s else '(nao consultado)'}")
+        print("           -> rode: git push origin master")
+        print("           -> se um deles recusar, o motivo esta na saida do push;")
+        print("              deploy feito do espelho atrasado sobe versao ANTIGA.")
+        return False
+
+    remoto = distintos.pop()
+    quantos = len(urls) - len(mudos)
+    if remoto == local:
+        print(f"{VERDE} Os {quantos} destino(s) de push conferido(s) estao no")
+        print(f"           mesmo commit deste clone ({local[:8]}).")
+    else:
+        pendentes = _git("rev-list", "--count", f"{remoto}..{local}")
+        if pendentes and pendentes != "0":
+            print(f"{VERDE} Os remotos concordam ({remoto[:8]}); ha {pendentes} commit(s)")
+            print("           aqui ainda nao empurrado(s) — normal durante o trabalho.")
+        else:
+            print(f"{AVISO} Os remotos concordam ({remoto[:8]}) e estao ADIANTE deste")
+            print("           clone: alguem empurrou de outro lugar. Rode: git pull")
+    for u, s in shas.items():
+        if s is None:
+            print(f"           (o espelho {_nome(u)} ficou SEM conferir)")
+    return True
+
+
 def main() -> None:
     print("=" * 68)
     print("DIAGNOSTICO DO AMBIENTE - Revisao Linguistica de SCORM")
@@ -627,6 +728,7 @@ def main() -> None:
         verificar_env_da_maquina(),
         verificar_ci_no_remoto(),
         verificar_tarefas_agendadas(),
+        verificar_espelhos_do_git(),
     ]
 
     print("\n" + "=" * 68)
