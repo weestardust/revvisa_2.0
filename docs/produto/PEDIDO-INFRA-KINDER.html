@@ -1,0 +1,239 @@
+<title>Sistema de Revisão por IA — o que preciso para subir ao ar</title>
+
+<style>
+  :root {
+    --paper:   #f6f7f9;
+    --surface: #ffffff;
+    --text:    #16202e;
+    --muted:   #5a6a80;
+    --rule:    #d9dee7;
+    --ink:     #0f2557;
+    --gold:    #b45309;
+    --gold-bg: #fdf6ec;
+    --green:   #047857;
+    --green-bg:#eefaf4;
+    --red:     #b91c1c;
+    --red-bg:  #fdf0ef;
+    --shadow:  0 1px 2px rgba(15,37,87,.06), 0 8px 24px rgba(15,37,87,.05);
+
+    --display: Georgia, "Iowan Old Style", "Palatino Linotype", "Book Antiqua", serif;
+    --body: "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+    --mono: ui-monospace, "Cascadia Mono", Consolas, "DejaVu Sans Mono", monospace;
+  }
+
+  body {
+    margin: 0; background: var(--paper); color: var(--text);
+    font-family: var(--body); font-size: 16px; line-height: 1.55;
+    -webkit-font-smoothing: antialiased;
+  }
+  .folha { max-width: 48rem; margin: 0 auto; padding: 2.5rem 1.5rem 4rem; }
+
+  .selo {
+    display: flex; justify-content: space-between; gap: 1rem; flex-wrap: wrap;
+    font-size: .78rem; color: var(--muted);
+    text-transform: uppercase; letter-spacing: .06em;
+    border-bottom: 1px solid var(--rule); padding-bottom: .6rem; margin: 0;
+  }
+  h1 {
+    font-family: var(--display); font-size: 1.95rem; line-height: 1.18;
+    color: var(--ink); margin: 1rem 0 .3rem;
+  }
+  .sub { color: var(--muted); margin: 0 0 1.4rem; font-size: .95rem; }
+  h2 {
+    font-family: var(--display); font-size: 1.25rem; color: var(--ink);
+    margin: 1.9rem 0 .5rem; border-bottom: 1px solid var(--rule);
+    padding-bottom: .22rem;
+  }
+  p, li { margin: .4rem 0; }
+  b { color: var(--ink); }
+  code { font-family: var(--mono); font-size: .85em; }
+  ul, ol { padding-left: 1.15rem; margin: .5rem 0; }
+
+  table { width: 100%; border-collapse: collapse; margin: .7rem 0 .3rem; font-size: .93rem; }
+  th, td { text-align: left; padding: .42rem .55rem; border-bottom: 1px solid var(--rule); vertical-align: top; }
+  th {
+    font-size: .72rem; text-transform: uppercase; letter-spacing: .05em;
+    color: var(--muted); border-bottom: 1.5px solid var(--rule);
+  }
+  td.n, th.n { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  tr.total td { font-weight: 700; color: var(--ink); border-top: 1.5px solid var(--rule); border-bottom: none; }
+  td.item { font-weight: 600; }
+
+  .destaque {
+    background: var(--surface); border: 1px solid var(--rule);
+    border-left: 4px solid var(--ink); border-radius: 3px;
+    padding: .8rem 1rem; margin: 1rem 0; box-shadow: var(--shadow);
+  }
+  .alerta {
+    background: var(--red-bg); border: 1px solid #f0c9c6; border-left: 4px solid var(--red);
+    border-radius: 3px; padding: .8rem 1rem; margin: 1rem 0;
+  }
+  .alerta b { color: var(--red); }
+  .ok { color: var(--green); font-weight: 600; }
+  .peq { font-size: .87rem; color: var(--muted); }
+
+  footer {
+    margin-top: 2.2rem; padding-top: .7rem; border-top: 1px solid var(--rule);
+    font-size: .8rem; color: var(--muted);
+  }
+
+  @media print {
+    :root {
+      --paper: #ffffff; --surface: #ffffff; --text: #10161f;
+      --muted: #4b5768; --rule: #c8cfda; --ink: #0f2557;
+      --red: #8f1414; --red-bg: #ffffff; --green: #04613f;
+      --shadow: none;
+    }
+    body { font-size: 9.4pt; line-height: 1.35; background: #fff; }
+    .folha { max-width: none; padding: 0; }
+    h1 { font-size: 18pt; margin: .5rem 0 .2rem; }
+    .sub { margin-bottom: .8rem; }
+    h2 { font-size: 11.5pt; page-break-after: avoid; margin: 1rem 0 .35rem; }
+    p, li { margin: .28rem 0; }
+    th, td { padding: .3rem .45rem; }
+    table { margin: .5rem 0 .2rem; font-size: .92em; }
+    .destaque, .alerta { padding: .6rem .8rem; margin: .7rem 0; }
+    ol, ul { margin: .35rem 0; }
+    /* A tabela pode partir entre paginas; o que nao pode partir e a LINHA.
+       Com `avoid` na tabela inteira, uma tabela grande pula a pagina toda e
+       deixa 40% de folha em branco — foi o que a primeira geracao fez. */
+    table { page-break-inside: auto; }
+    .destaque, .alerta { page-break-inside: avoid; box-shadow: none; }
+    /* O rodape sozinho numa terceira folha e desperdicio de papel e de
+       atencao: com 2.2rem de margem ele nao cabia por poucos milimetros. */
+    footer { margin-top: .8rem; padding-top: .45rem; font-size: 8pt; }
+    thead { display: table-header-group; }
+    tr { page-break-inside: avoid; }
+    a { text-decoration: none; color: inherit; }
+  }
+</style>
+
+<div class="folha">
+
+  <header>
+    <p class="selo">
+      <span>Revvo · Sistema de Revisão por IA</span>
+      <span>26 de agosto de 2026</span>
+    </p>
+    <h1>O que preciso para subir o sistema ao ar</h1>
+    <p class="sub">Uma máquina virtual Linux, ~US$ 48/mês. Tudo roda dentro dela.
+      Depois de no ar, quem mexe no sistema sou eu — você só precisa provisionar.</p>
+  </header>
+
+  <div class="alerta">
+    <b>Antes de tudo: não dá para usar Firebase.</b><br>
+    Uma revisão roda por <b>até 55 minutos</b> num processo contínuo, e o sistema precisa de
+    fila (Redis), banco (PostgreSQL), disco e um navegador instalado no servidor. Functions são
+    processos curtos e o Hosting serve páginas estáticas — não é questão de configurar melhor.
+    <b>O caminho é o Compute Engine, na mesma conta:</b> todo projeto Firebase já é um projeto
+    Google Cloud, então não precisa criar conta nem faturamento novo.
+  </div>
+
+  <h2>1. O que provisionar</h2>
+  <table>
+    <thead><tr><th>Item</th><th>Especificação</th></tr></thead>
+    <tbody>
+      <tr><td class="item">Máquina virtual</td><td><code>e2-medium</code> — 2 vCPU, 4 GB RAM, <b>Ubuntu 24.04 LTS</b>, disco 50 GB, IP fixo</td></tr>
+      <tr><td class="item">Banco</td><td>PostgreSQL 16 <b>na própria VM</b> (o banco tem 2 MB — serviço gerenciado custaria mais que a máquina)</td></tr>
+      <tr><td class="item">Fila</td><td>Redis na VM, com <code>appendonly yes</code> salvo no arquivo de configuração</td></tr>
+      <tr><td class="item">Endereço</td><td>1 subdomínio (ex.: <code>revisao.revvo.com.br</code>) com <b>HTTPS e certificado válido</b></td></tr>
+      <tr><td class="item">Firewall</td><td>abrir 80 e 443; SSH restrito; banco e Redis nunca expostos; saída liberada para <code>api.anthropic.com</code></td></tr>
+      <tr><td class="item">Serviços</td><td>2 units systemd (<code>revvo-api</code>, <code>revvo-worker</code>) com <code>Restart=always</code>, ligados no boot</td></tr>
+      <tr><td class="item">Pacotes</td><td>Python 3.12 (nativo no 24.04), <code>chromium-browser</code>, <code>fonts-liberation</code></td></tr>
+      <tr><td class="item">Rotina diária</td><td>backup 03:00 e limpeza 03:30, nessa ordem, mais <code>pg_dump</code> para um bucket</td></tr>
+      <tr><td class="item">Monitoramento</td><td>health check em <code>/ready</code> (não em <code>/health</code>) e alerta de disco em 80%</td></tr>
+      <tr><td class="item">Meu acesso</td><td>SSH, e poder reiniciar os dois serviços e ler o log sem depender de você</td></tr>
+    </tbody>
+  </table>
+  <p class="peq"><b>Região:</b> São Paulo (<code>southamerica-east1</code>) é a recomendação —
+    o sistema processa material de cliente e manter o dado no Brasil simplifica LGPD. Custa ~30%
+    mais que os EUA; se preferir o custo menor, é decisão de negócio.</p>
+
+  <h2>2. Custo da infraestrutura</h2>
+  <table>
+    <thead><tr><th>Item</th><th class="n">São Paulo</th><th class="n">EUA</th></tr></thead>
+    <tbody>
+      <tr><td>VM <code>e2-medium</code> (2 vCPU, 4 GB)</td><td class="n">US$ 36</td><td class="n">US$ 27</td></tr>
+      <tr><td>Disco 50 GB</td><td class="n">US$ 8</td><td class="n">US$ 5</td></tr>
+      <tr><td>IP externo fixo</td><td class="n">US$ 4</td><td class="n">US$ 4</td></tr>
+      <tr><td>Backup do banco (2 MB/dia)</td><td class="n">&lt; US$ 1</td><td class="n">&lt; US$ 1</td></tr>
+      <tr class="total"><td>Total por mês</td><td class="n">~US$ 48</td><td class="n">~US$ 37</td></tr>
+    </tbody>
+  </table>
+  <p class="peq">Ordem de grandeza para conferir na calculadora do GCP. O material do cliente é
+    apagado automaticamente em 24 h, então o disco não acumula.</p>
+
+  <h2>3. Custo da IA — separado, e por revisão</h2>
+  <p>Não passa pela infraestrutura: é cobrado direto pela Anthropic, por uso. Números <b>medidos
+    em revisões reais</b> do sistema, não estimativas.</p>
+  <table>
+    <thead><tr><th>Tipo de revisão</th><th class="n">Custo</th><th>Exemplo real</th></tr></thead>
+    <tbody>
+      <tr><td class="item">Curso SCORM, só texto</td><td class="n">US$ 0,55</td><td>34 apontamentos</td></tr>
+      <tr><td class="item">Storyboard PPTX (texto + parecer)</td><td class="n">US$ 0,45</td><td>239 apontamentos</td></tr>
+      <tr><td class="item">Curso médio (texto + telas + parecer)</td><td class="n">US$ 1,44</td><td>74 apontamentos</td></tr>
+      <tr><td class="item">Curso Storyline grande (texto + 173 telas)</td><td class="n">US$ 3,70</td><td>284 apontamentos</td></tr>
+      <tr class="total"><td>Média de todas as revisões já feitas</td><td class="n">US$ 1,14</td><td>13 revisões pagas</td></tr>
+    </tbody>
+  </table>
+  <div class="destaque">
+    <b>O gasto tem freio, e ele já existe no sistema.</b> Há um teto mensal configurável por
+    fornecedor — hoje US$ 50. Ao chegar nele, o sistema <b>recusa novos envios</b> em vez de
+    deixar a conta crescer, e avisa em 80%. O consumo real de agosto/2026 foi de
+    <b>US$ 14,53</b>, incluindo experimentos.
+  </div>
+  <p class="peq"><b>Conta fechada de um mês típico:</b> US$ 48 de infraestrutura + 30 revisões de
+    texto (US$ 16,50) = <b>~US$ 65/mês</b>. Com análise de telas em tudo, o teto de US$ 50 de IA
+    seria o limite, dando ~US$ 98/mês no pior caso.</p>
+
+  <h2>4. Cinco detalhes que economizam um dia de trabalho</h2>
+  <ol>
+    <li><b>O <code>uvicorn</code> precisa de <code>--proxy-headers</code>.</b> Sem isso o cabeçalho
+      de segurança HTTPS não é emitido atrás do proxy — falha silenciosa.</li>
+    <li><b>O nginx recusa upload grande por padrão</b> (1 MB). Precisa de
+      <code>client_max_body_size 1100m</code> e timeouts folgados: o sistema aceita arquivos de até 1 GB.</li>
+    <li><b>Fora de desenvolvimento, o sistema recusa subir com configuração quebrada</b> — de
+      propósito. Ele lista tudo que está errado e para. Se não subir, a mensagem diz o motivo.</li>
+    <li><b>Não reduza o tempo de reentrega da fila (3 h).</b> O padrão do Celery é 1 h e uma revisão
+      legítima já levou 55 min — abaixo disso a fila reentrega a tarefa em plena execução e a
+      revisão é paga duas vezes.</li>
+    <li><b>A migração do banco roda uma vez</b>, antes de liberar tráfego:
+      <code>alembic upgrade head</code>.</li>
+  </ol>
+
+  <h2>5. Como saber que está no ar</h2>
+  <p>Não é "abriu a página". O sistema tem um diagnóstico próprio:
+    <code>python -m scripts.verificar</code> confere fila, API, worker, credencial, banco,
+    migrações, agendamentos e mais — <b>12 seções, em português, dizendo qual falhou</b>. Além dele:</p>
+  <ul>
+    <li><code>curl /health</code> e <code>curl /ready</code> devolvem 200; com o Redis parado,
+      <code>/ready</code> vira 503 dizendo o que caiu e <code>/health</code> continua 200;</li>
+    <li><code>kill -9</code> nos dois serviços: voltam sozinhos em menos de 30 s. Reiniciar a VM: sobem sem ninguém logar;</li>
+    <li><code>http://</code> redireciona para <code>https://</code>;</li>
+    <li>login, upload, revisão inteira e download funcionando ponta a ponta.</li>
+  </ul>
+
+  <h2>6. O que preciso que você me diga</h2>
+  <ol>
+    <li>Confirma a VM em vez de Firebase? <span class="peq">(Se preferir contêiner, dá para
+      conversar — mas o processo de 55 min, o disco local e o navegador precisam de solução antes.)</span></li>
+    <li>São Paulo ou EUA? <span class="peq">(~30% de diferença, contra manter o dado no Brasil.)</span></li>
+    <li>Quem cuida do certificado HTTPS — Caddy/certbot na VM, ou balanceador com certificado gerenciado?</li>
+    <li>O deploy será automático a partir do repositório, ou manual?</li>
+  </ol>
+
+  <div class="destaque">
+    <b class="ok">O que já está pronto e não precisa ser feito:</b> o código já é testado contra
+    PostgreSQL real a cada alteração, já tem <code>/health</code> e <code>/ready</code>, cabeçalhos
+    de segurança, validação de configuração no boot, apagamento automático do material em 24 h,
+    backup verificado, limpeza agendável e recusa de upload quando o disco está cheio. O sistema
+    está no repositório <code>fkinder/sistema-revisao</code>, com a verificação automática passando.
+  </div>
+
+  <footer>
+    Detalhamento técnico completo em <code>docs/tecnico/PEDIDO-DE-INFRAESTRUTURA.md</code>, no
+    repositório · custos de IA medidos em 13 revisões reais · valores de nuvem são ordem de
+    grandeza, a confirmar na calculadora do GCP
+  </footer>
+
+</div>

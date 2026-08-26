@@ -29,7 +29,7 @@ if not exist "%EDGE%" (
 )
 
 set FALHOU=0
-for %%N in (RESUMO-E-CUSTOS COMPARATIVO-PROVEDORES-IA) do (
+for %%N in (RESUMO-E-CUSTOS COMPARATIVO-PROVEDORES-IA PEDIDO-INFRA-KINDER) do (
   set "ORIGEM=%~dp0docs\produto\%%N.html"
   set "DESTINO=%~dp0docs\produto\%%N.pdf"
 
