@@ -21,6 +21,7 @@ Variavel de ambiente:
                       Ex. Linux: /tmp/scorms | Windows: %TEMP%\\scorms
 """
 
+import errno
 import json
 import logging
 import os
@@ -29,7 +30,8 @@ import shutil
 import tempfile
 import uuid
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
+from fastapi import (APIRouter, Depends, File, Form, HTTPException, Request,
+                     UploadFile, status)
 from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -37,7 +39,7 @@ from sqlalchemy.orm import Session
 from app.api.dependencies import get_current_active_user
 from app.db.database import get_db
 from app.db.models import AcaoAuditoria, RevisaoSCORM, StatusRevisao, Usuario
-from app.services import baixador, custos
+from app.services import baixador, custos, disco
 from app.services.auditoria import registrar as registrar_auditoria
 from app.services.permissoes import validar_acesso_projeto
 from app.services.transicao import transicionar
@@ -195,6 +197,31 @@ def _validar_escopo(texto: bool, telas: bool, parecer: bool) -> None:
 # NOTA: a checagem de permissao por projeto (RF-003/RF-040) vive em
 # `app/services/permissoes.py` — o relatorio usa a mesma regra, e logica de
 # autorizacao duplicada e onde brechas nascem.
+def _tamanho_declarado(request: Request) -> int:
+    """
+    Quanto o cliente diz que vai enviar, para a checagem de disco.
+
+    O `Content-Length` NAO serve para aplicar o limite de tamanho — pode ser
+    forjado, e por isso o streaming conta byte a byte (ver
+    `_salvar_zip_em_streaming`). Para CAPACIDADE ele serve: e a melhor
+    estimativa disponivel antes de gravar, e usa-la evita recusar um envio de
+    5 MB por falta de espaco para 1 GB.
+
+    Se mentir para menos, quem cobre e a segunda camada (ENOSPC durante a
+    gravacao). Ausente ou ilegivel, assume-se o PIOR caso — o teto de upload —,
+    que e a leitura conservadora: sem informacao, o sistema pergunta se cabe o
+    maior envio que ele aceita.
+    """
+    bruto = request.headers.get("content-length")
+    try:
+        declarado = int(bruto) if bruto is not None else MAX_UPLOAD_BYTES
+    except (TypeError, ValueError):
+        declarado = MAX_UPLOAD_BYTES
+    if declarado <= 0:
+        declarado = MAX_UPLOAD_BYTES
+    return min(declarado, MAX_UPLOAD_BYTES)
+
+
 def _salvar_zip_em_streaming(arquivo: UploadFile) -> str:
     """
     Persiste o upload em disco SEM carregar tudo em memoria.
@@ -240,6 +267,7 @@ def _salvar_zip_em_streaming(arquivo: UploadFile) -> str:
     summary="Recebe um pacote SCORM (.zip) e enfileira a revisao",
 )
 def upload_scorm(
+    request: Request,
     projeto_id: int = Form(..., description="Projeto/curso de destino da revisao"),
     arquivo: UploadFile = File(..., description="Pacote SCORM (.zip, ate 1GB)"),
     revisar_texto: bool = Form(True, description="Revisar o texto do material"),
@@ -280,6 +308,7 @@ def upload_scorm(
     validar_acesso_projeto(db, usuario, projeto_id)
     _validar_limite_simultaneas(db, usuario)
     custos.garantir_dentro_do_teto(db, usuario)
+    disco.garantir_espaco(SCORM_TEMP_DIR, _tamanho_declarado(request), usuario)
 
     # ------------------------------------------------------------------ 3.
     # Persistencia do arquivo em streaming (limite aplicado byte a byte).
@@ -292,6 +321,28 @@ def upload_scorm(
                 "Arquivo excede o limite de "
                 f"{MAX_UPLOAD_BYTES // 1024**3}GB. Reduza o pacote e reenvie."
             ),
+        )
+    except OSError as e:
+        # Segunda camada da defesa de disco (2026-08-26). A checagem preventiva
+        # roda ANTES de gravar e nao e garantia: outro upload, o worker
+        # extraindo e o banco crescendo disputam a mesma particao durante o
+        # streaming. Sem este ramo, encher o disco no meio da gravacao virava
+        # 500 "Tente novamente" — que afirma defeito nosso e sugere justamente
+        # a acao que enche mais.
+        if e.errno == errno.ENOSPC:
+            logger.error("Disco cheio durante o upload de %s.", usuario.email)
+            raise HTTPException(
+                status_code=status.HTTP_507_INSUFFICIENT_STORAGE,
+                detail=(
+                    "O servidor ficou sem espaco em disco durante o envio. "
+                    "Isto NAO e problema do seu arquivo e reenviar nao "
+                    "resolve — avise quem administra o sistema."
+                ),
+            )
+        logger.exception("Erro de I/O ao salvar upload de %s.", usuario.email)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Falha ao armazenar o arquivo. Tente novamente.",
         )
     except Exception:
         logger.exception("Erro de I/O ao salvar upload de %s.", usuario.email)
@@ -389,6 +440,9 @@ def upload_por_url(
     _validar_limite_simultaneas(db, usuario)
     custos.garantir_dentro_do_teto(db, usuario)
     _validar_escopo(corpo.revisar_texto, corpo.revisar_telas, corpo.revisar_parecer)
+    # Aqui o tamanho nao vem de header nenhum: quem limita e o teto do proprio
+    # baixador, que e o maximo que este caminho pode gravar.
+    disco.garantir_espaco(SCORM_TEMP_DIR, baixador.MAX_BYTES, usuario)
 
     os.makedirs(SCORM_TEMP_DIR, exist_ok=True)
     caminho_temp = os.path.join(SCORM_TEMP_DIR, f"{uuid.uuid4().hex}.zip")

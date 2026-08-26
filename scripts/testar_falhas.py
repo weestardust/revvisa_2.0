@@ -1218,6 +1218,162 @@ def teste_limites_de_tempo(db, usuario, projeto) -> None:
         prog._cliente = guardado_cliente
 
 
+# ---------------------------------------------------------------------------
+# 14. Disco cheio recusa o upload — e nao vira 500 "tente novamente"
+# ---------------------------------------------------------------------------
+def teste_espaco_em_disco(db, usuario, projeto) -> None:
+    """
+    2026-08-26. Medido antes da correcao: `shutil.disk_usage` nao aparecia em
+    lugar nenhum de `app/`. Com o disco cheio, a gravacao falhava DENTRO do
+    streaming e a rota respondia **500 "Falha ao armazenar o arquivo. Tente
+    novamente."** — o pior conselho possivel, porque tentar de novo grava de
+    novo e enche mais. E o 500 afirma defeito nosso quando a verdade e "a
+    maquina esta sem espaco", que exige outra acao e de outra pessoa.
+
+    Sao DUAS camadas, e as duas sao exercitadas aqui: a checagem preventiva
+    (antes de gravar, como o teto de custo do P0.12) e a traducao do `ENOSPC`
+    que acontece durante a gravacao — porque a checagem nao e garantia: outro
+    upload, o worker extraindo e o banco crescendo disputam a mesma particao
+    na janela entre perguntar e escrever.
+
+    O que este teste NAO faz: encher o disco de verdade. Os dois caminhos sao
+    exercitados com duble — `disk_usage` devolvendo pouco espaco, e um `open`
+    que levanta `OSError(ENOSPC)` no meio do stream.
+    """
+    print(chr(10) + "14. Espaco em disco: recusa limpa, nao 500 (2026-08-26)")
+
+    import errno as _errno
+    import shutil as _shutil
+
+    from fastapi.testclient import TestClient
+
+    from app.api.dependencies import get_current_active_user
+    from app.api.routers import upload as mod_upload
+    from app.db.database import get_db
+    from app.main import app
+    from app.services import disco as mod_disco
+
+    app.dependency_overrides[get_db] = lambda: db
+    app.dependency_overrides[get_current_active_user] = lambda: usuario
+    cliente = TestClient(app)
+
+    # Higiene de fixture, nao duble de comportamento: as secoes anteriores
+    # deixam 13 revisoes EM ANDAMENTO para este usuario, e o limite de
+    # simultaneas (3) recusaria com 429 antes de o disco ser consultado — a
+    # secao mediria outra coisa e ficaria verde por engano. Fechar as
+    # anteriores e o que um usuario real teria feito.
+    from app.db.models import RevisaoSCORM as _Rev, StatusRevisao as _St
+    db.query(_Rev).filter(_Rev.usuario_id == usuario.id).update(
+        {_Rev.status: _St.CONCLUIDO}, synchronize_session=False)
+    db.commit()
+
+    # Assinatura ZIP montada por codigo de proposito: escrever o escape
+    # literal aqui ja transformou o fonte em arquivo com byte nulo uma
+    # vez, e o modulo parou de importar.
+    # de importar).
+    conteudo = bytes([0x50, 0x4B, 0x03, 0x04]) + bytes(2048)
+    def enviar():
+        return cliente.post(
+            "/api/v1/upload/scorm",
+            data={"projeto_id": projeto.id, "revisar_texto": "true"},
+            files={"arquivo": ("curso.zip", conteudo, "application/zip")},
+        )
+
+    _uso = _shutil.disk_usage
+    _reserva_original = mod_disco.RESERVA_BYTES
+
+    # --- A conta: livre >= tamanho * FATOR + RESERVA ----------------------
+    esp = mod_disco.avaliar(".", 1000)
+    checar(esp.necessario_bytes == int(1000 * mod_disco.FATOR_EXTRACAO)
+           + mod_disco.RESERVA_BYTES,
+           "o necessario soma a expansao do pacote MAIS a reserva do sistema",
+           f"necessario={esp.necessario_bytes}")
+    checar(mod_disco.FATOR_EXTRACAO >= 2.0,
+           "o fator cobre pacote + extraido (medido: expansao de 1,03x, "
+           "entao o pico e ~2,03x o envio)")
+
+    # --- Disco cheio: recusa ANTES de gravar, com 507 ---------------------
+    class _UsoFalso:
+        def __init__(self, livre): self.free = livre; self.total = 0; self.used = 0
+    try:
+        mod_disco.shutil.disk_usage = lambda _p: _UsoFalso(10 * 1024 ** 2)   # 10 MB
+        r = enviar()
+        checar(r.status_code == 507,
+               "disco sem espaco recusa o upload com 507 (nao 500: 500 afirma "
+               "defeito nosso e convida a repetir o que encheu o disco)",
+               f"status={r.status_code} corpo={r.text[:160]}")
+        corpo = r.text.lower()
+        checar("espaco" in corpo and "reenviar nao resolve" in corpo,
+               "a mensagem diz que o problema NAO e do arquivo e que reenviar "
+               "nao adianta — senao o usuario repete o envio a tarde inteira")
+        checar("gb" in corpo,
+               "a mensagem traz os numeros (livre x necessario): recusa sem "
+               "numero nao da a quem administra o que agir")
+    finally:
+        mod_disco.shutil.disk_usage = _uso
+
+    # --- Disco farto: o upload passa (a checagem nao pode barrar o normal) -
+    try:
+        mod_disco.shutil.disk_usage = lambda _p: _UsoFalso(500 * 1024 ** 3)  # 500 GB
+        r = enviar()
+        checar(r.status_code != 507,
+               "com espaco de sobra o upload NAO e barrado (verificacao que "
+               "recusa trabalho saudavel e pior que verificacao nenhuma)",
+               f"status={r.status_code} corpo={r.text[:160]}")
+    finally:
+        mod_disco.shutil.disk_usage = _uso
+
+    # --- Nao da para medir: segue o jogo ----------------------------------
+    try:
+        def _explode(_p): raise OSError("particao exotica")
+        mod_disco.shutil.disk_usage = _explode
+        esp = mod_disco.avaliar(".", 1000)
+        checar(esp.livre_bytes is None and esp.suficiente,
+               "sem conseguir MEDIR o disco, nao se recusa nada — nao poder "
+               "perguntar e diferente de estar cheio")
+    finally:
+        mod_disco.shutil.disk_usage = _uso
+
+    # --- ENOSPC durante a gravacao: 507, nao 500 --------------------------
+    # A segunda camada. Sem ela, encher o disco DEPOIS da checagem (outro
+    # upload em voo, o worker extraindo) voltaria ao 500 "tente novamente".
+    _salvar = mod_upload._salvar_zip_em_streaming
+    try:
+        def _sem_espaco(_arquivo):
+            raise OSError(_errno.ENOSPC, "No space left on device")
+        mod_upload._salvar_zip_em_streaming = _sem_espaco
+        mod_disco.shutil.disk_usage = lambda _p: _UsoFalso(500 * 1024 ** 3)
+        r = enviar()
+        checar(r.status_code == 507,
+               "ENOSPC no meio da gravacao tambem vira 507 — a checagem "
+               "preventiva NAO e garantia, e a janela entre perguntar e "
+               "escrever e real",
+               f"status={r.status_code} corpo={r.text[:160]}")
+        checar("tente novamente" not in r.text.lower(),
+               "a mensagem do disco cheio nao manda 'tente novamente', que "
+               "era exatamente o conselho errado do 500 anterior")
+    finally:
+        mod_upload._salvar_zip_em_streaming = _salvar
+        mod_disco.shutil.disk_usage = _uso
+        mod_disco.RESERVA_BYTES = _reserva_original
+
+    # --- Outro erro de I/O continua sendo 500 ------------------------------
+    # A traducao vale para falta de espaco, nao para tudo: erro nosso tem de
+    # continuar aparecendo como erro nosso.
+    try:
+        def _outro(_arquivo):
+            raise OSError(_errno.EACCES, "Permission denied")
+        mod_upload._salvar_zip_em_streaming = _outro
+        r = enviar()
+        checar(r.status_code == 500,
+               "erro de I/O que NAO e falta de espaco continua 500 — a "
+               "traducao e para o caso especifico, nao um curinga")
+    finally:
+        mod_upload._salvar_zip_em_streaming = _salvar
+
+    app.dependency_overrides.clear()
+
+
 def main() -> int:
     print("=" * 70)
     print("FALHA QUE CHEGA A QUEM CLICOU")
@@ -1687,6 +1843,7 @@ def main() -> int:
     teste_transicao_terminal(db, usuario, projeto)
     teste_reconciliador(db, usuario, projeto)
     teste_limites_de_tempo(db, usuario, projeto)
+    teste_espaco_em_disco(db, usuario, projeto)
 
     db.close()
 
