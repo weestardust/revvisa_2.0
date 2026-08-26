@@ -1120,8 +1120,22 @@ revisão de verdade na Anthropic segue pendente — e é o teste que falta.
   sincronização do OneDrive (achado I.2 da auditoria: segredos em `.env` replicados
   pela nuvem). A pasta antiga no OneDrive ainda existe (não foi apagada), mas não deve
   mais ser usada — pode haver dessincronia se alguém rodar os dois lugares ao mesmo tempo.
-- **Git**: repositório local + remoto privado em `https://github.com/igormag/sistema-revisao-ia`
-  (branch `master`). **Commit e push fazem parte do processo — ver a regra completa em
+- **Git**: **dois remotos privados, espelhados, decisão do responsável em 2026-08-26.** A
+  **base é `https://github.com/fkinder/sistema-revisao`** (conta do Kinder, quem provisiona
+  e sobe para o servidor — é de lá que o deploy sai) e
+  `https://github.com/igormag/sistema-revisao-ia` fica como **backup atualizado sempre
+  junto**. Branch `master` nos dois. O arranjo é `origin` com **duas URLs de push**: um
+  `git push` alimenta os dois, e se um falhar o git reclama — a alternativa (lembrar de
+  empurrar em dois lugares) é a que falha em silêncio. `fetch` vem da base.
+  **A dívida está declarada, não esquecida:** o repositório canônico mora numa conta
+  pessoal de terceiro, então quem pode tornar público, arquivar ou apagar é o dono, não a
+  Revvo — o espelho protege o histórico (se o outro sumir, o código continua aqui) e não
+  protege o controle de acesso. Mesma família da chave do Gemini em conta pessoal.
+  Migração conferida antes de acontecer: 134 commits auditados, **zero material de
+  cliente e zero segredo no histórico** (as 117 ocorrências de prefixo de chave são os
+  padrões de redação do `log.py` e fixtures do `testar_log.py`). E um achado de lado:
+  `git gc` levou o pack de **90 MB para 3,9 MB** — estava sem delta compression.
+  **Commit e push fazem parte do processo — ver a regra completa em
   "Commit e push" no fim deste arquivo.** A regra mudou em 2026-08-02: antes exigia pedido
   explícito a cada vez, e o efeito prático era trabalho de um dia inteiro parado em árvore
   suja, com 19 commits nunca enviados ao remoto.
@@ -2704,6 +2718,10 @@ arquivo salvo, e nunca no meio de algo pela metade.
 3. **Push só quando for fast-forward.** Conferir com
    `git merge-base --is-ancestor origin/master HEAD`. Se o remoto tiver commit que não
    está aqui, buscar e integrar — nunca resolver com `--force`.
+   **Desde 2026-08-26 um `git push` alimenta os DOIS remotos** (base na conta do Kinder,
+   backup na do responsável — ver a linha "Git" no topo deste arquivo). Se a saída mostrar
+   um dos dois falhando, **os espelhos divergiram e isso precisa ser resolvido na hora**:
+   espelho que só é conferido no dia em que o principal cai não é backup, é esperança.
 4. **Mensagem que explica o POR QUÊ.** O histórico deste projeto é usado para responder
    "por que isso é assim?"; um `git log` de "ajustes" não responde nada.
 5. **Commits separados por assunto**, quando os arquivos permitirem. Quando não

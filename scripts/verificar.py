@@ -537,7 +537,7 @@ def verificar_ci_no_remoto() -> bool:
     except (FileNotFoundError, subprocess.TimeoutExpired, OSError):
         print(f"{AVISO} Nao consegui consultar (o `gh` nao esta instalado ou")
         print("           nao ha rede). Isto NAO e uma falha — mas confira em")
-        print("           https://github.com/igormag/sistema-revisao-ia/actions")
+        print("           https://github.com/fkinder/sistema-revisao/actions")
         return True
 
     if saida.returncode != 0 or not saida.stdout.strip():
