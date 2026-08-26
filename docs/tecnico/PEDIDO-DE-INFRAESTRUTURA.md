@@ -11,6 +11,28 @@
 
 ---
 
+## 0. Resumo de um minuto
+
+**Uma máquina virtual Linux com 4 GB de RAM, e tudo roda dentro dela.** Banco, fila e
+aplicação na mesma máquina — o banco deste sistema tem **2 MB**, não precisa de serviço
+gerenciado.
+
+| | |
+|---|---|
+| **O que pedir** | 1 VM `e2-medium` (2 vCPU, 4 GB), Ubuntu 24.04, **30 GB** de disco, IP fixo |
+| **Custo estimado** | **US$ 40 a 50 por mês** em São Paulo (~US$ 35 em us-central1) |
+| **Conta** | **já existe**: todo projeto Firebase É um projeto Google Cloud. Não precisa criar nada novo |
+| **Não usar** | **Firebase Hosting/Functions** — este sistema tem tarefa de ~55 min, e Functions são processos curtos |
+| **Prazo** | é meio dia de trabalho para quem conhece GCP |
+
+**Três decisões que seguram o custo baixo, todas já tomadas:** o material do cliente é
+apagado automaticamente em **24 h**; o upload será limitado a **300 MB** (o maior arquivo
+real já processado tem 147 MB); e o banco roda na própria VM. Trocar para Cloud SQL
+gerenciado depois é mudar **uma linha** de configuração — o código já é testado contra
+PostgreSQL real a cada push.
+
+---
+
 ## 1. O que este sistema é, em uma tela
 
 Sistema web interno da Revvo que revisa pacotes de e-learning (SCORM, PPTX, DOCX, SRT) com
@@ -22,7 +44,7 @@ IA e devolve relatório + arquivo corrigido. **Não é site estático e não é 
 | **Worker** | Celery, tarefas de **até ~55 min** (medido na revisão #43) | não cabe em serverless de requisição curta |
 | **Fila** | Redis, com **append-only ligado** | é onde a tarefa vive; perder o Redis = perder revisão em andamento |
 | **Banco** | PostgreSQL 16 | hoje SQLite no notebook; mais de 2 usuários simultâneos exige Postgres |
-| **Disco** | uploads de **até 1 GB** por arquivo, até 5 GB descompactado | material de cliente, com retenção curta (24 h) |
+| **Disco** | upload limitado a **300 MB** por arquivo em produção | material de cliente, apagado automaticamente em **24 h** — por isso 30 GB bastam |
 | **Navegador** | Chromium/Edge headless instalado no SO | captura as telas do curso (renderizador por CDP) |
 | **Saída para internet** | HTTPS para a API da Anthropic | é o que faz a revisão acontecer |
 
@@ -33,12 +55,14 @@ IA e devolve relatório + arquivo corrigido. **Não é site estático e não é 
 
 ## 2. A plataforma já está decidida — e por quê
 
-**Decisão registrada em 2026-08-16 (§6 do plano de produção): Google Cloud, com
-Compute Engine (VM) + Cloud SQL PostgreSQL.**
+**Decisão registrada em 2026-08-16 (§6 do plano de produção): Google Cloud, com uma VM do
+Compute Engine.** O banco começa **dentro dela** (ver A2) e migra para Cloud SQL quando o
+uso justificar — a decisão original previa Cloud SQL desde o início, e o dimensionamento
+de 2026-08-26 mostrou que seria pagar por capacidade ociosa num banco de 2 MB.
 
 **Firebase foi avaliado e recusado com motivo técnico**, porque a pergunta foi feita:
 Firebase Hosting serve páginas estáticas e Functions são processos curtos. Este sistema
-precisa de worker Python de longa duração, Redis, Postgres, disco para 1 GB de upload e um
+precisa de worker Python de longa duração, Redis, Postgres, disco para os uploads e um
 Chromium instalado. Nada disso cabe no modelo Firebase. O Firebase pode continuar sendo o
 lugar do revvodesk — são formatos diferentes, não uma escolha errada lá.
 
@@ -62,29 +86,31 @@ aceite da §6 — provisionar os dois juntos dobra o custo antes de haver o que 
 
 | # | Recurso | Especificação pedida | Por quê |
 |---|---|---|---|
-| A1 | **VM Compute Engine** | `e2-standard-2` (2 vCPU, 8 GB RAM); **Ubuntu 24.04 LTS**; disco **100 GB SSD**; IP externo **estático** | 24.04 traz **Python 3.12 nativo**, que é a versão em uso (22.04 traz 3.10 e obrigaria PPA). Disco: uma revisão pode extrair até 5 GB |
-| A2 | **Cloud SQL PostgreSQL** | **versão 16**, menor tier que atenda (`db-g1-small` basta), **20 GB SSD com autoexpansão**, encoding **UTF-8**, backup automático diário + **PITR ligado** | 16 é a versão contra a qual as migrações são testadas a cada push. O banco é minúsculo (2 MB): o gargalo é conexão concorrente, não tamanho |
-| A3 | **Redis** | na própria VM, `appendonly yes` **persistido no arquivo de conf** (não só em runtime) | a fila é o Redis. Memorystore também serve, e aí é só passar a URL. Já aconteceu aqui: religar em runtime se perde no reinício do serviço |
+| A1 | **VM Compute Engine** | `e2-medium` (2 vCPU, **4 GB RAM**); **Ubuntu 24.04 LTS**; disco **30 GB** `pd-balanced`; IP externo **estático** | 24.04 traz **Python 3.12 nativo**, que é a versão em uso (22.04 traz 3.10 e obrigaria PPA). 4 GB é o piso realista: abaixo disso o Chromium da captura de telas briga por memória com o worker |
+| A2 | **PostgreSQL 16 na própria VM** | pacote do Ubuntu, banco `scorm_review`, **UTF-8**, acessível só em `localhost`. **Não** Cloud SQL, por ora | o banco tem **2 MB** e o uso é de poucas pessoas: serviço gerenciado custaria mais que a VM inteira. Trocar para Cloud SQL quando o uso crescer é mudar **uma linha** (`DATABASE_URL`) — o código já é testado contra PostgreSQL 16 real a cada push |
+| A3 | **Redis** | na própria VM, `appendonly yes` **persistido no arquivo de conf** (não só em runtime) | a fila é o Redis. Já aconteceu aqui: religar em runtime se perde no reinício do serviço |
 | A4 | **Domínio + TLS** | subdomínio (ex.: `revisao-homolog.revvo.com.br`), DNS apontando para o IP de A1, **certificado válido** (Let's Encrypt via Caddy/nginx, ou LB com certificado gerenciado) | **HTTPS é obrigatório desde o primeiro dia** — decisão da §6: o sistema fica exposto na internet |
 | A5 | **Firewall (entrada)** | abrir **80 e 443** para a internet; **22 restrito** (IAP ou IP da Revvo); **Postgres e Redis nunca expostos** | Postgres por IP privado/proxy; Redis só em localhost |
 | A6 | **Firewall (saída)** | permitir HTTPS de saída para `api.anthropic.com` (obrigatório) e, se usados, `generativelanguage.googleapis.com` e `api.openai.com` | sem egress a revisão não roda. **Ver o aviso de SSRF no fim da §5** |
 | A7 | **Segredos** | Secret Manager, ou variável de ambiente do serviço com arquivo `0600` de dono exclusivo. **Nunca no repositório nem em pasta sincronizada** | M7. Um `SECRET_KEY` vazado forja token de AdminGlobal sem senha e sem log |
 | A8 | **Serviços de sistema** | dois units systemd — `revvo-api` e `revvo-worker` — com `Restart=always` e habilitados no boot | M1. Hoje fechar a janela do terminal derruba o sistema |
 | A9 | **Navegador + fontes** | `chromium-browser` (ou `microsoft-edge-stable`) **e** as fontes de texto latino (`fonts-liberation`, `fonts-dejavu`) | o renderizador acha o binário pelo PATH (`msedge`, `microsoft-edge`, `google-chrome`, `chromium`). Sem fonte, a captura sai com caixinhas em vez de acentos |
-| A10 | **Tarefas agendadas** | timers/cron para `scripts/backup.py` (03:00) e `scripts/limpeza.py` (03:30), **nessa ordem** | M12. O backup roda antes da limpeza para que a cópia do dia já exista se a limpeza errar |
+| A10 | **Tarefas agendadas** | timers/cron para `scripts/backup.py` (03:00) e `scripts/limpeza.py` (03:30), **nessa ordem**, mais um `pg_dump` diário para um bucket do Cloud Storage | M12. O backup roda antes da limpeza para que a cópia do dia já exista se a limpeza errar. Com o banco na VM, a cópia fora dela é o que substitui o backup gerenciado do Cloud SQL — e custa centavos, porque são 2 MB |
 | A11 | **Monitoramento** | health check em **`/ready`** (não em `/health`); alerta de **disco em 80%**; alerta se um serviço reiniciar; logs do journald no Cloud Logging | M9/M11. `/health` é liveness puro: responde 200 até com o Redis fora — usá-lo no balanceador manda tráfego para instância que aceita upload e nunca processa |
 | A12 | **Acesso para o responsável** | SSH para o Igor, e permissão de reiniciar os dois serviços e ler o log **sem depender de você** | resposta da §6: **quem opera é o próprio responsável** |
 
 ### Fase B — produção (depois que A passar)
 
-Mesma lista, com quatro diferenças:
+**Não provisione nada disto agora.** Cresça quando o uso pedir — e quem avisa é o alerta,
+não o calendário:
 
-| # | Muda o quê | Para quê |
+| # | Muda o quê | Gatilho |
 |---|---|---|
-| B1 | VM `e2-standard-4` (4 vCPU, 16 GB), disco **200 GB SSD** | worker com concorrência real (M2) + Chromium + pico de extração |
-| B2 | Cloud SQL com **mais 1 vCPU** e retenção de backup de **30 dias** | M8: cópia diária fora da máquina, retida 30 dias |
-| B3 | Domínio definitivo (ex.: `revisao.revvo.com.br`) | — |
-| B4 | **Uma restauração completa executada e cronometrada**, com o número anotado | M8/M13. "Quanto tempo leva para voltar" é a pergunta do pior dia, e ela nunca foi respondida aqui |
+| B1 | VM para `e2-standard-2` (8 GB) ou maior | duas revisões simultâneas ficarem lentas, ou o alerta de memória disparar |
+| B2 | Banco sai da VM para **Cloud SQL** — uma linha (`DATABASE_URL`) | o banco passar de alguns GB, ou alta disponibilidade virar requisito |
+| B3 | Disco maior que 30 GB | o alerta de 80% disparar. Com retenção de 24 h, isso demora |
+| B4 | Domínio definitivo (ex.: `revisao.revvo.com.br`) | saída de homologação |
+| B5 | **Uma restauração completa executada e cronometrada** | antes de virar produção de verdade. "Quanto tempo leva para voltar" é a pergunta do pior dia, e ela nunca foi respondida aqui |
 
 **Região recomendada: `southamerica-east1` (São Paulo)** — o sistema processa conteúdo de
 cliente, e manter o dado no Brasil simplifica a conversa de LGPD. O trade-off é honesto:
@@ -102,10 +128,11 @@ verificação automática a cada push). Só estas mudam em relação ao padrão:
 |---|---|---|---|
 | `APP_ENV` | `homolog` ou `producao` | você | não |
 | `SECRET_KEY` | 64 caracteres aleatórios, **um por ambiente** | você gera: `python -c "import secrets; print(secrets.token_urlsafe(64))"` | **sim** |
-| `DATABASE_URL` | `postgresql+psycopg://usuario:senha@host:5432/scorm_review` | você | **sim** |
+| `DATABASE_URL` | `postgresql+psycopg://usuario:senha@localhost:5432/scorm_review` | você | **sim** |
 | `CELERY_BROKER_URL` / `CELERY_RESULT_BACKEND` | `redis://localhost:6379/0` | você | não |
 | `SCORM_TEMP_DIR` | caminho no disco de dados (ex.: `/var/lib/revvo/uploads`) | você | não |
 | `RETENCAO_RELATORIO_HORAS` | **24** (máximo aceito: 48) | já decidido | não |
+| `MAX_UPLOAD_BYTES` | **314572800** (300 MB) | já decidido | não |
 | `ANTHROPIC_API_KEY` | chave da conta da Revvo | **Igor** | **sim** |
 | `IA_PRECOS_USD` | tabela de preços, em JSON de uma linha | **Igor** | não |
 | `IA_TETO_USD_ANTHROPIC` | teto mensal (hoje US$ 50 em dev) | **Igor** | não |
@@ -125,9 +152,13 @@ Esta é a parte que economiza um dia de trabalho. Todos vêm de código já escr
    e **o HSTS não sai** — o critério de aceite do HTTPS falha sem nada parecer errado.
    Comando: `uvicorn app.main:app --host 127.0.0.1 --port 8000 --proxy-headers
    --forwarded-allow-ips=<IP do proxy>`, com o proxy enviando `X-Forwarded-Proto`.
-2. **O proxy precisa aceitar 1 GB de corpo.** `MAX_UPLOAD_BYTES=1073741824` é requisito de
-   produto (RF-005), e o nginx recusa em **1 MB** por padrão: `client_max_body_size 1100m`,
-   mais `proxy_read_timeout` e `proxy_send_timeout` folgados para o tempo de upload.
+2. **O proxy precisa aceitar o corpo do upload.** Em produção o sistema sobe com
+   `MAX_UPLOAD_BYTES=314572800` (300 MB), e o nginx recusa em **1 MB** por padrão:
+   `client_max_body_size 320m`, mais `proxy_read_timeout` e `proxy_send_timeout` folgados.
+   **O número saiu de medição, não de chute:** o maior material já processado tem
+   **147 MB** e a mediana é 0,1 MB — 300 MB dá o dobro de folga sobre o pior caso real. O
+   padrão do código continua sendo 1 GB; quem aperta é a variável de ambiente, então subir
+   o limite depois é uma linha, sem tocar em código.
 3. **`APP_ENV` fora de `dev` RECUSA subir com configuração quebrada** — de propósito
    (M19). O boot falha, com a lista inteira dos problemas, se: `SECRET_KEY` ausente ou com
    menos de 32 caracteres, `DATABASE_URL` apontando para SQLite, banco ou Redis
@@ -178,7 +209,7 @@ correspondente.
 | 6 | `curl -I http://<dominio>` | redireciona para `https://` |
 | 7 | `curl -I https://<dominio>` | traz `Strict-Transport-Security` (é o teste do item 1 da §5) |
 | 8 | Login pela tela, upload, revisão até o fim, download do pacote | funciona ponta a ponta |
-| 9 | Upload de um arquivo perto de 1 GB | aceito, sem 413 do proxy |
+| 9 | Upload de um arquivo de ~250 MB | aceito, sem 413 do proxy |
 | 10 | Dois uploads simultâneos | terminam em tempo próximo ao de um; nenhum apontamento duplicado |
 | 11 | `python -m scripts.verificar` na VM | todas as seções verdes |
 | 12 | Restaurar o backup num banco vazio e conferir as contagens | **cronometrado, com o número anotado** |
@@ -219,11 +250,25 @@ migrações, CSS, `.env` × `.env.example`, CI e tarefas agendadas — e diz qua
 
 ## 9. Sobre custo
 
-**Ordem de grandeza, para pedir a conta certa — não é cotação.** A configuração da Fase A
-(VM `e2-standard-2` + Cloud SQL `db-g1-small` + 100 GB SSD + IP estático) fica na casa de
-**US$ 100–150/mês** em São Paulo, e menos em `us-central1`. Quem fecha o número é você, na
-calculadora do GCP — preço de nuvem muda, e número desatualizado com cara de certo é pior
-que número nenhum.
+**Ordem de grandeza, para pedir a conta certa — não é cotação.** Confirme na calculadora do
+GCP: preço de nuvem muda, e número desatualizado com cara de certo é pior que número nenhum.
+
+| Item | São Paulo | us-central1 |
+|---|---|---|
+| VM `e2-medium` (2 vCPU, 4 GB) | ~US$ 36 | ~US$ 27 |
+| Disco 30 GB `pd-balanced` | ~US$ 5 | ~US$ 4 |
+| IP externo fixo | ~US$ 4 | ~US$ 4 |
+| Backup do banco no Cloud Storage (2 MB/dia) | < US$ 1 | < US$ 1 |
+| **Total** | **~US$ 45/mês** | **~US$ 35/mês** |
+
+**O que foi cortado do desenho inicial, e por quê:** Cloud SQL gerenciado (~US$ 40/mês)
+saiu porque o banco tem 2 MB e custaria mais que a VM inteira; a VM caiu de 8 GB para
+4 GB; e o disco, de 100 GB para 30 GB, porque com retenção de 24 h o material não se
+acumula. **De ~US$ 130 para ~US$ 45, sem perder funcionalidade.**
+
+Se a diretoria priorizar custo acima de "casa Google", um VPS comum (Hetzner, Vultr,
+DigitalOcean) com 4 GB sai por **US$ 12 a 25/mês** e roda isto sem diferença técnica — muda
+quem opera a máquina e onde o dado mora.
 
 **O custo de IA é separado e já é conhecido:** ~US$ 0,54 por revisão de texto e ~US$ 1,90
 numa revisão completa com telas (medido). O teto mensal por provedor é configurável e hoje
