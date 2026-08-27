@@ -40,6 +40,7 @@ da para fazer com ele. Ver `docs/requisitos/REQUISITOS-v2.3.md`.
 """
 
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -429,6 +430,163 @@ def main() -> int:
                    "(Browser.close + varredura por perfil), nao so o "
                    "lancador ja morto",
                    f"no inicio: {processos_no_inicio}; agora: {vivos}")
+
+    # --- 9. A varredura de orfaos, e a prova de que alguem a chama ----------
+    #
+    # Nasceu de uma falha INTERMITENTE em 2026-08-27: no giro com a maquina
+    # carregada sobraram tres perfis, e no giro seguinte, zero. O conserto tem
+    # duas metades e as duas precisam de trava propria — a remocao paciente
+    # (que reduz a corrida) e a varredura (que garante estado estacionario,
+    # porque corrida perdida sempre pode acontecer).
+    #
+    # Roda em QUALQUER maquina: nao abre navegador nenhum.
+    print("\n9. Varredura de perfis orfaos (2026-08-27)")
+
+    import time as _time
+
+    raiz_temp = tempfile.gettempdir()
+
+    # 9a. Perfil VELHO sai; perfil NOVO fica.
+    #
+    # A segunda metade e a que importa mais: a varredura roda em processo
+    # qualquer (API, worker, teste), e apagar o perfil de um renderizador VIVO
+    # em paralelo trocaria um vazamento por uma captura quebrada no meio.
+    velho = tempfile.mkdtemp(prefix=renderizador.PREFIXO_PERFIL, dir=raiz_temp)
+    novo = tempfile.mkdtemp(prefix=renderizador.PREFIXO_PERFIL, dir=raiz_temp)
+    alheio = tempfile.mkdtemp(prefix="nao_e_perfil_de_render_", dir=raiz_temp)
+    with open(os.path.join(velho, "Preferences"), "w", encoding="utf-8") as f:
+        f.write("{}")  # perfil real tem conteudo; rmtree tem de levar a arvore
+    antigo_em_segundos = _time.time() - 7200  # 2 h
+    os.utime(velho, (antigo_em_segundos, antigo_em_segundos))
+
+    saiu = renderizador.varrer_perfis_orfaos()
+    checar(not os.path.isdir(velho),
+           "perfil orfao VELHO (2 h) e removido pela varredura",
+           f"removidas={saiu}")
+    checar(os.path.isdir(novo),
+           "perfil RECEM-criado NAO e removido — pode ser o de um "
+           "renderizador rodando em paralelo, e apagar troca vazamento por "
+           "captura quebrada")
+    checar(os.path.isdir(alheio),
+           "pasta que nao tem o prefixo de perfil nao e tocada")
+
+    # 9b. A idade e configuravel, e com idade zero o novo TAMBEM sai — prova
+    #     que o que segurou o perfil novo acima foi a REGRA DE IDADE, e nao
+    #     um acidente (varredura que nao removesse nada passaria em 9a).
+    renderizador.varrer_perfis_orfaos(idade_minima_s=0)
+    checar(not os.path.isdir(novo),
+           "com idade minima zero o perfil novo tambem sai — logo foi a "
+           "regra de idade que o protegeu, nao uma varredura inerte")
+    for pasta in (velho, novo, alheio):
+        shutil.rmtree(pasta, ignore_errors=True)
+
+    # 9c. A remocao paciente devolve o que aconteceu.
+    pasta = tempfile.mkdtemp(prefix=renderizador.PREFIXO_PERFIL)
+    checar(renderizador._remover_perfil(pasta) and not os.path.isdir(pasta),
+           "_remover_perfil apaga e confirma que apagou")
+
+    # 9d. E ALGUEM CHAMA a varredura no caminho real.
+    #
+    # Esta e a trava contra o defeito predileto deste projeto: capacidade
+    # construida sem consumidor (o `progresso.tocar()` sem chamador, o
+    # `REVISAO_REPROCESSAR` orfao no enum, o `GET /revisoes` que a tela nunca
+    # chamava). Uma varredura perfeita que ninguem invoca deixa o vazamento
+    # exatamente onde estava, e todas as verificacoes acima ficam verdes.
+    #
+    # Nao usa grep de fonte: tres mutacoes deste projeto passaram verdes
+    # contra grep. Aqui a varredura e SUBSTITUIDA por uma espia e o boot e
+    # forcado a falhar (executavel que morre), o que exercita o __enter__ de
+    # verdade sem exigir navegador nenhum.
+    chamadas = []
+    original_varrer = renderizador.varrer_perfis_orfaos
+    original_caminho = renderizador.caminho_do_edge
+    try:
+        renderizador.varrer_perfis_orfaos = lambda *a, **k: chamadas.append(1)
+        renderizador.caminho_do_edge = lambda: sys.executable
+        try:
+            with renderizador._Navegador():
+                pass
+        except renderizador.ErroRenderizacao:
+            pass
+        checar(len(chamadas) == 1,
+               "o __enter__ CHAMA a varredura antes de subir o navegador — "
+               "varredura sem chamador deixaria o vazamento intacto com "
+               "tudo verde acima",
+               f"chamadas={len(chamadas)}")
+    finally:
+        renderizador.varrer_perfis_orfaos = original_varrer
+        renderizador.caminho_do_edge = original_caminho
+
+    # 9e. O RECUO PROGRESSIVO, com a corrida reproduzida em vez de deduzida.
+    #
+    # A causa real do vermelho intermitente de 2026-08-27: o `taskkill` volta
+    # antes de o Windows liberar os arquivos da familia recem-morta, e a
+    # espera unica de 0,5 s perdia a corrida sob carga. Deduzir isso e facil;
+    # o que este projeto aprendeu no arnes do M14 e que *alarme intermitente
+    # nao se explica por plausibilidade, se captura*.
+    #
+    # Aqui a corrida e FABRICADA: uma thread segura um arquivo aberto dentro
+    # do perfil e o solta depois de 1,2 s — mais que a espera antiga (0,5 s) e
+    # menos que a nova (ate 3,7 s). No Windows arquivo aberto impede o
+    # rmtree, entao a remocao SO pode terminar depois da soltura.
+    if os.name != "nt":
+        pular("recuo progressivo da remocao",
+              "arquivo aberto so bloqueia rmtree no Windows")
+    else:
+        import threading as _threading
+
+        pasta = tempfile.mkdtemp(prefix=renderizador.PREFIXO_PERFIL)
+        travado = os.path.join(pasta, "Cookies")
+        punho = open(travado, "w", encoding="utf-8")
+        punho.write("segurando")
+
+        def _soltar():
+            _time.sleep(1.2)
+            punho.close()
+
+        soltador = _threading.Thread(target=_soltar, daemon=True)
+        soltador.start()
+
+        inicio = _time.monotonic()
+        saiu = renderizador._remover_perfil(pasta)
+        gasto = _time.monotonic() - inicio
+        soltador.join(timeout=5)
+
+        checar(saiu and not os.path.isdir(pasta),
+               "perfil com arquivo TRAVADO por 1,2 s ainda e removido — a "
+               "corrida perdida era a causa do vermelho intermitente",
+               f"saiu={saiu} gasto={gasto:.1f}s")
+        checar(gasto >= 1.0,
+               "e a remocao de fato INSISTIU (levou mais de 1 s), em vez de "
+               "ter passado por acaso num diretorio ja livre",
+               f"gasto={gasto:.1f}s")
+        shutil.rmtree(pasta, ignore_errors=True)
+
+        # O contraste que da sentido ao numero: com a espera ANTIGA (uma
+        # tentativa e 0,5 s) a mesma corrida e PERDIDA. Sem esta metade, o
+        # teste acima passaria igual com qualquer espera, e nao se saberia se
+        # o recuo progressivo faz diferenca.
+        pasta2 = tempfile.mkdtemp(prefix=renderizador.PREFIXO_PERFIL)
+        punho2 = open(os.path.join(pasta2, "Cookies"), "w", encoding="utf-8")
+        punho2.write("segurando")
+        soltador2 = _threading.Thread(
+            target=lambda: (_time.sleep(1.2), punho2.close()), daemon=True
+        )
+        soltador2.start()
+        antigas = renderizador.ESPERAS_REMOCAO_PERFIL
+        try:
+            renderizador.ESPERAS_REMOCAO_PERFIL = (0.0, 0.5)
+            perdeu = not renderizador._remover_perfil(pasta2)
+        finally:
+            renderizador.ESPERAS_REMOCAO_PERFIL = antigas
+        soltador2.join(timeout=5)
+        checar(perdeu,
+               "com a espera ANTIGA (0,5 s, uma tentativa) a MESMA corrida e "
+               "perdida — e o que prova que o recuo progressivo importa",
+               "se esta falhar, a maquina liberou o arquivo rapido demais e "
+               "o contraste deixou de medir algo")
+        shutil.rmtree(pasta2, ignore_errors=True)
+
 
     print("\n" + "=" * 70)
     total = _ok + len(_falhas)

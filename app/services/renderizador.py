@@ -86,6 +86,100 @@ _CAMINHOS_EDGE = (
 LARGURA = int(os.getenv("RENDER_LARGURA", "1366"))
 ALTURA = int(os.getenv("RENDER_ALTURA", "768"))
 
+# Prefixo do perfil descartavel. Uma constante, e nao a string repetida, porque
+# tres lugares dependem de ela ser a MESMA: quem cria (`mkdtemp`), quem mata a
+# familia por linha de comando e quem varre orfaos.
+PREFIXO_PERFIL = "render_edge_"
+
+# Esperas entre as tentativas de remover o perfil (segundos, cumulativas).
+#
+# Nasceu de uma falha INTERMITENTE do testar_renderizador em 2026-08-27: no
+# giro em que a maquina estava carregada (a suite inteira instrumentada, o
+# script levando 118 s em vez de 85 s) sobraram tres perfis; no giro seguinte,
+# zero. A causa nao e o `taskkill` falhar — e ele VOLTAR antes de o Windows
+# liberar os arquivos da familia recem-morta. Espera unica de 0,5 s acerta o
+# caso comum e perde justamente quando a maquina esta ocupada, que e quando o
+# worker de producao tambem vai estar.
+#
+# Recuo progressivo em vez de uma espera longa: o caso comum sai na primeira
+# tentativa, sem custo, e o caso ruim tem ~3,7 s de folga em vez de 0,5.
+ESPERAS_REMOCAO_PERFIL = (0.0, 0.2, 0.5, 1.0, 2.0)
+
+# Idade minima para um perfil ser considerado orfao pela varredura.
+#
+# 1 h e MUITO maior que qualquer sessao de captura legitima (o teto por tela e
+# TIMEOUT_TELA, 30 s), e o numero e conservador de proposito: a varredura roda
+# em processo qualquer — API, worker, teste — e nao pode apagar o perfil VIVO
+# de um renderizador rodando em paralelo. Mesma convencao do
+# LIMPEZA_IDADE_MINIMA_PASTA_MINUTOS do limpeza.py, e pelo mesmo motivo.
+IDADE_MINIMA_PERFIL_ORFAO_S = float(
+    os.getenv("RENDER_IDADE_ORFAO_S", "3600")
+)
+
+
+def _remover_perfil(caminho: str) -> bool:
+    """
+    Apaga o perfil descartavel, insistindo com recuo progressivo.
+
+    Devolve se a pasta saiu. O chamador registra o que nao saiu — perfil
+    orfao SILENCIOSO foi o defeito de 2026-08-16 (674 processos e 13,9 GB
+    acumulados), e voltar a esconder isso seria desfazer aquele conserto.
+    """
+    for espera in ESPERAS_REMOCAO_PERFIL:
+        if espera:
+            time.sleep(espera)
+        shutil.rmtree(caminho, ignore_errors=True)
+        if not os.path.isdir(caminho):
+            return True
+    return False
+
+
+def varrer_perfis_orfaos(idade_minima_s: float | None = None) -> int:
+    """
+    Remove perfis `render_edge_*` velhos deixados por execucoes anteriores.
+
+    Existe porque a remocao no fechamento, por mais paciente que seja, e uma
+    corrida que se pode perder — e sem varredura NAO HA estado estacionario:
+    o que escapa fica para sempre. No Windows o `%TEMP%` e limpo de vez em
+    quando pelo proprio sistema; num Linux o `/tmp` depende de politica da
+    maquina, e a VM de producao roda captura em toda revisao de SCORM.
+
+    So toca pasta mais velha que `idade_minima_s` (1 h por padrao): a
+    varredura roda em qualquer processo, e apagar o perfil de um renderizador
+    VIVO em paralelo trocaria um vazamento por uma captura quebrada.
+
+    Nunca levanta: limpeza que derruba a revisao do cliente e pior que a
+    sujeira que ela remove. Devolve quantas pastas sairam.
+    """
+    if idade_minima_s is None:
+        idade_minima_s = IDADE_MINIMA_PERFIL_ORFAO_S
+    temporaria = tempfile.gettempdir()
+    limite = time.time() - idade_minima_s
+    removidas = 0
+    try:
+        nomes = os.listdir(temporaria)
+    except OSError:  # pragma: no cover - TEMP ilegivel nao e problema daqui
+        return 0
+    for nome in nomes:
+        if not nome.startswith(PREFIXO_PERFIL):
+            continue
+        caminho = os.path.join(temporaria, nome)
+        try:
+            if not os.path.isdir(caminho):
+                continue
+            if os.path.getmtime(caminho) > limite:
+                continue  # pode estar em uso agora
+        except OSError:
+            continue
+        shutil.rmtree(caminho, ignore_errors=True)
+        if not os.path.isdir(caminho):
+            removidas += 1
+    if removidas:
+        logger.info(
+            "Varredura removeu %d perfil(is) orfao(s) de captura.", removidas
+        )
+    return removidas
+
 # Espera depois do `load` antes de capturar. Animacao de entrada e fonte web
 # chegam DEPOIS do evento de carga; capturar na hora pega a tela a meio
 # caminho, e meia tela vira achado falso.
@@ -162,11 +256,18 @@ class _Navegador:
                 "tela nao pode ser feita."
             )
 
+        # Varre o que execucoes anteriores deixaram para tras ANTES de criar o
+        # proprio perfil (2026-08-27). Sem isto nao ha estado estacionario: a
+        # remocao no fechamento e uma corrida, e o que escapa fica para
+        # sempre. Roda aqui, e nao no fechamento, porque no fechamento o
+        # perfil desta instancia ainda e novo demais para a regra de idade.
+        varrer_perfis_orfaos()
+
         porta = _porta_livre()
         # Perfil descartavel: sem ele o Edge reaproveita o perfil do usuario,
         # herda sessao, extensao e cookie — e um curso poderia aparecer logado
         # como a pessoa que instalou o navegador.
-        self._perfil = tempfile.mkdtemp(prefix="render_edge_")
+        self._perfil = tempfile.mkdtemp(prefix=PREFIXO_PERFIL)
 
         # Falha daqui em diante NAO pode vazar: excecao dentro do __enter__
         # nao dispara __exit__ nenhum (protocolo de context manager), e foi
@@ -311,18 +412,17 @@ class _Navegador:
             self._proc = None
 
         if self._perfil:
-            # A primeira tentativa pode perder a corrida com o SO liberando
-            # os arquivos da familia recem-morta; espera curta e segunda
-            # tentativa resolvem o caso comum. Se ainda assim ficar, o log
-            # acusa — perfil orfao silencioso foi o defeito original.
-            shutil.rmtree(self._perfil, ignore_errors=True)
-            if os.path.isdir(self._perfil):
-                time.sleep(0.5)
-                shutil.rmtree(self._perfil, ignore_errors=True)
-            if os.path.isdir(self._perfil):
+            # O `taskkill` acima VOLTA antes de o Windows liberar os arquivos
+            # da familia recem-morta, entao a remocao e uma corrida. A espera
+            # unica de 0,5 s que existia aqui acertava o caso comum e perdia
+            # sob carga — exatamente o giro em que o testar_renderizador
+            # ficou vermelho em 2026-08-27, com a maquina ocupada. O recuo
+            # progressivo cobre o caso ruim sem cobrar nada do comum.
+            if not _remover_perfil(self._perfil):
                 logger.warning(
                     "Perfil descartavel do navegador nao pode ser removido: "
-                    "%s", self._perfil,
+                    "%s (a varredura do proximo boot cuida dele)",
+                    self._perfil,
                 )
             self._perfil = None
 
