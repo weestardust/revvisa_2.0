@@ -34,7 +34,9 @@ todo atributo de modulo mexidos aqui sao salvos e restaurados no `finally`.
 import contextlib
 import io
 import os
+import shutil
 import sqlite3
+import subprocess
 import sys
 import tempfile
 
@@ -322,6 +324,133 @@ def teste_copia_externa() -> None:
                 os.environ[nome] = valor
 
 
+def _rodar_script(args: list[str], banco: str, extra: dict) -> subprocess.CompletedProcess:
+    """Roda um script do projeto contra um banco DESCARTAVEL, em subprocesso.
+
+    Subprocesso e nao import: a guarda de ambiente do `inicializar.py` decide
+    no boot, e importar o modulo neste processo carregaria o `app` com o
+    `.env` desta maquina — a armadilha do `testar_parecer`.
+    """
+    env = dict(os.environ)
+    env["DATABASE_URL"] = "sqlite:///" + banco.replace("\\", "/")
+    env.update(extra)
+    return subprocess.run(
+        [sys.executable, "-m"] + args, cwd=RAIZ, env=env,
+        capture_output=True, text=True, encoding="utf-8", errors="replace",
+    )
+
+
+def teste_primeiro_admin() -> None:
+    """
+    Um ambiente novo tem como criar o primeiro acesso — e nao pela porta errada.
+
+    Defeito de origem (2026-08-27, levantamento de prontidao): a UNICA forma
+    de criar usuario era o `scripts/inicializar.py`, que e o semeador de
+    DESENVOLVIMENTO — senha fixa `Admin@123` publicada neste repositorio,
+    mais cliente, projeto e regras ficticios. Isso falhava nos dois sentidos
+    num servidor: sem rodar nada, NINGUEM faz login no dia do lancamento;
+    rodando aquilo, uma maquina exposta na internet nasce com credencial
+    conhecida e "Cliente Demonstracao" ao lado dos clientes reais.
+
+    Nao era teorico: o achado N.5 (2026-08-04) encontrou as senhas de
+    semeadura AINDA VALIDAS dez dias depois, numa conta AdminGlobal ativa e
+    anotadas num arquivo sincronizado na nuvem.
+
+    Tudo aqui roda contra um banco descartavel — o `scorm_review.db` desta
+    maquina nao e tocado.
+    """
+    print("\n5. O primeiro admin de um ambiente novo (2026-08-27)")
+    pasta = tempfile.mkdtemp(prefix="teste_primeiro_admin_")
+    banco = os.path.join(pasta, "descartavel.db")
+    senha = "uma-senha-longa-o-bastante"
+    try:
+        # 5a. O semeador de dev RECUSA fora de dev, e aponta a alternativa.
+        r = _rodar_script(["scripts.inicializar"], banco, {"APP_ENV": "producao"})
+        saida = r.stdout + r.stderr
+        checar(r.returncode != 0,
+               "inicializar.py RECUSA rodar com APP_ENV=producao — a senha "
+               "fixa dele esta publicada no repositorio",
+               f"exit={r.returncode}")
+        checar("criar_admin" in saida,
+               "e a recusa APONTA a alternativa, em vez de so barrar — "
+               "sem caminho, quem provisiona roda o semeador assim mesmo")
+        checar(not os.path.exists(banco),
+               "a recusa acontece ANTES de criar banco ou semear qualquer "
+               "coisa")
+
+        # 5b. A assimetria do MOD-1/M19: valor errado nao cai em dev.
+        r = _rodar_script(["scripts.inicializar"], banco, {"APP_ENV": "prod"})
+        checar(r.returncode != 0,
+               "APP_ENV=prod (valor errado) tambem recusa — cair em dev por "
+               "silencio desligaria a guarda onde ela mais importa")
+
+        # 5c. O caminho certo cria o admin, e a senha NAO aparece na saida.
+        r = _rodar_script(
+            ["scripts.criar_admin", "--email", "Igor@Revvo.com.BR",
+             "--senha-env", "SENHA_DO_TESTE"],
+            banco, {"APP_ENV": "producao", "SENHA_DO_TESTE": senha},
+        )
+        saida = r.stdout + r.stderr
+        checar(r.returncode == 0, "criar_admin cria o administrador", saida[-300:])
+        checar(senha not in saida,
+               "e a senha NAO aparece na saida — saida de deploy vira anexo "
+               "de chamado")
+
+        # 5d. A regra de senha e a MESMA da tela: uma so, senao o elo fraco
+        #     decide qual vale.
+        r = _rodar_script(
+            ["scripts.criar_admin", "--email", "curto@revvo.com.br",
+             "--senha-env", "SENHA_DO_TESTE"],
+            banco, {"APP_ENV": "producao", "SENHA_DO_TESTE": "abc"},
+        )
+        checar(r.returncode != 0,
+               "senha curta e recusada, pela mesma regra do Cadastro "
+               "(SENHA_MINIMA vem do modulo do Admin)")
+
+        # 5e. Rodar de novo NAO troca a senha de quem ja entra.
+        r = _rodar_script(
+            ["scripts.criar_admin", "--email", "igor@revvo.com.br",
+             "--senha-env", "SENHA_DO_TESTE"],
+            banco, {"APP_ENV": "producao", "SENHA_DO_TESTE": "outra-senha-diferente"},
+        )
+        checar(r.returncode == 0 and "ja existe" in r.stdout,
+               "rodar de novo e idempotente e nao troca senha em silencio",
+               r.stdout[-200:])
+
+        # 5f. O que ficou no banco: so o admin, com a senha certa, e a trilha.
+        from sqlalchemy import create_engine, select
+        from sqlalchemy.orm import Session
+
+        from app.core.security import verificar_senha
+        from app.db.models import LogAuditoria, Usuario
+
+        url = "sqlite:///" + banco.replace("\\", "/")
+        with Session(create_engine(url)) as db:
+            usuarios = db.execute(select(Usuario)).scalars().all()
+            checar(len(usuarios) == 1,
+                   "so o administrador foi criado — nenhum cliente, projeto "
+                   "ou regra ficticia entrou no catalogo",
+                   f"usuarios={[u.email for u in usuarios]}")
+            u = usuarios[0]
+            checar(u.email == "igor@revvo.com.br",
+                   "o e-mail e normalizado para minusculas, como na tela")
+            checar(verificar_senha(senha, u.senha_hash),
+                   "a senha ESCOLHIDA e a que vale")
+            checar(not verificar_senha("outra-senha-diferente", u.senha_hash),
+                   "e a segunda execucao nao trocou a senha por baixo")
+            checar(not verificar_senha("Admin@123", u.senha_hash),
+                   "a senha fixa do semeador de dev NAO abre esta conta")
+
+            logs = db.execute(select(LogAuditoria)).scalars().all()
+            checar(len(logs) == 1 and logs[0].recurso == f"usuario:{u.id}",
+                   "a criacao do primeiro acesso entra na trilha de auditoria",
+                   f"logs={[(l.acao.value, l.recurso) for l in logs]}")
+            checar(senha not in (logs[0].detalhe or ""),
+                   "e a trilha registra o ATO, nunca o valor da credencial")
+    finally:
+        shutil.rmtree(pasta, ignore_errors=True)
+
+
 def main() -> int:
     print("=" * 70)
     print("OPERACAO AGENDADA: RETENCAO E BACKUP FORA DA MAQUINA (M12 + M8)")
@@ -331,6 +460,7 @@ def main() -> int:
     teste_alvos_bat()
     teste_copia_externa()
     teste_modo_lido_nao_afirmado()
+    teste_primeiro_admin()
 
     print("\n" + "=" * 70)
     if _falhas:

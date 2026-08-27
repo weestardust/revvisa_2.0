@@ -145,6 +145,34 @@ verificação automática a cada push). Só estas mudam em relação ao padrão:
 **A URL do banco tem uma pegadinha:** o driver é **psycopg v3**, então o prefixo é
 `postgresql+psycopg://`. `postgresql+psycopg2://` **não** é intercambiável e falha no boot.
 
+### 4.1 Criar o primeiro administrador (senão ninguém entra)
+
+Depois do `alembic upgrade head`, o banco está com o esquema pronto e **sem
+nenhum usuário**. Um passo, uma vez por ambiente:
+
+```bash
+python -m scripts.criar_admin --email igor@revvo.com.br
+```
+
+Ele pede a senha no terminal (sem eco, com confirmação), aplica a mesma regra
+de senha da tela de Cadastro, registra a criação na trilha de auditoria e
+**não exibe a senha em lugar nenhum** — nem na saída, nem no log. Para um
+pipeline automatizado, `--senha-env NOME_DA_VARIAVEL` lê de variável de
+ambiente; **não há** `--senha` por argumento, de propósito: argumento fica no
+histórico do shell, no `ps` da máquina e no log do deploy.
+
+**Não rode `python -m scripts.inicializar` num servidor.** Ele é o semeador de
+desenvolvimento: senha fixa publicada neste repositório, mais um cliente, um
+projeto e quatro regras fictícias que cairiam no catálogo ao lado dos clientes
+reais. Desde 2026-08-27 ele **recusa** rodar com `APP_ENV` diferente de `dev`
+e aponta o comando acima — mas o motivo de recusar é este, e vale saber.
+
+Os demais usuários (a equipe de conteúdo) entram pela tela de **Cadastro**,
+com auditoria. Lembre-se de **vincular cada pessoa ao projeto**: sem vínculo o
+usuário recebe 404 ao enviar material, que é o comportamento correto do
+sistema e parece defeito.
+
+
 ---
 
 ## 5. Sete detalhes que quebram o deploy — e não são óbvios
@@ -225,7 +253,7 @@ migrações, CSS, `.env` × `.env.example`, CI e tarefas agendadas — e diz qua
 | Quem | Entrega |
 |---|---|
 | **Você (infra)** | tudo da §3; os units systemd; o proxy com TLS; as tarefas agendadas; o pipeline de deploy (`git pull` → `pip install -r requirements.txt` → `alembic upgrade head` → reiniciar serviços); os acessos do item A12 |
-| **Igor / Revvo** | acesso ao repositório privado; as chaves de IA e a tabela de preços; a decisão de domínio; a conta GCP e a aprovação de custo; o teste de aceite dos itens 8–10 |
+| **Igor / Revvo** | rodar `scripts.criar_admin` uma vez (§4.1) e cadastrar a equipe; acesso ao repositório privado; as chaves de IA e a tabela de preços; a decisão de domínio; a conta GCP e a aprovação de custo; o teste de aceite dos itens 8–10 |
 | **Já pronto no código — não refazer** | Postgres (migrações testadas contra PostgreSQL 16 real a cada push), `/health` e `/ready`, HSTS e os 4 cabeçalhos de defesa, validação de boot, retenção em horas, backup verificado no destino, limpeza agendável, log com `release=`, aplicação única sob concorrência |
 
 ---

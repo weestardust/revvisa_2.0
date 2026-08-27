@@ -67,7 +67,56 @@ def _obter_ou_criar_usuario(db, email: str, senha: str, role: RoleUsuario) -> Us
     return usuario
 
 
+
+def _recusar_fora_de_dev() -> None:
+    """
+    Este script so roda em DESENVOLVIMENTO. Guarda, nao comentario.
+
+    Ate 2026-08-27 a unica protecao era a frase "Nunca use este script em
+    producao" na docstring — e este era, ao mesmo tempo, o UNICO caminho
+    existente para criar o primeiro usuario de um ambiente novo. Ou seja: a
+    documentacao proibia exatamente o que a falta de alternativa obrigava.
+    Quem provisiona o servidor rodaria isto, e a maquina exposta na internet
+    nasceria com `admin@revvo.com.br` / `Admin@123` (senha publicada neste
+    repositorio) mais um "Cliente Demonstracao" no catalogo ao lado dos
+    clientes reais.
+
+    O achado N.5 (2026-08-04) ja tinha mostrado o custo desta familia: as
+    senhas de semeadura seguiam VALIDAS dez dias depois, numa conta
+    AdminGlobal ativa.
+
+    A alternativa agora existe e e apontada aqui: `scripts/criar_admin.py`,
+    que pede a senha e nao semeia nada ficticio.
+
+    A assimetria e a mesma do MOD-1/M19, e ela e deliberada: ausencia de
+    APP_ENV vale como `dev` (e o caso da maquina de quem programa e da CI),
+    e QUALQUER valor diferente de `dev` recusa. Um `APP_ENV=prod` digitado
+    errado nao pode cair em dev por silencio — seria justamente o ambiente em
+    que a semeadura ficticia custa mais.
+    """
+    from app.core.ambiente import ambiente, e_dev
+
+    if e_dev():
+        return
+    print("=" * 70)
+    print(f"RECUSADO: APP_ENV={ambiente()!r} nao e ambiente de desenvolvimento.")
+    print("=" * 70)
+    print()
+    print("Este script semeia dados de DEMONSTRACAO e usa senha fixa,")
+    print("publicada no repositorio. Ele existe para a maquina de quem")
+    print("programa, nao para um servidor.")
+    print()
+    print("Para criar o primeiro administrador de um ambiente de verdade:")
+    print()
+    print("    python -m scripts.criar_admin --email voce@revvo.com.br")
+    print()
+    print("Ele pede a senha no terminal (sem eco), nao a registra em lugar")
+    print("nenhum e nao cria cliente, projeto nem regra ficticios.")
+    raise SystemExit(2)
+
+
 def main() -> None:
+    _recusar_fora_de_dev()
     print("\n[1/4] Criando as tabelas do banco...")
     init_db()
     print("  ok")
