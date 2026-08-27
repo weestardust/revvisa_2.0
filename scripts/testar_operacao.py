@@ -132,6 +132,94 @@ def teste_alvos_bat() -> None:
            linha_exec)
 
 
+def teste_modo_lido_nao_afirmado() -> None:
+    """
+    O modo da limpeza e LIDO da tarefa, e o diagnostico repete o que leu.
+
+    Defeito de origem (2026-08-27): a secao 11 do `verificar.py` imprimia a
+    frase FIXA "limpeza em modo RELATORIO" enquanto a tarefa real desta
+    maquina passava `--aplicar` — e o log daquela manha registrava 19
+    revisoes apagadas de verdade, com os apontamentos do banco caindo de
+    2.230 para 1.882. Em producao, com retencao de 24 h, a diferenca entre as
+    duas leituras e "nada e apagado" contra "material de cliente e apagado
+    todos os dias".
+
+    A trava NAO e grep de fonte: procurar a string "RELATORIO" no arquivo
+    ficaria verde com a frase de volta em qualquer outro lugar, e este
+    projeto tem tres mutacoes que passaram verdes exatamente assim. O que
+    esta secao exige e COMPORTAMENTO — dois modos diferentes tem de produzir
+    SAIDAS diferentes. Texto chumbado imprime o mesmo nos dois e cai aqui.
+    E a mesma tecnica da secao 4c do `testar_falhas`, pelo mesmo motivo.
+    """
+    print("\n4. O modo da limpeza e lido da tarefa, nao afirmado (2026-08-27)")
+    from scripts import agendar, verificar
+
+    original_acao = agendar._acao_da_tarefa
+    original_estado = agendar.estado_atual
+    original_modo = agendar.modo_da_limpeza
+    try:
+        # 1) A leitura em si: a acao REAL da tarefa decide o modo.
+        agendar._acao_da_tarefa = lambda nome: '"C:\\x\\limpeza.bat" --aplicar'
+        checar(agendar.modo_da_limpeza()[0] == agendar.MODO_APAGA,
+               "acao com --aplicar e lida como modo APAGA")
+
+        agendar._acao_da_tarefa = lambda nome: '"C:\\x\\limpeza.bat"'
+        checar(agendar.modo_da_limpeza()[0] == agendar.MODO_RELATORIO,
+               "acao sem --aplicar e lida como modo RELATORIO")
+
+        # 2) O terceiro estado, e o motivo de ele existir: nao poder ler NAO
+        #    e o mesmo que estar em relatorio. Dobrar um no outro
+        #    reconstruiria o defeito original, so com outra frase.
+        agendar._acao_da_tarefa = lambda nome: None
+        modo, _ = agendar.modo_da_limpeza()
+        checar(modo not in (agendar.MODO_APAGA, agendar.MODO_RELATORIO),
+               "tarefa ilegivel NAO e reportada como relatorio nem como "
+               "apaga — sao TRES estados",
+               f"modo={modo!r}")
+
+        # 3) O diagnostico REPETE o que leu. Duas saidas capturadas, e a
+        #    exigencia e que sejam diferentes entre si.
+        agendar.estado_atual = lambda: {
+            n: "criada" for n in (agendar._BACKUP[0], agendar._LIMPEZA[0])
+        }
+        saidas = {}
+        for modo_forcado in (agendar.MODO_APAGA, agendar.MODO_RELATORIO):
+            agendar.modo_da_limpeza = (
+                lambda m=modo_forcado: (m, "acao de mentira")
+            )
+            buffer = io.StringIO()
+            with contextlib.redirect_stdout(buffer):
+                verificar.verificar_tarefas_agendadas()
+            saidas[modo_forcado] = buffer.getvalue()
+
+        checar(saidas[agendar.MODO_APAGA] != saidas[agendar.MODO_RELATORIO],
+               "a secao 11 imprime textos DIFERENTES para APAGA e para "
+               "RELATORIO — texto fixo cai aqui, que era o defeito original")
+        checar("APAGA" in saidas[agendar.MODO_APAGA],
+               "no modo APAGA o diagnostico diz que a limpeza APAGA")
+        # O modo relatorio pode CITAR o comando `--limpeza-aplicar` (e a
+        # instrucao de como ligar); o que ele nao pode e ALEGAR que apaga.
+        checar("APAGA" not in saidas[agendar.MODO_RELATORIO].replace(
+                   "--limpeza-aplicar", ""),
+               "e no modo RELATORIO ele nao alega que apaga",
+               saidas[agendar.MODO_RELATORIO])
+
+        # 4) O terceiro estado tambem chega ao diagnostico, sem virar palpite.
+        agendar.modo_da_limpeza = lambda: ("sem como consultar", "schtasks mudo")
+        buffer = io.StringIO()
+        with contextlib.redirect_stdout(buffer):
+            verificar.verificar_tarefas_agendadas()
+        texto = buffer.getvalue()
+        checar("LER" in texto or "ler o modo" in texto,
+               "quando nao consegue ler, o diagnostico DIZ que nao leu em "
+               "vez de afirmar um modo",
+               texto)
+    finally:
+        agendar._acao_da_tarefa = original_acao
+        agendar.estado_atual = original_estado
+        agendar.modo_da_limpeza = original_modo
+
+
 def _banco_valido(caminho: str) -> None:
     con = sqlite3.connect(caminho)
     try:
@@ -242,6 +330,7 @@ def main() -> int:
     teste_agendamento()
     teste_alvos_bat()
     teste_copia_externa()
+    teste_modo_lido_nao_afirmado()
 
     print("\n" + "=" * 70)
     if _falhas:

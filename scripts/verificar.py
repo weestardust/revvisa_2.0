@@ -588,7 +588,12 @@ def verificar_tarefas_agendadas() -> bool:
     """
     print("\n11. TAREFAS AGENDADAS (M12 retencao + M8 backup)")
     try:
-        from scripts.agendar import estado_atual
+        from scripts.agendar import (
+            MODO_APAGA,
+            MODO_RELATORIO,
+            estado_atual,
+            modo_da_limpeza,
+        )
     except Exception as e:  # pragma: no cover - import quebrado e falha real
         print(f"{VERMELHO} scripts/agendar.py nao importa: {e}")
         return False
@@ -605,9 +610,31 @@ def verificar_tarefas_agendadas() -> bool:
             print(f"{VERMELHO} {nome}: {estado}")
             print("           -> rode: python -m scripts.agendar --aplicar")
     if tudo_ok:
-        print("           logs em C:\\revvo-dados\\logs\\ (limpeza em modo")
-        print("           RELATORIO; trocar para --aplicar e decisao do")
-        print("           responsavel apos a semana de relatorios)")
+        # O MODO da limpeza e LIDO da tarefa, nunca afirmado (2026-08-27).
+        #
+        # Ate esta data as tres linhas abaixo eram uma frase fixa dizendo
+        # "limpeza em modo RELATORIO" — e a tarefa desta maquina passava
+        # `--aplicar` havia dias: o log daquela manha registrava 19 revisoes
+        # apagadas de verdade. Em producao a retencao e de 24 h, e a
+        # diferenca entre as duas leituras e "nada e apagado" contra
+        # "material de cliente e apagado todos os dias".
+        modo, detalhe = modo_da_limpeza()
+        print("           logs em C:\\revvo-dados\\logs\\")
+        if modo == MODO_APAGA:
+            print(f"{VERDE} limpeza em modo APAGA: ela remove material de")
+            print("           cliente de verdade, todos os dias as 03:30.")
+            print("           -> confira o que saiu: limpeza.log")
+        elif modo == MODO_RELATORIO:
+            print(f"{VERDE} limpeza em modo RELATORIO: registra o que")
+            print("           apagaria e nao apaga nada. Ligar o modo real e")
+            print("           decisao do responsavel, depois da semana de")
+            print("           relatorios: python -m scripts.agendar")
+            print("              --aplicar --limpeza-aplicar")
+        else:
+            # Nao poder ler NAO e o mesmo que estar em relatorio. Dobrar um
+            # no outro reconstruiria exatamente o defeito de 2026-08-27.
+            print(f"{AVISO} nao foi possivel LER o modo da limpeza")
+            print(f"           ({detalhe}) — o modo nao esta sendo afirmado.")
     return tudo_ok
 
 

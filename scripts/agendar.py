@@ -37,10 +37,18 @@ nao duplica nada.
 
 import argparse
 import os
+import re
 import subprocess
 import sys
 
 RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+# Os tres estados que `modo_da_limpeza` pode devolver. Sao TRES e nao dois de
+# proposito: "nao consegui ler" nao pode ser dobrado em nenhum dos outros —
+# afirmar "modo relatorio" sem ter lido a tarefa foi exatamente o defeito
+# corrigido em 2026-08-27 (ver a docstring da funcao).
+MODO_APAGA = "apaga"
+MODO_RELATORIO = "relatorio"
 
 # (nome da tarefa, .bat alvo, horario, argumentos extras)
 _BACKUP = ("Revvo - backup diario", "backup-diario.bat", "03:00")
@@ -86,6 +94,79 @@ def estado_atual() -> dict[str, str]:
         except Exception as e:  # sem schtasks (nao-Windows) nao e erro daqui
             estados[nome] = f"sem como consultar ({type(e).__name__})"
     return estados
+
+
+def _acao_da_tarefa(nome: str) -> str | None:
+    """
+    O comando + argumentos que a tarefa `nome` REALMENTE executa, ou None.
+
+    Le por `/XML`, e a escolha do formato importa: `/FO LIST /V` traz a mesma
+    informacao sob um rotulo TRADUZIDO ("Tarefa a ser executada" nesta
+    maquina, "Task To Run" numa em ingles), entao parsear por rotulo funciona
+    aqui e falha na maquina de outra pessoa. As tags do XML (`<Command>`,
+    `<Arguments>`) sao fixas em ingles em qualquer idioma do Windows.
+
+    Le em BYTES e decodifica na mao porque o `/XML` do schtasks sai em
+    UTF-16 — com `text=True` e a codificacao do console viria lixo, e um
+    lixo que nao casa com "--aplicar" seria lido como "modo relatorio", que
+    e justamente a conclusao errada e tranquilizadora.
+    """
+    try:
+        saida = subprocess.run(
+            ["schtasks", "/Query", "/TN", nome, "/XML", "ONE"],
+            capture_output=True, timeout=15,
+        )
+    except Exception:
+        return None
+    if saida.returncode != 0:
+        return None
+    for codificacao in ("utf-16", "utf-8", "cp1252"):
+        try:
+            xml = saida.stdout.decode(codificacao)
+        except (UnicodeDecodeError, LookupError):
+            continue
+        if "<Exec" in xml or "<Command>" in xml:
+            break
+    else:
+        return None
+
+    partes = re.findall(r"<(?:Command|Arguments)>(.*?)</(?:Command|Arguments)>",
+                        xml, re.DOTALL)
+    if not partes:
+        return None
+    return " ".join(p.strip() for p in partes)
+
+
+def modo_da_limpeza() -> tuple[str, str]:
+    """
+    A limpeza agendada APAGA ou so relata? Lido da tarefa, nao afirmado.
+
+    Nasceu de um defeito encontrado em 2026-08-27, no levantamento de
+    prontidao para o lancamento: a secao 11 do `verificar.py` imprimia a
+    frase FIXA "limpeza em modo RELATORIO" — e a tarefa real desta maquina
+    passava `--aplicar` havia dias. O log daquela manha mostrava 19 revisoes
+    apagadas de verdade, e os apontamentos do banco tinham caido de 2.230
+    para 1.882.
+
+    O tamanho do erro nao e cosmetico: em producao a retencao e de 24 h, e a
+    diferenca entre as duas leituras e "nada e apagado" contra "material de
+    cliente e apagado todos os dias". E o unico diagnostico que o operador
+    consulta dizia o contrario do que acontecia — a familia que este projeto
+    persegue desde 2026-08-02: *toda verificacao precisa provar que
+    verificou, nao so que passou*.
+
+    Devolve (modo, detalhe). O modo e MODO_APAGA, MODO_RELATORIO, ou uma
+    frase comecando por "sem como consultar" — TRES estados, porque nao
+    poder ler e diferente de estar em relatorio, e dobrar um no outro
+    reconstruiria o defeito.
+    """
+    nome = _LIMPEZA[0]
+    acao = _acao_da_tarefa(nome)
+    if acao is None:
+        return ("sem como consultar", "o Agendador nao respondeu o /XML")
+    if "--aplicar" in acao:
+        return (MODO_APAGA, acao)
+    return (MODO_RELATORIO, acao)
 
 
 def main(argv=None) -> int:
