@@ -29,6 +29,99 @@ link chegou a ser escrita**.
 
 Decisões e medições de cada fase em `docs/requisitos/REQUISITOS-v2.0.md`.
 
+## Prontidão para o lançamento de 31/08: quatro bloqueadores, três da mesma família (✅ 2026-08-27)
+
+Pedido do responsável: *"Lanço o sistema na segunda, dia 31/08. Desconsiderando
+o servidor, banco etc, pois isso estou aguardando o Kinder, o que falta fazermos
+por aqui?"*. Levantamento primeiro, execução depois de autorização explícita.
+**Zero migração, zero chamada de IA, `.env` intocado. 11 mutações, 11 acusadas.**
+
+**O código estava em condição de lançar** — o `PEDIDO-DE-INFRAESTRUTURA.md` já
+cobria as sete armadilhas de deploy e os 12 critérios de aceite, o Postgres é
+testado contra motor real a cada push, a retenção conta em horas e o boot recusa
+configuração quebrada. O que faltava era pequeno em esforço e desproporcional em
+consequência — e **três dos quatro eram *verificação que afirma mais do que
+sabe***, a família que este projeto persegue desde 2026-08-02.
+
+- **B1 — não existia caminho para criar o primeiro acesso.** A ÚNICA forma de
+  criar usuário era o `inicializar.py`, semeador de DEV: `Admin@123` no fonte
+  (publicada no repositório) mais cliente, projeto e regras fictícios, protegido
+  só pela frase *"nunca use em producao"* na docstring — **a documentação
+  proibia o que a falta de alternativa obrigava**. Falha nos dois sentidos: sem
+  rodar nada, **ninguém faz login na segunda**; rodando aquilo, uma máquina
+  exposta na internet nasce com credencial conhecida e "Cliente Demonstração" ao
+  lado da GOL. O **N.5** já provara o custo (senhas de semeadura válidas dez dias
+  depois, em conta AdminGlobal ativa, num arquivo sincronizado). **Fecha o T.5.**
+  Nasce `scripts/criar_admin.py`: senha por terminal ou variável — **nunca por
+  argumento** (histórico do shell, `ps`, log do deploy) —, regra de senha
+  IMPORTADA do Admin (duas regras = o elo fraco decide), nada fictício semeado,
+  idempotente **sem trocar senha em silêncio**, trilha pelo mesmo
+  `auditoria.registrar` do endpoint. O `inicializar.py` ganhou a guarda de
+  `APP_ENV` com a assimetria do MOD-1/M19 (ausência = dev; `prod` digitado errado
+  RECUSA) **e a recusa aponta a alternativa** — sem caminho, quem provisiona roda
+  o semeador assim mesmo. O passo também não existia no documento que o Kinder
+  vai seguir: virou a **§4.1** do pedido de infraestrutura.
+- **B2 — o diagnóstico afirmava o modo da limpeza sem ler a tarefa.** A §11 do
+  `verificar.py` imprimia *"limpeza em modo RELATORIO"* **fixo**, e a tarefa real
+  passava `--aplicar`: o log daquela manhã tinha **19 revisões apagadas de
+  verdade**, com os apontamentos caindo de 2.230 (o número da v3.5/v3.8) para
+  **1.882**. Em produção, com 24 h de retenção, a diferença é *"nada é apagado"*
+  contra *"material de cliente é apagado todo dia"*. `modo_da_limpeza()` lê a ação
+  e devolve **TRÊS** estados — não poder ler ≠ estar em relatório, e dobrar um no
+  outro reconstruiria o defeito. Lê por `/XML` (as tags são fixas em inglês; o
+  `/FO LIST` é **traduzido**) e em **bytes** (o `/XML` sai em UTF-16, e lixo que
+  não casa com `--aplicar` viraria "modo relatório", a conclusão errada e
+  tranquilizadora). **A trava não é grep de fonte:** a §4 do `testar_operacao`
+  exige que os dois modos produzam **saídas diferentes**.
+- **B3 — o medidor de cobertura morria ao relatar a falha.**
+  `UnicodeEncodeError` em `medir_cobertura.py:231`, sem número e sem causa: a
+  captura usa `errors="replace"`, que PRODUZ U+FFFD, e o console do Windows é
+  cp1252. A ferramenta que existe para relatar a falha era a que não sobrevivia a
+  uma. `errors="replace"` na saída e não `encoding="utf-8"` (que daria mojibake
+  em todo acento): **o diagnóstico degrada o caractere, não o diagnóstico**. O
+  autoteste tem **controle** — sem ele, trocar o caractere por uma letra comum
+  deixaria tudo verde provando nada, o tropeço do medidor de CSP de 04/08.
+- **B4 — o vermelho era intermitente, e era isso o problema.** Falhou num giro
+  (3 perfis sobrando) e passou no seguinte; os perfis restantes eram todos dos
+  giros que falharam e o giro verde não deixou nenhum — **a §8 media certo, pelo
+  delta**. A corrida é a remoção: o `taskkill` volta ANTES de o Windows liberar os
+  arquivos, e 0,5 s perdia sob carga (118 s contra 85 s), que é a condição do
+  worker em produção. Duas metades: **remoção com recuo progressivo** e
+  **varredura de órfãos no `__enter__`** — sem varredura não há estado
+  estacionário, e é ela que protege a VM (recolheu os 6 perfis encalhados aqui).
+  Só toca pasta com mais de 1 h: apagar perfil de renderizador VIVO trocaria
+  vazamento por captura quebrada. A **§9e reproduz a corrida** (thread segurando
+  arquivo por 1,2 s) e exige o **contraste** — com a espera antiga a mesma corrida
+  é perdida; sem isso o teste passaria com qualquer espera.
+
+**Achado de prazo, em aberto e decisão do responsável:** as baselines de medição
+**expiram entre 30/08 e 11/09** — #33 no próprio dia do lançamento, #45 (239
+apontamentos, material do ORT-3/PROD-1) em 04/09, a baseline de três revisões do
+MARC-1 entre 05 e 10/09. E já começou: a limpeza de 27/08 levou 19 revisões e 348
+apontamentos. O plano dizia que o dev fica em 30 dias *"porque as baselines
+dependem do material histórico"* — **trinta dias não bastam**, elas são mais
+velhas que isso. Três saídas: exportar, isentar, ou aceitar a perda por escrito.
+
+**Três lições de método:** (1) **mutação que não se aplica é pior que mutação
+verde**, porque parece prova — duas do B4 "passaram" sem terem sido aplicadas
+(os arquivos estão em **CRLF** e os padrões com `\n` não casavam); toda mutação
+passou a conferir a contagem de ocorrência antes de rodar. (2) **O heredoc do
+Bash desta máquina come um nível de barra invertida** — corrompeu duas emendas de
+código; emenda com barra invertida vai por arquivo, sem shell no caminho. (3) A
+primeira repro do B3 **não reproduzia nada**: a mensagem da exceção escapa o
+caractere e chega como ASCII; o caminho real exige bytes inválidos em
+`sys.stdout.buffer`.
+
+**Fica aberto do relatório** (não bloqueia subir; o dia 31 é o gatilho): **M20**
+(cookie `HttpOnly`, cujo gatilho é o M6 que acontece agora), **trocar a própria
+senha** (em 2026-08-27 a redefinição é só pelo Admin, e o sistema nasce
+exposto), **P0.10**
+(navegador único), **guia do revisor** (não existe), **T.3** (a limpeza não checa
+revisão em voo — com 24 h a probabilidade muda), **A11Y-1** e a **primeira
+revisão real com as regras da GOL**. Números: `testar_operacao` 26 → **48**,
+`testar_renderizador` 36 → **45**, cobertura **84,7%**. Decisões na
+[v4.5](docs/requisitos/REQUISITOS-v4.5.md).
+
 ## A revisão supunha material publicado, em português (ORT-3 + PROD-1 — ✅ 2026-08-06)
 
 Duas frases do responsável depois de triar a **#45** (storyboard em PPTX da

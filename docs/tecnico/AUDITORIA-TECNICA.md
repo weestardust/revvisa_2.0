@@ -829,6 +829,20 @@ meses depois, em conta AdminGlobal ativa, **e** ter sido copiada para um arquivo
 anotações sincronizado. As duas metades juntas fazem um Alto, e nenhuma das duas
 aparece lendo só o script.
 
+> **T.5 FECHADO em 2026-08-27** (v4.5). O que faltava não era um aviso melhor no
+> script: era **a alternativa**. Enquanto `inicializar.py` foi o único jeito de
+> criar usuário, a docstring proibia exatamente o que a falta de caminho
+> obrigava — e o levantamento de prontidão para o lançamento mostrou o outro
+> lado do mesmo buraco: sem rodar nada, **ninguém faz login** num ambiente novo.
+> Agora existe `scripts/criar_admin.py` (senha escolhida por quem roda, nunca por
+> argumento de linha de comando, nada fictício semeado, sem trocar senha em
+> silêncio, com trilha de auditoria pelo mesmo serviço do endpoint), o
+> `inicializar.py` **recusa** rodar fora de `APP_ENV=dev` apontando a
+> alternativa, e o passo entrou na §4.1 do `PEDIDO-DE-INFRAESTRUTURA.md`, que é
+> o documento que quem provisiona segue. Travado pela §5 do `testar_operacao`
+> (33 → 48 verificações), inteira contra banco descartável, com três mutações
+> acusadas — inclusive a guarda sem chamador.
+
 **Causa do erro de escopo, que é o que importa reter:** em 2026-08-03 a pasta
 antiga foi conferida item por item e o resultado registrado foi *"nada de único
 vive lá"* — verdade sobre a pasta, e irrelevante para a pergunta certa. O achado
