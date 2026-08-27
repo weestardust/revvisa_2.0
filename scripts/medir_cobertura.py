@@ -59,6 +59,7 @@ verdade" (la).
 """
 
 import argparse
+import io
 import json
 import os
 import subprocess
@@ -67,6 +68,84 @@ import tempfile
 import time
 
 RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+# O caractere que a captura dos subprocessos PRODUZ e o console do Windows nao
+# aceita — ver `_saida_resiliente` logo abaixo. Fica no topo porque o autoteste
+# precisa do mesmo caractere que o caminho real usa: autoteste com material
+# diferente do real e autoteste que passa provando outra coisa.
+CARACTER_ILEGIVEL = "�"
+
+
+def _saida_resiliente(fluxo) -> bool:
+    """
+    Faz `fluxo` DEGRADAR o caractere que nao couber, em vez de levantar.
+
+    Achado em 2026-08-27, e a forma da falha importa mais que a causa: o eco
+    da saida de um script quebrado (o bloco de `rodar`, ~25 linhas por fluxo)
+    derrubava o medidor INTEIRO com `UnicodeEncodeError`, sem numero de
+    cobertura e sem mostrar a causa que ele acabara de capturar. Ou seja: a
+    unica ferramenta que existe para relatar a falha era a que nao sobrevivia
+    a uma. O giro do mesmo dia com `PYTHONUTF8=1` completou e imprimiu 84,7%.
+
+    A cadeia e esta, e cada elo esta certo sozinho: `subprocess.run` captura
+    com `errors="replace"`, o que TROCA byte invalido pelo caractere
+    U+FFFD; o `print` daqui escreve no console real, que no Windows e cp1252;
+    e U+FFFD nao existe em cp1252. Material de cliente tem acento e nome de
+    arquivo estrangeiro, entao isto nao e hipotetico.
+
+    `errors="replace"` e nao `encoding="utf-8"`: trocar a codificacao de um
+    console cp1252 sairia com mojibake em TODO acento. Aqui o que nao couber
+    vira '?', e o resto continua legivel — o diagnostico degrada o caractere,
+    nao o diagnostico.
+
+    Devolve se conseguiu (fluxo redirecionado para algo sem `reconfigure`
+    ainda e um caso legitimo, e nao pode derrubar nada).
+    """
+    try:
+        fluxo.reconfigure(errors="replace")
+        return True
+    except (AttributeError, ValueError, OSError):
+        return False
+
+
+def _autoteste_saida() -> None:
+    """
+    Prova, ANTES de medir, que o eco de saida estrangeira nao derruba nada.
+
+    Duas metades, e a primeira e a que este projeto aprendeu a nao esquecer:
+    o **controle** afirma que o caractere de teste e de fato inaceitavel no
+    console alvo. Sem ele, alguem troca `CARACTER_ILEGIVEL` por uma letra
+    comum e o autoteste passa verde provando nada — que foi exatamente o
+    tropeco do medidor de CSP em 2026-08-04 (controle e caso real deram os
+    mesmos zero, e o zero do caso real nao significava nada).
+    """
+    controle = io.TextIOWrapper(io.BytesIO(), encoding="cp1252", newline="")
+    try:
+        controle.write(CARACTER_ILEGIVEL)
+        controle.flush()
+    except UnicodeEncodeError:
+        pass  # esperado: e o que torna o teste abaixo significativo
+    else:
+        raise SystemExit(
+            "autoteste do medidor: CARACTER_ILEGIVEL passou por um fluxo "
+            "cp1252 sem reclamar, logo o teste seguinte nao prova nada. "
+            "Escolha um caractere que o console alvo REALMENTE recuse."
+        )
+
+    protegido = io.TextIOWrapper(io.BytesIO(), encoding="cp1252", newline="")
+    if not _saida_resiliente(protegido):
+        raise SystemExit(
+            "autoteste do medidor: nao foi possivel tornar o fluxo resiliente."
+        )
+    try:
+        protegido.write(CARACTER_ILEGIVEL)
+        protegido.flush()
+    except UnicodeEncodeError as e:
+        raise SystemExit(
+            f"autoteste do medidor: o fluxo protegido AINDA levanta ({e}). "
+            "Sem isto, um script que falhe com saida estrangeira derruba a "
+            "medicao inteira em vez de ser relatado."
+        )
 PASTA_APP = os.path.join(RAIZ, "app")
 
 # --------------------------------------------------------------------------
@@ -241,6 +320,14 @@ def rodar(scripts: tuple[str, ...]) -> tuple[dict[str, set[int]], list[str]]:
 
 
 def main(argv=None) -> int:
+    # Antes de qualquer coisa: o medidor tem de sobreviver ao que ele mesmo
+    # captura dos 36 subprocessos. Autoteste primeiro, pelo mesmo motivo que
+    # o `verificar_html_seguro` e o `verificar_docs` se autotestam antes de
+    # varrer — ferramenta que parou de enxergar o defeito imprime verde.
+    _autoteste_saida()
+    _saida_resiliente(sys.stdout)
+    _saida_resiliente(sys.stderr)
+
     p = argparse.ArgumentParser(
         prog="python -m scripts.medir_cobertura",
         description="Cobertura de linha de app/, com piso que falha na CI.",
