@@ -221,11 +221,23 @@ def main() -> int:
            "declarar uma ausencia sem dizer como resolve-la e meia informacao")
 
     # Pedindo telas, o quadro para de listar imagem/CSS como ausentes — eles
-    # passam a ser baixados — e declara que as telas foram renderizadas.
+    # passam a ser baixados.
+    #
+    # ATE 2026-08-28 esta verificacao exigia que o quadro declarasse as telas
+    # como RENDERIZADAS so por terem sido pedidas. Ela afirmava o defeito que o
+    # P0.2 corrige: a caixa marcada no envio nao prova execucao nenhuma. Agora
+    # a revisao traz REGISTRO de execucao, e e ele que decide o que o quadro
+    # diz.
     rev_link_telas = nova_revisao(db, usuario, projeto, "curso2-public.zip")
     rev_link_telas.escopo_json = json.dumps(
         {"texto": True, "telas": True, "parecer": False}
     )
+    rev_link_telas.visual_json = json.dumps({
+        "pedido": True, "aplicavel_ao_formato": True, "origem": "renderizacao",
+        "navegador": "disponivel", "encontradas": 9, "renderizadas": 9,
+        "enviadas": 9, "analisadas": 9, "lotes": 3, "lotes_perdidos": 0,
+        "descartadas_por_teto": 0,
+    })
     db.add(LogAuditoria(
         usuario_id=usuario.id, usuario_email=usuario.email,
         acao=AcaoAuditoria.UPLOAD, recurso=f"revisao:{rev_link_telas.id}",
@@ -234,8 +246,9 @@ def main() -> int:
     db.commit()
     q2t = cobertura.descrever(db, rev_link_telas)
     sim = " ".join(x.lower() for x in q2t["revisado"])
-    checar("renderizada" in sim or "telas" in sim,
-           "pedindo telas, o quadro declara que elas foram renderizadas",
+    checar("9 tela(s)" in sim and "analisadas" in sim,
+           "com telas de fato ANALISADAS, o quadro declara quantas foram — "
+           "numero, nao adjetivo",
            f"revisado={q2t['revisado']}")
     nao = " ".join(x.lower() for x in q2t["nao_revisado"])
     checar("não foram baixados" not in nao and "nao foram baixados" not in nao,
@@ -399,6 +412,138 @@ def main() -> int:
     for chave in ("formato", "revisado", "nao_revisado", "onde_o_ajuste_entra",
                   "aviso_visual"):
         checar(chave in q, f"o quadro sempre traz a chave '{chave}'")
+
+    # -----------------------------------------------------------------------
+    # P0.2 — a cobertura visual reflete EXECUCAO, nao pedido
+    # -----------------------------------------------------------------------
+    print("\nP0.2. A cobertura visual sai do REGISTRO, nao da caixa marcada")
+    # O defeito: ate 2026-08-28 a cobertura fazia
+    #     if _telas_pedidas(revisao): revisado.append("As telas ... renderizadas")
+    # e `_telas_pedidas` le o `escopo_json` — a caixa do envio. Navegador
+    # ausente, renderizacao vazia, todos os lotes perdidos: os tres produziam a
+    # mesma frase de uma analise bem-sucedida.
+    #
+    # A regra que passa a valer e literal: ZERO tela analisada nunca aparece em
+    # "revisado". Cada verificacao abaixo e um caminho pelo qual o sistema
+    # chegava a zero e mesmo assim se declarava completo.
+
+    def quadro_com(**registro):
+        """Um quadro de cobertura para um SCORM com este registro visual."""
+        r = nova_revisao(db, usuario, projeto, "curso-scorm.zip")
+        r.escopo_json = json.dumps(
+            {"texto": True, "telas": True, "parecer": False})
+        r.visual_json = json.dumps(registro)
+        db.commit()
+        return cobertura.descrever(db, r)
+
+    def diz_revisado(q, palavra):
+        return any(palavra.lower() in x.lower() for x in q["revisado"])
+
+    def diz_nao_revisado(q, palavra):
+        return any(palavra.lower() in x.lower() for x in q["nao_revisado"])
+
+    # 1. Navegador ausente — o caso que originou o P0.2.
+    q = quadro_com(pedido=True, aplicavel_ao_formato=True,
+                   origem="renderizacao", navegador="ausente",
+                   encontradas=0, analisadas=0,
+                   motivo="nao ha navegador nesta instalacao para renderizar "
+                          "o curso, entao nenhuma tela foi capturada nem "
+                          "analisada")
+    checar(not diz_revisado(q, "tela"),
+           "sem navegador, NENHUMA linha de 'revisado' fala em tela — era "
+           "exatamente aqui que a cobertura dizia 'renderizadas em navegador'",
+           str(q["revisado"]))
+    checar(diz_nao_revisado(q, "PEDIDA e NAO produziu resultado"),
+           "e a ausencia e declarada como pedido sem resultado",
+           str(q["nao_revisado"]))
+    checar(diz_nao_revisado(q, "navegador"),
+           "com o MOTIVO junto — 'nao foi analisado' sem por que manda o "
+           "revisor procurar defeito onde nao ha", str(q["nao_revisado"]))
+
+    # 2. Falha total do provedor: telas enviadas, nenhuma analisada.
+    q = quadro_com(pedido=True, aplicavel_ao_formato=True,
+                   origem="renderizacao", navegador="disponivel",
+                   encontradas=12, renderizadas=12, enviadas=12,
+                   analisadas=0, lotes=3, lotes_perdidos=3)
+    checar(not diz_revisado(q, "tela"),
+           "com TODOS os lotes visuais perdidos, nada aparece como revisado — "
+           "12 telas renderizadas e zero analisadas nao e revisao",
+           str(q["revisado"]))
+    checar(diz_nao_revisado(q, "3 lote(s) de telas falharam"),
+           "e os lotes perdidos sao declarados, com numero",
+           str(q["nao_revisado"]))
+
+    # 3. Teto de telas: analise PARCIAL, e ela precisa dizer que e parcial.
+    q = quadro_com(pedido=True, aplicavel_ao_formato=True,
+                   origem="renderizacao", navegador="disponivel",
+                   encontradas=80, renderizadas=80, enviadas=60,
+                   analisadas=60, lotes=15, lotes_perdidos=0,
+                   descartadas_por_teto=20, teto=60)
+    checar(diz_revisado(q, "60 tela(s)"),
+           "com teto, o que FOI analisado aparece com numero", str(q["revisado"]))
+    checar(diz_nao_revisado(q, "20 tela(s) ficaram de fora pelo teto"),
+           "e o que ficou de fora aparece TAMBEM — um resultado que existe e "
+           "parece completo e o pior lugar para esconder uma perda",
+           str(q["nao_revisado"]))
+    checar(diz_nao_revisado(q, "parcial"),
+           "e a palavra 'parcial' aparece, para nao depender de o revisor "
+           "fazer a conta")
+
+    # 4. Perda parcial de lotes com resultado: as duas coisas sao ditas.
+    q = quadro_com(pedido=True, aplicavel_ao_formato=True,
+                   origem="renderizacao", navegador="disponivel",
+                   encontradas=20, renderizadas=20, enviadas=20,
+                   analisadas=16, lotes=5, lotes_perdidos=1)
+    checar(diz_revisado(q, "16 tela(s)") and diz_nao_revisado(q, "1 lote(s)"),
+           "analise com perda parcial declara o que entrou E o que caiu",
+           str(q["revisado"]) + str(q["nao_revisado"]))
+
+    # 5. Renderizacao vazia com navegador presente: curso que so avanca por
+    #    interacao. Nao e falha de ninguem, e continua nao sendo revisao.
+    q = quadro_com(pedido=True, aplicavel_ao_formato=True,
+                   origem="renderizacao", navegador="disponivel",
+                   encontradas=0, renderizadas=0, analisadas=0,
+                   motivo="o navegador abriu o curso e nenhuma tela pode ser "
+                          "capturada")
+    checar(not diz_revisado(q, "tela") and diz_nao_revisado(q, "capturada"),
+           "navegador presente e ZERO tela capturada tambem nao vira "
+           "'revisado' — o motivo vai junto", str(q))
+
+    # 6. Caminho feliz: existe, e continua sendo declarado.
+    q = quadro_com(pedido=True, aplicavel_ao_formato=True,
+                   origem="renderizacao", navegador="disponivel",
+                   encontradas=10, renderizadas=10, enviadas=10,
+                   analisadas=10, lotes=3, lotes_perdidos=0)
+    checar(diz_revisado(q, "10 tela(s)") and diz_revisado(q, "analisadas"),
+           "e a analise que DE FATO rodou aparece, com o numero de telas",
+           str(q["revisado"]))
+    checar(not diz_nao_revisado(q, "PEDIDA e NAO produziu"),
+           "sem ressalva inventada quando nao ha perda")
+
+    # 7. Revisao ANTERIOR ao registro: nao afirma nem nega.
+    r_antiga = nova_revisao(db, usuario, projeto, "curso-antigo.zip")
+    r_antiga.escopo_json = json.dumps(
+        {"texto": True, "telas": True, "parecer": False})
+    r_antiga.visual_json = None
+    db.commit()
+    q = cobertura.descrever(db, r_antiga)
+    checar(not diz_revisado(q, "renderizada"),
+           "revisao anterior ao registro NAO afirma que renderizou",
+           str(q["revisado"]))
+    checar(diz_nao_revisado(q, "anterior ao registro"),
+           "e diz que nao ha como afirmar — 'nao sei' e uma resposta melhor "
+           "que um 'sim' inventado", str(q["nao_revisado"]))
+
+    # 8. Registro ilegivel nao derruba a tela.
+    r_antiga.visual_json = "{isto nao e json"
+    db.commit()
+    checar(r_antiga.visual() is None,
+           "registro ilegivel vale como ausente")
+    q = cobertura.descrever(db, r_antiga)
+    checar(isinstance(q, dict) and "revisado" in q,
+           "e o quadro continua sendo montado — JSON corrompido nao pode "
+           "derrubar a tela de uma revisao que custou dinheiro")
+
 
     db.close()
 

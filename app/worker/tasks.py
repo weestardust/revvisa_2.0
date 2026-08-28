@@ -1614,7 +1614,8 @@ def _identificador_unico(nome: str, vistos: dict[str, int]) -> str:
 
 
 def _montar_telas(
-    pasta_extracao: str, formato: str, revisao_id: int
+    pasta_extracao: str, formato: str, revisao_id: int,
+    execucao: dict | None = None,
 ) -> "list[svc_ia.Tela]":
     """
     As telas deste material, venham de onde vierem.
@@ -1635,7 +1636,25 @@ def _montar_telas(
     casos nao custa nada e o relatorio declara que nao havia o que olhar.
 
     Nunca derruba a revisao: falha aqui vira lista vazia com log.
+
+    `execucao` (P0.2, 2026-08-28) e um dicionario que esta funcao PREENCHE com
+    o que aconteceu: se o formato era aplicavel, de onde as telas viriam,
+    quantas foram encontradas e — quando nao houve nenhuma — POR QUE. Ate aqui
+    esse "por que" so existia no log do worker, e a cobertura declarava "telas
+    renderizadas" a partir da CAIXA MARCADA no envio. Ou seja: navegador
+    ausente, renderizacao vazia e captura falhando produziam a mesma frase que
+    uma analise bem-sucedida.
+
+    Preenche um dicionario em vez de devolver um segundo valor de proposito:
+    quem so quer as telas continua chamando como antes, e as chamadas
+    existentes (inclusive nos testes) nao mudam de forma.
     """
+    def anotar(**kv) -> None:
+        if execucao is not None:
+            execucao.update(kv)
+
+    anotar(aplicavel_ao_formato=True, origem=None, encontradas=0, motivo=None)
+
     # Formatos que NUNCA geram tela nesta versao (P0.3). A lista mora em
     # `services/visual.py` e e a MESMA que a tela recebe pelo endpoint de
     # capacidades — sem isso seriam duas listas, e duas listas divergem em
@@ -1650,6 +1669,11 @@ def _montar_telas(
             "Revisao %s: formato %s nao tem analise de telas nesta versao; "
             "nenhuma imagem sera enviada a IA.", revisao_id, formato,
         )
+        anotar(
+            aplicavel_ao_formato=False,
+            motivo=svc_visual.aviso_do_formato(formato)
+            or "este formato nao tem analise de telas nesta versao",
+        )
         return []
 
     # --- 1. Capturas que vieram no proprio material ----------------------
@@ -1658,10 +1682,15 @@ def _montar_telas(
             telas_doc = [
                 t for t in svc_traducao.ler_telas(pasta_extracao) if t.tem_imagem
             ]
-        except Exception:  # pragma: no cover - extra nunca derruba
+        except Exception as e:  # pragma: no cover - extra nunca derruba
             logger.exception("Revisao %s: falha ao ler as telas do DOCX.", revisao_id)
+            anotar(origem="docx-traducao", motivo=(
+                f"falha ao ler as telas do Word: {type(e).__name__}"))
             return []
         if not telas_doc:
+            anotar(origem="docx-traducao", motivo=(
+                "este Word nao traz prints — analise de telas so funciona no "
+                "arquivo de exportacao de traducao do Storyline"))
             return []
         telas: list[svc_ia.Tela] = []
         antes = depois = 0
@@ -1696,6 +1725,7 @@ def _montar_telas(
             "(%.1f MB -> %.1f MB depois do preparo).",
             revisao_id, len(telas), antes / 1048576, depois / 1048576,
         )
+        anotar(origem="docx-traducao", encontradas=len(telas))
         return telas
 
     # --- 2. Renderizacao do pacote ---------------------------------------
@@ -1706,6 +1736,8 @@ def _montar_telas(
             "Revisao %s: formato %s nao tem tela para analisar; a analise "
             "visual foi pedida e nao se aplica aqui.", revisao_id, formato,
         )
+        anotar(aplicavel_ao_formato=False,
+               motivo="este formato nao tem tela para renderizar")
         return []
 
     if not svc_render.disponivel():
@@ -1714,6 +1746,13 @@ def _montar_telas(
             "maquina para renderizar o curso. O relatorio segue sem ela.",
             revisao_id,
         )
+        # ESTE e o caso que motivou o P0.2. Ate 2026-08-28 a cobertura dizia
+        # "As telas do curso, renderizadas em navegador" por causa da caixa
+        # marcada no envio — mesmo aqui, com zero tela e nenhum navegador na
+        # maquina. Agora o motivo fica REGISTRADO e a tela o declara.
+        anotar(origem="renderizacao", navegador="ausente", motivo=(
+            "nao ha navegador nesta instalacao para renderizar o curso, "
+            "entao nenhuma tela foi capturada nem analisada"))
         return []
 
     try:
@@ -1726,14 +1765,27 @@ def _montar_telas(
                 revisao_id, f"Abrindo as telas do curso: {i} de {total}"
             ),
         )
-    except Exception:  # pragma: no cover - extra nunca derruba
+    except Exception as e:  # pragma: no cover - extra nunca derruba
         logger.exception(
             "Revisao %s: falha ao renderizar as telas do pacote.", revisao_id
         )
+        anotar(origem="renderizacao", navegador="disponivel", motivo=(
+            f"a renderizacao do curso falhou ({type(e).__name__}), entao "
+            "nenhuma tela foi capturada nem analisada"))
         return []
 
     logger.info("Revisao %s: %d tela(s) renderizada(s) do pacote.",
                 revisao_id, len(capturas))
+    anotar(origem="renderizacao", navegador="disponivel",
+           renderizadas=len(capturas))
+    if not capturas:
+        # Navegador presente, renderizacao sem erro, ZERO tela. Acontece com
+        # curso que so navega por interacao. Sem esta linha o caso ficaria
+        # indistinguivel de "analisamos e nao achamos nada".
+        anotar(motivo=(
+            "o navegador abriu o curso e nenhuma tela pode ser capturada — "
+            "cursos que so avancam por interacao do aluno nao sao percorridos "
+            "pela captura"))
 
     # As capturas sao GUARDADAS em disco desde 2026-08-05, e isso conserta uma
     # capacidade que nunca existiu para SCORM: o renderizador capturava, mandava
@@ -1779,6 +1831,7 @@ def _montar_telas(
             identificador=rotulo, imagem=jpeg, mime="image/jpeg",
             captura_ref=ref,
         ))
+    anotar(encontradas=len(telas))
     return telas
 
 
@@ -1786,9 +1839,15 @@ def _analisar_telas_por_ia(
     telas: "list[svc_ia.Tela]",
     revisao_id: int,
     ao_consumir=None,
+    execucao: dict | None = None,
 ) -> tuple[list[dict], bool]:
     """
     Roda a analise visual em lotes e devolve (apontamentos, parcial).
+
+    `execucao` (P0.2) e preenchido com o que DE FATO aconteceu: quantas telas
+    foram enviadas, quantas ficaram de fora pelo teto, quantos lotes rodaram e
+    quantos se perderam. Ate 2026-08-28 nada disso saia daqui, e a cobertura
+    declarava a analise a partir da caixa marcada no envio.
 
     A orquestracao fica AQUI, e nao na camada de provedor, pela mesma razao
     dos lotes de texto: quem decide tamanho de lote e teto e o worker; o
@@ -1811,16 +1870,24 @@ def _analisar_telas_por_ia(
     relatorio nao pode mudar de ordem entre duas execucoes iguais, senao
     comparar duas revisoes do mesmo material deixa de ser possivel.
     """
+    def anotar(**kv) -> None:
+        if execucao is not None:
+            execucao.update(kv)
+
     if not telas:
+        anotar(enviadas=0, analisadas=0, lotes=0, lotes_perdidos=0,
+               descartadas_por_teto=0)
         return [], False
 
     parcial = len(telas) > _MAX_TELAS_VISUAL
+    descartadas = max(0, len(telas) - _MAX_TELAS_VISUAL)
     if parcial:
         logger.warning(
             "Revisao %s: %d telas excedem o teto de %d; analisando as primeiras.",
             revisao_id, len(telas), _MAX_TELAS_VISUAL,
         )
         telas = telas[:_MAX_TELAS_VISUAL]
+    anotar(descartadas_por_teto=descartadas, teto=_MAX_TELAS_VISUAL)
 
     # CFG-1: a analise de TELAS tem provedor e modelo proprios, e eles podem
     # ser diferentes dos do texto — imagem custa outra ordem de token, e o
@@ -1831,6 +1898,9 @@ def _analisar_telas_por_ia(
     passo = svc_ia.TELAS_POR_CHAMADA
     lotes = [telas[i:i + passo] for i in range(0, len(telas), passo)]
     total_lotes = len(lotes)
+    anotar(enviadas=len(telas), lotes=total_lotes, lotes_perdidos=0,
+           analisadas=0)
+    perdidos = 0
     concluidos = 0
     trava = threading.Lock()
     cancelada = False
@@ -1887,6 +1957,7 @@ def _analisar_telas_por_ia(
                         # declarar — mesma regra do texto: relatorio parcial
                         # existe e vale; relatorio nenhum, nao.
                         parcial = True
+                        perdidos += 1
                         logger.warning(
                             "Revisao %s: lote visual %d falhou (%s). Os demais "
                             "lotes sao mantidos e a revisao segue como parcial.",
@@ -1901,6 +1972,14 @@ def _analisar_telas_por_ia(
 
             for numero in sorted(resultados):
                 apontamentos.extend(resultados[numero])
+            # Telas ANALISADAS = as dos lotes que responderam. Diferente de
+            # "enviadas": um lote perdido levou as telas dele junto, e contar
+            # as duas coisas como a mesma esconderia exatamente a perda.
+            anotar(
+                lotes_perdidos=perdidos,
+                analisadas=sum(len(lotes[n - 1]) for n in resultados),
+                achados=len(apontamentos),
+            )
         finally:
             # Mesmo tratamento do texto (P0.12): o que ja foi consumido conta,
             # inclusive quando a revisao falha ou e cancelada no meio — aquelas
@@ -3429,14 +3508,28 @@ def processar_scorm_task(self, tarefa_id: int) -> dict:
         # relatorio — exatamente a familia do achado de 2026-07-31, e o
         # `verificar_nomes` nao a pega porque a variavel EXISTE num dos ramos.
         telas_ia: "list[svc_ia.Tela]" = []
+        # P0.2 (2026-08-28): o que a analise visual DE FATO fez fica
+        # registrado. Antes, a cobertura declarava "telas renderizadas" a
+        # partir desta caixa marcada — e so dela. Navegador ausente,
+        # renderizacao vazia, todos os lotes perdidos: os tres produziam a
+        # mesma frase que uma analise bem-sucedida.
+        #
+        # `pedido=True` e escrito ANTES de qualquer tentativa: se a etapa
+        # explodir, o registro ainda diz que ela foi pedida, e o relatorio nao
+        # fica com a etapa inteira invisivel.
+        execucao_visual: dict = {"pedido": bool(escopo["telas"])}
         if escopo["telas"]:
             try:
-                telas_ia = _montar_telas(pasta_extracao, formato, revisao.id)
+                telas_ia = _montar_telas(
+                    pasta_extracao, formato, revisao.id,
+                    execucao=execucao_visual,
+                )
                 if telas_ia:
                     definir_detalhe(tarefa_id, "Analisando as telas")
                     _atualizar_status(db, revisao, StatusRevisao.REVISANDO_VISUAL)
                     achados_visuais, visual_parcial = _analisar_telas_por_ia(
-                        telas_ia, revisao.id, ao_consumir=_gravar_consumo
+                        telas_ia, revisao.id, ao_consumir=_gravar_consumo,
+                        execucao=execucao_visual,
                     )
                     if achados_visuais:
                         logger.info(
@@ -3447,11 +3540,32 @@ def processar_scorm_task(self, tarefa_id: int) -> dict:
                     parcial = parcial or visual_parcial
             except RevisaoCancelada:
                 raise
-            except Exception:  # pragma: no cover — extra nao derruba a revisao
+            except Exception as e:  # pragma: no cover — extra nao derruba a revisao
                 logger.exception(
                     "Revisao %s: falha na analise visual; o relatorio segue "
                     "com o resultado da revisao de texto.", revisao.id,
                 )
+                # A falha ENTRA no registro. Sem isto, a etapa desaparecia: o
+                # relatorio ficava igual ao de quem nao pediu telas.
+                execucao_visual["motivo"] = (
+                    f"a analise visual falhou ({type(e).__name__}) e o "
+                    "relatorio seguiu apenas com a revisao de texto"
+                )
+            finally:
+                # Gravado no `finally` pelo mesmo motivo do consumo de IA
+                # (P0.12): cancelamento e falha tambem precisam deixar
+                # registro. Um `try` proprio porque contabilidade nao pode
+                # derrubar a revisao que ela descreve.
+                try:
+                    revisao.visual_json = json.dumps(
+                        execucao_visual, ensure_ascii=False
+                    )
+                    db.commit()
+                except Exception:  # pragma: no cover
+                    logger.exception(
+                        "Revisao %s: falha ao gravar o registro da analise "
+                        "visual.", revisao.id,
+                    )
 
         # ------------------- 5e. Parecer andragogico (2026-08-01)
         # Avaliacao do material COMO UM TODO — nao vira apontamento (nao ha

@@ -34,6 +34,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from app.core.erros import ErroProcessamento  # noqa: E402
 from app.services import ia  # noqa: E402
+from app.services.custos import Uso as _Uso  # noqa: E402
 from app.services.ia import (  # noqa: E402
     INSTRUCAO_VISUAL,
     SCHEMA_ACHADOS_VISUAIS,
@@ -846,6 +847,98 @@ def main() -> int:
         )
 
     teste_limitacao_pptx()
+
+
+    # ------------------------------------------------------------------ 9
+    print("\n9. P0.2 — `_analisar_telas_por_ia` CONTA o que executou")
+    # A cobertura sabe declarar `lotes_perdidos`, e o `testar_cobertura` prova
+    # isso — mas escrevendo o registro A MAO. Ninguem provava que o WORKER
+    # preenche esse numero. Apagar `perdidos += 1` deixava tudo verde, e em
+    # producao a cobertura declararia "0 lotes perdidos" com lotes perdidos.
+    # E a licao do FEAT-13: consumidor coberto, produtor nao.
+    import app.worker.tasks as tasks
+    from app.core import progresso as prog
+
+    class _RedisFalso:
+        def __init__(self):
+            self.dados = {}
+
+        def set(self, k, v, ex=None):
+            self.dados[k] = v
+
+        def get(self, k):
+            return self.dados.get(k)
+
+        def delete(self, *k):
+            for x in k:
+                self.dados.pop(x, None)
+
+        def exists(self, k):
+            return 1 if k in self.dados else 0
+
+    class ProvedorVisualDubla:
+        """Analisa telas; falha nos lotes escolhidos."""
+
+        nome = "dubla"
+        modelo = "dubla-visual"
+
+        def __init__(self, falha_em=()):
+            self.falha_em = set(falha_em)
+            self.uso = _Uso()
+
+        def analisar_telas(self, system_prompt, telas, numero_lote):
+            if numero_lote in self.falha_em:
+                raise RuntimeError("provedor recusou o lote visual")
+            return []
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def fechar(self):
+            pass
+
+    telas_falsas = [
+        Tela(identificador=f"tela-{i}", imagem=b"x", mime="image/jpeg")
+        for i in range(8)
+    ]
+
+    guardado_cliente = prog._cliente
+    guardada_fabrica = tasks.svc_ia.criar_provedor
+    prog._cliente = _RedisFalso()
+    try:
+        for falha_em, rotulo in (((), "sem falha"), ((1,), "1 lote falhando")):
+            instancia = ProvedorVisualDubla(falha_em=falha_em)
+            tasks.svc_ia.criar_provedor = lambda *a, **k: instancia
+            execucao: dict = {}
+            _achados, parcial = tasks._analisar_telas_por_ia(
+                telas_falsas, revisao_id=0, execucao=execucao
+            )
+            esperado = len(falha_em)
+            checar(execucao.get("lotes_perdidos") == esperado,
+                   f"o worker CONTA os lotes visuais perdidos ({rotulo}): "
+                   f"esperado {esperado}",
+                   str(execucao))
+            checar(execucao.get("enviadas") == len(telas_falsas),
+                   "e registra quantas telas foram ENVIADAS", str(execucao))
+            if falha_em:
+                checar(execucao.get("analisadas", 0) < execucao.get("enviadas"),
+                       "com lote perdido, ANALISADAS e menor que ENVIADAS — "
+                       "as telas do lote que caiu ficaram sem revisao, e "
+                       "contar as duas como a mesma coisa esconderia a perda",
+                       str(execucao))
+                checar(parcial is True,
+                       "e a revisao e marcada como parcial")
+            else:
+                checar(execucao.get("analisadas") == len(telas_falsas),
+                       "sem falha, todas as telas contam como analisadas",
+                       str(execucao))
+    finally:
+        prog._cliente = guardado_cliente
+        tasks.svc_ia.criar_provedor = guardada_fabrica
+
 
     print("\n" + "=" * 70)
     if _falhas:

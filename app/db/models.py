@@ -1294,6 +1294,27 @@ class RevisaoSCORM(Base):
         base.update({k: bool(v) for k, v in gravado.items() if k in base})
         return base
 
+    def visual(self) -> dict | None:
+        """
+        O que a analise visual DE FATO fez, ou `None` se nao ha registro.
+
+        `None` (e nao um dicionario vazio) de proposito, pela mesma razao de
+        `passadas()`: "revisao anterior a este registro" e diferente de
+        "analise visual nao fez nada". Quem monta a cobertura precisa calar
+        num caso e falar no outro.
+
+        Nunca levanta: registro ilegivel vale como registro ausente. Um JSON
+        corrompido nao pode derrubar a tela de uma revisao que rodou e custou
+        dinheiro.
+        """
+        if not self.visual_json:
+            return None
+        try:
+            gravado = json.loads(self.visual_json)
+        except (ValueError, TypeError):
+            return None
+        return gravado if isinstance(gravado, dict) else None
+
     def passadas(self) -> dict | None:
         """
         A contabilidade da revisao dupla, ou `None` se nao houver registro.
@@ -1386,6 +1407,27 @@ class RevisaoSCORM(Base):
     # antigas seria verdade sobre o comportamento e mentira sobre o registro —
     # a mesma decisao do `prompt_versao`.
     passadas_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+
+    # O que a analise VISUAL de fato fez (P0.2, 2026-08-28).
+    #
+    # Ate esta data a cobertura declarava "As telas do curso, renderizadas em
+    # navegador" a partir do `escopo_json` — ou seja, da CAIXA MARCADA no
+    # envio. Navegador ausente, renderizacao vazia, todos os lotes visuais
+    # perdidos: em todos esses casos a coluna "o que foi revisado" afirmava
+    # que as telas haviam sido renderizadas e analisadas. E a familia de
+    # 2026-08-02 ("ausencia de achado nao e aprovacao") dentro do modulo que
+    # foi escrito para preveni-la.
+    #
+    # Guarda o que so o worker sabe em tempo de execucao e ninguem consegue
+    # derivar depois: se o formato era aplicavel, de onde as telas viriam,
+    # quantas foram encontradas, renderizadas, enviadas e analisadas, quantas
+    # cairam pelo teto, quantos lotes se perderam — e, quando nao houve
+    # nenhuma, POR QUE. Esse "por que" so existia no log do worker, que quem
+    # clicou nao le.
+    #
+    # NULO = revisao anterior a esta coluna, OU revisao que nao pediu telas.
+    # Sem preenchimento retroativo, pela mesma razao do `prompt_versao`.
+    visual_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 
     # --- Relacionamentos -------------------------------------------------
     usuario: Mapped["Usuario"] = relationship(back_populates="revisoes")

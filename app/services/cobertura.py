@@ -162,6 +162,92 @@ def _telas_pedidas(revisao: RevisaoSCORM) -> bool:
     return bool(revisao.escopo_pedido({"telas": _visual_ligado()})["telas"])
 
 
+def _linhas_da_analise_visual(revisao: RevisaoSCORM) -> tuple[list[str], list[str]]:
+    """
+    O que a analise de telas fez — a partir do REGISTRO, nunca do pedido.
+
+    Devolve `(revisado, nao_revisado)`: linhas prontas para as duas colunas do
+    quadro.
+
+    Por que esta funcao existe (P0.2, 2026-08-28)
+    ---------------------------------------------
+    Ate esta data a cobertura fazia, para SCORM e curso publicado:
+
+        if _telas_pedidas(revisao):
+            revisado.append("As telas do curso, renderizadas em navegador...")
+
+    E `_telas_pedidas` le o `escopo_json` — a CAIXA MARCADA no envio. Ou seja:
+    navegador ausente, renderizacao devolvendo zero telas, todos os lotes
+    visuais perdidos — em qualquer desses casos a coluna "o que foi revisado"
+    afirmava que as telas haviam sido renderizadas e analisadas.
+
+    E a familia de 2026-08-02 ("ausencia de achado nao e aprovacao") dentro do
+    modulo que foi escrito para preveni-la, e por isso a regra aqui e literal:
+    **zero tela analisada nunca aparece em `revisado`**. Nao importa o que foi
+    pedido nem o que o formato permitiria.
+
+    Revisao anterior a coluna `visual_json` devolve `([], [])` e cai no
+    comportamento antigo de quem chama — nao ha registro para afirmar nada, e
+    inventar um seria repetir o defeito em outra direcao.
+    """
+    registro = revisao.visual()
+    if not registro or not registro.get("pedido"):
+        return [], []
+
+    revisado: list[str] = []
+    nao_revisado: list[str] = []
+
+    analisadas = int(registro.get("analisadas") or 0)
+    enviadas = int(registro.get("enviadas") or 0)
+    encontradas = int(registro.get("encontradas") or 0)
+    renderizadas = registro.get("renderizadas")
+    descartadas = int(registro.get("descartadas_por_teto") or 0)
+    perdidos = int(registro.get("lotes_perdidos") or 0)
+    motivo = registro.get("motivo")
+
+    if analisadas:
+        origem = registro.get("origem")
+        de_onde = ("renderizadas em navegador a partir do pacote"
+                   if origem == "renderizacao"
+                   else "a partir dos prints que o proprio material traz")
+        revisado.append(
+            f"{analisadas} tela(s), {de_onde} — analisadas pela IA."
+        )
+    else:
+        # A frase mais importante deste modulo. Antes ela nao existia.
+        nao_revisado.append(
+            "A analise das telas foi PEDIDA e NAO produziu resultado: nenhuma "
+            "tela chegou a ser analisada."
+            + (f" Motivo: {motivo}" if motivo else "")
+        )
+
+    # As perdas sao declaradas mesmo quando houve analise — sao justamente o
+    # pedaco que ficou de fora de um resultado que existe e parece completo.
+    if descartadas:
+        nao_revisado.append(
+            f"{descartadas} tela(s) ficaram de fora pelo teto de "
+            f"{registro.get('teto')} telas por revisao: a analise visual e "
+            f"parcial."
+        )
+    if perdidos:
+        nao_revisado.append(
+            f"{perdidos} lote(s) de telas falharam e nao foram analisados — "
+            f"as telas deles ficaram sem revisao visual."
+        )
+    if analisadas and enviadas > analisadas:
+        nao_revisado.append(
+            f"{enviadas - analisadas} tela(s) foram enviadas e nao voltaram "
+            f"com resultado."
+        )
+    if motivo and analisadas:
+        nao_revisado.append(motivo)
+    if encontradas and renderizadas == 0:
+        nao_revisado.append(
+            "Nenhuma tela pode ser renderizada a partir do pacote."
+        )
+    return revisado, nao_revisado
+
+
 def _linha_de_instrucao_de_producao(revisao: RevisaoSCORM) -> str | None:
     """
     A frase que declara o que o filtro de instrucao de producao descartou.
@@ -353,10 +439,18 @@ def descrever(db: Session, revisao: RevisaoSCORM) -> dict:
                 "do peso de um curso. Ao pedir a análise de telas, eles vêm."
             )
         if _telas_pedidas(revisao):
-            revisado.append(
-                "As telas do curso, renderizadas em navegador a partir do "
-                "material baixado."
-            )
+            # As linhas vem do REGISTRO (P0.2); esta ramificacao so trata o
+            # caso de revisao antiga, sem registro nenhum.
+            vis_ok, vis_nao = _linhas_da_analise_visual(revisao)
+            if vis_ok or vis_nao:
+                revisado.extend(vis_ok)
+                nao_revisado.extend(vis_nao)
+            else:
+                nao_revisado.append(
+                    "As telas do curso: esta revisao e anterior ao registro de "
+                    "execucao da analise visual, entao nao ha como afirmar se "
+                    "ela chegou a rodar."
+                )
         else:
             nao_revisado.append(
                 "As telas do curso: a análise visual não foi pedida neste "
@@ -378,10 +472,16 @@ def descrever(db: Session, revisao: RevisaoSCORM) -> dict:
             "O que está dentro de imagem ou vídeo: não é lido."
         )
         if _telas_pedidas(revisao):
-            revisado.append(
-                "As telas do curso, renderizadas em navegador a partir do "
-                "pacote."
-            )
+            vis_ok, vis_nao = _linhas_da_analise_visual(revisao)
+            if vis_ok or vis_nao:
+                revisado.extend(vis_ok)
+                nao_revisado.extend(vis_nao)
+            else:
+                nao_revisado.append(
+                    "As telas do curso: esta revisao e anterior ao registro de "
+                    "execucao da analise visual, entao nao ha como afirmar se "
+                    "ela chegou a rodar."
+                )
             nao_revisado.append(
                 "Telas que só aparecem depois de o aluno interagir (responder, "
                 "clicar, preencher): a captura não clica em nada. E tela com "
@@ -467,6 +567,11 @@ def descrever(db: Session, revisao: RevisaoSCORM) -> dict:
         # A frase que fecha o buraco: aba "Visual" vazia deixa de poder ser
         # lida como "conferimos e esta tudo certo". So aparece quando NAO ha
         # achado visual — havendo achado, a lista fala por si.
+        # O aviso continua, e continua NAO sendo prova de nada: ele fala do
+        # resultado (aba vazia), e quem fala da EXECUCAO agora e
+        # `_linhas_da_analise_visual`. Manter os dois e deliberado — "nao
+        # achamos nada" e "nao olhamos" sao respostas diferentes, e o revisor
+        # precisa distinguir uma da outra.
         "aviso_visual": (
             None
             if visual_encontrado

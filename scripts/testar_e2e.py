@@ -501,12 +501,21 @@ def montar():
     return db, TestClient(app), usuario, projeto
 
 
-def revisar(cli, projeto_id: int, caminho: str, mime: str) -> tuple[int, dict]:
-    """Sobe um arquivo e devolve (revisao_id, corpo da resposta)."""
+def revisar(cli, projeto_id: int, caminho: str, mime: str,
+            telas: bool = False) -> tuple[int, dict]:
+    """
+    Sobe um arquivo e devolve (revisao_id, corpo da resposta).
+
+    `telas` marca a caixa de analise visual no envio. Existe desde o P0.2: o
+    caminho que precisa de prova e justamente o de quem PEDE telas e nao as
+    recebe — ate 2026-08-28 a cobertura declarava a analise so por ela ter
+    sido pedida.
+    """
     with open(caminho, "rb") as f:
         resposta = cli.post(
             "/api/v1/upload/scorm",
-            data={"projeto_id": projeto_id, "revisar_texto": "true"},
+            data={"projeto_id": projeto_id, "revisar_texto": "true",
+                  "revisar_telas": "true" if telas else "false"},
             files={"arquivo": (os.path.basename(caminho), f, mime)},
         )
     corpo = resposta.json() if resposta.content else {}
@@ -1786,6 +1795,78 @@ def teste_barreira_de_massa(db, cli, projeto, dubla, tarefa_aplicar) -> None:
            "no pacote", f"linha={linha_alvo.strip()!r}")
 
 
+
+# ---------------------------------------------------------------------------
+# P0.2 — o WORKER grava o registro da execucao visual
+# ---------------------------------------------------------------------------
+def teste_registro_visual_no_worker(db, cli, projeto) -> None:
+    """
+    A cobertura so pode declarar execucao se alguem gravar o que executou.
+
+    O `testar_cobertura` prova o CONSUMIDOR: dado um registro, o quadro diz a
+    coisa certa. Ele nao pode provar o PRODUTOR — os registros de la sao
+    escritos a mao pelo proprio teste. Se o worker nunca gravar `visual_json`,
+    aquelas 16 verificacoes continuam verdes e a tela volta a nao ter o que
+    declarar. E a licao do FEAT-13 e da §4d do `testar_falhas`.
+
+    Aqui a revisao roda de verdade (worker em processo, dublê de IA) com a
+    caixa "Telas" MARCADA num formato que nao tem telas — que e o caminho mais
+    provavel em producao, e o que o P0.3 acabou de tornar explicito.
+    """
+    secao("P0.2. O worker grava o registro da execucao visual")
+
+    caminho = os.path.join(_TMP, "com-telas.srt")
+    with open(caminho, "wb") as fh:
+        fh.write(b"1\r\n00:00:01,000 --> 00:00:03,000\r\n"
+                 b"O aumento dos prazos geram atraso.\r\n")
+    codigo, corpo = revisar(cli, projeto.id, caminho, "text/plain",
+                            telas=True)
+    if not checar(codigo == 202, "upload com 'Telas' marcado aceito",
+                  f"{codigo}: {corpo}"):
+        return
+
+    rev = db.query(RevisaoSCORM).order_by(RevisaoSCORM.id.desc()).first()
+    db.refresh(rev)
+
+    registro = rev.visual()
+    if not checar(registro is not None,
+                  "a revisao GRAVOU `visual_json` — sem isso a cobertura nao "
+                  "teria o que declarar e voltaria a supor",
+                  f"visual_json={rev.visual_json!r}"):
+        return
+
+    checar(registro.get("pedido") is True,
+           "o registro diz que a analise foi PEDIDA — mesmo nao tendo rodado, "
+           "a etapa nao pode ficar invisivel no relatorio", str(registro))
+    checar(registro.get("aplicavel_ao_formato") is False,
+           "e que ela NAO SE APLICA a este formato (P0.3), que e diferente de "
+           "'rodou e nao achou nada'", str(registro))
+    checar(bool(registro.get("motivo")),
+           "com o motivo escrito para o revisor ler", str(registro))
+
+    # E a cobertura, lendo isso, nao promete tela nenhuma.
+    from app.services import cobertura as mod_cobertura
+    quadro = mod_cobertura.descrever(db, rev)
+    checar(not any("renderizada" in x.lower() for x in quadro["revisado"]),
+           "e o quadro NAO afirma ter renderizado nada", str(quadro["revisado"]))
+
+    # --- Sem pedir telas, nao ha registro de execucao visual -------------
+    # `pedido=False` seria uma afirmacao sobre uma etapa que ninguem pediu;
+    # nulo e a verdade.
+    caminho = os.path.join(_TMP, "sem-telas.srt")
+    with open(caminho, "wb") as fh:
+        fh.write(b"1\r\n00:00:01,000 --> 00:00:03,000\r\nTexto qualquer.\r\n")
+    codigo, _ = revisar(cli, projeto.id, caminho, "text/plain", telas=False)
+    if codigo == 202:
+        rev2 = db.query(RevisaoSCORM).order_by(RevisaoSCORM.id.desc()).first()
+        db.refresh(rev2)
+        reg2 = rev2.visual()
+        checar(reg2 is None or reg2.get("pedido") is False,
+               "revisao que NAO pediu telas nao ganha registro de execucao "
+               "visual — nao ha o que declarar sobre uma etapa nao pedida",
+               str(reg2))
+
+
 def teste_aplicacao_unica(db, cli, tarefa_aplicar, usuario) -> None:
     """
     Secao 8 — M14: aplicacao unica, transicao atomica e guarda de redelivery.
@@ -2056,6 +2137,7 @@ def main() -> int:
         teste_aplicacao_unica(db, cli, tarefa_aplicar, _usuario)
         teste_parcial_continua_parcial(db, cli, tarefa_aplicar)
         teste_barreira_de_massa(db, cli, projeto, dubla, tarefa_aplicar)
+        teste_registro_visual_no_worker(db, cli, projeto)
 
         teste_sem_achado(db, cli, projeto)
         teste_todos_os_lotes_perdidos(db, cli, projeto)
