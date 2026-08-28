@@ -294,6 +294,16 @@ Do relatório de prontidão, os itens que **não** bloqueiam a subida e cujo gat
 - **A11Y-1** (painel de Cadastro rola de lado em 320 px);
 - **a primeira revisão real com as regras da GOL**, que depende de material que
   só o responsável tem.
+- **TST-6** (novo, aparecido no fim do dia): as ações da CI `actions/checkout@v4`
+  e `actions/setup-python@v5` declaram **Node 20**, que a GitHub está
+  aposentando, e o runner já as força para o Node 24 — é aviso, não erro, e a
+  execução segue verde. Os majores atuais são **v7.0.1** e **v7.0.0**, os dois
+  em `node24`. **Adiado de propósito para depois de 31/08:** são três majores de
+  salto em cada uma, e a CI é o instrumento em que se confia na semana da
+  estreia. O risco de adiar está declarado — quando o Node 20 sair de vez, a CI
+  fica vermelha **sozinha**, que é a mesma forma do Edge aparecendo no runner em
+  2026-08-05 e caducando uma premissa nossa. Detalhe na §5 do
+  [PLANO-EVOLUCAO](../tecnico/PLANO-EVOLUCAO.md).
 
 O relatório completo, com o plano dia a dia e o critério de ida, está no artefato
 publicado em 2026-08-27.

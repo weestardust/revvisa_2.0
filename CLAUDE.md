@@ -118,7 +118,12 @@ senha** (em 2026-08-27 a redefinição é só pelo Admin, e o sistema nasce
 exposto), **P0.10**
 (navegador único), **guia do revisor** (não existe), **T.3** (a limpeza não checa
 revisão em voo — com 24 h a probabilidade muda), **A11Y-1** e a **primeira
-revisão real com as regras da GOL**. Números: `testar_operacao` 26 → **48**,
+revisão real com as regras da GOL**, e o **TST-6** (as ações da CI
+`actions/checkout@v4`/`setup-python@v5` declaram Node 20, que a GitHub está
+aposentando — é aviso, a execução segue verde, e os majores atuais são v7.0.1
+e v7.0.0 em `node24`; adiado de propósito, porque a CI é o instrumento em que
+se confia na semana da estreia, e o risco de adiar está declarado: quando o
+Node 20 sair, a CI fica vermelha sozinha). Números: `testar_operacao` 26 → **48**,
 `testar_renderizador` 36 → **45**, cobertura **84,7%**. Decisões na
 [v4.5](docs/requisitos/REQUISITOS-v4.5.md).
 
