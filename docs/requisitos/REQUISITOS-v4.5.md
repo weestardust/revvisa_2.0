@@ -226,6 +226,58 @@ Zero migração, zero chamada de IA, `.env` intocado. O `scorm_review.db` não f
 tocado por nenhum teste novo — a §5 do `testar_operacao` roda inteira contra um
 banco descartável.
 
+## 8b. Depois do relatório, duas decisões viraram trabalho no mesmo dia
+
+O responsável leu o relatório, pediu explicação em português claro (o registro
+acima estava em jargão) e autorizou os dois itens.
+
+**As baselines saíram da retenção.** 12 revisões, 1.523 apontamentos. O que
+estava em risco não eram os números publicados — é a capacidade de fazer
+comparação **nova** contra o mesmo material: o `experimento_lote.preparar()`
+precisa do **arquivo em disco** (re-extrai os fragmentos a cada rodada) **e** da
+**linha no banco** (que carrega `regras_snapshot`). Sem elas, toda pergunta
+futura de *"essa mudança melhorou?"* recomeça do zero.
+
+Script e não `UPDATE` avulso, com a razão de cada revisão ao lado — um UPDATE
+deixa 12 linhas sem prazo e ninguém sabe por quê em três meses. E o preço está
+declarado: o material desses cursos fica nesta máquina por tempo indeterminado.
+Exceção deliberada para medição, e só vale em desenvolvimento.
+
+**Dois achados no caminho, e os dois vieram de testar em vez de deduzir:**
+
+- o `--desfazer` lia `rev.data_conclusao`, **coluna que não existe** nesta
+  tabela (a v3.5 já registrara isso ao medir latência). Teria quebrado na
+  primeira reversão. Foi o teste numa **cópia**, antes de tocar o banco real,
+  que pegou. Agora deriva do último apontamento e devolve as datas **exatas**;
+- o invariante em que a preservação se apoia **não estava travado**: o
+  `testar_limpeza` cobria "dentro do prazo" e "expirada", nunca "sem prazo
+  nenhum". A mutação era acusada só por **traceback** — o script morria
+  formatando a data nula, 40 linhas antes da verificação criada para pegar isso.
+  Aplicada a lição do M18, passou a acusar com a causa impressa.
+
+**Cada pessoa passa a trocar a própria senha.** Até aqui só um administrador
+definia senha: ele escolhia, conhecia, e ela ficava assim. Num sistema exposto
+na internet é o elo mais fraco, e o N.5 mostrou onde essas senhas param.
+
+**O achado que mudou o desenho no meio:** a rota devolvia `401` para senha atual
+errada, e o helper `api()` da tela **desloga em qualquer 401** — errar a senha
+expulsaria a pessoa do sistema, o que pareceria defeito e ensinaria a não usar a
+função. Virou `422`, que também é mais preciso: a sessão *é* válida; o que está
+errado é o campo. Só apareceu porque a tela foi ligada junto, e não depois.
+
+Exige a senha atual mesmo com token válido (senão um token roubado viraria
+tomada de conta permanente) e recusa trocar por senha igual à atual. Limite
+declarado: o token atual continua valendo — trocar a senha fecha a porta para
+quem **não** tem sessão, não derruba as já abertas.
+
+**Não é recuperação de senha esquecida**, e a distinção está escrita na rota e
+na tela: quem não consegue entrar precisa de outra prova de identidade (link por
+e-mail), e este sistema não envia e-mail nenhum. Nesse caso o administrador
+redefine no Cadastro.
+
+`testar_auth` 97 → **111**; `testar_limpeza` 30 → **32**. Seis mutações, seis
+acusadas. Cobertura **84,8%**.
+
 ## 9. O que fica em aberto, e é decisão do responsável
 
 Do relatório de prontidão, os itens que **não** bloqueiam a subida e cujo gatilho
