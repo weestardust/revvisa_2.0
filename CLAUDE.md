@@ -35,7 +35,7 @@ Pedido do responsável, com um gabarito real em mãos (`Santander/3929 - Onboard
 Especialista B1/Ajustes`): *"Teve ajuste de texto sobreposto. Analise, pois o
 sistema não pegou esses ajustes. Quero melhorar e treinar a revisão. Foi feita
 uma revisão dupla? Já quero por padrão que seja feita uma revisão dupla. Usuário
-nem terá opção de escolher."* **Zero chamada de IA paga. 19 mutações, 19
+nem terá opção de escolher."* **Zero chamada de IA paga. 21 mutações, 21
 acusadas.** Decisões na [v4.6](docs/requisitos/REQUISITOS-v4.6.md).
 
 **Não havia revisão dupla** — `_executar_lotes` chamava a IA uma vez por lote, e
@@ -83,7 +83,11 @@ a "execução dupla" da v2.4 nunca saiu do papel. Agora é o padrão do sistema.
   verde (1.926 verificações). Agora a idempotência é condição de correção, não
   elegância: reextrair e fundir de novo dá bytes IDÊNTICOS aos que a revisão
   ancorou, e a §4 do teste extrai o mesmo pacote duas vezes para provar isso.
-  **Não cobre** o DOCX de tradução do Storyline (extrator próprio).
+  Alcança `ppt/slides/slideN.xml` e `word/document.xml` — inclusive o DOCX de
+  tradução do Storyline, que também é `docx` (eu havia escrito o contrário
+  antes de conferir): aquele extrator ancora pelo MESMO intervalo de bytes no
+  mesmo arquivo, então a byte-identidade da reextração vale para ele igual.
+  Notas de slide, cabeçalho e rodapé ficam fora — e também não são extraídos.
 - **Revisão dupla (`IA_PASSADAS_TEXTO`, padrão 2)** — escolha do responsável
   entre três alternativas: **mesmo provedor 2x**, não dois provedores (a OpenAI
   é a única que, nas medições até 2026-08-17, produziu `objetivo_indevido`, e isso é ESCRITO no pacote). O ganho
@@ -146,7 +150,7 @@ capturava. **Ao ler OOXML, quebra de linha é conteúdo** — ignorá-la não pe
 informação neutra, **fabrica** texto que não existe.
 
 Números: `testar_falhas` 168 → **218**, `testar_e2e` 127 → **139**,
-`testar_ooxml` **33** (novo), 41 scripts, **1.930 verificações numeradas**.
+`testar_ooxml` **36** (novo), 41 scripts, **1.933 verificações numeradas**.
 
 ## Prontidão para o lançamento de 31/08: quatro bloqueadores, três da mesma família (✅ 2026-08-27)
 
@@ -2632,7 +2636,7 @@ foi recontado retroativamente — servem para ordem de grandeza, não para aritm
 | `testar_integridade.py` (23) | P6.2 — metade confere o que **não** deve ser apontado |
 | `testar_marca.py` (37) | RF-050 — normalização de cor no fonte |
 | `testar_marcacao.py` (53) | **MARC-1** — a marcação de código que o extrator de JS entrega como texto. **Segundo filtro do sistema que DESCARTA antes de qualquer verificação**, e por isso desconfiado de si: *mais da metade confere o que NÃO pode ser descartado* — título curto (`MISSÃO 01`), texto dentro de tag, `alt` de imagem, e português com hífen (`Raio-X`, `bem-vindo`), que não pode ser confundido com classe CSS. A §3 exige que a via de descarte continue **uma só**, e a §4 que o worker chame os dois detectores **antes** da IA |
-| `testar_ooxml.py` (33) | **A fusão de runs** (2026-08-28) — a primeira operação que REESCREVE o XML do arquivo do cliente antes de qualquer revisão — e ela roda na extração do PACOTE, não na do texto, porque a aplicação REEXTRAI o zip original e uma fusão só no caminho da revisão deslocaria todas as âncoras (a §4 extrai o mesmo pacote DUAS vezes e compara os bytes). Por isso *mais da metade confere o que ela NÃO pode fazer*: `<a:br/>` e `<a:fld>` entre os runs barram a fusão (colar linhas diferentes inventaria texto que ninguém vê), negrito/corpo/cor/hiperlink barram (45% dos pares do deck real), e run do Word com mais de um filho barra (ali a ORDEM desenha o parágrafo). As três invariantes: texto do parágrafo byte a byte idêntico, `rPr` sobrevivente verbatim, e idempotência — senão a segunda revisão do mesmo material entregaria arquivo diferente da primeira. A §4 exige que a extração CHAME a fusão e que a **âncora aponte para a frase dentro do arquivo já reescrito** |
+| `testar_ooxml.py` (36) | **A fusão de runs** (2026-08-28) — a primeira operação que REESCREVE o XML do arquivo do cliente antes de qualquer revisão — e ela roda na extração do PACOTE, não na do texto, porque a aplicação REEXTRAI o zip original e uma fusão só no caminho da revisão deslocaria todas as âncoras (a §4 extrai o mesmo pacote DUAS vezes e compara os bytes). Por isso *mais da metade confere o que ela NÃO pode fazer*: `<a:br/>` e `<a:fld>` entre os runs barram a fusão (colar linhas diferentes inventaria texto que ninguém vê), negrito/corpo/cor/hiperlink barram (45% dos pares do deck real), e run do Word com mais de um filho barra (ali a ORDEM desenha o parágrafo). As três invariantes: texto do parágrafo byte a byte idêntico, `rPr` sobrevivente verbatim, e idempotência — senão a segunda revisão do mesmo material entregaria arquivo diferente da primeira. A §4 exige que a extração CHAME a fusão e que a **âncora aponte para a frase dentro do arquivo já reescrito** |
 | `testar_ortografia.py` (88) | **ORT-1** — as grafias que o Acordo aboliu. **Mais da metade confere o que NÃO deve ser apontado**, e a proporção é deliberada: em 2026-08-05 era o primeiro verificador estático cuja saída é `objetivo=True`, logo ela é ESCRITA no arquivo do cliente. `pôde`, `pôr` e `fôrma` têm verificação própria — uma regra por padrão as escreveria erradas. A última seção planta um representante de cada família: família que para de ser varrida imprime verde |
 | `testar_dicionario.py` (84) | **ORT-2 e ORT-3** — o VERO como veto. Trava que `suggest()` continua FORA (devolve "Revivo" para "Revvo"; custou 1.948 s para 20 palavras) e que a conferência da IA funciona nos **dois** sentidos: rebaixar tudo destruiria a aplicação automática, e um teste só do caso positivo ficaria verde com esse defeito. A §6 é a **validação cruzada** entre as camadas, nascida de `fôrma`. A **§4b é o ORT-3** (2026-08-06): as 7 falsas da #45 uma a uma, mais `feddback`/`managment`, que NÃO existem em inglês e seguem apontáveis. As palavras vão em **minúscula de propósito** — com `Storyboard` maiúsculo o filtro de nome próprio engolia a palavra antes, e o teste passava medindo outra coisa |
 | `testar_producao.py` (85) | **PROD-1** — o único filtro que DESCARTA material antes de qualquer verificação. Padrão largo demais aqui não levanta erro nem aparece na tela: faz o curso ser revisado pela metade com a revisão dizendo que terminou. **Mais da metade confere o que NÃO deve ser filtrado**; o colchete tem trava própria (é decisão, não esquecimento — `[Nome]` é personalização que o aluno lê); a §6 exige que o worker **chame** o filtro **e** que ele rode **antes** da IA, do ORT-1 e do ORT-2; e a §7 imprime tudo que cada padrão descarta, que é o procedimento de quem for acrescentar padrão |

@@ -9,7 +9,7 @@
 >
 > **Zero chamada de IA paga.** Uma migração (`passadas_json`), um módulo novo
 > (`services/ooxml.py`), um script de teste novo (`testar_ooxml`), o cliente
-> Santander cadastrado. **19 mutações aplicadas, 19 acusadas** — e uma delas
+> Santander cadastrado. **21 mutações aplicadas, 21 acusadas** — e uma delas
 > passou verde na primeira tentativa, por defeito da minha própria asserção.
 
 ## 1. A pergunta direta primeiro: não, não houve revisão dupla
@@ -311,8 +311,22 @@ arquivo da própria extração, que era o único que a fusão tocava. A pergunta
 faltava não era *"a âncora aponta para o texto certo?"*, era *"quem mais abre
 este arquivo, e ele vê a mesma coisa?"*.
 
-**Não cobre** o DOCX de exportação de tradução do Storyline, que tem extrator
-próprio (`services/traducao.py`) e não passa por `_extrair_texto_ooxml`.
+**Correção a uma afirmação que este adendo fez errada antes de ser conferida:**
+escrevi que a fusão *"não cobre o DOCX de exportação de tradução do Storyline"*.
+Cobre. O formato detectado para aquele arquivo é `docx`, então
+`_normalizar_runs_da_pasta` funde os runs de `word/document.xml` do mesmo jeito
+— o que muda é só qual extrator lê o resultado depois. E é seguro pelo mesmo
+motivo do resto: `_extrair_de_traducao_storyline` ancora com **o mesmo intervalo
+de bytes** naquele arquivo (`ancora_span` sobre `_ler_para_ancora`), e a
+byte-identidade da reextração provada na §4 vale para a pasta inteira, não para
+um arquivo escolhido. O efeito colateral é bem-vindo: a coluna `Translation`
+também deixa de chegar à IA partida em pedaços.
+
+O que **não** é coberto é outra coisa: a fusão só alcança `ppt/slides/slideN.xml`
+e `word/document.xml`. Notas de slide (`notesSlideN.xml`), cabeçalho e rodapé do
+Word não passam por ela — e também não são extraídos hoje, então não há
+divergência; se um extrator novo alcançar esses arquivos, a lista de alvos tem de
+crescer junto.
 
 ## 6. As três lições de método desta rodada
 
@@ -330,6 +344,11 @@ testado a âncora contra o arquivo da extração da revisão, e não contra o da
 pasta de trabalho da aplicação. *Toda verificação precisa provar que verificou* —
 e aqui o que faltava provar era **quem mais abre o arquivo**.
 
+**(2b) E afirmei, no próprio adendo, que a fusão não cobria o DOCX de tradução —
+sem conferir.** Cobre: o formato daquele arquivo é `docx`. Corrigido na §5.1. É a
+mesma forma das duas anteriores: **afirmar sobre o comportamento sem ir ver**, e
+foi a terceira vez nesta rodada.
+
 **(3) O meu primeiro levantamento inventou dois erros que não existiam.** Ao
 medir a fragmentação, concluí que o deck tinha espaços faltando
 (`deCLIENTESCOM`, `shareof wallet`). Não tinha: eram `<a:br/>` — quebras de
@@ -345,8 +364,8 @@ recusa cometer.
 |---|---|---|
 | `testar_falhas` | 168 | **218** |
 | `testar_e2e` | 127 | **139** |
-| `testar_ooxml` | — | **33** (novo) |
-| mutações aplicadas / acusadas | — | **19 / 19** |
+| `testar_ooxml` | — | **36** (novo) |
+| mutações aplicadas / acusadas | — | **21 / 21** |
 | migração | `b53507dd5827` | **`2f9513b8ad2c`** |
 
 ## 8. Fica em aberto
@@ -359,7 +378,6 @@ recusa cometer.
 - **Camada determinística para "Termo Proibido com substituto"** (§2.1): hoje a
   padronização de cliente depende de a IA lembrar. São 117 ocorrências num único
   material, e a GOL tem 33 regras da mesma natureza.
-- **A fusão não cobre o DOCX de tradução do Storyline** (§5.1).
 - **Medir a revisão dupla contra o gabarito** (`--passadas 1,2`, mesma rodada,
   com controle): o ganho está fundamentado na v3.6, mas **não foi medido nesta
   configuração**. Custa chamada paga e depende de autorização.

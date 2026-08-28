@@ -360,6 +360,56 @@ def main() -> int:
                "so e reconhecivel como erro de concordancia com a frase junta)",
                f"formato={formato} frags={[f['texto'] for f in frags]}")
 
+        # --- A LISTA DE ALVOS, explicita ---------------------------------
+        # A fusao alcanca `ppt/slides/slideN.xml` e `word/document.xml`, e nada
+        # mais. Duas consequencias que precisam estar travadas:
+        #
+        # 1. O DOCX de EXPORTACAO DE TRADUCAO do Storyline TAMBEM e fundido —
+        #    o formato dele e `docx` e o arquivo e o mesmo. Eu havia afirmado o
+        #    contrario num documento antes de conferir. E seguro porque
+        #    `_extrair_de_traducao_storyline` ancora pelo MESMO intervalo de
+        #    bytes naquele arquivo.
+        # 2. Cabecalho, rodape e notas de slide NAO sao tocados. Hoje eles
+        #    tambem nao sao extraidos, entao nao ha divergencia; se um extrator
+        #    novo alcancar esses arquivos, esta assercao e o lugar onde a lista
+        #    de alvos tem de crescer junto.
+        pasta_alvos = os.path.join(tmp, "alvos")
+        os.makedirs(os.path.join(pasta_alvos, "word"))
+        os.makedirs(os.path.join(pasta_alvos, "ppt", "slides"))
+        partido = (b'<?xml version="1.0"?><w:document xmlns:w="http://x/w">'
+                   b'<w:body><w:p><w:r><w:rPr><w:b/></w:rPr><w:t>um '
+                   b'</w:t></w:r><w:r><w:rPr><w:b/></w:rPr><w:t>dois'
+                   b'</w:t></w:r></w:p></w:body></w:document>')
+        for rel in ("word/document.xml", "word/header1.xml",
+                    "word/footnotes.xml"):
+            with open(os.path.join(pasta_alvos, *rel.split("/")), "wb") as fh:
+                fh.write(partido)
+        n = tasks._normalizar_runs_da_pasta(pasta_alvos, "docx")
+        checar(n == 1,
+               "no DOCX a fusao alcanca `word/document.xml` e SO ele — 3 "
+               "arquivos com o mesmo par partido, 1 fusao",
+               f"fusoes={n}")
+        with open(os.path.join(pasta_alvos, "word", "header1.xml"), "rb") as fh:
+            checar(fh.read() == partido,
+                   "cabecalho e notas ficam intactos (nao sao extraidos hoje; "
+                   "se passarem a ser, a lista de alvos cresce junto)")
+
+        # E no PPTX o alvo e o slide, nao o layout nem o notesSlide.
+        pasta_p = os.path.join(tmp, "alvos_pptx")
+        os.makedirs(os.path.join(pasta_p, "ppt", "slides"))
+        os.makedirs(os.path.join(pasta_p, "ppt", "notesSlides"))
+        os.makedirs(os.path.join(pasta_p, "ppt", "slideLayouts"))
+        partido_p = slide(para(run(RPR, b"um "), run(RPR_ERR, b"dois")))
+        for rel in ("ppt/slides/slide1.xml", "ppt/notesSlides/notesSlide1.xml",
+                    "ppt/slideLayouts/slideLayout1.xml"):
+            with open(os.path.join(pasta_p, *rel.split("/")), "wb") as fh:
+                fh.write(partido_p)
+        n = tasks._normalizar_runs_da_pasta(pasta_p, "pptx")
+        checar(n == 1,
+               "no PPTX a fusao alcanca `ppt/slides/slideN.xml` e SO ele — "
+               "notesSlide e slideLayout ficam de fora",
+               f"fusoes={n}")
+
     print("\n" + "=" * 70)
     if _falhas:
         print(f"{_ok} verificacoes OK, {len(_falhas)} FALHA(S):")
