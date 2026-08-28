@@ -331,6 +331,16 @@ jobs:
       - name: Marcação de código entregue como texto (MARC-1)
         run: python -m scripts.testar_marcacao
 
+      # Fusão de runs vizinhos em PPTX/DOCX (2026-08-28). A PRIMEIRA operação
+      # que reescreve o XML do arquivo do cliente antes de qualquer revisão —
+      # errar aqui não levanta exceção: produz um PPTX em que uma palavra
+      # perdeu o negrito, ou duas linhas viraram uma, e ninguém descobre até o
+      # cliente abrir. Por isso mais da metade das verificações confere o que a
+      # fusão NÃO pode fazer. Nasceu do gabarito do Santander, onde a
+      # fragmentação por run gravou "Now Now" no pacote entregue.
+      - name: Fusão de runs em PPTX/DOCX (a frase volta a ser a unidade)
+        run: python -m scripts.testar_ooxml
+
       # Portão de entrada (SEG-3/TST-1, achado A.3). Vem ANTES do cadastro de
       # propósito: primeiro quem entra, depois o que pode fazer. Era o módulo
       # menos exercitado do projeto justamente porque toda a suíte roda com a

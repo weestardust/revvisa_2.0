@@ -1135,6 +1135,29 @@ def teste_limites_de_tempo(db, usuario, projeto) -> None:
            "revisao #43, nao protecao")
     checar((visibility or 0) > 3600,
            "o visibility subiu do padrao de 1 h que causava a reentrega")
+    # 2026-08-28: a premissa do M16 mudou. Com a revisao DUPLA, a fase de
+    # texto multiplica pelo numero de passadas — a #43 (55,7 min) passa a
+    # ~110 min.
+    #
+    # A assercao reproduz o CRITERIO do M16, e nao apenas o piso: "acima da
+    # tarefa legitima mais longa COM FOLGA". Ficar so acima nao serve — o soft
+    # de 2 h (7.200 s) fica acima dos ~6.700 s da #43 dupla e deixa 8 minutos
+    # de margem, que e a situacao que este numero existe para evitar. A
+    # primeira versao desta verificacao exigia apenas `> passadas * 56 min` e
+    # ficou VERDE com o soft de volta em 2 h; a folga e o que faltava.
+    #
+    # Amarrada ao numero de passadas de proposito: subir
+    # `_PASSADAS_TEXTO_PADRAO` sem revisitar os limites fica VERMELHO aqui, em
+    # vez de ser descoberto por uma revisao morta no limite.
+    MAIS_LONGA_S = 56 * 60      # #43, arredondada para cima
+    FOLGA = 1.5
+    minimo = int(tasks._PASSADAS_TEXTO_PADRAO * MAIS_LONGA_S * FOLGA)
+    checar(conf.task_soft_time_limit > minimo,
+           "e ACIMA da mais longa medida multiplicada pelas passadas da "
+           "revisao dupla, COM FOLGA (o soft de 2 h deixaria a #43 dupla a 8 "
+           "min do limite)",
+           f"soft={conf.task_soft_time_limit} minimo={minimo} "
+           f"passadas={tasks._PASSADAS_TEXTO_PADRAO}")
 
     # --- O soft NAO vira 'lote perdido' ----------------------------------
     # `_executar_lotes` real, provedor que estoura o tempo no lote: o sinal
@@ -1216,6 +1239,351 @@ def teste_limites_de_tempo(db, usuario, projeto) -> None:
     finally:
         tasks.SessionLocal = guardada_sessao
         prog._cliente = guardado_cliente
+
+
+# ---------------------------------------------------------------------------
+# 15. Revisao DUPLA (2026-08-28)
+# ---------------------------------------------------------------------------
+def teste_revisao_dupla(db, usuario, projeto) -> None:
+    """
+    A revisao de texto passa a olhar o material DUAS vezes e unir o resultado.
+
+    Decisao do responsavel em 2026-08-28, depois do gabarito do Santander
+    (#55). Nao e opcao de quem envia: e o padrao do sistema.
+
+    O que esta secao existe para impedir, em ordem de dano:
+
+    1. **A segunda passada nao acontecer.** Uma constante trocada, um `for`
+       que roda uma vez, e o sistema volta a passada unica cobrando o mesmo e
+       DECLARANDO duas na cobertura. Nenhuma assercao sobre o resultado pegaria
+       isso — dois lotes iguais somam apontamentos parecidos. So contar as
+       chamadas pega, e e por isso que a verificacao central aqui e um provedor
+       que registra QUAL lote recebeu QUANTAS vezes.
+    2. **Contar lote perdido errado.** "Este lote nao foi revisado" e perdido
+       em TODAS as passadas. Com duas contagens em vez de dois conjuntos, uma
+       passada que perde o lote 1 e outra que perde o lote 2 viram "1 perdido"
+       e a revisao seria marcada PARCIAL — quando nenhum trecho ficou sem
+       revisao. O oposto tambem: o mesmo lote perdido nas duas viraria "2 de 3
+       perdidos". Os dois desfechos sao errados em direcoes opostas, e nenhum
+       aparece no log.
+    3. **A uniao engolir apontamento distinto.** Colapsar por (categoria,
+       trecho) apagaria o segundo erro de pontuacao de um trecho longo. A
+       chave e a concordancia EXATA, e ha verificacao do caso que ela precisa
+       preservar.
+    4. **A cobertura afirmar duas passadas quando rodou uma.** O numero vem do
+       REGISTRO, nunca de uma constante no codigo.
+    """
+    print("\n15. Revisao dupla: duas passadas, unidas e declaradas")
+
+    import json as _json
+
+    import app.worker.tasks as tasks
+    from app.services import cobertura as mod_cobertura
+
+    # --- 15a. O dial: ausencia e padrao, valor errado RECUSA -------------
+    guardado = os.environ.get("IA_PASSADAS_TEXTO")
+    try:
+        for valor, esperado, rotulo in ((None, 2, "ausente"), ("", 2, "vazia"),
+                                        ("1", 1, "1"), ("2", 2, "2"),
+                                        ("3", 3, "3")):
+            if valor is None:
+                os.environ.pop("IA_PASSADAS_TEXTO", None)
+            else:
+                os.environ["IA_PASSADAS_TEXTO"] = valor
+            checar(tasks._passadas_de_texto() == esperado,
+                   f"IA_PASSADAS_TEXTO {rotulo} -> {esperado} passada(s)",
+                   f"deu {tasks._passadas_de_texto()}")
+        checar(tasks._PASSADAS_TEXTO_PADRAO == 2,
+               "o padrao da casa e DUAS passadas (a decisao de 2026-08-28)")
+
+        # Assimetria do MOD-1: ausencia e estado legitimo, valor errado e
+        # engano que precisa aparecer. `0` e `4` e `dois` NAO caem no padrao.
+        for ruim in ("0", "4", "20", "dois", "-1", "2.5"):
+            os.environ["IA_PASSADAS_TEXTO"] = ruim
+            try:
+                tasks._passadas_de_texto()
+                checar(False, f"IA_PASSADAS_TEXTO={ruim} e RECUSADO "
+                              "(nao cai no padrao em silencio)")
+            except ErroProcessamento as e:
+                checar(str(ruim) in str(e) or "faixa" in str(e),
+                       f"IA_PASSADAS_TEXTO={ruim} e RECUSADO (nao cai no "
+                       "padrao em silencio)", str(e))
+
+        # E a recusa acontece ANTES de qualquer chamada paga. Sem isto, o
+        # valor invalido seria descoberto com metade dos lotes cobrados.
+        os.environ["IA_PASSADAS_TEXTO"] = "9"
+        criou = []
+        original_criar = tasks.criar_provedor
+        tasks.criar_provedor = lambda *a, **k: criou.append(a) or original_criar(*a, **k)
+        try:
+            tasks._revisar_fragmentos(
+                [{"id": 1, "arquivo": "a.html", "texto": "x"}],
+                [], 1, criterios=None, ao_consumir=None,
+            )
+            checar(False, "valor invalido recusa a revisao")
+        except ErroProcessamento:
+            checar(True, "valor invalido recusa a revisao")
+        finally:
+            tasks.criar_provedor = original_criar
+        checar(not criou,
+               "e recusa ANTES de criar o provedor — nenhuma chamada paga "
+               "acontece com a configuracao quebrada",
+               f"criar_provedor chamado {len(criou)}x")
+    finally:
+        if guardado is None:
+            os.environ.pop("IA_PASSADAS_TEXTO", None)
+        else:
+            os.environ["IA_PASSADAS_TEXTO"] = guardado
+
+    # --- 15b. A uniao ----------------------------------------------------
+    def ap(cat, trecho, sug):
+        return {"categoria": cat, "trecho_original": trecho, "sugestao": sug}
+
+    a1 = ap("Pontuacao", "ola  mundo", "ola mundo")
+    iguais, resumo = tasks._unir_passadas([[a1], [dict(a1)]])
+    checar(len(iguais) == 1,
+           "apontamento que as DUAS passadas descreveram igual vira UMA linha",
+           f"deu {len(iguais)}")
+    checar(resumo["concordantes"] == 1 and resumo["divergentes"] == 0,
+           "e e contado como CONFIRMADO por mais de uma passada", str(resumo))
+    checar(resumo["colapsados"] == 1,
+           "a linha de triagem economizada e contada", str(resumo))
+
+    b1 = ap("Ortografia", "recibimento", "recebimento")
+    somados, resumo = tasks._unir_passadas([[a1], [b1]])
+    checar(len(somados) == 2 and resumo["concordantes"] == 0,
+           "achado exclusivo de UMA passada entra no relatorio — e o ganho "
+           "inteiro da revisao dupla",
+           f"{len(somados)} apontamentos, resumo={resumo}")
+
+    # O caso que a chave precisa PRESERVAR: mesmo trecho, mesma categoria,
+    # sugestoes diferentes. Colapsar aqui apagaria o segundo erro de
+    # pontuacao de um trecho longo, sem deixar rastro.
+    c1 = ap("Pontuacao", "a, b, c", "a; b; c")
+    c2 = ap("Pontuacao", "a, b, c", "a, b e c")
+    dois, _ = tasks._unir_passadas([[c1], [c2]])
+    checar(len(dois) == 2,
+           "mesmo trecho e categoria com SUGESTOES diferentes continua sendo "
+           "dois apontamentos (colapsar por (categoria, trecho) apagaria o "
+           "segundo erro de um trecho longo)",
+           f"deu {len(dois)}")
+
+    # Repeticao DENTRO da mesma passada nao e concordancia: a IA que aponta o
+    # mesmo trecho duas vezes numa resposta nao esta confirmando nada.
+    _u, resumo = tasks._unir_passadas([[a1, dict(a1)], [b1]])
+    checar(resumo["concordantes"] == 0,
+           "repeticao dentro da MESMA passada nao conta como concordancia "
+           "(senao o ruido de uma passada inflaria a confianca)", str(resumo))
+
+    # A ordem da primeira passada e preservada: relatorio que muda de ordem
+    # entre execucoes iguais impede comparar duas revisoes (razao do ROB-6).
+    ordenados, _ = tasks._unir_passadas([[a1, b1], [b1, a1]])
+    checar([x["trecho_original"] for x in ordenados] == ["ola  mundo",
+                                                         "recibimento"],
+           "a uniao preserva a ordem da primeira passada")
+
+    tres, resumo = tasks._unir_passadas([[a1], [dict(a1)], [dict(a1)]])
+    checar(len(tres) == 1 and resumo["concordantes"] == 1,
+           "a uniao funciona com mais de duas passadas (o dial aceita ate 3)")
+
+    # --- 15c. A contabilidade do lote perdido ----------------------------
+    # O cenario que uma implementacao por CONTAGEM erra: cada passada perde um
+    # lote DIFERENTE. Nenhum trecho ficou sem revisao, e a revisao NAO e
+    # parcial — mas duas contagens de "1 perdido" nao permitem descobrir isso.
+    original_exec = tasks._executar_lotes
+    chamadas = {"n": 0}
+
+    def exec_alternado(*_a, **_k):
+        chamadas["n"] += 1
+        perdido = {1} if chamadas["n"] == 1 else {2}
+        return [], perdido, 3, [Exception("pico transiente")]
+
+    try:
+        tasks._executar_lotes = exec_alternado
+        _apont, parcial, perda, passadas = tasks._revisar_fragmentos(
+            [{"id": 1, "arquivo": "a.html", "texto": "x"}],
+            [], 1, criterios=None, ao_consumir=None,
+        )
+        checar(parcial is False,
+               "cada passada perdendo um lote DIFERENTE nao e PARCIAL: os dois "
+               "lotes foram revisados, cada um por uma passada",
+               f"parcial={parcial} perda={perda!r}")
+        checar(perda is None,
+               "e nao ha texto de perda para exibir (nada ficou sem revisao)",
+               f"perda={perda!r}")
+        checar(passadas["lotes_com_uma_passada"] == 2,
+               "mas os 2 lotes que tiveram UMA passada ficam DECLARADOS — "
+               "revisado uma vez nao e igual a revisado duas",
+               str(passadas))
+
+        # O mesmo lote perdido nas DUAS passadas: agora sim, nao foi revisado.
+        chamadas["n"] = 0
+        tasks._executar_lotes = lambda *a, **k: (
+            [], {2}, 3, [Exception("Your credit balance is too low.")])
+        _apont, parcial, perda, passadas = tasks._revisar_fragmentos(
+            [{"id": 1, "arquivo": "a.html", "texto": "x"}],
+            [], 1, criterios=None, ao_consumir=None,
+        )
+        checar(parcial is True and perda is not None and "1 de 3" in perda,
+               "lote perdido em TODAS as passadas e PARCIAL, com a contagem",
+               f"parcial={parcial} perda={perda!r}")
+        checar("credito" in (perda or ""),
+               "e a causa classificada continua chegando (M18)", f"{perda!r}")
+
+        # Todos perdidos nas duas: falha total, nao 'parcial com zero'.
+        tasks._executar_lotes = lambda *a, **k: ([], {1, 2, 3}, 3, [])
+        try:
+            tasks._revisar_fragmentos(
+                [{"id": 1, "arquivo": "a.html", "texto": "x"}],
+                [], 1, criterios=None, ao_consumir=None,
+            )
+            checar(False, "todos os lotes perdidos nas duas passadas continua "
+                          "sendo FALHA, nao 'Parcial com zero apontamentos'")
+        except ErroProcessamento as e:
+            checar("Nenhum dos 3 lote" in str(e),
+                   "todos os lotes perdidos nas duas passadas continua sendo "
+                   "FALHA, nao 'Parcial com zero apontamentos'", str(e))
+    finally:
+        tasks._executar_lotes = original_exec
+
+    # --- 15d. A IA e chamada DUAS vezes por lote -------------------------
+    # A verificacao central. As de cima provam o consumidor da contagem; esta
+    # prova que a segunda passada EXISTE. Sem ela, trocar o `range` por uma
+    # passada deixaria tudo acima verde: os dublês devolvem o que quiserem.
+    from app.core import progresso as prog
+    from sqlalchemy.orm import sessionmaker as mod_sessionmaker
+
+    class ProvedorContador:
+        """Registra quantas vezes cada numero de lote foi pedido."""
+
+        nome = "dubla"
+        modelo = "dubla-1"
+        ERROS_TRANSIENTES: tuple = ()
+
+        def __init__(self) -> None:
+            self.por_lote: dict[int, int] = {}
+            self.uso = None
+
+        def revisar_lote(self, system_prompt, lote, numero_lote):
+            self.por_lote[numero_lote] = self.por_lote.get(numero_lote, 0) + 1
+            return []
+
+        def fechar(self):
+            pass
+
+    rev_dupla = nova_revisao(db, usuario, projeto)
+    guardada_sessao = tasks.SessionLocal
+    guardado_cliente = prog._cliente
+    guardado_dial = os.environ.get("IA_PASSADAS_TEXTO")
+    tasks.SessionLocal = mod_sessionmaker(bind=db.get_bind())
+    prog._cliente = _RedisFalso()
+    try:
+        lotes = [[{"id": 1, "arquivo": "a.html", "texto": "x"}],
+                 [{"id": 2, "arquivo": "a.html", "texto": "y"}],
+                 [{"id": 3, "arquivo": "a.html", "texto": "z"}]]
+        contador = ProvedorContador()
+        for n in (1, 2):
+            tasks._executar_lotes(
+                contador, "PROMPT", lotes, rev_dupla.id,
+                passada=n, total_passadas=2,
+            )
+        checar(sorted(contador.por_lote) == [1, 2, 3],
+               "as duas passadas cobrem TODOS os lotes (a segunda nao isola o "
+               "lote 1, e por isso o numero 1 tambem passa pelo pool)",
+               str(contador.por_lote))
+        checar(all(v == 2 for v in contador.por_lote.values()),
+               "cada lote foi enviado a IA EXATAMENTE duas vezes — a prova de "
+               "que a segunda passada acontece de verdade",
+               str(contador.por_lote))
+
+        # E `_executar_lotes` devolve QUAIS lotes perdeu, nao quantos: e o
+        # dado sem o qual a intersecao da 15c e impossivel.
+        class ProvedorQuePerdeUm:
+            nome = "dubla"
+            modelo = "dubla-1"
+            ERROS_TRANSIENTES: tuple = ()
+
+            def revisar_lote(self, system_prompt, lote, numero_lote):
+                if numero_lote == 2:
+                    raise RuntimeError("estourou")
+                return []
+
+            def fechar(self):
+                pass
+
+        _ap, perdidos, total, _c = tasks._executar_lotes(
+            ProvedorQuePerdeUm(), "PROMPT", lotes, rev_dupla.id,
+        )
+        checar(isinstance(perdidos, set) and perdidos == {2},
+               "`_executar_lotes` devolve o CONJUNTO dos lotes perdidos "
+               "(contagem nao permite calcular a intersecao entre passadas)",
+               f"perdidos={perdidos!r}")
+    finally:
+        tasks.SessionLocal = guardada_sessao
+        prog._cliente = guardado_cliente
+        if guardado_dial is None:
+            os.environ.pop("IA_PASSADAS_TEXTO", None)
+        else:
+            os.environ["IA_PASSADAS_TEXTO"] = guardado_dial
+
+    # --- 15e. A cobertura DECLARA, lendo o registro ----------------------
+    # Nunca afirma a constante "sempre duas": operar com
+    # `IA_PASSADAS_TEXTO=1` tem de deixar a secao calada, senao o relatorio
+    # promete o que nao houve.
+    rev_cob = nova_revisao(db, usuario, projeto, StatusRevisao.CONCLUIDO)
+    rev_cob.nome_arquivo_original = "curso.pptx"
+
+    rev_cob.passadas_json = None
+    db.commit()
+    quadro = mod_cobertura.descrever(db, rev_cob)
+    checar(not any("duas vezes" in x or "2 vezes" in x
+                   for x in quadro["revisado"]),
+           "revisao SEM registro de passadas (as 55 anteriores) nao afirma "
+           "revisao dupla", str(quadro["revisado"]))
+    checar(rev_cob.passadas() is None,
+           "e o modelo devolve None, nao um dicionario de zeros — 'anterior a "
+           "revisao dupla' e diferente de 'fez zero passadas'")
+
+    rev_cob.passadas_json = _json.dumps(
+        {"pedidas": 2, "lotes": 3, "lotes_com_uma_passada": 0,
+         "concordantes": 7, "divergentes": 4, "colapsados": 7})
+    db.commit()
+    quadro = mod_cobertura.descrever(db, rev_cob)
+    linha = " ".join(quadro["revisado"])
+    checar("2 vezes" in linha,
+           "com registro de 2 passadas, a cobertura DECLARA que o texto foi "
+           "revisado duas vezes", linha)
+    checar("7 apontamento" in linha,
+           "e diz quantos foram confirmados por mais de uma passada", linha)
+    checar(not any("segunda passada falhou" in x
+                   for x in quadro["nao_revisado"]),
+           "sem lote de meia passada, nao ha o que ressalvar",
+           str(quadro["nao_revisado"]))
+
+    rev_cob.passadas_json = _json.dumps(
+        {"pedidas": 2, "lotes": 3, "lotes_com_uma_passada": 1,
+         "concordantes": 2, "divergentes": 9, "colapsados": 2})
+    db.commit()
+    quadro = mod_cobertura.descrever(db, rev_cob)
+    checar(any("segunda passada falhou" in x and "1 de 3" in x
+               for x in quadro["nao_revisado"]),
+           "lote que teve UMA passada aparece na coluna do que NAO foi "
+           "coberto por inteiro — sem virar 'Parcial', que seria falso",
+           str(quadro["nao_revisado"]))
+
+    rev_cob.passadas_json = _json.dumps({"pedidas": 1, "lotes": 3})
+    db.commit()
+    quadro = mod_cobertura.descrever(db, rev_cob)
+    checar(not any("vezes" in x for x in quadro["revisado"]),
+           "operando com UMA passada, a cobertura fica CALADA em vez de "
+           "prometer duas — o numero vem do registro, nao do codigo",
+           str(quadro["revisado"]))
+
+    rev_cob.passadas_json = "{isto nao e json"
+    db.commit()
+    checar(rev_cob.passadas() is None,
+           "registro ilegivel vale como ausente: JSON corrompido nao derruba "
+           "a tela de uma revisao que rodou e custou dinheiro")
 
 
 # ---------------------------------------------------------------------------
@@ -1493,8 +1861,18 @@ def main() -> int:
     import app.worker.tasks as tasks
 
     def executar_falso(perdidos, total, causas=()):
-        """Substitui `_executar_lotes` para simular N lotes perdidos."""
-        return lambda *a, **kw: ([], perdidos, total, list(causas))
+        """
+        Substitui `_executar_lotes` para simular N lotes perdidos.
+
+        `perdidos` e a contagem, e o dubla a traduz para o CONJUNTO de numeros
+        de lote que a funcao real devolve desde a revisao dupla. Os numeros
+        sao os mesmos em toda passada de proposito: e o cenario "o lote 3 nao
+        responde nunca", que e o unico que deve virar PARCIAL. O cenario
+        oposto (cada passada perde um lote diferente) tem verificacao propria
+        na secao 15.
+        """
+        conjunto = set(range(1, perdidos + 1))
+        return lambda *a, **kw: ([], set(conjunto), total, list(causas))
 
     original = tasks._executar_lotes
     try:
@@ -1556,7 +1934,7 @@ def main() -> int:
         # ja pago. Causa registrada NAO muda isso — ha relatorio a entregar.
         tasks._executar_lotes = executar_falso(
             1, 3, [Exception("Your credit balance is too low.")])
-        _apont, parcial, perda = tasks._revisar_fragmentos(
+        _apont, parcial, perda, _passadas = tasks._revisar_fragmentos(
             [{"id": 1, "arquivo": "a.html", "texto": "x"}],
             [], 1, criterios=None, ao_consumir=None,
         )
@@ -1574,7 +1952,7 @@ def main() -> int:
                f"perda={perda!r}")
         # Sem lote perdido, nao ha o que explicar.
         tasks._executar_lotes = executar_falso(0, 3)
-        _apont, parcial, perda = tasks._revisar_fragmentos(
+        _apont, parcial, perda, _passadas = tasks._revisar_fragmentos(
             [{"id": 1, "arquivo": "a.html", "texto": "x"}],
             [], 1, criterios=None, ao_consumir=None,
         )
@@ -1629,8 +2007,13 @@ def main() -> int:
         )
     finally:
         tasks.SessionLocal = _sessao_original
-    checar(perdidos == 3 and total_lotes == 3,
-           "os 3 lotes sao contados como perdidos", f"{perdidos}/{total_lotes}")
+    # `perdidos` e o CONJUNTO dos numeros de lote desde a revisao dupla
+    # (2026-08-28) — a assercao passou a exigir QUAIS, nao so quantos: um
+    # conjunto errado com o tamanho certo era exatamente o que a contagem
+    # deixava passar.
+    checar(perdidos == {1, 2, 3} and total_lotes == 3,
+           "os 3 lotes sao contados como perdidos, e nomeados",
+           f"{perdidos}/{total_lotes}")
     checar(len(causas_reais) == 3,
            "e a causa de CADA um foi guardada (nao so a do primeiro)",
            f"{len(causas_reais)} causa(s)")
@@ -1844,6 +2227,7 @@ def main() -> int:
     teste_reconciliador(db, usuario, projeto)
     teste_limites_de_tempo(db, usuario, projeto)
     teste_espaco_em_disco(db, usuario, projeto)
+    teste_revisao_dupla(db, usuario, projeto)
 
     db.close()
 

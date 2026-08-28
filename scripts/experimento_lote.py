@@ -249,7 +249,8 @@ def _fabrica_duble(gabarito: dict, semente: int):
 # ---------------------------------------------------------------------------
 def executar_uma(material: dict, tamanho: int, *, fabrica=None,
                  revisao_id: int = 0, versao_prompt: str | None = None,
-                 provedor_par: tuple[str, str] | None = None) -> dict:
+                 provedor_par: tuple[str, str] | None = None,
+                 passadas: int = 1) -> dict:
     """
     Roda a orquestracao real com UMA configuracao, medindo tudo.
 
@@ -269,6 +270,16 @@ def executar_uma(material: dict, tamanho: int, *, fabrica=None,
     medir um provedor dizendo que mediu outro — sem ela, uma regressao no
     embrulho deixaria os tres "provedores" rodando no da configuracao, e as tres
     colunas da tabela sairiam iguais com cara de medicao valida.
+
+    `passadas` e a dimensao da revisao DUPLA (2026-08-28), e o padrao aqui e
+    **1**, nao o padrao do sistema. Isso e deliberado e nao e descuido: TODA a
+    serie de baselines deste projeto — v3.5, v3.6 (MED-8/MED-9), a
+    BASELINE-PROMPT-V1 e a Etapa 8 da v4.3 — foi medida com UMA passada. Se o
+    arnes herdasse o padrao novo, cada execucao passaria a custar o dobro e a
+    comparacao com aqueles numeros ficaria invalida SEM AVISO, que e exatamente
+    a armadilha que a regra do controle ("comparacao so vale dentro da mesma
+    rodada") existe para evitar. Medir a revisao dupla e passar `--passadas 2`
+    de proposito, com o controle de uma passada na MESMA rodada.
     """
     import hashlib
 
@@ -287,8 +298,12 @@ def executar_uma(material: dict, tamanho: int, *, fabrica=None,
 
     original_tamanho = tasks._TAMANHO_LOTE_IA
     original_fabrica = tasks.criar_provedor
+    # Mesma tecnica do tamanho de lote: troca em memoria, restauracao no
+    # `finally`. O `.env` e o banco de quem roda ficam intocados.
+    original_passadas = os.environ.get("IA_PASSADAS_TEXTO")
     prompt_visto = {}
     try:
+        os.environ["IA_PASSADAS_TEXTO"] = str(passadas)
         tasks._TAMANHO_LOTE_IA = tamanho
         if fabrica is not None:
             instancia = fabrica()
@@ -307,7 +322,7 @@ def executar_uma(material: dict, tamanho: int, *, fabrica=None,
             tasks.criar_provedor = criar
 
         inicio = time.monotonic()
-        apontamentos, parcial, _perda = tasks._revisar_fragmentos(
+        apontamentos, parcial, _perda, info_passadas = tasks._revisar_fragmentos(
             material["_vivos"], material["regras"], revisao_id,
             criterios=material["criterios"], ao_consumir=ao_consumir,
             versao_prompt=versao_prompt,
@@ -319,6 +334,10 @@ def executar_uma(material: dict, tamanho: int, *, fabrica=None,
     finally:
         tasks._TAMANHO_LOTE_IA = original_tamanho
         tasks.criar_provedor = original_fabrica
+        if original_passadas is None:
+            os.environ.pop("IA_PASSADAS_TEXTO", None)
+        else:
+            os.environ["IA_PASSADAS_TEXTO"] = original_passadas
         logging.getLogger("app.worker.tasks").removeHandler(coletor)
 
     uso = consumo.get("uso") or Uso()
@@ -343,6 +362,12 @@ def executar_uma(material: dict, tamanho: int, *, fabrica=None,
     return {
         "tamanho_lote": tamanho,
         "versao_prompt": versao_prompt or "(configurado)",
+        # DECLARADO no resultado, nao suposto: uma execucao de duas passadas
+        # nao e comparavel com a serie de baselines, que e toda de uma. Sem
+        # este campo, dois JSONs de rodadas diferentes ficariam
+        # indistinguiveis.
+        "passadas": passadas,
+        "passadas_registradas": info_passadas,
         "provedor_pedido": provedor_par[0] if provedor_par else "(configurado)",
         "lotes_esperados": lotes_esperados,
         "lotes_vistos": prompt_visto.get("lotes_vistos"),
@@ -397,7 +422,7 @@ def avaliar_execucao(execucao: dict, gabarito: dict) -> dict:
 
 
 def chave_config(versao: str | None, tamanho: int,
-                 provedor: str | None = None) -> str:
+                 provedor: str | None = None, passadas: int = 1) -> str:
     """
     Identidade de uma configuracao medida: `<prompt>|<lote>` ou, quando ha
     dimensao de provedor, `<prompt>|<provedor:modelo>|<lote>`.
@@ -406,15 +431,20 @@ def chave_config(versao: str | None, tamanho: int,
     das rodadas de 2026-08-12/15 usam o formato de duas partes, e quem compara
     rodadas nao pode precisar de tradutor.
     """
-    if provedor is None:
-        return f"{versao or 'padrao'}|{tamanho}"
-    return f"{versao or 'padrao'}|{provedor}|{tamanho}"
+    base = (f"{versao or 'padrao'}|{tamanho}" if provedor is None
+            else f"{versao or 'padrao'}|{provedor}|{tamanho}")
+    # A dimensao de passadas (2026-08-28) so entra na chave quando NAO e 1.
+    # Uma passada e o que toda a serie de baselines mediu, entao a chave de uma
+    # passada tem de sair identica a de antes — quem compara rodadas nao pode
+    # precisar de tradutor, que e a mesma razao dada na Etapa 8.
+    return base if passadas == 1 else f"{base}|{passadas}x"
 
 
 def rodar_experimento(resultados: dict, material: dict, gabarito: dict,
                       tamanhos, repeticoes: int, *, pago: bool,
                       ao_gravar=lambda: None, fabrica_por_execucao=None,
                       prompts=(None,), provedores=(None,),
+                      passadas_lista=(1,),
                       teto_usd: float | None = None) -> dict:
     """
     O laco do experimento, separado de `main` para poder ser exercitado.
@@ -452,55 +482,62 @@ def rodar_experimento(resultados: dict, material: dict, gabarito: dict,
         rotulo_prov = f"{prov[0]}:{prov[1]}" if prov else None
         for versao in prompts:
             for tamanho in tamanhos:
-                execucoes: list[dict] = []
-                chave = chave_config(versao, tamanho, rotulo_prov)
-                for i in range(repeticoes):
-                    rotulo = (f"prompt {versao or 'padrao'}, "
-                              f"provedor {rotulo_prov or 'configurado'}, "
-                              f"lote {tamanho}, execucao {i + 1}")
-                    if teto_atingido or (
-                            teto_usd is not None and gasto_real >= teto_usd):
-                        teto_atingido = True
-                        motivo = (f"{rotulo}: NAO RODOU — teto de gasto de "
-                                  f"US$ {teto_usd:.2f} atingido "
-                                  f"(gasto real US$ {gasto_real:.4f})")
-                        print(f"      PULADA — {motivo}")
-                        falhas.append(motivo)
-                        resultados["por_tamanho"].setdefault(chave, {
+                # Passadas e a dimensao MAIS INTERNA de proposito: comparar uma
+                # passada com duas e tao sensivel ao ruido de rodada quanto
+                # comparar prompts (8,7 pontos na v3.6), e o que reduz esse ruido
+                # e as duas configuracoes rodarem adjacentes no tempo.
+                for n_passadas in passadas_lista:
+                    execucoes: list[dict] = []
+                    chave = chave_config(versao, tamanho, rotulo_prov, n_passadas)
+                    for i in range(repeticoes):
+                        rotulo = (f"prompt {versao or 'padrao'}, "
+                                  f"provedor {rotulo_prov or 'configurado'}, "
+                                  f"lote {tamanho}, {n_passadas} passada(s), "
+                                  f"execucao {i + 1}")
+                        if teto_atingido or (
+                                teto_usd is not None and gasto_real >= teto_usd):
+                            teto_atingido = True
+                            motivo = (f"{rotulo}: NAO RODOU — teto de gasto de "
+                                      f"US$ {teto_usd:.2f} atingido "
+                                      f"(gasto real US$ {gasto_real:.4f})")
+                            print(f"      PULADA — {motivo}")
+                            falhas.append(motivo)
+                            resultados["por_tamanho"].setdefault(chave, {
+                                "execucoes": execucoes,
+                                "variabilidade": None,
+                            })
+                            resultados["falhas"] = falhas
+                            ao_gravar()
+                            continue
+                        if fabrica_por_execucao is not None:
+                            f = fabrica_por_execucao(tamanho, i)
+                        else:
+                            f = None if pago else _fabrica_duble(gabarito,
+                                                                 semente=1000 + i)
+                        print(f"  ... {rotulo}/{repeticoes}")
+                        try:
+                            ex = executar_uma(material, tamanho, fabrica=f,
+                                              revisao_id=0, versao_prompt=versao,
+                                              provedor_par=prov,
+                                              passadas=n_passadas)
+                            ex["avaliacao"] = avaliar_execucao(ex, gabarito)
+                            execucoes.append(ex)
+                            gasto_real += ex["custo_usd"] or 0.0
+                        except Exception as e:            # noqa: BLE001
+                            # Uma execucao que morre nao pode levar o experimento
+                            # inteiro. O motivo entra no registro: "faltou" e
+                            # diferente de "deu zero".
+                            motivo = f"{rotulo}: {type(e).__name__}: {e}"
+                            print(f"      FALHOU — {motivo}")
+                            falhas.append(motivo)
+                        resultados["por_tamanho"][chave] = {
                             "execucoes": execucoes,
-                            "variabilidade": None,
-                        })
+                            "variabilidade": variabilidade(execucoes)
+                            if execucoes else None,
+                        }
                         resultados["falhas"] = falhas
+                        resultados["gasto_real_usd"] = round(gasto_real, 4)
                         ao_gravar()
-                        continue
-                    if fabrica_por_execucao is not None:
-                        f = fabrica_por_execucao(tamanho, i)
-                    else:
-                        f = None if pago else _fabrica_duble(gabarito,
-                                                             semente=1000 + i)
-                    print(f"  ... {rotulo}/{repeticoes}")
-                    try:
-                        ex = executar_uma(material, tamanho, fabrica=f,
-                                          revisao_id=0, versao_prompt=versao,
-                                          provedor_par=prov)
-                        ex["avaliacao"] = avaliar_execucao(ex, gabarito)
-                        execucoes.append(ex)
-                        gasto_real += ex["custo_usd"] or 0.0
-                    except Exception as e:            # noqa: BLE001
-                        # Uma execucao que morre nao pode levar o experimento
-                        # inteiro. O motivo entra no registro: "faltou" e
-                        # diferente de "deu zero".
-                        motivo = f"{rotulo}: {type(e).__name__}: {e}"
-                        print(f"      FALHOU — {motivo}")
-                        falhas.append(motivo)
-                    resultados["por_tamanho"][chave] = {
-                        "execucoes": execucoes,
-                        "variabilidade": variabilidade(execucoes)
-                        if execucoes else None,
-                    }
-                    resultados["falhas"] = falhas
-                    resultados["gasto_real_usd"] = round(gasto_real, 4)
-                    ao_gravar()
     return resultados
 
 
@@ -664,6 +701,12 @@ def main(argv=None) -> int:
                    help="provedores a comparar, como pares nome:modelo — ex.: "
                         "anthropic:claude-sonnet-5,gemini:gemini-3.5-flash. "
                         "Omitido, usa a configuracao vigente (Etapa 8)")
+    p.add_argument("--passadas", default="1",
+                   help="numeros de passadas de texto a comparar, ex.: 1,2 "
+                        "(revisao dupla). O PADRAO AQUI E 1 e nao o do "
+                        "sistema: toda a serie de baselines foi medida com "
+                        "uma passada, e herdar o padrao novo dobraria o custo "
+                        "e invalidaria a comparacao sem aviso")
     p.add_argument("--teto-usd", dest="teto_usd", type=float, default=None,
                    help="freio de GASTO REAL: quando a soma do custo das "
                         "execucoes concluidas atinge este valor, as restantes "
@@ -683,6 +726,25 @@ def main(argv=None) -> int:
     # As versoes sao normalizadas AQUI, antes de qualquer preparo: `v3` tem de
     # parar na linha de comando, e nao depois de extrair o pacote — muito menos
     # no meio de uma rodada paga.
+    # As passadas param aqui pela mesma regra do resto: valor invalido e
+    # recusado ANTES de extrair ou gastar, e a faixa e a mesma que o worker
+    # aceita — duas listas de limites divergiriam em silencio.
+    from app.worker import tasks as _tasks_faixa
+    passadas_lista = []
+    for item in str(args.passadas).split(","):
+        item = item.strip()
+        if not item:
+            continue
+        try:
+            n = int(item)
+        except ValueError:
+            p.error(f"--passadas: {item!r} nao e um numero")
+        if not 1 <= n <= _tasks_faixa._PASSADAS_TEXTO_MAX:
+            p.error(f"--passadas: {n} esta fora da faixa 1 a "
+                    f"{_tasks_faixa._PASSADAS_TEXTO_MAX} aceita pelo worker")
+        passadas_lista.append(n)
+    passadas_lista = tuple(passadas_lista) or (1,)
+
     if args.prompts:
         from app.services import prompts as svc_prompts
         prompts = tuple(svc_prompts.normalizar(v)
@@ -813,7 +875,8 @@ def main(argv=None) -> int:
 
     rodar_experimento(resultados, material, gabarito, tamanhos, args.repeticoes,
                       pago=args.executar, ao_gravar=gravar, prompts=prompts,
-                      provedores=provedores, teto_usd=args.teto_usd)
+                      provedores=provedores, passadas_lista=passadas_lista,
+                      teto_usd=args.teto_usd)
 
     if resultados.get("gasto_real_usd") is not None:
         print(f"\n  GASTO REAL DA RODADA: US$ {resultados['gasto_real_usd']:.4f}"

@@ -56,23 +56,36 @@ celery_app = Celery(
 #
 # Os tres numeros sao dimensionados juntos, e a ordem e invariante:
 #
-#     soft (2 h)  <  hard (2 h 10)  <  visibility (3 h)
+#     soft (3 h)  <  hard (3 h 10)  <  visibility (4 h)
 #
-# - `soft`: acima da tarefa legitima mais longa medida (~55 min) com folga de
-#   ~2x. Ao estourar, o worker recebe SoftTimeLimitExceeded DENTRO da tarefa e
+# - `soft`: acima da tarefa legitima mais longa PREVISTA, com folga de ~1,6x.
+#   Ao estourar, o worker recebe SoftTimeLimitExceeded DENTRO da tarefa e
 #   consegue gravar a causa e encerrar como Falha explicavel — ver o handler
 #   em `worker/tasks.py`.
 # - `hard`: a rede contra processo pendurado que nem o soft acorda. Vem logo
 #   acima do soft: a diferenca e so o tempo de gravar o desfecho.
-# - `visibility`: ~3x a tarefa mais longa. Precisa ser MAIOR que o hard,
-#   senao o broker reentrega uma tarefa que ainda vai ser morta pelo limite.
+# - `visibility`: ~2x a tarefa mais longa prevista. Precisa ser MAIOR que o
+#   hard, senao o broker reentrega uma tarefa que ainda vai ser morta pelo
+#   limite.
+#
+# SUBIRAM 1 h em 2026-08-28, e o motivo e a REVISAO DUPLA. O M16 calibrou o
+# soft "acima da tarefa legitima mais longa medida (~55 min) com folga de ~2x";
+# com cada lote indo a IA duas vezes, essa tarefa passa a ~110 min e a folga
+# que justificava o numero desaparece — 2 h deixariam a revisao mais longa
+# conhecida a 10 min do limite. Deixar como estava seria manter a aparencia da
+# calibragem depois de a premissa dela mudar.
+#
+# A conta esta escrita para quem for mexer: com `IA_PASSADAS_TEXTO=N` a fase de
+# texto multiplica por N, e a mais longa medida (#43, 55,7 min) e a referencia.
+# Mexer em `_PASSADAS_TEXTO_MAX` (hoje 3) sem revisitar estes numeros recria o
+# defeito que o M16 fechou.
 #
 # ATENCAO (Windows/dev): o pool `solo` nao implementa time limits — aqui eles
 # sao inertes e valem no prefork do Linux (M1/M2). O visibility_timeout vale
 # em qualquer pool, porque quem reentrega e o broker.
-VISIBILITY_TIMEOUT: int = int(os.getenv("CELERY_VISIBILITY_TIMEOUT", str(3 * 60 * 60)))
-SOFT_TIME_LIMIT: int = int(os.getenv("CELERY_SOFT_TIME_LIMIT", str(2 * 60 * 60)))
-TIME_LIMIT: int = int(os.getenv("CELERY_TIME_LIMIT", str(2 * 60 * 60 + 10 * 60)))
+VISIBILITY_TIMEOUT: int = int(os.getenv("CELERY_VISIBILITY_TIMEOUT", str(4 * 60 * 60)))
+SOFT_TIME_LIMIT: int = int(os.getenv("CELERY_SOFT_TIME_LIMIT", str(3 * 60 * 60)))
+TIME_LIMIT: int = int(os.getenv("CELERY_TIME_LIMIT", str(3 * 60 * 60 + 10 * 60)))
 
 if not (SOFT_TIME_LIMIT < TIME_LIMIT < VISIBILITY_TIMEOUT):
     # Aviso, nao excecao: este modulo e importado tambem pela API (via

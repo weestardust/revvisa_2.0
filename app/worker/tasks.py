@@ -100,6 +100,7 @@ from app.services import imagem as svc_imagem
 from app.services import marca as svc_marca
 from app.services import marcacao as svc_marcacao
 from app.services import dicionario as svc_dicionario
+from app.services import ooxml as svc_ooxml
 from app.services import ortografia as svc_ortografia
 from app.core import log as svc_log
 from app.services import producao as svc_producao
@@ -629,6 +630,11 @@ def _validar_e_extrair_pacote(caminho_pacote: str, pasta_destino: str) -> str:
                                 "permitido."
                             )
                         saida.write(bloco)
+        # A fusao de runs roda AQUI, na extracao do pacote, e nao na extracao
+        # do texto: `pacote.gerar` reextrai o zip original numa pasta nova
+        # antes de aplicar os ajustes, e se o arquivo fundido existisse so no
+        # caminho da revisao as ancoras cairiam deslocadas na hora de escrever.
+        _normalizar_runs_da_pasta(pasta_destino, formato)
         return formato
 
     with tarfile.open(caminho_pacote) as tf:
@@ -645,6 +651,10 @@ def _validar_e_extrair_pacote(caminho_pacote: str, pasta_destino: str) -> str:
         # caminhos absolutos, links simbolicos e permissoes do arquivo —
         # vulnerabilidade conhecida (CVE-2007-4559).
         tf.extractall(pasta_destino, filter="data")
+    # Simetria com o ramo ZIP. Para `tar` (so SCORM) nao ha OOXML de texto e a
+    # funcao devolve 0 — deixar a chamada aqui evita que um formato futuro
+    # entrando por tar nasca sem a normalizacao que o outro ramo tem.
+    _normalizar_runs_da_pasta(pasta_destino, formato)
     return formato
 
 
@@ -1289,6 +1299,89 @@ def _extrair_texto_ooxml(
     return fragmentos
 
 
+def _normalizar_runs_da_pasta(pasta: str, formato: str) -> int:
+    """
+    Funde runs vizinhos de formatacao identica na pasta extraida.
+
+    **Roda na extracao do PACOTE, e nao na extracao do TEXTO, por um motivo de
+    correcao.** A ancora de cada apontamento e um intervalo de BYTES dentro do
+    arquivo; `pacote.gerar` REEXTRAI o zip original numa pasta de trabalho nova
+    antes de aplicar os ajustes. Se a fusao acontecesse so no caminho da
+    revisao, o arquivo que recebe a escrita seria o NAO fundido e todo
+    intervalo depois da primeira fusao estaria deslocado — os ajustes cairiam
+    no lugar errado ou seriam recusados pela conferencia da ancora, e o
+    sintoma apareceria como "aceitei e nao veio nada no arquivo", a familia de
+    2026-08-02.
+
+    Estando aqui, os dois caminhos veem o mesmo arquivo: a fusao e
+    deterministica e idempotente (travado por teste), entao reextrair e fundir
+    de novo produz bytes identicos aos que a revisao ancorou.
+
+    Returns:
+        Quantos runs desapareceram no total (0 = nada mudou).
+    """
+    if formato == "pptx":
+        dialeto = svc_ooxml.DIALETO_PPTX
+        alvo = _RE_SLIDE_PPTX
+    elif formato == "docx":
+        dialeto = svc_ooxml.DIALETO_DOCX
+        alvo = re.compile(r"^word/document\.xml$", re.I)
+    else:
+        # SCORM, `.zip` de web, `.srt`, tar: nao ha OOXML de texto a fundir.
+        return 0
+
+    total = 0
+    for raiz, _dirs, arquivos in os.walk(pasta):
+        for nome in arquivos:
+            caminho_abs = os.path.join(raiz, nome)
+            rel = os.path.relpath(caminho_abs, pasta).replace(os.sep, "/")
+            if not alvo.match(rel):
+                continue
+            total += _fundir_um(caminho_abs, rel, dialeto)
+    if total:
+        logger.info(
+            "Fusao de runs: %d run(s) de formatacao identica fundidos em %s — "
+            "o fragmento enviado a IA volta a ser a frase.", total, formato,
+        )
+    return total
+
+
+def _fundir_um(caminho_abs: str, caminho_rel: str, dialeto: str) -> int:
+    """
+    Funde os runs de UM arquivo de OOXML, no lugar.
+
+    Sem isto a unidade enviada a IA e um run, e um run nao e uma frase: quem
+    decide onde o paragrafo quebra e frequentemente o CORRETOR do Office, que
+    poe a palavra que nao conhece num run proprio (`err="1"`). Medido no
+    gabarito do Santander (#55): 33% dos apontamentos nasceram de um pedaco de
+    frase, com o DOBRO da taxa de rejeicao — e um deles gravou "Now Now" no
+    pacote do cliente. O porque completo esta em `services/ooxml.py`.
+
+    Reescreve o arquivo da pasta extraida (a mesma origem do pacote entregue)
+    porque a ancora e um intervalo de bytes DENTRO de um `<t>`: fundir no
+    arquivo mantem o modelo de ancoragem intacto e faz o fragmento coincidir
+    com o que esta la, que e a condicao para a aplicacao funcionar.
+
+    Nunca derruba a extracao: falha aqui deixa o arquivo como estava, e a
+    revisao segue com a fragmentacao antiga — pior, e nao ausente.
+    """
+    try:
+        with open(caminho_abs, "rb") as fh:
+            bruto = fh.read()
+        novo, fusoes = svc_ooxml.fundir_runs_identicos(bruto, dialeto)
+        if not fusoes:
+            return 0
+        with open(caminho_abs, "wb") as fh:
+            fh.write(novo)
+        return fusoes
+    except Exception:  # pragma: no cover - extra nunca derruba a revisao
+        logger.exception(
+            "%s: falha ao fundir runs; segue com o arquivo original.",
+            caminho_rel,
+        )
+        return 0
+
+
 def _extrair_de_pptx_slide(caminho_abs: str, caminho_rel: str) -> list[dict]:
     """Texto revisavel de um slide do PPTX (`ppt/slides/slideN.xml`)."""
     return _extrair_texto_ooxml(caminho_abs, caminho_rel, _RE_PPTX_TEXTO, "slide")
@@ -1884,6 +1977,35 @@ _TAMANHO_LOTE_IA: int = int(os.getenv("IA_TAMANHO_LOTE", "100"))
 # revisao e concluida como PARCIAL em vez de gastar sem limite.
 _MAX_LOTES_IA: int = int(os.getenv("IA_MAX_LOTES", "40"))
 
+# --- Revisao DUPLA (decisao do responsavel, 2026-08-28) ---------------------
+# Cada lote de texto vai a IA DUAS vezes, de forma independente, e os
+# apontamentos das duas passadas sao UNIDOS. Nao e opcao de quem envia: e o
+# padrao do sistema, e a tela nao pergunta.
+#
+# O que a duplicacao compra esta medido neste projeto, nao suposto: a v3.6
+# mediu que **27% dos casos perdidos mudam entre execucoes IDENTICAS** (mesmo
+# pacote, mesmo prompt, mesmo modelo), e o controle do MED-9 variou 8,7 pontos
+# de recall entre duas rodadas iguais. Ou seja: a IA nao perde sempre o mesmo
+# erro, e a segunda passada nao e redundante — ela pega outra fatia.
+#
+# Escolha do responsavel entre as tres alternativas apresentadas: MESMO
+# provedor duas vezes, e nao dois provedores diferentes. O motivo pesou a
+# v4.3: a OpenAI e a unica que produz `objetivo_indevido` (3 em 2 execucoes),
+# e apontamento que nasce auto-aplicavel por engano e ESCRITO no pacote do
+# cliente.
+#
+# Lido a CADA tarefa, como o provedor (CFG-1) e a versao do prompt (PRO-1) —
+# nao no import: mudar o numero nao exige reiniciar o worker, e voltar a uma
+# passada e uma palavra. NAO e um botao para quem envia; e a alavanca de quem
+# opera, e existe por dois motivos concretos: o Sonnet 5 sobe de US$ 2/10 para
+# US$ 3/15 em 01/09/2026 (documentado no RESUMO-E-CUSTOS), e comparar uma
+# passada com duas exige poder rodar as duas configuracoes.
+_PASSADAS_TEXTO_PADRAO = 2
+# Teto proprio, e ele nao e burocracia: `IA_PASSADAS_TEXTO=20` digitado por
+# engano multiplicaria a fatura por 20 em silencio. Tres e o maximo que faz
+# sentido defender — acima disso o ganho por passada cai e o custo nao.
+_PASSADAS_TEXTO_MAX = 3
+
 # --- Controle de raciocinio (custo x qualidade) -----------------------------
 # Medido em revisao real (curso da CAIXA, 821 textos em 9 lotes):
 #   saida total = 67.604 tokens para apenas 29 apontamentos.
@@ -2112,6 +2234,93 @@ def _deduplicar(fragmentos: list[dict]) -> tuple[list[dict], dict[str, list[dict
     return representantes, grupos
 
 
+def _passadas_de_texto() -> int:
+    """
+    Quantas passadas independentes a revisao de texto faz (padrao: 2).
+
+    Assimetrica de proposito, como o MOD-1 e o M19: **ausencia e estado
+    legitimo** (ninguem configurou, vale o padrao da casa) e **valor errado e
+    engano que precisa aparecer**. Um `IA_PASSADAS_TEXTO=0` ou `=dois` cair no
+    padrao em silencio esconderia justamente o caso em que quem operou pensou
+    ter mudado o comportamento e nao mudou; e um `=20` custaria 20 vezes a
+    revisao antes de alguem olhar a fatura.
+
+    Levanta ANTES da primeira chamada paga — a mesma regra do PRO-1 para
+    versao de prompt inexistente: falha a revisao em vez de adivinhar.
+    """
+    bruto = os.getenv("IA_PASSADAS_TEXTO")
+    if bruto is None or bruto.strip() == "":
+        return _PASSADAS_TEXTO_PADRAO
+    try:
+        valor = int(bruto.strip())
+    except ValueError:
+        raise ErroProcessamento(
+            f"IA_PASSADAS_TEXTO={bruto!r} nao e um numero. Use um valor entre "
+            f"1 e {_PASSADAS_TEXTO_MAX}, ou remova a variavel para usar o "
+            f"padrao ({_PASSADAS_TEXTO_PADRAO} passadas)."
+        ) from None
+    if not 1 <= valor <= _PASSADAS_TEXTO_MAX:
+        raise ErroProcessamento(
+            f"IA_PASSADAS_TEXTO={valor} esta fora da faixa aceita (1 a "
+            f"{_PASSADAS_TEXTO_MAX}). Cada passada multiplica o custo da "
+            f"revisao de texto."
+        )
+    return valor
+
+
+def _unir_passadas(passadas: list[list[dict]]) -> tuple[list[dict], dict]:
+    """
+    Une os apontamentos das passadas, colapsando o que elas disseram IGUAL.
+
+    A chave e a MESMA de `_chave_grupo` — categoria + trecho + sugestao,
+    normalizados —, e essa escolha e o centro da funcao. Colapsar por
+    (categoria, trecho) seria mais agressivo e erraria para o lado caro: um
+    trecho longo pode ter DOIS erros de pontuacao distintos, e o segundo
+    desapareceria sem deixar rastro. Colapsar so na concordancia exata
+    preserva todo apontamento que alguma passada considerou distinto; o preco
+    e que o mesmo problema descrito com outras palavras vira duas linhas na
+    triagem, e esse preco esta declarado no numero `divergentes` do resumo.
+
+    A ORDEM da primeira passada e preservada: relatorio que muda de ordem
+    entre execucoes iguais impede comparar duas revisoes (a mesma razao do
+    ROB-6 para remontar os achados visuais na ordem dos lotes).
+
+    Returns:
+        (unidos, resumo) — `resumo` traz `concordantes` (apontadas por mais de
+        uma passada), `divergentes` (por uma so) e `colapsados` (linhas de
+        triagem que a uniao evitou).
+    """
+    unidos: list[dict] = []
+    por_chave: dict[str, int] = {}   # chave -> quantas passadas a disseram
+    posicao: dict[str, int] = {}
+    for apontamentos in passadas:
+        vistas_nesta: set[str] = set()
+        for ap in apontamentos:
+            chave = _chave_grupo(
+                str(ap.get("categoria") or ""),
+                str(ap.get("trecho_original") or ""),
+                str(ap.get("sugestao") or ""),
+            )
+            if chave not in posicao:
+                posicao[chave] = len(unidos)
+                unidos.append(ap)
+                por_chave[chave] = 0
+            # Repeticao DENTRO da mesma passada nao conta como concordancia:
+            # a IA que aponta o mesmo trecho duas vezes numa resposta nao esta
+            # confirmando nada, e contar isso inflaria a concordancia com o
+            # ruido de uma unica passada.
+            if chave not in vistas_nesta:
+                vistas_nesta.add(chave)
+                por_chave[chave] += 1
+    concordantes = sum(1 for n in por_chave.values() if n > 1)
+    resumo = {
+        "concordantes": concordantes,
+        "divergentes": len(unidos) - concordantes,
+        "colapsados": sum(len(p) for p in passadas) - len(unidos),
+    }
+    return unidos, resumo
+
+
 def _revisar_fragmentos(
     fragmentos: list[dict], regras: list[dict], revisao_id: int,
     criterios: dict | None = None,
@@ -2127,17 +2336,24 @@ def _revisar_fragmentos(
     worker de vida longa. A credencial nunca passa por este codigo: cada
     provedor le a sua do ambiente.
 
+    Desde 2026-08-28 a revisao de texto e DUPLA por padrao: cada lote vai a
+    IA duas vezes, de forma independente, e os apontamentos das passadas sao
+    unidos (ver `_PASSADAS_TEXTO_PADRAO` e `_unir_passadas`).
+
     Returns:
-        (apontamentos, parcial, perda) — `parcial=True` quando o teto de
-        lotes foi atingido ou algum lote se perdeu; `perda` (M18) e o texto
-        que explica os lotes PERDIDOS, com a causa classificada do primeiro.
-        Ate o M18 essa causa so chegava a tela quando TODOS os lotes caiam;
-        num `Concluido Parcial` ela morria no log do worker — e "parcial sem
-        motivo" e primo do "Concluido Parcial com zero apontamentos".
+        (apontamentos, parcial, perda, passadas) — `parcial=True` quando o
+        teto de lotes foi atingido ou algum lote se perdeu EM TODAS as
+        passadas; `perda` (M18) e o texto que explica os lotes PERDIDOS, com a
+        causa classificada do primeiro. Ate o M18 essa causa so chegava a tela
+        quando TODOS os lotes caiam; num `Concluido Parcial` ela morria no log
+        do worker — e "parcial sem motivo" e primo do "Concluido Parcial com
+        zero apontamentos". `passadas` e a contabilidade da revisao dupla, que
+        o worker grava na revisao para o relatorio poder DECLARAR quantas
+        vezes o texto foi olhado.
     """
     if not fragmentos:
         logger.info("Nenhum fragmento revisavel encontrado; pulando etapa de IA.")
-        return [], False, None
+        return [], False, None, None
 
     representantes, _ = _deduplicar(fragmentos)
     economia = len(fragmentos) - len(representantes)
@@ -2181,18 +2397,33 @@ def _revisar_fragmentos(
     # `criar_provedor`, para que a camada de provedor siga sem conhecer o
     # banco: ela recebe dois valores prontos, como sempre recebeu.
     provedor_nome, modelo_texto = svc_config_ia.resolver(svc_config_ia.TIPO_TEXTO)
+    # Resolvido no MESMO ponto e pelo mesmo motivo que o provedor: se a
+    # configuracao estiver errada, o erro aparece aqui — antes da primeira
+    # chamada paga — e nao no meio da revisao, com metade dos lotes cobrados.
+    passadas_pedidas = _passadas_de_texto()
     provedor = criar_provedor(provedor_nome, modelo_texto)
     logger.info(
         "Revisando %d textos distintos em %d lote(s) com %s/%s "
-        "(paralelismo: %d).",
+        "(paralelismo: %d, passadas: %d).",
         len(representantes), len(lotes), provedor.nome, provedor.modelo,
-        _PARALELISMO_IA,
+        _PARALELISMO_IA, passadas_pedidas,
     )
 
     try:
-        apontamentos, lotes_perdidos, total, causas = _executar_lotes(
-            provedor, system_prompt, lotes, revisao_id
-        )
+        # As passadas rodam em SEQUENCIA, nao juntas no mesmo pool. Duas
+        # razoes: a primeira precisa terminar o lote 1 para o cache do prompt
+        # existir (ver `_executar_lotes`), e o cancelamento pedido no meio
+        # da revisao deve parar na proxima fronteira de lote — com as duas
+        # passadas embaralhadas no mesmo pool, o `_abortar_se_cancelada` de
+        # cada thread continuaria valendo, mas o progresso na tela deixaria
+        # de ser monotonico.
+        resultados = [
+            _executar_lotes(
+                provedor, system_prompt, lotes, revisao_id,
+                passada=n, total_passadas=passadas_pedidas,
+            )
+            for n in range(1, passadas_pedidas + 1)
+        ]
     finally:
         # P0.12: o consumo e registrado no `finally` de proposito. Cancelamento
         # e falha NAO devolvem o dinheiro — o lote em curso ja foi pago. Gravar
@@ -2209,12 +2440,45 @@ def _revisar_fragmentos(
         # quando a revisao termina por cancelamento ou falha.
         provedor.fechar()
 
+    # --- Uniao das passadas ----------------------------------------------
+    total = resultados[0][2]
+    causas = [c for r in resultados for c in r[3]]
+    perdidos_por_passada = [r[1] for r in resultados]
+    apontamentos, resumo_uniao = _unir_passadas([r[0] for r in resultados])
+
+    # "Este lote nao foi revisado" e perdido em TODAS as passadas. Perdido em
+    # uma so quer dizer revisado uma vez — menos fundo, mas revisado, e
+    # chamar isso de PARCIAL seria afirmar que parte do material nao foi
+    # olhada, o que e falso. Fica DECLARADO em `passadas` (o relatorio o
+    # mostra) em vez de virar status: "descartar pode, sumir nao".
+    lotes_perdidos = set.intersection(*perdidos_por_passada)
+    perdidos_em_alguma = set.union(*perdidos_por_passada)
+    so_uma_passada = perdidos_em_alguma - lotes_perdidos
+
+    passadas_info = {
+        "pedidas": passadas_pedidas,
+        "lotes": total,
+        "lotes_com_uma_passada": len(so_uma_passada),
+        **resumo_uniao,
+    }
+    if passadas_pedidas > 1:
+        logger.info(
+            "Revisao %s: uniao de %d passadas — %d apontamentos "
+            "(%d confirmados por mais de uma passada, %d por uma so, "
+            "%d linhas repetidas colapsadas)%s.",
+            revisao_id, passadas_pedidas, len(apontamentos),
+            resumo_uniao["concordantes"], resumo_uniao["divergentes"],
+            resumo_uniao["colapsados"],
+            f"; {len(so_uma_passada)} lote(s) tiveram apenas uma passada"
+            if so_uma_passada else "",
+        )
+
     perda: str | None = None
     if lotes_perdidos:
         logger.warning(
-            "Revisao %s: %d de %d lote(s) nao pudera(m) ser revisado(s). "
-            "Relatorio marcado como PARCIAL.",
-            revisao_id, lotes_perdidos, total,
+            "Revisao %s: %d de %d lote(s) nao pudera(m) ser revisado(s) em "
+            "NENHUMA passada. Relatorio marcado como PARCIAL.",
+            revisao_id, len(lotes_perdidos), total,
         )
         parcial = True
         # M18: a causa dos lotes perdidos PERSISTE tambem no parcial. O mesmo
@@ -2227,7 +2491,7 @@ def _revisar_fragmentos(
             causa_txt = (" Causa do primeiro lote perdido: "
                          + classificar_erro_de_ia(causas[0]).mensagem)
         perda = (
-            f"{lotes_perdidos} de {total} lote(s) de texto nao foram "
+            f"{len(lotes_perdidos)} de {total} lote(s) de texto nao foram "
             f"revisados.{causa_txt}"
         )
 
@@ -2238,7 +2502,7 @@ def _revisar_fragmentos(
     # falhou na primeira chamada. Na tela isso e indistinguivel de "revisamos e
     # nao achamos nada", que e a leitura mais perigosa possivel: o revisor
     # aprova um material que ninguem revisou.
-    if total and lotes_perdidos == total:
+    if total and len(lotes_perdidos) == total:
         # A CAUSA vem junto (2026-08-06). Antes esta mensagem era tudo o que
         # existia, e ela nao distingue "conta sem credito" de "modelo de outro
         # provedor" de "lote grande demais" — as tres viram o mesmo texto, com
@@ -2261,7 +2525,7 @@ def _revisar_fragmentos(
             f"nao respondeu a nenhuma das chamadas.{detalhe}"
         )
 
-    return apontamentos, parcial, perda
+    return apontamentos, parcial, perda, passadas_info
 
 
 def _executar_lotes(
@@ -2269,7 +2533,9 @@ def _executar_lotes(
     system_prompt: str,
     lotes: list[list[dict]],
     revisao_id: int,
-) -> tuple[list[dict], int, int]:
+    passada: int = 1,
+    total_passadas: int = 1,
+) -> tuple[list[dict], set[int], int, list[Exception]]:
     """
     Roda os lotes — o primeiro isolado, os demais em paralelo — e consolida.
 
@@ -2281,6 +2547,14 @@ def _executar_lotes(
     Returns:
         (apontamentos, lotes_perdidos, total_de_lotes, causas)
 
+    `lotes_perdidos` e o CONJUNTO dos NUMEROS dos lotes que se perderam, nao
+    uma contagem. A diferenca importa desde a revisao dupla (2026-08-28): com
+    duas passadas, "este lote nao foi revisado" e `perdido na passada 1 E na
+    passada 2`, e duas contagens nao permitem calcular a intersecao — 1 lote
+    perdido em cada passada pode significar um lote sem revisao nenhuma (o
+    mesmo lote duas vezes) ou nenhum (lotes diferentes, cada um coberto pela
+    outra passada). Os dois desfechos sao opostos para quem le o relatorio.
+
     `causas` traz a excecao de cada lote perdido, na ordem em que falharam. Ela
     existe porque o `except` de cada lote e deliberadamente largo — um lote
     perdido nao pode descartar os outros — e, sem guardar nada, a unica pista
@@ -2290,7 +2564,12 @@ def _executar_lotes(
     inicio = time.monotonic()
     apontamentos: list[dict] = []
     total = len(lotes)
-    lotes_perdidos = 0
+    lotes_perdidos: set[int] = set()
+    # Sufixo do detalhe de progresso. Ele existe para o watchdog do ROB-4 e
+    # para quem esta olhando a tela: sem a passada, a barra voltaria de "lote
+    # 6 de 6" para "lote 1 de 6" no meio da revisao, e quem espera leria isso
+    # como reinicio.
+    sufixo = f" (passada {passada} de {total_passadas})" if total_passadas > 1 else ""
     # Sem trava: os dois `except` que a alimentam rodam na thread principal (o
     # lote 1 antes do pool, os demais em `futuro.result()`), nunca nas threads.
     causas: list[Exception] = []
@@ -2300,38 +2579,45 @@ def _executar_lotes(
     # LER o cache que os outros ainda estao escrevendo, e o prefixo (sistema +
     # regras, ~2.300 tokens) seria cobrado integralmente em cada chamada.
     # Rodando o primeiro isolado, os demais leem o cache a 10% do preco.
-    _abortar_se_cancelada(revisao_id, "antes do lote 1")
-    definir_detalhe(revisao_id, f"Analisando lote 1 de {total}")
-    try:
-        apontamentos.extend(
-            revisar_lote_com_retentativa(provedor, system_prompt, lotes[0], 1)
-        )
-    except RevisaoCancelada:
-        # Pedido explicito do usuario: propaga, igual aos lotes 2+ abaixo.
-        raise
-    except SoftTimeLimitExceeded:
-        # M16: o aviso de tempo do Celery chega como excecao DENTRO do que
-        # estiver rodando na thread principal — inclusive aqui. Sem este
-        # `raise`, o except largo abaixo o contaria como "lote perdido" e a
-        # revisao continuaria rodando ate o limite HARD matar o processo em
-        # silencio, que e exatamente o desfecho sem causa que o M16 fecha.
-        raise
-    except Exception as e:
-        # Mesmo tratamento dos lotes 2+ (auditoria tecnica, achado W.2): antes,
-        # uma excecao aqui (ex.: resposta da IA sem bloco de texto, JSON
-        # malformado) abortava a revisao INTEIRA com zero apontamentos, mesmo
-        # que os lotes seguintes fossem processar sem problema — contradizia a
-        # resiliencia que o resto da funcao ja tem. Efeito colateral aceito:
-        # se o lote 1 falhar antes de gravar o cache do prompt, os lotes
-        # restantes (abaixo) rodam em paralelo sem o desconto de cache na
-        # primeira leitura — mais caro nesse cenario, mas ainda assim melhor
-        # que perder a revisao inteira.
-        logger.exception(
-            "Lote 1 falhou em definitivo; revisao seguira como PARCIAL "
-            "com os demais lotes."
-        )
-        lotes_perdidos += 1
-        causas.append(e)
+    #
+    # So na PRIMEIRA passada. Na segunda o cache do prompt ja esta gravado (e
+    # o prefixo e byte a byte o mesmo: mesmas regras, mesma versao de prompt),
+    # entao isolar o lote 1 de novo custaria uma onda serial inteira para
+    # comprar um desconto que ja foi comprado.
+    isolar_primeiro = bool(lotes) and passada == 1
+    if isolar_primeiro:
+        _abortar_se_cancelada(revisao_id, "antes do lote 1")
+        definir_detalhe(revisao_id, f"Analisando lote 1 de {total}{sufixo}")
+        try:
+            apontamentos.extend(
+                revisar_lote_com_retentativa(provedor, system_prompt, lotes[0], 1)
+            )
+        except RevisaoCancelada:
+            # Pedido explicito do usuario: propaga, igual aos lotes 2+ abaixo.
+            raise
+        except SoftTimeLimitExceeded:
+            # M16: o aviso de tempo do Celery chega como excecao DENTRO do que
+            # estiver rodando na thread principal — inclusive aqui. Sem este
+            # `raise`, o except largo abaixo o contaria como "lote perdido" e a
+            # revisao continuaria rodando ate o limite HARD matar o processo em
+            # silencio, que e exatamente o desfecho sem causa que o M16 fecha.
+            raise
+        except Exception as e:
+            # Mesmo tratamento dos lotes 2+ (auditoria tecnica, achado W.2): antes,
+            # uma excecao aqui (ex.: resposta da IA sem bloco de texto, JSON
+            # malformado) abortava a revisao INTEIRA com zero apontamentos, mesmo
+            # que os lotes seguintes fossem processar sem problema — contradizia a
+            # resiliencia que o resto da funcao ja tem. Efeito colateral aceito:
+            # se o lote 1 falhar antes de gravar o cache do prompt, os lotes
+            # restantes (abaixo) rodam em paralelo sem o desconto de cache na
+            # primeira leitura — mais caro nesse cenario, mas ainda assim melhor
+            # que perder a revisao inteira.
+            logger.exception(
+                "Lote 1 falhou em definitivo; revisao seguira como PARCIAL "
+                "com os demais lotes."
+            )
+            lotes_perdidos.add(1)
+            causas.append(e)
 
     # --- Lotes restantes em paralelo --------------------------------------
     # Os lotes sao independentes: nenhum precisa do resultado do outro. Em
@@ -2340,10 +2626,13 @@ def _executar_lotes(
     # Threads (nao processos) porque a espera e de I/O: o GIL e liberado
     # durante a chamada HTTP. O provedor precisa ser seguro entre threads — o
     # client da Anthropic e, e o `httpx.Client` do gemini tambem.
-    restantes = lotes[1:]
+    # Na segunda passada nao ha lote isolado, entao o pool cobre TODOS —
+    # inclusive o numero 1.
+    restantes = lotes[1:] if isolar_primeiro else lotes
+    primeiro_numero = 2 if isolar_primeiro else 1
     cancelada = False
     if restantes:
-        concluidos = 1
+        concluidos = 1 if isolar_primeiro else 0
         trava = threading.Lock()
 
         def executar(item: tuple[int, list[dict]]) -> list[dict]:
@@ -2359,12 +2648,15 @@ def _executar_lotes(
             nonlocal concluidos
             with trava:
                 concluidos += 1
-                definir_detalhe(revisao_id, f"Analisando lote {concluidos} de {total}")
+                definir_detalhe(
+                    revisao_id,
+                    f"Analisando lote {concluidos} de {total}{sufixo}",
+                )
             return resultado
 
         with ThreadPoolExecutor(max_workers=_PARALELISMO_IA) as pool:
             futuros = {
-                pool.submit(executar, (i + 2, lote)): i + 2
+                pool.submit(executar, (i + primeiro_numero, lote)): i + primeiro_numero
                 for i, lote in enumerate(restantes)
             }
             for futuro, numero in futuros.items():
@@ -2391,7 +2683,7 @@ def _executar_lotes(
                         "Lote %d falhou em definitivo; revisao seguira como "
                         "PARCIAL com os demais lotes.", numero,
                     )
-                    lotes_perdidos += 1
+                    lotes_perdidos.add(numero)
                     causas.append(e)
 
     if cancelada:
@@ -2402,8 +2694,10 @@ def _executar_lotes(
         raise RevisaoCancelada("durante a revisao por IA")
 
     logger.info(
-        "Revisao por IA concluida em %.1fs (%d de %d lote(s), %d apontamentos).",
-        time.monotonic() - inicio, total - lotes_perdidos, total, len(apontamentos),
+        "Passada %d de %d concluida em %.1fs (%d de %d lote(s), "
+        "%d apontamentos).",
+        passada, total_passadas, time.monotonic() - inicio,
+        total - len(lotes_perdidos), total, len(apontamentos),
     )
     return apontamentos, lotes_perdidos, total, causas
 
@@ -2912,17 +3206,28 @@ def processar_scorm_task(self, tarefa_id: int) -> dict:
             revisao.prompt_versao = versao_prompt
             db.commit()
             logger.info("Revisao %s: system prompt %s.", tarefa_id, versao_prompt)
-            apontamentos, parcial, perda = _revisar_fragmentos(
+            apontamentos, parcial, perda, passadas_info = _revisar_fragmentos(
                 fragmentos, regras, tarefa_id, criterios=criterios,
                 ao_consumir=_gravar_consumo, versao_prompt=versao_prompt,
             )
+            # Gravada logo depois da revisao de texto, e nao no fim da tarefa:
+            # e ela que permite ao relatorio dizer "o texto foi olhado duas
+            # vezes". Sem registro, a cobertura teria de AFIRMAR uma constante
+            # ("sempre duas"), e passaria a mentir no dia em que alguem
+            # operasse com `IA_PASSADAS_TEXTO=1` — a familia de defeito que
+            # este projeto persegue desde 2026-08-02.
+            if passadas_info is not None:
+                revisao.passadas_json = json.dumps(
+                    passadas_info, ensure_ascii=False
+                )
+                db.commit()
         else:
             # "Revisar so as telas": nenhuma chamada de texto, nenhum token
             # gasto com texto. As verificacoes de custo zero (paleta,
             # integridade) continuam rodando — elas nao sao "revisao de texto"
             # e nao custam nada, entao suprimi-las so tiraria informacao de
             # graca de quem pediu menos.
-            apontamentos, parcial, perda = [], False, None
+            apontamentos, parcial, perda, passadas_info = [], False, None, None
             logger.info(
                 "Revisao %s: revisao de texto NAO pedida; nenhum lote de texto "
                 "sera enviado a IA.", revisao.id,

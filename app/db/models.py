@@ -1294,6 +1294,28 @@ class RevisaoSCORM(Base):
         base.update({k: bool(v) for k, v in gravado.items() if k in base})
         return base
 
+    def passadas(self) -> dict | None:
+        """
+        A contabilidade da revisao dupla, ou `None` se nao houver registro.
+
+        `None` (e nao um dicionario com zeros) de proposito: "esta revisao e
+        anterior a revisao dupla" e diferente de "fez zero passadas", e quem
+        monta o relatorio precisa calar num caso e falar no outro. Devolver
+        zeros faria a cobertura declarar "o texto foi revisado 0 vezes" sobre
+        as 55 revisoes que rodaram antes desta coluna existir.
+
+        Nunca levanta: registro ilegivel vale como registro ausente — um JSON
+        corrompido nao pode derrubar a tela de resultados de uma revisao que
+        rodou e custou dinheiro.
+        """
+        if not self.passadas_json:
+            return None
+        try:
+            gravado = json.loads(self.passadas_json)
+        except (ValueError, TypeError):
+            return None
+        return gravado if isinstance(gravado, dict) else None
+
     # --- Por que a revisao falhou (2026-08-01) ---------------------------
     # Ate esta data o motivo da falha existia SO no terminal do worker — e a
     # tela dizia isso com todas as letras: "Verifique o terminal do worker
@@ -1345,6 +1367,25 @@ class RevisaoSCORM(Base):
     # registro que nao existia, a mesma decisao do `escopo_json` e da coluna
     # `erro`. Quem le sabe que nulo significa "o unico prompt que havia".
     prompt_versao: Mapped[Optional[str]] = mapped_column(String(10), nullable=True)
+
+    # Contabilidade da revisao DUPLA (2026-08-28, decisao do responsavel):
+    # quantas passadas independentes a revisao de texto fez, quantos lotes,
+    # quantos apontamentos as passadas CONFIRMARAM entre si e quantos vieram de
+    # uma so. Documento fechado, lido inteiro — coluna JSON pelo mesmo motivo
+    # do `parecer_json` e do `escopo_json`.
+    #
+    # Existe para o relatorio poder DECLARAR quantas vezes o material foi
+    # olhado. Sem registro, a cobertura teria de afirmar a constante "sempre
+    # duas", e isso viraria mentira no dia em que alguem operasse com
+    # `IA_PASSADAS_TEXTO=1` — o defeito que este projeto persegue desde
+    # 2026-08-02 ("ausencia de achado nao e aprovacao") e o mesmo motivo pelo
+    # qual `escopo_json` existe em vez de a tela supor o padrao.
+    #
+    # NULO = revisao anterior a revisao dupla (as 55 primeiras), OU revisao que
+    # nao pediu texto. Sem preenchimento retroativo: escrever "1 passada" nas
+    # antigas seria verdade sobre o comportamento e mentira sobre o registro —
+    # a mesma decisao do `prompt_versao`.
+    passadas_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 
     # --- Relacionamentos -------------------------------------------------
     usuario: Mapped["Usuario"] = relationship(back_populates="revisoes")

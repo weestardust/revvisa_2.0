@@ -412,6 +412,42 @@ def descrever(db: Session, revisao: RevisaoSCORM) -> dict:
             f"Parte do material, e o motivo ficou registrado: {revisao.erro}"
         )
 
+    # --- Revisao DUPLA (2026-08-28) --------------------------------------
+    # Quantas vezes o texto foi olhado e informacao de COBERTURA: uma passada e
+    # duas passadas nao dao o mesmo resultado, e a v3.6 mediu o porque (27% dos
+    # casos perdidos mudam entre execucoes identicas). Sem esta linha, o
+    # relatorio de uma revisao dupla e indistinguivel do de uma simples.
+    #
+    # Lido do REGISTRO (`passadas_json`), nunca afirmado como constante: se
+    # alguem operar com `IA_PASSADAS_TEXTO=1`, esta secao tem de ficar calada
+    # em vez de prometer duas. Nulo = revisao anterior a revisao dupla.
+    passadas = revisao.passadas()
+    if passadas:
+        pedidas = passadas.get("pedidas") or 0
+        if pedidas > 1:
+            concordantes = passadas.get("concordantes")
+            detalhe = ""
+            if isinstance(concordantes, int):
+                detalhe = (
+                    f" {concordantes} apontamento(s) foram levantados por mais "
+                    f"de uma passada."
+                )
+            revisado.append(
+                f"O texto foi revisado {pedidas} vezes, de forma independente, "
+                f"e os apontamentos das passadas foram unidos — a IA não perde "
+                f"sempre o mesmo erro.{detalhe}"
+            )
+        meia = passadas.get("lotes_com_uma_passada") or 0
+        if meia:
+            # NAO e "parcial": estes lotes FORAM revisados, uma vez. Mas quem
+            # le precisa saber que ali a revisao e menos funda que no resto —
+            # calar seria a mesma familia de "ausencia de achado = aprovacao".
+            nao_revisado.append(
+                f"A segunda passada falhou em {meia} de "
+                f"{passadas.get('lotes') or '?'} lote(s) de texto: esses "
+                f"trechos foram revisados uma vez só, não duas."
+            )
+
     return {
         "formato": formato,
         "revisado": revisado,

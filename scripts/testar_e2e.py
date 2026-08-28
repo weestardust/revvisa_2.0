@@ -525,10 +525,18 @@ def teste_pptx(db, cli, projeto, dubla, tarefa_processar, tarefa_aplicar) -> Non
         "o worker extraiu o texto com o defeito e o enviou a IA",
         f"textos={textos_vistos}",
     )
+    # A deduplicacao continua sendo por PASSADA: o texto repetido nos 2 slides
+    # vira UM fragmento, e cada passada o envia uma vez. O numero esperado sai
+    # do REGISTRO da revisao, nao de uma constante — com um `2` chumbado aqui,
+    # voltar para uma passada deixaria este teste vermelho sem nenhum defeito,
+    # e alarme falso ensina a desligar a verificacao.
+    _passadas = (rev.passadas() or {}).get("pedidas", 1)
+    _vezes = sum(1 for t in textos_vistos if ERRADO in t)
     checar(
-        sum(1 for t in textos_vistos if ERRADO in t) == 1,
-        "o texto repetido nos 2 slides foi deduplicado antes de gastar IA",
-        f"vezes={sum(1 for t in textos_vistos if ERRADO in t)}",
+        _vezes == _passadas,
+        "o texto repetido nos 2 slides foi deduplicado antes de gastar IA — "
+        "enviado uma vez POR PASSADA, nao uma vez por slide",
+        f"vezes={_vezes} passadas={_passadas}",
     )
     checar(
         len(dubla.lotes_vistos) >= 2,
@@ -793,9 +801,11 @@ def teste_docx_ocorrencias(db, cli, projeto, dubla, tarefa_aplicar) -> None:
         f"linhas={len(itens)}",
     )
     textos = [f["texto"] for lote in dubla.lotes_vistos for f in lote]
+    _passadas = (rev.passadas() or {}).get("pedidas", 1)
     checar(
-        sum(1 for t in textos if ERRADO in t) == 1,
-        "ainda assim a IA recebeu o texto UMA vez (a economia de token nao muda)",
+        sum(1 for t in textos if ERRADO in t) == _passadas,
+        "ainda assim a IA recebeu o texto UMA vez POR PASSADA (a economia de "
+        "token da deduplicacao nao muda com a revisao dupla)",
         f"vezes={sum(1 for t in textos if ERRADO in t)}",
     )
 
@@ -1373,6 +1383,157 @@ def teste_versao_do_prompt(db, cli, projeto) -> None:
 
 
 # ---------------------------------------------------------------------------
+# ---------------------------------------------------------------------------
+# 10. Revisao DUPLA: o worker olha o texto duas vezes (2026-08-28)
+# ---------------------------------------------------------------------------
+def teste_revisao_dupla_no_worker(db, cli, projeto) -> None:
+    """
+    A pergunta que so o caminho inteiro responde: o worker chama a IA DUAS
+    vezes por lote, e o registro disso chega ao banco?
+
+    Decisao do responsavel em 2026-08-28, depois do gabarito do Santander: a
+    revisao de texto e dupla por padrao e quem envia NAO escolhe. O ganho esta
+    medido na v3.6 — 27% dos casos perdidos mudam entre execucoes identicas.
+
+    Por que aqui e nao so no `testar_falhas`: la o dublê substitui
+    `_executar_lotes`, entao aquelas verificacoes provam o CONSUMIDOR da
+    contagem e nao podem provar que a segunda passada existe. E a coluna
+    `passadas_json` e preenchida na TAREFA, depois de `_revisar_fragmentos`
+    retornar — codigo que nenhum teste de peca alcanca. E a licao do
+    `testar_e2e` §5: capacidade sem consumidor passa por toda assercao de API.
+
+    A verificacao mais forte da secao e a do apontamento EXCLUSIVO da segunda
+    passada: ela nao pergunta quantas chamadas houve, pergunta se o achado que
+    so a segunda passada viu chegou ao relatorio. Um `for` que rodasse duas
+    vezes e descartasse a segunda lista passaria na contagem e falharia aqui.
+    """
+    secao("10. Revisao dupla: o worker olha o texto duas vezes")
+
+    guardado = os.environ.get("IA_PASSADAS_TEXTO")
+    chamadas: list[tuple[int, int]] = []
+
+    class DublaQuePassaDuasVezes(ProvedorDubla):
+        """
+        Responde DIFERENTE em cada passada, de proposito.
+
+        Um dublê que devolvesse a mesma lista nas duas passadas nao
+        distinguiria "uniu as duas" de "usou so a primeira" — as duas
+        hipoteses produzem o mesmo relatorio. Aqui a segunda passada acha um
+        erro que a primeira nao achou, e ele TEM de aparecer.
+        """
+
+        def __init__(self) -> None:
+            super().__init__()
+            self.vistas: dict[int, int] = {}
+
+        def revisar_lote(self, system_prompt, lote, numero_lote):
+            self.vistas[numero_lote] = self.vistas.get(numero_lote, 0) + 1
+            vez = self.vistas[numero_lote]
+            chamadas.append((numero_lote, vez))
+            achados = super().revisar_lote(system_prompt, lote, numero_lote)
+            if vez >= 2:
+                # Achado que SO a segunda passada viu. Trecho tirado do lote
+                # de verdade, como manda o ROB-1: dublê que inventa trecho
+                # testa a si mesmo.
+                for frag in lote:
+                    texto = frag.get("texto") or ""
+                    if "segunda" in texto:
+                        achados = list(achados) + [{
+                            "arquivo": frag["arquivo"],
+                            "categoria": "Ortografia",
+                            "trecho_original": texto,
+                            "sugestao": texto.replace("segunda", "SEGUNDA"),
+                            "justificativa": "achado exclusivo da 2a passada",
+                            "severidade": "Baixa",
+                            "objetivo": False,
+                        }]
+                        break
+            return achados
+
+    dubla = DublaQuePassaDuasVezes()
+    try:
+        os.environ["IA_PASSADAS_TEXTO"] = "2"
+        tasks.criar_provedor = lambda *a, **k: dubla
+
+        caminho = os.path.join(_TMP, "dupla.srt")
+        with open(caminho, "wb") as f:
+            f.write(b"1\r\n00:00:01,000 --> 00:00:03,000\r\n"
+                    b"Texto para a segunda passada conferir.\r\n")
+        codigo, corpo = revisar(cli, projeto.id, caminho, "text/plain")
+        if not checar(codigo == 202, "upload aceito", f"{codigo}: {corpo}"):
+            return
+
+        rev = db.query(RevisaoSCORM).order_by(RevisaoSCORM.id.desc()).first()
+        db.refresh(rev)
+
+        checar(bool(dubla.vistas) and all(v == 2 for v in dubla.vistas.values()),
+               "cada lote foi enviado a IA DUAS vezes pelo worker real",
+               f"vistas={dubla.vistas}")
+        checar(sorted(v for _n, v in chamadas) == [1, 1] * (len(chamadas) // 2)
+               or {v for _n, v in chamadas} == {1, 2},
+               "as duas passadas sao numeradas (1 e 2), nao a mesma repetida",
+               str(chamadas))
+
+        # O registro: sem ele a cobertura teria de AFIRMAR a constante.
+        registrado = rev.passadas()
+        if checar(registrado is not None,
+                  "a revisao gravou `passadas_json` — o registro que permite "
+                  "ao relatorio declarar quantas vezes o texto foi olhado",
+                  f"passadas_json={rev.passadas_json!r}"):
+            checar(registrado.get("pedidas") == 2,
+                   "e ele diz DUAS passadas", str(registrado))
+            checar(registrado.get("lotes_com_uma_passada") == 0,
+                   "sem lote de meia passada neste caminho", str(registrado))
+
+        # A prova de que a UNIAO acontece: o achado exclusivo da 2a passada
+        # esta no relatorio.
+        trechos = [a.sugestao or "" for a in rev.apontamentos]
+        checar(any("SEGUNDA" in t for t in trechos),
+               "o apontamento que SO a segunda passada achou esta no "
+               "relatorio — a uniao acontece, a segunda lista nao e "
+               "descartada", str(trechos)[:200])
+
+        # E a cobertura DECLARA, para quem le a tela.
+        from app.services import cobertura as mod_cobertura
+        quadro = mod_cobertura.descrever(db, rev)
+        checar(any("2 vezes" in x for x in quadro["revisado"]),
+               "e a tela declara a revisao dupla em vez de deixar o revisor "
+               "supor", str(quadro["revisado"]))
+
+        # --- Uma passada: o mesmo caminho, sem promessa a mais ------------
+        # Operar com `IA_PASSADAS_TEXTO=1` tem de produzir UMA chamada por
+        # lote e uma cobertura CALADA. Sem esta metade, um codigo que
+        # ignorasse a variavel e sempre dobrasse ficaria verde acima.
+        os.environ["IA_PASSADAS_TEXTO"] = "1"
+        dubla_simples = DublaQuePassaDuasVezes()
+        tasks.criar_provedor = lambda *a, **k: dubla_simples
+        caminho = os.path.join(_TMP, "simples.srt")
+        with open(caminho, "wb") as f:
+            f.write(b"1\r\n00:00:01,000 --> 00:00:03,000\r\n"
+                    b"Texto para a segunda passada conferir.\r\n")
+        codigo, corpo = revisar(cli, projeto.id, caminho, "text/plain")
+        if checar(codigo == 202, "upload aceito (uma passada)",
+                  f"{codigo}: {corpo}"):
+            rev1 = db.query(RevisaoSCORM).order_by(RevisaoSCORM.id.desc()).first()
+            db.refresh(rev1)
+            checar(all(v == 1 for v in dubla_simples.vistas.values()),
+                   "com IA_PASSADAS_TEXTO=1 cada lote vai a IA UMA vez — a "
+                   "variavel e obedecida, nao decorativa",
+                   f"vistas={dubla_simples.vistas}")
+            reg1 = rev1.passadas()
+            checar(reg1 is not None and reg1.get("pedidas") == 1,
+                   "e o registro grava UMA passada", str(reg1))
+            quadro1 = mod_cobertura.descrever(db, rev1)
+            checar(not any("vezes" in x for x in quadro1["revisado"]),
+                   "e a cobertura fica calada em vez de prometer duas",
+                   str(quadro1["revisado"]))
+    finally:
+        if guardado is None:
+            os.environ.pop("IA_PASSADAS_TEXTO", None)
+        else:
+            os.environ["IA_PASSADAS_TEXTO"] = guardado
+
+
 def teste_aplicacao_unica(db, cli, tarefa_aplicar, usuario) -> None:
     """
     Secao 8 — M14: aplicacao unica, transicao atomica e guarda de redelivery.
@@ -1655,6 +1816,7 @@ def main() -> int:
         # atras de si para as demais.
         teste_config_ia_chega_ao_worker(db, cli, projeto)
         teste_versao_do_prompt(db, cli, projeto)
+        teste_revisao_dupla_no_worker(db, cli, projeto)
     finally:
         tasks.criar_provedor = criar_provedor_real
         tasks.aplicar_ajustes_task = tarefa_aplicar._tarefa
