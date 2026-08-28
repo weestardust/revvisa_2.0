@@ -945,6 +945,13 @@
               Rejeitar selecionados
             </button>
           </div>
+          <!-- P0.1: o que a politica recusou aceitar em lote, e por que.
+               `role="status"` com `aria-live` porque a mensagem aparece DEPOIS
+               de um clique, sem mudar o foco: sem isso, quem usa leitor de tela
+               clica em "Aceitar selecionados", 40 dos 55 sao aceitos e nada
+               anuncia os 15 que ficaram. -->
+          <div id="aviso-massa" role="status" aria-live="polite" hidden
+               class="w-full mt-2 rounded-lg bg-amber-50 border border-amber-200 px-3 py-2 text-sm text-amber-800"></div>
         </div>
 
         <!-- Os tres <select> mostram o proprio criterio na opcao vazia ("Todas

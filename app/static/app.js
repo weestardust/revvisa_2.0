@@ -2497,14 +2497,20 @@ async function triarEmMassa(novoStatus) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ids: ids, status: novoStatus })
     });
-    // Atualiza o cache local em vez de recarregar: com centenas de linhas,
-    // recarregar tudo piscaria a tela e perderia a posição de leitura.
-    const alvo = new Set(ids);
+    // O servidor pode ter recusado parte do lote (P0.1). O cache local só
+    // pode marcar o que ele DE FATO mudou — antes desta correção a tela
+    // mostrava "Aceito" em itens que o servidor deixou pendentes, e o revisor
+    // só descobriria ao gerar o pacote e não achar o ajuste lá.
+    const bloqueadosIds = new Set(
+      (r.itens_bloqueados || []).map((i) => i.id)
+    );
+    const alvo = new Set(ids.filter((id) => !bloqueadosIds.has(id)));
     apontamentosCache.forEach((a) => { if (alvo.has(a.id)) a.status = novoStatus; });
     selecionados.clear();
     desenharTabela();
     await recarregarResumoAbas();
     atualizarBlocoPacote();
+    mostrarAvisoDeMassa(r);
     if (r.ignorados) {
       console.warn(r.ignorados + ' id(s) ignorados por não pertencerem à revisão.');
     }
@@ -2514,6 +2520,63 @@ async function triarEmMassa(novoStatus) {
     botao.disabled = false;
     botao.textContent = rotulo;
   }
+}
+
+/* P0.1 — por que alguns não foram aceitos.
+
+   A resposta do servidor traz o NÚMERO exato de bloqueados e uma amostra dos
+   motivos (a lista é truncada em 50; a contagem não). O texto é do servidor:
+   é a mesma política que decide o que vai para o arquivo do cliente, e ter uma
+   segunda redação aqui faria a tela explicar uma regra diferente da aplicada.
+
+   Isso não é erro — é a diferença entre "aceito em lote" e "julgado". A
+   distinção nasceu do MED-2: a revisão #33 tem 210 aceitos e 4 registros de
+   triagem, ou seja, 210 decisões saídas de ~4 cliques. */
+function mostrarAvisoDeMassa(resposta) {
+  const caixa = el('aviso-massa');
+  if (!caixa) return;
+  const n = resposta.bloqueados || 0;
+  if (!n) {
+    caixa.textContent = '';
+    mostrar('aviso-massa', false);
+    return;
+  }
+
+  const motivos = [];
+  (resposta.itens_bloqueados || []).forEach((item) => {
+    if (item.motivo && motivos.indexOf(item.motivo) === -1) {
+      motivos.push(item.motivo);
+    }
+  });
+
+  caixa.textContent = '';
+  const titulo = document.createElement('p');
+  titulo.className = 'font-medium';
+  titulo.textContent = n === 1
+    ? '1 apontamento não foi aceito em lote e continua aguardando sua decisão.'
+    : n + ' apontamentos não foram aceitos em lote e continuam aguardando sua '
+      + 'decisão.';
+  caixa.appendChild(titulo);
+
+  const lista = document.createElement('ul');
+  lista.className = 'list-disc ml-5 mt-1';
+  motivos.slice(0, 4).forEach((motivo) => {
+    const li = document.createElement('li');
+    // textContent, não innerHTML: o motivo vem do servidor, mas pode conter o
+    // TRECHO do material do cliente. É a regra do A.1.
+    li.textContent = motivo;
+    lista.appendChild(li);
+  });
+  caixa.appendChild(lista);
+
+  const rodape = document.createElement('p');
+  rodape.className = 'mt-1';
+  rodape.textContent = 'Abra cada um, confira o trecho e decida individualmente '
+    + '— aceitar em lote alcança apenas correções com substituição definida '
+    + 'por regra, não por julgamento.';
+  caixa.appendChild(rodape);
+
+  mostrar('aviso-massa', true);
 }
 
 el('btn-massa-aceitar').addEventListener('click', () => triarEmMassa('Aceito'));

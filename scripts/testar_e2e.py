@@ -190,6 +190,30 @@ def checar(condicao: bool, descricao: str, detalhe: str = "") -> bool:
     return bool(condicao)
 
 
+def aceitar_todos(cli, revisao_id: int, ids: list[int]) -> dict:
+    """
+    Aceita todos os `ids`: em lote o que a politica permite, um a um o resto.
+
+    Existe desde o P0.1 (2026-08-28). Antes bastava um POST de triagem para
+    aceitar tudo — e era exatamente esse o defeito: apontamento que exige
+    julgamento item a item ia para o pacote do cliente vindo de um clique so.
+
+    Este auxiliar reproduz o que o revisor de verdade passa a fazer, e devolve
+    a resposta do LOTE para quem quiser conferir quantos foram bloqueados. As
+    secoes que so precisam do estado final ("tudo aceito, agora gere o pacote")
+    usam o retorno e seguem.
+    """
+    r = cli.post(
+        f"/api/v1/revisoes/{revisao_id}/triagem",
+        json={"ids": ids, "status": StatusApontamento.ACEITO.value},
+    )
+    corpo = r.json() if r.status_code == 200 else {}
+    for item in corpo.get("itens_bloqueados", []):
+        cli.put(f"/api/v1/apontamentos/{item['id']}",
+                json={"status": StatusApontamento.ACEITO.value})
+    return corpo
+
+
 def secao(titulo: str) -> None:
     print(f"\n--- {titulo} " + "-" * max(0, 62 - len(titulo)))
 
@@ -657,18 +681,27 @@ def teste_pptx(db, cli, projeto, dubla, tarefa_processar, tarefa_aplicar) -> Non
         str(r.status_code),
     )
 
-    # --- Triagem em massa -------------------------------------------------
+    # --- Triagem: lote para o que a politica permite, individual para o resto
+    # Ate o P0.1 um POST so aceitava os 3. Isso mudou de proposito: os 2 da IA
+    # sao "Ortografia" produzida por julgamento de modelo e exigem decisao item
+    # a item; o da camada deterministica cita a regra que aplicou e pode ir em
+    # lote. O teste passou a percorrer o caminho do revisor real.
     ids = [i["id"] for i in itens]
-    r = cli.post(
-        f"/api/v1/revisoes/{revisao_id}/triagem",
-        json={"ids": ids, "status": StatusApontamento.ACEITO.value},
-    )
-    checar(r.status_code == 200, "triagem em lote aceita", r.text[:150])
+    lote = aceitar_todos(cli, revisao_id, ids)
+    checar(lote.get("atualizados", 0) >= 1,
+           "o lote aceita o que a politica autoriza (a correcao "
+           "deterministica)", str(lote))
+    checar(lote.get("bloqueados", 0) >= 1,
+           "e BLOQUEIA os que exigem decisao individual — a barreira do P0.1 "
+           "esta no caminho real, nao so no teste dela", str(lote))
+    r = cli.get(f"/api/v1/revisoes/{revisao_id}/apontamentos")
+    dados_pos = r.json()
+    itens_pos = dados_pos["apontamentos"] if isinstance(dados_pos, dict) else dados_pos
     checar(
-        r.json().get("atualizados") == 3,
-        "os 3 apontamentos foram aceitos numa chamada (2 da IA reexpandidos "
-        "+ 1 da ortografia deterministica)",
-        r.text[:150],
+        sum(1 for i in itens_pos if i["status"] == "Aceito") == 3,
+        "e ao fim os 3 estao aceitos (2 da IA, um a um; 1 deterministico em "
+        "lote) — o material chega inteiro ao pacote, pelo caminho certo",
+        str([i["status"] for i in itens_pos]),
     )
 
     # --- Aplicacao --------------------------------------------------------
@@ -810,10 +843,7 @@ def teste_docx_ocorrencias(db, cli, projeto, dubla, tarefa_aplicar) -> None:
     )
 
     ids = [i["id"] for i in itens]
-    cli.post(
-        f"/api/v1/revisoes/{revisao_id}/triagem",
-        json={"ids": ids, "status": StatusApontamento.ACEITO.value},
-    )
+    aceitar_todos(cli, revisao_id, ids)
     r = cli.post(f"/api/v1/revisoes/{revisao_id}/aplicar")
     checar(r.status_code == 202, "aplicacao do DOCX aceita", r.text[:200])
 
@@ -904,10 +934,7 @@ def teste_srt(db, cli, projeto, dubla, tarefa_processar, tarefa_aplicar) -> None
     ids = [i["id"] for i in itens]
     checar(len(ids) == 1, "um apontamento na legenda", f"{len(ids)}")
 
-    cli.post(
-        f"/api/v1/revisoes/{revisao_id}/triagem",
-        json={"ids": ids, "status": StatusApontamento.ACEITO.value},
-    )
+    aceitar_todos(cli, revisao_id, ids)
     r = cli.post(f"/api/v1/revisoes/{revisao_id}/aplicar")
     checar(r.status_code == 202, "aplicacao da legenda aceita", r.text[:200])
 
@@ -1098,10 +1125,11 @@ def teste_caminho_de_volta(db, cli, projeto) -> None:
         return
 
     # Decide UM so: e o estado de quem foi interrompido no meio da triagem.
-    r = cli.post(
-        f"/api/v1/revisoes/{revisao_id}/triagem",
-        json={"ids": [itens[0]["id"]], "status": StatusApontamento.ACEITO.value},
-    )
+    # Pela rota INDIVIDUAL de proposito — desde o P0.1 o lote nao alcanca
+    # apontamento da IA, e aqui o que importa e o estado "um decidido, o resto
+    # pendente", nao por qual porta ele foi decidido.
+    r = cli.put(f"/api/v1/apontamentos/{itens[0]['id']}",
+                json={"status": StatusApontamento.ACEITO.value})
     checar(r.status_code == 200, "um apontamento decidido, os demais pendentes",
            r.text[:150])
     esperado_pendentes = len(itens) - 1
@@ -1534,6 +1562,230 @@ def teste_revisao_dupla_no_worker(db, cli, projeto) -> None:
             os.environ["IA_PASSADAS_TEXTO"] = guardado
 
 
+
+# ---------------------------------------------------------------------------
+# P0.1 — a barreira da aprovacao em massa, do endpoint ate o pacote
+# ---------------------------------------------------------------------------
+def teste_barreira_de_massa(db, cli, projeto, dubla, tarefa_aplicar) -> None:
+    """
+    Aceitar em lote so alcanca o que a politica marcou como `em_massa`.
+
+    O defeito, conferido no codigo em 2026-08-28:
+    `Apontamento.permite_aprovacao_em_massa` existia desde o APL-1
+    (2026-08-14) e **nao tinha um unico consumidor** fora do proprio teste — e
+    o teste era `hasattr`, a armadilha exata do FEAT-13. O nivel `individual`
+    era um rotulo sem mecanismo.
+
+    E o dano nao parava na triagem. Na geracao do pacote o sistema so ve
+    `status == Aceito`, e `pode_ser_aplicado` e verdadeiro para `individual`
+    E para `em_massa` — nao ha como saber se aquele "Aceito" saiu de um clique
+    ou de um lote de 400. Medido no banco: **514 dos 2.230 apontamentos sao
+    `individual`**, e todos eles, aceitos em lote, iam para o arquivo do
+    cliente.
+
+    Por isso esta secao atravessa politica -> endpoint -> status -> PACOTE.
+    Verificar a propriedade do modelo nao prova nada: ela ja existia, e ja
+    estava certa, enquanto o sistema a ignorava.
+    """
+    secao("P0.1. Aprovacao em massa: a barreira esta no SERVIDOR")
+
+    from app.db.models import (Apontamento, CategoriaApontamento,
+                               EscopoApontamento, SeveridadeApontamento,
+                               StatusApontamento)
+    from app.services import politica_aplicacao as pol
+
+    # Reusa a revisao concluida mais recente COM pacote possivel.
+    rev = (db.query(RevisaoSCORM)
+           .filter(RevisaoSCORM.status == StatusRevisao.CONCLUIDO)
+           .order_by(RevisaoSCORM.id.desc()).first())
+    if not checar(rev is not None, "ha uma revisao concluida para usar"):
+        return
+
+    def novo_apontamento(**kw):
+        """Cria um apontamento nesta revisao, com padroes seguros."""
+        base = dict(
+            revisao_id=rev.id,
+            arquivo="ppt/slides/slide1.xml",
+            tipo_elemento="slide",
+            trecho_original="texto de origem",
+            sugestao="texto corrigido",
+            justificativa="porque sim",
+            severidade=SeveridadeApontamento.MEDIA,
+            escopo=EscopoApontamento.TEXTO,
+            status=StatusApontamento.PENDENTE,
+            objetivo=True,
+            ancora=json.dumps({"t": "span", "ini": 0, "fim": 5, "cod": "html"}),
+            grupo_ocorrencia="g-teste",
+        )
+        base.update(kw)
+        a = Apontamento(**base)
+        db.add(a)
+        db.commit()
+        db.refresh(a)
+        return a
+
+    # --- Os quatro tipos que o pedido nomeia -----------------------------
+    # 1. Sugestao EDITORIAL da IA marcada como objetiva. E o caso real do
+    #    APL-1: 52 reescritas editoriais chegavam ao pacote porque a IA marcou
+    #    um booleano. `objetivo=True` de proposito — a barreira nao pode
+    #    depender desse campo.
+    editorial = novo_apontamento(
+        categoria=CategoriaApontamento.CLAREZA, objetivo=True,
+        justificativa="reescrita para clareza",
+    )
+    # 2. ORT-1: correcao deterministica, e a CITACAO da regra e o criterio —
+    #    uma correcao que nao explica qual regra aplicou nao e tratada como
+    #    deterministica. Sem "o Acordo" na justificativa, isto cairia em
+    #    ORIGEM_IA. (Meu primeiro fixture escrevia "[Vocabulario]" no comeco,
+    #    que e o marcador do ORT-2 — outra camada, outro nivel. O teste
+    #    acusou, e o codigo estava certo.)
+    ort1 = novo_apontamento(
+        categoria=CategoriaApontamento.ORTOGRAFIA, objetivo=True,
+        justificativa="grafia abolida pelo Acordo Ortografico de 1990",
+    )
+    # 2b. ORT-2 (dicionario): parecido, e NAO e a mesma coisa. O VERO diz que
+    #     a palavra nao existe; ele nao diz qual e a certa. Precisa de decisao.
+    ort2 = novo_apontamento(
+        categoria=CategoriaApontamento.ORTOGRAFIA, objetivo=True,
+        justificativa="[Vocabulario] palavra ausente do dicionario",
+    )
+    # 3. Regra do cliente COM termo cadastrado.
+    regra_cliente = novo_apontamento(
+        categoria=CategoriaApontamento.REGRA_CLIENTE, objetivo=True,
+        regra_origem="cliente", justificativa="Padrao do cliente",
+    )
+    # 4. Visual: nunca aplicavel, por nao haver texto onde escrever.
+    visual = novo_apontamento(
+        categoria=CategoriaApontamento.CLAREZA,
+        escopo=EscopoApontamento.VISUAL, objetivo=True,
+    )
+
+    checar(editorial.permite_aprovacao_em_massa is False,
+           "1. sugestao editorial da IA NAO pode ser aceita em massa — nem "
+           "com objetivo=true, que era exatamente o furo do APL-1")
+    checar(ort1.permite_aprovacao_em_massa is True,
+           "3. correcao deterministica do ORT-1 PODE ser aceita em massa")
+    checar(ort2.permite_aprovacao_em_massa is False,
+           "3b. mas o ORT-2 (dicionario) NAO — o VERO diz que a palavra nao "
+           "existe, nao diz qual e a certa. As duas sao 'Ortografia' e a "
+           "politica as separa pela ORIGEM, nao pela categoria")
+    checar(regra_cliente.permite_aprovacao_em_massa is True,
+           "4. regra do cliente com termo cadastrado PODE ser aceita em massa")
+    checar(visual.permite_aprovacao_em_massa is False
+           and visual.auto_aplicavel is False,
+           "5. apontamento visual nunca se torna aplicavel")
+
+    # --- A barreira no ENDPOINT ------------------------------------------
+    # Lote MISTO de proposito: e o caso que o pedido nomeia, e o unico em que
+    # um bug parcial passaria despercebido.
+    ids = [editorial.id, ort1.id, regra_cliente.id, visual.id]
+    r = cli.post(f"/api/v1/revisoes/{rev.id}/triagem",
+                 json={"ids": ids, "status": "Aceito"})
+    if not checar(r.status_code == 200, "a triagem em lote responde 200",
+                  f"{r.status_code}: {r.text[:150]}"):
+        return
+    corpo = r.json()
+
+    checar(corpo["atualizados"] == 2,
+           "6. no lote misto, so os 2 permitidos foram alterados",
+           f"atualizados={corpo['atualizados']}")
+    checar(corpo["bloqueados"] == 2,
+           "e os 2 proibidos sao contados como BLOQUEADOS, nao como ignorados "
+           "— 'a tela esta dessincronizada' e 'exige sua decisao' sao coisas "
+           "diferentes", f"bloqueados={corpo.get('bloqueados')} "
+                         f"ignorados={corpo.get('ignorados')}")
+    checar(corpo["ignorados"] == 0,
+           "e nenhum id foi contado como de outra revisao")
+
+    bloqueados_ids = {i["id"] for i in corpo["itens_bloqueados"]}
+    checar(bloqueados_ids == {editorial.id, visual.id},
+           "a API NOMEIA quais foram bloqueados — sem isso a tela nao teria "
+           "como marcar so o que mudou", str(bloqueados_ids))
+    checar(all(i["motivo"] for i in corpo["itens_bloqueados"]),
+           "e cada um vem com MOTIVO escrito para o revisor ler",
+           str(corpo["itens_bloqueados"]))
+
+    for a in (editorial, ort1, regra_cliente, visual):
+        db.refresh(a)
+    checar(editorial.status is StatusApontamento.PENDENTE
+           and visual.status is StatusApontamento.PENDENTE,
+           "e o STATUS dos proibidos nao mudou no banco — a resposta HTTP nao "
+           "e a barreira, o banco e")
+    checar(ort1.status is StatusApontamento.ACEITO
+           and regra_cliente.status is StatusApontamento.ACEITO,
+           "enquanto os permitidos foram aceitos de verdade")
+
+    # --- A rota INDIVIDUAL continua aceitando ----------------------------
+    r = cli.put(f"/api/v1/apontamentos/{editorial.id}",
+                json={"status": "Aceito"})
+    checar(r.status_code == 200, "2. a MESMA sugestao e aceita individualmente",
+           f"{r.status_code}: {r.text[:150]}")
+    db.refresh(editorial)
+    checar(editorial.status is StatusApontamento.ACEITO,
+           "e o status muda pela rota individual — a barreira e sobre COMO se "
+           "decide, nao sobre proibir a decisao")
+
+    # --- Rejeitar em lote continua livre ---------------------------------
+    # A assimetria e o ponto: aceitar escreve no arquivo de outra pessoa,
+    # rejeitar nao escreve em lugar nenhum.
+    novo = novo_apontamento(categoria=CategoriaApontamento.CLAREZA)
+    r = cli.post(f"/api/v1/revisoes/{rev.id}/triagem",
+                 json={"ids": [novo.id], "status": "Rejeitado"})
+    corpo = r.json()
+    checar(corpo["atualizados"] == 1 and corpo["bloqueados"] == 0,
+           "REJEITAR em lote continua alcancando tudo — rejeitar nao escreve "
+           "no arquivo de ninguem, e exigir cuidado igual nos dois ensinaria "
+           "a ignorar o cuidado", str(corpo))
+
+    # --- 7. E o PACOTE so recebe o que a politica autoriza ---------------
+    # A verificacao que atravessa tudo. `editorial` esta ACEITO (pela rota
+    # individual, acima) — e mesmo assim NAO pode ser escrito, porque a
+    # politica o classifica como `apenas_sugestao`.
+    from app.services import pacote as svc_pacote
+
+    aplicaveis, bloqueados_pacote = svc_pacote.separar_aprovados(
+        list(db.query(Apontamento)
+             .filter(Apontamento.revisao_id == rev.id,
+                     Apontamento.status == StatusApontamento.ACEITO).all())
+    )
+    ids_aplicaveis = {a.id for a in aplicaveis}
+    checar(editorial.id not in ids_aplicaveis,
+           "7. o editorial ACEITO nao entra no pacote — aceitar e concordar; "
+           "escrever no arquivo do cliente e outra decisao",
+           f"aplicaveis={ids_aplicaveis}")
+    checar(visual.id not in ids_aplicaveis,
+           "e o visual tambem nao, por nao haver texto onde escrever")
+    checar({ort1.id, regra_cliente.id} <= ids_aplicaveis,
+           "e os deterministicos entram", f"aplicaveis={ids_aplicaveis}")
+    checar(any(a.id == editorial.id for a, _m in bloqueados_pacote),
+           "e o bloqueado vem com motivo, para o revisor saber o que fazer "
+           "com os que nao foram aplicados")
+
+    # --- A tela usa a resposta ------------------------------------------
+    # Campo que a tela ignora nao serve para nada — a licao do FEAT-13.
+    _raiz = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    with open(os.path.join(_raiz, "app", "static", "app.js"),
+              encoding="utf-8") as fh:
+        js_bruto = fh.read()
+    js = re.sub(r"/\*.*?\*/", " ", js_bruto, flags=re.S)
+    js = re.sub(r"(?m)^\s*//.*$", " ", js)
+    checar("itens_bloqueados" in js and "bloqueados" in js,
+           "a TELA le os bloqueados da resposta (em codigo, nao em comentario)")
+    # NAO basta o nome aparecer: a mutacao que apagou o FILTRO deixou a
+    # declaracao `const bloqueadosIds = ...` intacta, e uma busca pelo nome
+    # ficou verde. A verificacao passou a exigir que o conjunto seja usado NA
+    # LINHA que monta o alvo — que e onde ele muda o comportamento.
+    linha_alvo = next(
+        (ln for ln in js.splitlines() if "const alvo" in ln and "Set(" in ln),
+        "",
+    )
+    checar("bloqueadosIds" in linha_alvo,
+           "e USA isso na linha que monta o conjunto a marcar — nao basta "
+           "declarar a variavel: senao a tela mostraria 'Aceito' num item que "
+           "ficou pendente, e o revisor so descobriria ao nao achar o ajuste "
+           "no pacote", f"linha={linha_alvo.strip()!r}")
+
+
 def teste_aplicacao_unica(db, cli, tarefa_aplicar, usuario) -> None:
     """
     Secao 8 — M14: aplicacao unica, transicao atomica e guarda de redelivery.
@@ -1803,6 +2055,7 @@ def main() -> int:
         # revisoes sem pacote que mudariam o "mais recente".
         teste_aplicacao_unica(db, cli, tarefa_aplicar, _usuario)
         teste_parcial_continua_parcial(db, cli, tarefa_aplicar)
+        teste_barreira_de_massa(db, cli, projeto, dubla, tarefa_aplicar)
 
         teste_sem_achado(db, cli, projeto)
         teste_todos_os_lotes_perdidos(db, cli, projeto)

@@ -456,11 +456,26 @@ class TriagemLoteIn(BaseModel):
     observacao_revisor: Optional[str] = Field(default=None, max_length=5000)
 
 
+class ItemBloqueado(BaseModel):
+    """Um apontamento que a politica recusou aceitar em lote, e o porque."""
+
+    id: int
+    motivo: str
+
+
 class TriagemLoteOut(BaseModel):
     """Resultado da triagem em massa."""
 
     atualizados: int
     ignorados: int      # ids que nao pertencem a esta revisao
+    # P0.1 (2026-08-28): itens que a POLITICA recusou aceitar em lote. Contados
+    # e NOMEADOS separadamente dos `ignorados` de proposito — os dois querem
+    # dizer "nao mexi nisto" por razoes opostas: `ignorados` sao ids que nao
+    # sao desta revisao (a tela esta dessincronizada), `bloqueados` sao
+    # apontamentos desta revisao que exigem decisao item a item. Somar os dois
+    # esconderia exatamente o que o revisor precisa fazer a seguir.
+    bloqueados: int = 0
+    itens_bloqueados: list[ItemBloqueado] = []
     status: str
 
 
@@ -503,6 +518,42 @@ def triar_em_lote(
         ).scalars().all()
     )
 
+    # --- A barreira da politica (P0.1, 2026-08-28) -----------------------
+    # ACEITAR em lote so alcanca o que a politica marcou como `em_massa`.
+    #
+    # `Apontamento.permite_aprovacao_em_massa` existia desde o APL-1
+    # (2026-08-14) e NAO tinha um unico consumidor fora do proprio teste — e o
+    # teste era um `hasattr`, a mesma armadilha do FEAT-13. O nivel
+    # `individual` era um rotulo sem mecanismo: medido no banco, 514 dos 2.230
+    # apontamentos sao `individual`, e todos eles, aceitos em lote, iam para o
+    # arquivo do cliente. Na geracao do pacote nao ha como distinguir — o
+    # sistema so ve `status == Aceito`, e `pode_ser_aplicado` e verdadeiro
+    # tanto para `individual` quanto para `em_massa`.
+    #
+    # A regra vale so para ACEITAR. Rejeitar e ignorar em lote continuam
+    # livres, e a assimetria e o ponto: aceitar escreve no arquivo de outra
+    # pessoa; rejeitar nao escreve em lugar nenhum. Um botao que exigisse
+    # cuidado igual nos dois ensinaria a ignorar o cuidado.
+    bloqueados: list[ItemBloqueado] = []
+    if dados.status is StatusApontamento.ACEITO:
+        permitidos = []
+        for apontamento in alvos:
+            if apontamento.permite_aprovacao_em_massa:
+                permitidos.append(apontamento)
+                continue
+            decisao = apontamento.decisao_de_aplicacao
+            bloqueados.append(ItemBloqueado(
+                id=apontamento.id,
+                # `motivo` da politica e escrito para o REVISOR ler. Quando ela
+                # nao tem motivo proprio (o caso do nivel `individual`, que nao
+                # e uma recusa e sim uma exigencia), a frase e montada aqui.
+                motivo=decisao.motivo or (
+                    "este ajuste exige decisao item a item: abra o apontamento, "
+                    "confira o trecho e aceite individualmente."
+                ),
+            ))
+        alvos = permitidos
+
     for apontamento in alvos:
         apontamento.status = dados.status
         # A observacao so e sobrescrita quando vem preenchida: numa acao em
@@ -519,18 +570,42 @@ def triar_em_lote(
         usuario,
         AcaoAuditoria.APONTAMENTO_TRIAGEM,
         recurso=f"revisao:{revisao_id}",
-        detalhe=f"triagem em lote: {len(alvos)} apontamento(s) -> {dados.status.value}",
+        # Os bloqueados entram na trilha. Sem isso, a auditoria registraria "40
+        # aceitos" numa chamada que pediu 55, e a diferenca so existiria na
+        # resposta HTTP — que ninguem guarda.
+        detalhe=(
+            f"triagem em lote: {len(alvos)} apontamento(s) -> "
+            f"{dados.status.value}"
+            + (f"; {len(bloqueados)} bloqueado(s) pela politica de aplicacao"
+               if bloqueados else "")
+        ),
     )
 
-    ignorados = len(pedidos) - len(alvos)
+    # `ignorados` conta so o que NAO e desta revisao. Os bloqueados foram
+    # encontrados e deliberadamente nao alterados — contar os dois juntos
+    # apagaria a diferenca entre "a tela esta dessincronizada" e "estes exigem
+    # sua decisao item a item".
+    ignorados = len(pedidos) - len(alvos) - len(bloqueados)
     if ignorados:
         logger.info(
             "Revisao %s: %d id(s) da triagem em lote nao pertencem a ela.",
             revisao_id, ignorados,
         )
+    if bloqueados:
+        logger.info(
+            "Revisao %s: %d apontamento(s) exigem decisao individual e NAO "
+            "foram aceitos em lote.", revisao_id, len(bloqueados),
+        )
 
     return TriagemLoteOut(
-        atualizados=len(alvos), ignorados=ignorados, status=dados.status.value
+        atualizados=len(alvos),
+        ignorados=ignorados,
+        bloqueados=len(bloqueados),
+        # Teto na lista devolvida: um lote de 2.000 itens todos bloqueados
+        # produziria uma resposta enorme para a tela mostrar "e mais 1.980".
+        # O NUMERO acima continua exato; o que e truncado sao os exemplos.
+        itens_bloqueados=bloqueados[:50],
+        status=dados.status.value,
     )
 
 
