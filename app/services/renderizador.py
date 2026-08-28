@@ -189,6 +189,20 @@ ESPERA_APOS_CARGA = float(os.getenv("RENDER_ESPERA_S", "1.5"))
 # revisao inteira — e o Celery deste projeto nao tem `task_time_limit`.
 TIMEOUT_TELA = float(os.getenv("RENDER_TIMEOUT_S", "30"))
 
+# Teto para o CDP responder depois de iniciar o navegador. SEPARADO do
+# TIMEOUT_TELA, e a separacao e o ponto: sao grandezas diferentes — uma e
+# "quanto tempo o navegador demora para existir", a outra e "quanto tempo uma
+# tela pode demorar para carregar". Ate 2026-08-27 os dois eram o mesmo 30
+# escrito a mao em dois lugares, e mexer num mexia no outro por acidente.
+#
+# 60 s e nao 30: a CI ficou vermelha com "o navegador nao respondeu em 30
+# segundos" num commit que NAO tocava o renderizador, e o rerun do MESMO
+# commit passou — intermitencia de arranque a frio num runner compartilhado.
+# Alarme intermitente ensina a ignorar alarme, e o preco de esperar mais so e
+# pago quando algo esta de fato lento: morte de verdade (codigo != 0) continua
+# sendo reportada na hora pelo `poll()` abaixo, sem esperar o teto.
+TIMEOUT_BOOT = float(os.getenv("RENDER_BOOT_TIMEOUT_S", "60"))
+
 # JPEG, nao PNG: a captura de 1366x768 sai com ~150 KB em JPEG e passa de
 # 1 MB em PNG. O teto por imagem da camada de IA e 4 MiB, e nao ha Pillow no
 # projeto para reencodar depois — entao pedimos ao navegador ja no formato
@@ -330,7 +344,7 @@ class _Navegador:
         # Espera o CDP responder. O `gerar-pdf.bat` dorme 3 segundos fixos;
         # aqui perguntamos, que e mais rapido quando sobe logo e mais seguro
         # quando a maquina esta lenta.
-        limite = time.monotonic() + 30
+        limite = time.monotonic() + TIMEOUT_BOOT
         while time.monotonic() < limite:
             try:
                 self._http.get(f"{self._base}/json/version")
@@ -351,9 +365,9 @@ class _Navegador:
                     )
                 time.sleep(0.2)
         raise ErroRenderizacao(
-            "O navegador nao respondeu em 30 segundos (o processo inicial "
-            "pode ter saido — e o comportamento de lancador — mas o CDP "
-            "nunca subiu)."
+            f"O navegador nao respondeu em {TIMEOUT_BOOT:.0f} segundos "
+            "(o processo inicial pode ter saido — e o comportamento de "
+            "lancador — mas o CDP nunca subiu)."
         )
 
     def __exit__(self, *_exc) -> None:

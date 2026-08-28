@@ -192,6 +192,33 @@ def main() -> int:
            "sem ele, uma pagina que nunca carrega segura a revisao por horas "
            "— o task_time_limit do Celery (M16) e de 2h, rede para outro tipo "
            "de travamento")
+
+    # O teto de BOOT e outra grandeza, e a separacao nasceu de um vermelho
+    # (2026-08-27): a CI acusou "o navegador nao respondeu em 30 segundos" num
+    # commit que NAO tocava o renderizador, e o rerun do MESMO commit passou —
+    # arranque a frio em runner compartilhado. Ate ali os dois tetos eram o
+    # mesmo 30 escrito a mao em dois lugares, entao afrouxar o arranque
+    # afrouxaria tambem o teto por tela, que existe para outra coisa.
+    checar(renderizador.TIMEOUT_BOOT > 0,
+           "existe teto proprio para o ARRANQUE do navegador")
+    checar(renderizador.TIMEOUT_BOOT >= renderizador.TIMEOUT_TELA,
+           "e ele e >= ao teto por tela: subir o navegador uma vez custa mais "
+           "que carregar uma pagina num navegador ja de pe",
+           f"boot={renderizador.TIMEOUT_BOOT} tela={renderizador.TIMEOUT_TELA}")
+    # A mensagem de estouro nao pode citar numero chumbado: seria mentira no
+    # dia em que alguem configurasse outro valor, e mensagem que mente custa
+    # mais que mensagem generica.
+    import inspect as _inspect
+
+    fonte_abrir = _inspect.getsource(renderizador._Navegador._abrir)
+    # A exigencia e a INTERPOLACAO: "{TIMEOUT_BOOT" so aparece se o valor
+    # entrar na mensagem. A primeira versao desta verificacao procurava a
+    # ausencia de '"30 segundos' e PASSOU VERDE contra a mutacao — o texto
+    # mutado era "em 30 segundos", sem a aspa colada. Verificacao que parou de
+    # enxergar o defeito imprime verde, que e pior que nao existir.
+    checar("{TIMEOUT_BOOT" in fonte_abrir,
+           "e a mensagem de estouro INTERPOLA o valor real, em vez de citar um "
+           "numero chumbado que vira mentira quando alguem configurar outro")
     checar(1 <= renderizador.QUALIDADE_JPEG <= 100,
            "a qualidade do JPEG e valida")
     checar(renderizador.ESPERA_APOS_CARGA >= 0,
