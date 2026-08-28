@@ -29,6 +29,125 @@ link chegou a ser escrita**.
 
 Decisões e medições de cada fase em `docs/requisitos/REQUISITOS-v2.0.md`.
 
+## O gabarito do Santander: mandávamos pedaços de frase para a IA, e a revisão passou a ser dupla (✅ 2026-08-28)
+
+Pedido do responsável, com um gabarito real em mãos (`Santander/3929 - Onboarding
+Especialista B1/Ajustes`): *"Teve ajuste de texto sobreposto. Analise, pois o
+sistema não pegou esses ajustes. Quero melhorar e treinar a revisão. Foi feita
+uma revisão dupla? Já quero por padrão que seja feita uma revisão dupla. Usuário
+nem terá opção de escolher."* **Zero chamada de IA paga. 19 mutações, 19
+acusadas.** Decisões na [v4.6](docs/requisitos/REQUISITOS-v4.6.md).
+
+**Não havia revisão dupla** — `_executar_lotes` chamava a IA uma vez por lote, e
+a "execução dupla" da v2.4 nunca saiu do papel. Agora é o padrão do sistema.
+
+- **O gabarito: 87 edições à mão em cima do NOSSO pacote** (provado que o
+  `-revisado.pptx` deriva dele: contém as 62 escritas da #55). **85 eram
+  `cliente` → `Cliente`** — 117 ocorrências no deck, **zero** deixadas em
+  minúscula, regra incondicional. E o motivo de não pegarmos não foi a IA: **a
+  #55 rodou no projeto 1, do "Cliente Demonstração"**, porque o Santander estava
+  no cadastro (id 2) com **zero projetos e zero regras**. É a segunda metade do
+  B1 da v4.5 em uso real — o semeador de DEV não é só senha publicada, é um
+  catálogo falso que o trabalho real acaba usando. **Cadastrado nesta rodada**
+  pelos endpoints reais com auditoria (projeto **6**, regra **50**), precedência
+  conferida depois: a GOL continua vendo a regra DELA para o mesmo termo.
+- **`Now Now`: escrevemos texto errado no pacote do cliente.** No slide 52 o
+  parágrafo estava partido em dois runs de formatação IDÊNTICA (`sz="1200"`),
+  diferindo só por `err="1"` — **a marca do corretor ortográfico do
+  PowerPoint**, que não conhece "Now". A IA recebeu só o primeiro run
+  (`…B1 e `), disse com razão que o trecho *termina de forma abrupta com a
+  conjunção* — **falso positivo que a nossa fragmentação fabricou** —, a sugestão
+  foi completada à mão para `…e Now` e gravada sobre o primeiro run. O segundo
+  continuava com `Now`.
+- **A causa raiz, medida:** a extração manda **um run `<a:t>` por fragmento**
+  (a decisão contrária à que o `.srt` tomou por escrito na Fase 1). No deck:
+  1.068 parágrafos → **1.360 fragmentos**, 256 pares de runs colados, e **45
+  dos 135 apontamentos (33%) nasceram de pedaço de frase** — com **45% de
+  rejeição contra 21%** dos fragmentos inteiros. **15 apontamentos eram
+  exatamente palavras que o PowerPoint marcou com `err="1"`**
+  (`carteirizados`, `geocarteirização`, `Superforms`, `Pronampe`, `Getpay`,
+  `Finimp`) e **11 dos 15 foram rejeitados**: era o corretor do PowerPoint
+  decidindo o que a nossa IA revisava fora de contexto.
+- **`app/services/ooxml.py`** — funde runs vizinhos de formatação **byte a byte
+  idêntica** depois de remover o que NÃO é formatação (`err`, `dirty`,
+  `smtClean`, `w:rsid*`). Medido nos 84 slides: **1.360 → 1.202 runs** (−11,6%),
+  35 slides alterados, **texto do parágrafo byte a byte idêntico**, XML válido,
+  idempotente, **zero problemas**. **Recusa** fundir: separados por `<a:br/>` ou
+  `<a:fld>` (colar linhas diferentes inventaria texto que ninguém vê), negrito /
+  corpo / cor / **hiperlink** (45% dos pares reais são deste caso), e run com
+  mais de um filho (no Word a ORDEM desenha o parágrafo). O `xml:space="preserve"`
+  é propagado. **Reescreve o arquivo, e roda na extração do PACOTE — não na do
+  texto.** Essa diferença decide a correção, e eu errei nela primeiro: a
+  aplicação REEXTRAI o zip original numa pasta nova, então fundir só no caminho
+  da revisão deslocaria toda âncora depois da primeira fusão, e a suíte ficava
+  verde (1.926 verificações). Agora a idempotência é condição de correção, não
+  elegância: reextrair e fundir de novo dá bytes IDÊNTICOS aos que a revisão
+  ancorou, e a §4 do teste extrai o mesmo pacote duas vezes para provar isso.
+  **Não cobre** o DOCX de tradução do Storyline (extrator próprio).
+- **Revisão dupla (`IA_PASSADAS_TEXTO`, padrão 2)** — escolha do responsável
+  entre três alternativas: **mesmo provedor 2x**, não dois provedores (a OpenAI
+  é a única que, nas medições até 2026-08-17, produziu `objetivo_indevido`, e isso é ESCRITO no pacote). O ganho
+  está medido na v3.6: **27% dos casos perdidos mudam entre execuções
+  idênticas**. Une por **concordância EXATA** (categoria + trecho + sugestão) —
+  colapsar por (categoria, trecho) apagaria o segundo erro de um trecho longo;
+  repetição na MESMA passada não conta como concordância. **Não é opção de quem
+  envia**; a variável é a alavanca de quem opera, com a assimetria do MOD-1
+  (ausência = 2; fora da faixa 1–3 RECUSA antes da primeira chamada paga).
+- **"Lote perdido" virou CONJUNTO, não contagem:** com duas contagens de "1
+  perdido" é impossível distinguir *"o lote 3 nunca respondeu"* (parcial de
+  verdade) de *"cada passada perdeu um lote diferente"* (nada ficou sem revisão)
+  — desfechos opostos, nenhum visível no log. Lote com **uma** passada não é
+  "Parcial": é DECLARADO na cobertura.
+- **`passadas_json`** (migração `2f9513b8ad2c`, nula sem retroativo): existe para
+  o relatório poder declarar quantas vezes o texto foi olhado. Sem registro, a
+  cobertura teria de afirmar a constante *"sempre duas"* e mentiria no dia em que
+  alguém operasse com uma passada.
+- **Os limites do M16 subiram 1 h** (soft 3 h < hard 3 h 10 < visibility 4 h): a
+  revisão legítima mais longa (#43, 55,7 min) passa a ~**111 min** em dupla, e o
+  soft de 2 h deixaria 8 minutos de margem. A verificação **amarra o limite ao
+  número de passadas** — subir o padrão sem revisitar os limites fica vermelho.
+- **O arnês de medição foi PINADO em 1 passada.** `experimento_lote` chama
+  `_revisar_fragmentos` direto e herdaria o padrão novo: cada execução custaria o
+  dobro e a comparação com **toda a série de baselines** (v3.5, v3.6, a
+  BASELINE-PROMPT-V1, a Etapa 8) ficaria inválida **sem aviso**. Ganhou
+  `--passadas 1,2` como dimensão **mais interna** do laço.
+
+**"Texto sobreposto": o sistema não pega, e já dizia isso.** Para PPTX
+`_montar_telas` devolve lista vazia — a caixa "Telas" da #55 foi marcada, custou
+zero e não fez nada (135 apontamentos: 134 `Texto`, 1 `Interface`, **zero
+`Visual`**). A cobertura declarava com a palavra exata: *"A aparência dos slides
+(alinhamento, **sobreposição**, corte de texto): exigiria renderizar a
+apresentação, o que o sistema ainda não faz."* **Tentei um detector estático por
+geometria e ele NÃO presta** — 155 acusações num deck de 84 slides, dominadas por
+falso positivo (acusa `SEJAM BEM-VINDOS` a 160 pt), e o parágrafo do slide 9 nem
+apareceu. O caminho é renderizar, e a ferramenta é **LibreOffice headless**: esta
+máquina tem PowerPoint e não tem `soffice`, mas a produção vai para VM Linux,
+onde PowerPoint não existe. **Fica em aberto e depende do responsável: qual slide
+tinha o texto sobreposto** — no arquivo ajustado nenhuma forma foi movida ou
+redimensionada, então não há como saber por leitura.
+
+**Também fica em aberto, e vale número:** a regra de padronização é aplicada pela
+**IA**, que a recebe pelo system prompt — não existe camada determinística que
+garanta as 117 ocorrências. `regras_estilo` tem `termo` e `recomendacao` e **não
+tem coluna de substituto**. Para padronização mecânica de cliente, um casador
+determinístico no molde do ORT-1 vale mais que qualquer prompt — e a GOL já tem
+uma regra da mesma natureza (`Cliente` maiúsculo, id 20).
+
+**Três lições de método:** (0) **a fusão no lugar errado passava por 1.926
+verificações** — eu havia testado a âncora contra o único arquivo que a fusão
+tocava, e a pergunta que faltava era *"quem mais abre este arquivo?"*. (1) a
+verificação nova do M16 exigia
+`soft > passadas × 56 min` e ficou **verde** com o soft de volta em 2 h — o
+critério do M16 nunca foi "ficar acima", era *"acima com folga"*; corrigida
+(× 1,5) e a mutação foi acusada. (2) **O meu primeiro levantamento inventou dois
+erros que não existiam**: concluí que o deck tinha espaços faltando
+(`deCLIENTESCOM`, `shareof wallet`) quando eram `<a:br/>` que o meu regex não
+capturava. **Ao ler OOXML, quebra de linha é conteúdo** — ignorá-la não perde
+informação neutra, **fabrica** texto que não existe.
+
+Números: `testar_falhas` 168 → **218**, `testar_e2e` 127 → **139**,
+`testar_ooxml` **33** (novo), 41 scripts, **1.930 verificações numeradas**.
+
 ## Prontidão para o lançamento de 31/08: quatro bloqueadores, três da mesma família (✅ 2026-08-27)
 
 Pedido do responsável: *"Lanço o sistema na segunda, dia 31/08. Desconsiderando
@@ -2513,6 +2632,7 @@ foi recontado retroativamente — servem para ordem de grandeza, não para aritm
 | `testar_integridade.py` (23) | P6.2 — metade confere o que **não** deve ser apontado |
 | `testar_marca.py` (37) | RF-050 — normalização de cor no fonte |
 | `testar_marcacao.py` (53) | **MARC-1** — a marcação de código que o extrator de JS entrega como texto. **Segundo filtro do sistema que DESCARTA antes de qualquer verificação**, e por isso desconfiado de si: *mais da metade confere o que NÃO pode ser descartado* — título curto (`MISSÃO 01`), texto dentro de tag, `alt` de imagem, e português com hífen (`Raio-X`, `bem-vindo`), que não pode ser confundido com classe CSS. A §3 exige que a via de descarte continue **uma só**, e a §4 que o worker chame os dois detectores **antes** da IA |
+| `testar_ooxml.py` (33) | **A fusão de runs** (2026-08-28) — a primeira operação que REESCREVE o XML do arquivo do cliente antes de qualquer revisão — e ela roda na extração do PACOTE, não na do texto, porque a aplicação REEXTRAI o zip original e uma fusão só no caminho da revisão deslocaria todas as âncoras (a §4 extrai o mesmo pacote DUAS vezes e compara os bytes). Por isso *mais da metade confere o que ela NÃO pode fazer*: `<a:br/>` e `<a:fld>` entre os runs barram a fusão (colar linhas diferentes inventaria texto que ninguém vê), negrito/corpo/cor/hiperlink barram (45% dos pares do deck real), e run do Word com mais de um filho barra (ali a ORDEM desenha o parágrafo). As três invariantes: texto do parágrafo byte a byte idêntico, `rPr` sobrevivente verbatim, e idempotência — senão a segunda revisão do mesmo material entregaria arquivo diferente da primeira. A §4 exige que a extração CHAME a fusão e que a **âncora aponte para a frase dentro do arquivo já reescrito** |
 | `testar_ortografia.py` (88) | **ORT-1** — as grafias que o Acordo aboliu. **Mais da metade confere o que NÃO deve ser apontado**, e a proporção é deliberada: em 2026-08-05 era o primeiro verificador estático cuja saída é `objetivo=True`, logo ela é ESCRITA no arquivo do cliente. `pôde`, `pôr` e `fôrma` têm verificação própria — uma regra por padrão as escreveria erradas. A última seção planta um representante de cada família: família que para de ser varrida imprime verde |
 | `testar_dicionario.py` (84) | **ORT-2 e ORT-3** — o VERO como veto. Trava que `suggest()` continua FORA (devolve "Revivo" para "Revvo"; custou 1.948 s para 20 palavras) e que a conferência da IA funciona nos **dois** sentidos: rebaixar tudo destruiria a aplicação automática, e um teste só do caso positivo ficaria verde com esse defeito. A §6 é a **validação cruzada** entre as camadas, nascida de `fôrma`. A **§4b é o ORT-3** (2026-08-06): as 7 falsas da #45 uma a uma, mais `feddback`/`managment`, que NÃO existem em inglês e seguem apontáveis. As palavras vão em **minúscula de propósito** — com `Storyboard` maiúsculo o filtro de nome próprio engolia a palavra antes, e o teste passava medindo outra coisa |
 | `testar_producao.py` (85) | **PROD-1** — o único filtro que DESCARTA material antes de qualquer verificação. Padrão largo demais aqui não levanta erro nem aparece na tela: faz o curso ser revisado pela metade com a revisão dizendo que terminou. **Mais da metade confere o que NÃO deve ser filtrado**; o colchete tem trava própria (é decisão, não esquecimento — `[Nome]` é personalização que o aluno lê); a §6 exige que o worker **chame** o filtro **e** que ele rode **antes** da IA, do ORT-1 e do ORT-2; e a §7 imprime tudo que cada padrão descarta, que é o procedimento de quem for acrescentar padrão |
@@ -2525,7 +2645,7 @@ foi recontado retroativamente — servem para ordem de grandeza, não para aritm
 | `testar_legendas.py` (32) | Fase 1 — sincronia do `.srt` (linha em branco e `-->` recusados). A **§7 é o ARQ-1** (2026-08-15): a extração saiu para `app/services/extracao/srt.py`, e a trava é **identidade de objeto** mais **árvore sintática** — igualdade de resultado não pega cópia esquecida, e grep de fonte já passou verde três vezes neste projeto. A sonda de isolamento **executa** as quatro funções antes de perguntar se o worker veio junto: a versão que só importava ficou verde com um import adiado dentro da função |
 | `testar_visual.py` (61) | Fase 2 — imagem nos dois dialetos + export de tradução |
 | `testar_parecer.py` (54) | parecer — critério não respondido não vira "atende"; `evidencia` obrigatória |
-| `testar_falhas.py` (168) | a causa da falha chega à tela; **todos os lotes perdidos = Falha**, não "Parcial" — e desde 2026-08-06 **com a CAUSA junto** (§4c: duas causas diferentes têm de produzir mensagens diferentes, senão texto chumbado passaria — e desde o M18 a causa sobrevive TAMBÉM no parcial; §4d: quem **coleta** as causas, exercitando os dois ramos, com dublê de sessão desde o M17 para o checkpoint novo não ler o banco real da máquina); o **watchdog do ROB-4** com dublê do sinal de vida — inclusive o caso que proíbe o falso positivo; a **§8 é o N.3** e a **§9 é o N.4**; a **§11 é o M17** (2026-08-15: estado terminal não regride — a corrida do watchdog reproduzida com objeto desatualizado de propósito, o cancelamento relido do BANCO quando o Redis reinicia, o conflito que vira log e não exceção); a **§12 é o M15** (Pendente órfã re-enfileirada UMA vez pela rota do `/status`, marcador atômico na auditoria, segunda janela pela idade do MARCADOR — senão o polling de 3 s depois mataria a retentativa); a **§13 é o M16** (soft < hard < visibility travados, e o `SoftTimeLimitExceeded` que SOBE nos dois pontos de lote em vez de virar "lote perdido") |
+| `testar_falhas.py` (218) | a causa da falha chega à tela; **todos os lotes perdidos = Falha**, não "Parcial" — e desde 2026-08-06 **com a CAUSA junto** (§4c: duas causas diferentes têm de produzir mensagens diferentes, senão texto chumbado passaria — e desde o M18 a causa sobrevive TAMBÉM no parcial; §4d: quem **coleta** as causas, exercitando os dois ramos, com dublê de sessão desde o M17 para o checkpoint novo não ler o banco real da máquina); o **watchdog do ROB-4** com dublê do sinal de vida — inclusive o caso que proíbe o falso positivo; a **§8 é o N.3** e a **§9 é o N.4**; a **§11 é o M17** (2026-08-15: estado terminal não regride — a corrida do watchdog reproduzida com objeto desatualizado de propósito, o cancelamento relido do BANCO quando o Redis reinicia, o conflito que vira log e não exceção); a **§12 é o M15** (Pendente órfã re-enfileirada UMA vez pela rota do `/status`, marcador atômico na auditoria, segunda janela pela idade do MARCADOR — senão o polling de 3 s depois mataria a retentativa); a **§13 é o M16** (soft < hard < visibility travados, e o `SoftTimeLimitExceeded` que SOBE nos dois pontos de lote em vez de virar "lote perdido") |
 | `testar_baixador.py` (37) | Fase 2 — **SSRF**: o servidor busca endereço que o usuário deu |
 | `testar_renderizador.py` (32) | P3 — captura por navegador, pacote extraído, sondagem por `#N`; tela com rolagem é descartada; **na CI as que exigem Edge RODAM desde 2026-08-05** — o runner tem Edge e o que faltava era `--no-sandbox` (o Chromium não inicia como root); onde não há navegador, são puladas e ele diz que foram |
 | `testar_escopo.py` (18) | quem envia escolhe o que revisar; "não pedi" ≠ "está desligado" |
@@ -2533,7 +2653,7 @@ foi recontado retroativamente — servem para ordem de grandeza, não para aritm
 | `testar_ambiente.py` (35) | **M19** (2026-08-15) — `APP_ENV` com a assimetria do MOD-1: ausência = dev, valor errado recusa em qualquer ambiente, fora de dev o boot é RECUSADO com a lista INTEIRA de problemas (SECRET_KEY, SQLite, Redis/banco, diretório, modelo sem preço). `/docs` fechado fora de dev (testado por subprocesso — a decisão é tomada na construção do app), `release=` no envelope e o middleware do `req=`. A **§6 é o M9** (2026-08-16): `/ready` com dublês das três dependências — worker sem batida global e batida velha dão 503 dizendo qual caiu, o cache curto segura a carga (e o preço declarado: queda demora até 5 s a aparecer), `/health` continua 200 com tudo fora, e o `/ready` fica FORA do OpenAPI porque 503 é o contrato dele. Toda variável mexida é salva e restaurada — este teste não pode afirmar o estado do `.env` de quem roda |
 | `testar_operacao.py` (26) | **M12 + M8 parcial** (2026-08-16) — a limpeza agendada nasce em MODO RELATÓRIO (nem o `.bat` nem o agendador ligam `--aplicar` sozinhos, cada um com mutação própria); o backup roda ANTES da limpeza; a cópia externa é VERIFICADA NO DESTINO, reprovada não fica com nome de backup, falha externa é exit 1 com a cópia local mantida, e sem destino o script avisa que o backup segue no MESMO disco |
 | `testar_gabarito.py` | **MED-1** — o arnês que mede recall e precisão: planilha escrita e lida de volta (o comparador acha as colunas pelo nome, e um rename silencioso viraria "precisão não medida"), branco nunca contado como "sem erro", e o caractere de controle que o XLSX proíbe |
-| `testar_e2e.py` (127) | **ROB-1 — o caminho inteiro**: upload → worker em processo → apontamentos → triagem → aplicação → download, conferindo o arquivo entregue byte a byte, em PPTX, DOCX e SRT. Dublê de IA, sem Celery e sem Redis. **Validado por mutação** (4 mutações no cabeçalho do script). A **§5 é o caminho de volta** (2026-08-05): triagem parcial reaberta só a partir da lista, `total_pendentes` menor que o total (senão o filtro poderia estar desligado) e — a que pega o defeito real — **a TELA chama o endpoint**, conferido no `app.js`, porque endpoint sem chamador não aparece em asserção de API nenhuma. A **§6 é o CFG-1** (2026-08-06): a configuração escolhida na tela **chega ao worker** — fábrica-espiã capturando o par pedido, nos **dois** sentidos (com linha no banco, o par dela; sem linha, o `.env`). É a trava que o grep de fonte do `testar_ia` não dá: naquela, a string sobrevive nos outros blocos e a mutação passa verde. A **§8 é o M14** (2026-08-15): a aplicação é única — dez pedidos concorrentes com threads de verdade geram **uma** tarefa (um 202, nove 409), a reentrega com revisão terminal é ignorada sem apagar o pacote, e a fila caindo depois da reivindicação reverte o estado. O dublê da §8 é um **gravador**, não o síncrono: o síncrono fecharia a janela por construção e a seção mediria outra coisa. A **§9 é a decisão B** (2026-08-16): revisão `Concluido Parcial` que gera pacote VOLTA a `Concluido Parcial` — o terminal de origem viaja como argumento da tarefa, e o download não depende do status |
+| `testar_e2e.py` (139) | **ROB-1 — o caminho inteiro**: upload → worker em processo → apontamentos → triagem → aplicação → download, conferindo o arquivo entregue byte a byte, em PPTX, DOCX e SRT. Dublê de IA, sem Celery e sem Redis. **Validado por mutação** (4 mutações no cabeçalho do script). A **§5 é o caminho de volta** (2026-08-05): triagem parcial reaberta só a partir da lista, `total_pendentes` menor que o total (senão o filtro poderia estar desligado) e — a que pega o defeito real — **a TELA chama o endpoint**, conferido no `app.js`, porque endpoint sem chamador não aparece em asserção de API nenhuma. A **§6 é o CFG-1** (2026-08-06): a configuração escolhida na tela **chega ao worker** — fábrica-espiã capturando o par pedido, nos **dois** sentidos (com linha no banco, o par dela; sem linha, o `.env`). É a trava que o grep de fonte do `testar_ia` não dá: naquela, a string sobrevive nos outros blocos e a mutação passa verde. A **§8 é o M14** (2026-08-15): a aplicação é única — dez pedidos concorrentes com threads de verdade geram **uma** tarefa (um 202, nove 409), a reentrega com revisão terminal é ignorada sem apagar o pacote, e a fila caindo depois da reivindicação reverte o estado. O dublê da §8 é um **gravador**, não o síncrono: o síncrono fecharia a janela por construção e a seção mediria outra coisa. A **§9 é a decisão B** (2026-08-16): revisão `Concluido Parcial` que gera pacote VOLTA a `Concluido Parcial` — o terminal de origem viaja como argumento da tarefa, e o download não depende do status |
 | `testar_postgres_suite.py` (4) | **M3.2** (2026-08-16) — `testar_e2e` e `testar_admin` INTEIROS contra o PostgreSQL real, cada um num banco recém-criado, com TESTEMUNHA (os dados aterrissaram no Postgres — senão, script que ignorasse a `TESTE_DATABASE_URL` rodaria no sqlite e o verde não provaria nada). As duas suítes passaram de primeira |
 | `testar_postgres.py` (11) | **M3.1** (2026-08-16) — a cadeia INTEIRA de migrações contra um PostgreSQL 16 REAL (embutido via `pgserver`, o mesmo caminho local e na CI): as 14 tabelas nascem, TODO valor de enum grava (a falha prevista: 15 valores fora do CHECK), FK/CHECK valem, índices parciais existem, e **M17/M15 rodam no motor de produção** — foi ele que capturou o `rowcount = -1` do psycopg3 que fazia o reconciliador reivindicar em dobro. Sem pgserver e sem `TESTE_POSTGRES_URL`, pula dizendo que pulou |
 | `verificar_env.py` (3) | **OPS-6** — o `.env.example` documenta **toda** variável que `app/` lê, e nenhuma que ele ignora. Achado de 2026-08-03: o código lia 58 e o exemplo documentava 31; faltavam blocos inteiros (`RENDER_*`, `IA_VISUAL_*`, os limites que contêm o SSRF) |
