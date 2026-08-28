@@ -141,6 +141,20 @@ db.add(RevisaoSCORM(id=4, usuario_id=1, projeto_id=1,
                     caminho_arquivo_temp=zip_expirada,
                     status=StatusRevisao.CONCLUIDO, data_criacao=agora - timedelta(days=40),
                     data_expiracao=agora - timedelta(days=1)))
+# #5 SEM prazo (data_expiracao nula) — e o mecanismo em que a
+# preservacao das baselines de medicao se apoia (2026-08-27): zerar a
+# coluna tira a revisao do alcance da limpeza. Antes desta data o caso
+# nao era exercitado por ninguem: o teste cobria "dentro do prazo" e
+# "expirada", e nao "sem prazo nenhum". A revisao aqui e VELHA de
+# proposito (40 dias) — se a limpeza caisse na idade em vez de no prazo,
+# esta seria a primeira a sair.
+zip_sem_prazo = _arquivo("sem_prazo.zip")
+db.add(RevisaoSCORM(id=5, usuario_id=1, projeto_id=1,
+                    nome_arquivo_original="sem_prazo.zip",
+                    caminho_arquivo_temp=zip_sem_prazo,
+                    status=StatusRevisao.CONCLUIDO,
+                    data_criacao=agora - timedelta(days=40),
+                    data_expiracao=None))
 db.commit()
 
 cap_viva = _pasta("capturas_1", 5000)        # velha, mas de revisao VIVA
@@ -157,9 +171,19 @@ alheia = _pasta("outra_coisa", 5000)         # nao e do padrao: nao se toca
 # --------------------------------------------------------------------------
 bloco("1. Sem --aplicar, nada e removido")
 
-limpeza.limpar_falhas(db, aplicar=False)
-limpeza.limpar_expirados(db, aplicar=False)
-limpeza.limpar_pastas_orfas(aplicar=False, db=db)
+# As tres em simulacao NAO podem levantar. O `except` existe por uma licao
+# registrada (M18, 2026-08-15): mutacao acusada por TRACEBACK e mutacao
+# meio-acusada — o script morre antes das checagens seguintes e fica
+# vermelho sem dizer por que. Aconteceu aqui em 2026-08-27: tratar
+# `data_expiracao` nula como expirada mata o script na formatacao da data,
+# 40 linhas antes da verificacao que existe para pegar exatamente isso.
+try:
+    limpeza.limpar_falhas(db, aplicar=False)
+    limpeza.limpar_expirados(db, aplicar=False)
+    limpeza.limpar_pastas_orfas(aplicar=False, db=db)
+except Exception as _e:
+    checar("a simulacao roda sem levantar", False,
+           f"{type(_e).__name__}: {_e}")
 for nome, caminho in (("zip da falha", zip_falha), ("zip expirado", zip_expirada),
                       ("capturas da expirada", cap_expirada),
                       ("pasta de extracao velha", extracao)):
@@ -223,6 +247,10 @@ checar("a revisao DENTRO do prazo continua no banco",
        db.get(RevisaoSCORM, 1) is not None)
 checar("...com o zip e as capturas intactos",
        os.path.exists(zip_viva) and os.path.isdir(cap_viva))
+checar("revisao SEM prazo nao e apagada, mesmo com 40 dias — e o que "
+       "sustenta a preservacao das baselines de medicao",
+       db.get(RevisaoSCORM, 5) is not None)
+checar("...e o zip dela fica", os.path.exists(zip_sem_prazo))
 
 
 # --------------------------------------------------------------------------
