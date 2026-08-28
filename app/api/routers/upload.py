@@ -435,7 +435,24 @@ def upload_por_url(
 
     O resultado e um `.zip` igual ao de um upload: dali para a frente nao ha
     caminho separado nenhum.
+
+    **Desligada por padrao fora de desenvolvimento** (P0.4 do release de
+    31/08). A recusa e a PRIMEIRA linha, antes de validar projeto, de olhar o
+    banco e de conferir teto: um portao que so fecha depois de trabalhar ja
+    gastou o que o desligamento existia para poupar, e a ordem e o que separa
+    "desligado" de "desligado depois de tentar".
     """
+    ativa, motivo = baixador.entrada_por_url_ativa()
+    if not ativa:
+        # 403 e nao 404: quem chegou aqui e um usuario autenticado da casa, e
+        # esconder a existencia da rota dele nao protege de nada — so troca uma
+        # recusa explicavel por um mistério. A mensagem diz o que fazer.
+        logger.info(
+            "Entrada por endereco recusada (desligada) para o usuario %s.",
+            usuario.id,
+        )
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=motivo)
+
     validar_acesso_projeto(db, usuario, corpo.projeto_id)
     _validar_limite_simultaneas(db, usuario)
     custos.garantir_dentro_do_teto(db, usuario)
@@ -461,7 +478,12 @@ def upload_por_url(
             os.remove(caminho_temp)
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
     except Exception:
-        logger.exception("Falha inesperada ao baixar %r.", corpo.url)
+        # NUNCA `corpo.url` cru: a query e onde mora token de link assinado,
+        # e log de excecao e o lugar mais copiado do sistema.
+        logger.exception(
+            "Falha inesperada ao baixar %r.",
+            baixador.endereco_para_registro(corpo.url),
+        )
         if os.path.exists(caminho_temp):
             os.remove(caminho_temp)
         raise HTTPException(
@@ -509,7 +531,11 @@ def upload_por_url(
         usuario,
         AcaoAuditoria.UPLOAD,
         recurso=f"revisao:{revisao.id}",
-        detalhe=f"projeto={corpo.projeto_id} url={resumo['url']!r} "
+        # A trilha guarda host+caminho, sem query: ela e permanente (180
+        # dias) e vai em backup e em dump de suporte. Segredo em URL
+        # assinada ficaria gravado nos tres.
+        detalhe=f"projeto={corpo.projeto_id} "
+                f"url={baixador.endereco_para_registro(resumo['url'])!r} "
                 f"arquivos={resumo['arquivos']}",
     )
 

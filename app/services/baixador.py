@@ -78,6 +78,93 @@ EXTENSOES_PARA_TELAS = (
     ".woff", ".woff2", ".ttf", ".otf",
 )
 
+# --- Chave de habilitacao (P0.4 do release de 31/08) -----------------------
+# A entrada por endereco nasce DESLIGADA fora de desenvolvimento.
+#
+# Duas razoes, e a segunda pesa mais que a primeira:
+#
+# 1. E o unico ponto do sistema em que o SERVIDOR busca um endereco que o
+#    USUARIO forneceu. As defesas acima existem e foram testadas sem rede
+#    (`testar_baixador`), mas SSRF e a classe de defeito em que "testado" e
+#    "seguro" se distanciam mais: resolucao que muda entre a checagem e a
+#    conexao, redirecionamento, prefixo irmao. Numa maquina exposta a internet
+#    (decisao da §6 do plano) o custo de estar errado e a rede interna inteira.
+# 2. **A funcionalidade ja foi descartada como produto** — decisao do
+#    responsavel em 2026-08-01, registrada na v2.0 §4.3: para Storyline o
+#    caminho e o Word, que entrega tudo que o link entregaria e mais. Ou seja,
+#    isto e codigo vivo de uma funcionalidade que ninguem pediu para manter.
+#    Desligar por padrao nao tira nada de ninguem.
+#
+# Assimetria deliberada, a mesma do MOD-1 e do M19: **ausencia e estado
+# legitimo** (em dev liga, fora de dev desliga) e **valor invalido FECHA**, com
+# o valor errado na mensagem. Fechar no valor invalido e o contrario do que o
+# MOD-1 faz com modelo desconhecido, e de proposito: la o custo de errar e uma
+# revisao recusada; aqui e um proxy aberto para a rede interna. Portao de
+# seguranca falha fechado.
+_URL_LIGADA = ("1", "true", "sim", "on", "yes")
+_URL_DESLIGADA = ("0", "false", "nao", "não", "off", "no")
+
+
+def entrada_por_url_ativa() -> tuple[bool, str]:
+    """
+    A entrada por endereco esta habilitada? E por que.
+
+    Lida a CADA chamada, como o provedor de IA (CFG-1) e a versao do prompt
+    (PRO-1): ligar ou desligar nao exige reiniciar a API.
+
+    Returns:
+        (ativa, motivo) — `motivo` e escrito para o usuario ler na recusa,
+        nunca para log. Quem le acabou de colar um endereco e clicar.
+    """
+    from app.core import ambiente  # noqa: PLC0415 - evita ciclo no import
+
+    bruto = os.getenv("ENTRADA_URL_ATIVA", "").strip().lower()
+    if not bruto:
+        # `ambiente.e_dev()` LEVANTA quando `APP_ENV` tem valor desconhecido —
+        # é a assimetria do M19, e ela está certa: `prod` digitado em vez de
+        # `producao` não pode virar `dev` em silêncio. Mas aqui a exceção não
+        # pode subir: este código roda dentro de um endpoint, e transformaria
+        # uma recusa explicável (403) num 500 sem causa. Fecha, que é o lado
+        # seguro, e diz o que houve.
+        try:
+            dev = ambiente.e_dev()
+        except Exception as e:  # noqa: BLE001 - qualquer leitura ruim FECHA
+            logger.warning(
+                "APP_ENV ilegivel (%s); a entrada por endereco fica "
+                "DESLIGADA.", e,
+            )
+            return False, (
+                "A revisão por endereço web está desligada: o ambiente "
+                "(APP_ENV) está configurado com um valor que o sistema não "
+                "reconhece."
+            )
+        if dev:
+            return True, "ambiente de desenvolvimento"
+        return False, (
+            "A revisão por endereço web está desligada nesta instalação. "
+            "Envie o curso como arquivo .zip publicado — o resultado é o "
+            "mesmo, e é o caminho que este sistema mantém."
+        )
+    if bruto in _URL_LIGADA:
+        return True, "habilitada por ENTRADA_URL_ATIVA"
+    if bruto in _URL_DESLIGADA:
+        return False, (
+            "A revisão por endereço web está desligada nesta instalação. "
+            "Envie o curso como arquivo .zip publicado."
+        )
+    # Valor que ninguem consegue ler como sim ou nao. Fecha, e diz qual foi —
+    # cair no padrao aqui esconderia justamente o caso em que quem operou
+    # pensou ter ligado a funcionalidade e nao ligou.
+    logger.warning(
+        "ENTRADA_URL_ATIVA=%r nao e um valor reconhecido; a entrada por "
+        "endereco fica DESLIGADA. Use 1 ou 0.", bruto,
+    )
+    return False, (
+        f"A revisão por endereço web está desligada: o valor configurado "
+        f"em ENTRADA_URL_ATIVA ({bruto!r}) não é 1 nem 0."
+    )
+
+
 # Tetos. Generosos para curso real, apertados o bastante para um site grande
 # nao virar um download infinito dentro do worker.
 MAX_ARQUIVOS: int = int(os.getenv("BAIXADOR_MAX_ARQUIVOS", "300"))
@@ -144,6 +231,34 @@ def _normalizar(url: str) -> str:
     """Remove fragmento e normaliza, para nao baixar a mesma pagina duas vezes."""
     p = urlparse(url)
     return urlunparse((p.scheme, p.netloc, p.path or "/", p.params, p.query, ""))
+
+
+def endereco_para_registro(url: str) -> str:
+    """
+    O endereco reduzido ao que pode ser ESCRITO em log e auditoria.
+
+    Devolve `esquema://host/caminho` e mais nada: sem query, sem fragmento,
+    sem `params`, sem `usuario:senha@`.
+
+    Existe porque `_normalizar` PRESERVA a query de proposito — ela faz parte
+    da identidade da pagina e duas URLs que so diferem na query sao paginas
+    diferentes. O efeito colateral e que a query chega inteira ao log e a
+    TRILHA DE AUDITORIA, e query e onde moram tokens de acesso: um curso
+    publicado atras de link assinado (`?token=...`, `?Signature=...`) teria o
+    segredo gravado em texto no banco, que e a forma de vazamento que este
+    projeto ja pagou uma vez — o `API Key.txt` do SEG-5, so que gerado pelo
+    proprio sistema e sem ninguem para apagar depois.
+
+    O caminho FICA porque ele e o que identifica o curso, e sem ele o registro
+    nao serve para nada ("baixamos algo de algum lugar do dominio X").
+    """
+    p = urlparse(url or "")
+    # `hostname` (e nao `netloc`) descarta `usuario:senha@`; a porta volta
+    # quando existe, porque ela e parte de onde se foi.
+    host = p.hostname or ""
+    if p.port:
+        host = f"{host}:{p.port}"
+    return urlunparse((p.scheme, host, p.path or "/", "", "", ""))
 
 
 def _e_baixavel(url: str, base: str, com_midia: bool = False) -> bool:
@@ -334,7 +449,8 @@ def baixar_curso(url: str, destino_zip: str, com_midia: bool = False) -> dict:
                     raise ErroDownload(
                         f"Nao foi possivel abrir o endereco informado: {e}"
                     ) from e
-                logger.info("Recurso ignorado (%s): %s", type(e).__name__, atual)
+                logger.info("Recurso ignorado (%s): %s", type(e).__name__,
+                            endereco_para_registro(atual))
                 ignorados += 1
                 continue
 
@@ -403,5 +519,5 @@ def baixar_curso(url: str, destino_zip: str, com_midia: bool = False) -> dict:
         "ignorados": ignorados,
         "truncado": len(baixados) >= MAX_ARQUIVOS or total_bytes >= MAX_BYTES,
     }
-    logger.info("Curso baixado de %s: %s", base, resumo)
+    logger.info("Curso baixado de %s: %s", endereco_para_registro(base), resumo)
     return resumo

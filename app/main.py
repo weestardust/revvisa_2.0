@@ -20,7 +20,7 @@ from fastapi import FastAPI
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from app.api.routers import admin, auth, relatorio, revisoes, upload
+from app.api.routers import admin, auth, capacidades, relatorio, revisoes, upload
 from app.core import ambiente as amb
 from app.core.cabecalhos import CabecalhosDeSeguranca
 
@@ -89,6 +89,7 @@ app.include_router(upload.router)
 app.include_router(relatorio.router)
 app.include_router(revisoes.router)
 app.include_router(admin.router)
+app.include_router(capacidades.router)
 
 
 @app.get("/health", tags=["Infraestrutura"], summary="Verificacao de saude")

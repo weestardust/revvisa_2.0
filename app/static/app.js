@@ -205,6 +205,7 @@ async function iniciarApp() {
   el('rotulo-usuario').textContent = pegarEmail();
   irPara('tela-upload');
   montarAbasEntrada();      // antes dos projetos: define o `accept` do campo
+  await carregarCapacidades();  // o que o servidor faz — antes de oferecer
   await carregarProjetos();
   carregarPainelCustos();   // sem await: painel do admin nao atrasa o upload
   carregarCadastro();
@@ -1660,6 +1661,26 @@ const TIPOS_ENTRADA = [
 
 let tipoEntrada = TIPOS_ENTRADA[0];
 
+/* O que ESTA instalação faz, dito pelo servidor (P0.3/P0.4). Nasce fechado de
+   propósito: enquanto a resposta não chega, a tela não oferece a entrada por
+   endereço. Falhar para o lado de oferecer seria mostrar um campo que o
+   servidor vai recusar com 403 depois de a pessoa colar a URL. */
+let capacidades = {
+  entrada_por_url: false,
+  analise_visual: { extensoes_sem_suporte: [], condicionais: {}, avisos: {} },
+};
+
+async function carregarCapacidades() {
+  try {
+    const r = await api('/api/v1/capacidades');
+    if (r.ok) capacidades = await r.json();
+  } catch (e) {
+    /* Sem resposta, o padrão fechado acima vale. A entrada por endereço some
+       da tela — que é o comportamento certo quando não se sabe. */
+  }
+  selecionarAba(tipoEntrada.id);
+}
+
 function montarAbasEntrada() {
   const caixa = el('abas-entrada');
   if (!caixa) return;
@@ -1714,9 +1735,13 @@ function selecionarTipoEntrada(id) {
   el('arquivo').setAttribute('accept', escolhido.formatos.join(','));
 
   // O campo de endereço só existe onde faz sentido: um roteiro não está
-  // publicado em lugar nenhum, e um SCORM é arquivo por definição.
-  mostrar('area-url', !!escolhido.aceitaUrl);
-  mostrar('ou-arquivo', !!escolhido.aceitaUrl);
+  // publicado em lugar nenhum, e um SCORM é arquivo por definição. E só
+  // aparece se o SERVIDOR disser que a entrada por endereço está ligada
+  // (P0.4) — esconder o botão não é a proteção, é a cortesia: a proteção é o
+  // 403 do endpoint, que vale mesmo para quem contornar esta tela.
+  const ofereceUrl = !!escolhido.aceitaUrl && !!capacidades.entrada_por_url;
+  mostrar('area-url', ofereceUrl);
+  mostrar('ou-arquivo', ofereceUrl);
 
   // Um arquivo ja escolhido pode nao servir para a aba nova. Revalidar em vez
   // de manter mostra o problema agora, e nao depois de clicar em enviar.

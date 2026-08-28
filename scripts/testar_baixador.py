@@ -54,6 +54,163 @@ def checar(condicao: bool, descricao: str, detalhe: str = "") -> bool:
     return condicao
 
 
+
+# ---------------------------------------------------------------------------
+# P0.4 — a entrada por endereco nasce DESLIGADA fora de dev (2026-08-28)
+# ---------------------------------------------------------------------------
+def teste_entrada_desligada() -> None:
+    """
+    A funcionalidade de maior risco do sistema passa a nascer fechada.
+
+    Duas coisas separadas, e a segunda e a que importa:
+
+    1. A **tela** deixa de oferecer o campo. Isso e cortesia.
+    2. O **endpoint** recusa. Isso e a protecao — e e o unico dos dois que
+       vale para quem chamar a API direto, que e exatamente quem se deveria
+       temer num ponto de SSRF.
+
+    O pedido do release diz a frase certa: *"nao basta esconder o botao"*.
+    Por isso a verificacao central aqui bate no endpoint, com a tela
+    substituida, e nao no JavaScript.
+    """
+    print("\nP0.4. Entrada por endereco desligada fora de desenvolvimento")
+
+    import os as _os
+
+    from fastapi.testclient import TestClient
+
+    from app.api.dependencies import get_current_active_user
+    from app.main import app
+    from app.services import baixador as bx
+
+    guardado_env = _os.environ.get("ENTRADA_URL_ATIVA")
+    guardado_app = _os.environ.get("APP_ENV")
+
+    class UsuarioFalso:
+        id = 4242
+        email = "revisor@revvo.com.br"
+        is_active = True
+
+    app.dependency_overrides[get_current_active_user] = lambda: UsuarioFalso()
+    cliente = TestClient(app)
+    try:
+        # --- A regra do dial -------------------------------------------
+        # Ausente + dev = ligada. Ausente + producao = DESLIGADA. E o
+        # inverso do padrao normal deste projeto (ausencia = permissivo),
+        # e e deliberado: portao de seguranca falha fechado.
+        for env, valor, esperado, rotulo in (
+            ("dev", None, True, "ausente em dev -> LIGADA"),
+            ("producao", None, False, "ausente em producao -> DESLIGADA"),
+            ("homolog", None, False, "ausente em homologacao -> DESLIGADA"),
+            ("producao", "1", True, "ligada explicitamente em producao"),
+            ("dev", "0", False, "desligada explicitamente em dev"),
+            ("dev", "talvez", False,
+             "valor ilegivel FECHA (nao cai no padrao permissivo)"),
+            ("producao", "sim", True, "aceita 'sim' alem de '1'"),
+            # `prod` NAO e um ambiente valido — o M19 recusa de proposito, para
+            # que um erro de digitacao apareca em vez de virar `dev`. Aqui isso
+            # significa que `e_dev()` LEVANTA, e este portao roda dentro de um
+            # endpoint: se a excecao subisse, a recusa viraria 500 sem causa.
+            # Achado por este proprio teste, na primeira execucao.
+            ("prod", None, False,
+             "APP_ENV invalido FECHA em vez de levantar (403, nao 500)"),
+        ):
+            _os.environ["APP_ENV"] = env
+            if valor is None:
+                _os.environ.pop("ENTRADA_URL_ATIVA", None)
+            else:
+                _os.environ["ENTRADA_URL_ATIVA"] = valor
+            ativa, motivo = bx.entrada_por_url_ativa()
+            checar(ativa is esperado, rotulo, f"deu {ativa} ({motivo})")
+
+        # O valor ilegivel precisa APARECER, senao quem operou pensa que
+        # ligou e nao ligou — a assimetria do MOD-1.
+        _os.environ["APP_ENV"] = "producao"
+        _os.environ["ENTRADA_URL_ATIVA"] = "talvez"
+        _ativa, motivo = bx.entrada_por_url_ativa()
+        checar("talvez" in motivo,
+               "e o valor errado aparece na mensagem, em vez de virar um "
+               "silencio que parece configuracao boa", motivo)
+
+        # --- O ENDPOINT recusa: a protecao de verdade ------------------
+        _os.environ["APP_ENV"] = "producao"
+        _os.environ.pop("ENTRADA_URL_ATIVA", None)
+        resposta = cliente.post("/api/v1/upload/url", json={
+            "projeto_id": 1, "url": "http://169.254.169.254/latest/meta-data/",
+        })
+        checar(resposta.status_code == 403,
+               "com a entrada desligada, POST /upload/url responde 403 — "
+               "esconder o campo na tela nao protege de quem chama a API",
+               f"{resposta.status_code}: {resposta.text[:120]}")
+        checar("desligada" in resposta.json().get("detail", "").lower(),
+               "e a recusa diz o motivo, em vez de um 'nao autorizado' seco",
+               resposta.json().get("detail", ""))
+
+        # A recusa vem ANTES de qualquer trabalho. Um projeto inexistente
+        # daria 404 se a validacao de acesso rodasse primeiro; dar 403 prova
+        # que o portao fecha na entrada.
+        resposta = cliente.post("/api/v1/upload/url", json={
+            "projeto_id": 99999, "url": "https://exemplo.com/curso/",
+        })
+        checar(resposta.status_code == 403,
+               "e a recusa acontece ANTES de validar projeto, banco e teto — "
+               "portao que so fecha depois de trabalhar ja gastou o que o "
+               "desligamento existia para poupar",
+               f"{resposta.status_code}")
+
+        # --- Ligada, o caminho volta a existir -------------------------
+        _os.environ["ENTRADA_URL_ATIVA"] = "1"
+        resposta = cliente.post("/api/v1/upload/url", json={
+            "projeto_id": 99999, "url": "https://exemplo.com/curso/",
+        })
+        checar(resposta.status_code != 403,
+               "ligada, o endpoint volta a atender (e ai sim erra por outro "
+               "motivo — projeto inexistente)", f"{resposta.status_code}")
+
+        # --- O endpoint de capacidades conta a verdade -----------------
+        for valor, esperado in (("0", False), ("1", True)):
+            _os.environ["ENTRADA_URL_ATIVA"] = valor
+            corpo = cliente.get("/api/v1/capacidades").json()
+            checar(corpo["entrada_por_url"] is esperado,
+                   f"/capacidades reflete ENTRADA_URL_ATIVA={valor} — a tela "
+                   "pergunta ao servidor em vez de supor",
+                   str(corpo.get("entrada_por_url")))
+    finally:
+        app.dependency_overrides.clear()
+        for chave, valor in (("ENTRADA_URL_ATIVA", guardado_env),
+                             ("APP_ENV", guardado_app)):
+            if valor is None:
+                _os.environ.pop(chave, None)
+            else:
+                _os.environ[chave] = valor
+
+    # --- O endereco que vai para log e auditoria -----------------------
+    # `_normalizar` PRESERVA a query de proposito (duas URLs que so diferem na
+    # query sao paginas diferentes). O efeito colateral e que a query chegava
+    # inteira a trilha de auditoria, que e permanente e vai em backup — e query
+    # e onde mora token de link assinado.
+    for bruto, esperado, rotulo in (
+        ("https://ex.com/curso/?token=SEGREDO123", "https://ex.com/curso/",
+         "token na query NAO e registrado"),
+        ("https://ex.com/c/?X-Amz-Signature=abc&x=1", "https://ex.com/c/",
+         "URL assinada perde a assinatura no registro"),
+        ("https://ex.com/curso/#secao-3", "https://ex.com/curso/",
+         "fragmento nao e registrado"),
+        ("https://usuario:senha@ex.com/curso/", "https://ex.com/curso/",
+         "credencial embutida no endereco nao e registrada"),
+        ("https://ex.com:8443/curso/?a=1", "https://ex.com:8443/curso/",
+         "a porta FICA (faz parte de onde se foi); a query nao"),
+        ("https://ex.com/curso/", "https://ex.com/curso/",
+         "endereco sem query passa inteiro — o caminho identifica o curso"),
+    ):
+        checar(bx.endereco_para_registro(bruto) == esperado, rotulo,
+               f"{bruto!r} -> {bx.endereco_para_registro(bruto)!r}")
+
+    checar("SEGREDO" not in bx.endereco_para_registro(
+        "https://ex.com/c/?token=SEGREDO"),
+        "nenhum pedaco da query sobrevive — nem como substring")
+
+
 def main() -> int:
     print("=" * 70)
     print("ENTRADA POR ENDERECO WEB (Fase 2) - CUSTO ZERO, SEM REDE")
@@ -212,6 +369,8 @@ def main() -> int:
     ]:
         checar(_paginas_do_builder(html) == [],
                f"devolve vazio (nao quebra) quando {descricao}")
+
+    teste_entrada_desligada()
 
     print("\n" + "=" * 70)
     if _falhas:

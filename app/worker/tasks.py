@@ -108,6 +108,7 @@ from app.services import prompts as svc_prompts
 from app.services import renderizador as svc_render
 from app.services import traducao as svc_traducao
 from app.services import transicao as svc_transicao
+from app.services import visual as svc_visual
 from app.services.criterios import _obter_criterios_ativos
 from app.services.custos import Uso, registrar_consumo
 from app.services.regras import (
@@ -1635,6 +1636,22 @@ def _montar_telas(
 
     Nunca derruba a revisao: falha aqui vira lista vazia com log.
     """
+    # Formatos que NUNCA geram tela nesta versao (P0.3). A lista mora em
+    # `services/visual.py` e e a MESMA que a tela recebe pelo endpoint de
+    # capacidades — sem isso seriam duas listas, e duas listas divergem em
+    # silencio (a licao das abas de entrada, no `testar_visual`).
+    #
+    # O `return` aqui e redundante com o fluxo abaixo, que ja cairia em lista
+    # vazia para pptx e srt. Ele existe para tornar a decisao EXPLICITA e
+    # ligada a lista: sem ele, alguem que acrescentasse `.pptx` a
+    # `EXTENSOES_SEM_ANALISE_VISUAL` mudaria a tela e nao mudaria o worker.
+    if not svc_visual.formato_tem_analise_visual(formato):
+        logger.info(
+            "Revisao %s: formato %s nao tem analise de telas nesta versao; "
+            "nenhuma imagem sera enviada a IA.", revisao_id, formato,
+        )
+        return []
+
     # --- 1. Capturas que vieram no proprio material ----------------------
     if formato == "docx":
         try:
