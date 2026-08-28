@@ -1679,6 +1679,60 @@ async function carregarCapacidades() {
        da tela — que é o comportamento certo quando não se sabe. */
   }
   selecionarAba(tipoEntrada.id);
+  atualizarAvisoDeFormato();
+}
+
+/* A extensão que a análise visual vai enxergar: a do arquivo escolhido; sem
+   arquivo, a da aba quando ela aceita um formato só. Devolve null quando não
+   há como saber — e nesse caso a tela não afirma nada, que é o certo. */
+function extensaoEmFoco() {
+  if (arquivoEscolhido && arquivoEscolhido.name) {
+    const ponto = arquivoEscolhido.name.lastIndexOf('.');
+    if (ponto > 0) return arquivoEscolhido.name.slice(ponto).toLowerCase();
+  }
+  if (tipoEntrada && tipoEntrada.formatos && tipoEntrada.formatos.length === 1) {
+    return tipoEntrada.formatos[0].toLowerCase();
+  }
+  return null;
+}
+
+/* P0.3 — a caixa "Telas" não pode ficar marcável num formato em que a análise
+   visual não roda. Marcar e não receber nada é a leitura mais cara que este
+   sistema induz: quem marcou "Telas" num PPTX e recebeu relatório sem achado
+   visual lê aquilo como "olharam e está tudo bem".
+
+   Quem decide é o SERVIDOR (`/api/v1/capacidades`), e por isso a lista não é
+   repetida aqui. E desabilitar a caixa é cortesia, não proteção: a proteção é
+   o worker, que devolve lista vazia para esses formatos mesmo se alguém
+   contornar esta tela. */
+function atualizarAvisoDeFormato() {
+  const caixa = el('esc-telas');
+  const nota = el('aviso-visual-formato');
+  if (!caixa || !nota) return;
+
+  const visual = capacidades.analise_visual || {};
+  const sem = visual.extensoes_sem_suporte || [];
+  const condicionais = visual.condicionais || {};
+  const avisos = visual.avisos || {};
+  const ext = extensaoEmFoco();
+
+  if (ext && sem.indexOf(ext) !== -1) {
+    // Desmarca ANTES de desabilitar: caixa desabilitada mantém o valor, e um
+    // `telas: true` chegaria ao servidor sem a pessoa poder mudar de ideia.
+    caixa.checked = false;
+    caixa.disabled = true;
+    nota.textContent = avisos[ext] || '';
+    mostrar('aviso-visual-formato', true);
+  } else if (ext && condicionais[ext]) {
+    caixa.disabled = false;
+    nota.textContent = condicionais[ext];
+    mostrar('aviso-visual-formato', true);
+  } else {
+    caixa.disabled = false;
+    nota.textContent = '';
+    mostrar('aviso-visual-formato', false);
+  }
+  atualizarAvisoEscopo();
 }
 
 function montarAbasEntrada() {
@@ -1750,6 +1804,7 @@ function selecionarTipoEntrada(id) {
     removerArquivo();
     escolherArquivo(atual);
   }
+  atualizarAvisoDeFormato();
 }
 
 function escolherArquivo(arquivo) {

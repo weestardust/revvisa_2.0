@@ -64,6 +64,7 @@ import os
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.services import visual as svc_visual
 from app.db.models import (
     Apontamento,
     EscopoApontamento,
@@ -305,10 +306,15 @@ def descrever(db: Session, revisao: RevisaoSCORM) -> dict:
             "O que está dentro de imagem (texto em print, gráfico ou "
             "diagrama): não é lido, porque não é texto para o arquivo."
         )
+        # A frase vem de `services/visual.py`, a MESMA que a tela de upload
+        # recebe pelo endpoint de capacidades (P0.3). Ter duas redações da
+        # mesma limitação garante que um dia elas discordam — e a discordância
+        # apareceria justamente entre o que se prometeu antes de enviar e o que
+        # se declara depois de revisar, que é o pior lugar possível.
         nao_revisado.append(
-            "A aparência dos slides (alinhamento, sobreposição, corte de "
-            "texto): exigiria renderizar a apresentação, o que o sistema "
-            "ainda não faz."
+            svc_visual.AVISOS_SEM_ANALISE_VISUAL[".pptx"]
+            + " (Alinhamento, sobreposição e corte de texto exigiriam "
+              "renderizar a apresentação no servidor, o que ainda não é feito.)"
         )
         onde = "No texto dos slides."
 
@@ -325,6 +331,11 @@ def descrever(db: Session, revisao: RevisaoSCORM) -> dict:
             "restrições de legenda que a revisão de texto não conhece. Se "
             "importarem, cadastre-as como critério de qualidade do projeto."
         )
+        # Mesma fonte única do PPTX: legenda não tem tela, e o vídeo em si não
+        # é verificado. Dizer isso importa porque `.srt` chega junto com o
+        # vídeo no fluxo real do cliente, e é fácil supor que revisar a legenda
+        # significa ter olhado o vídeo.
+        nao_revisado.append(svc_visual.AVISOS_SEM_ANALISE_VISUAL[".srt"])
         onde = "No texto das legendas, com os tempos preservados."
 
     # -------------------------------------------------- curso vindo de link

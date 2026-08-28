@@ -27,6 +27,7 @@ requisicao sai correta e que o erro aparece cedo.
 import base64
 import json
 import os
+import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -262,6 +263,221 @@ def telas_exemplo() -> list[Tela]:
             textos=(),
         ),
     ]
+
+
+
+# ---------------------------------------------------------------------------
+# P0.3 — a limitacao de PPTX e explicita, ANTES e DEPOIS da revisao
+# ---------------------------------------------------------------------------
+def teste_limitacao_pptx() -> None:
+    """
+    PPTX recebe revisao de TEXTO. A aparencia nao e analisada nesta versao.
+
+    Custa zero em dinheiro e tudo em promessa: `_montar_telas` devolve lista
+    vazia para PPTX, entao marcar "Telas" nao gasta um token — e nao produz
+    nada. Quem marcou e recebeu um relatorio sem apontamento visual tem todo
+    direito de ler aquilo como *"olharam e esta tudo bem"*, que e exatamente a
+    leitura que este projeto persegue desde 2026-08-02.
+
+    Tres lugares tem de dizer a mesma coisa, e por isso a frase mora num so
+    (`services/visual.py`):
+
+    1. **antes de enviar** — a tela, pelo endpoint de capacidades;
+    2. **depois de revisar** — o quadro de cobertura;
+    3. **no worker** — que nem tenta, mesmo se alguem contornar a tela.
+
+    A verificacao mais forte aqui e a da UNIDADE DA FRASE: se um dia alguem
+    editar so a cobertura, a tela passa a prometer o que a cobertura nega, e a
+    divergencia aparece justamente entre o que se prometeu e o que se entregou.
+    """
+    print("\n8. P0.3 — PPTX: a limitacao visual e explicita")
+
+    from app.services import visual as svc_visual
+
+    raiz = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    FRASE = svc_visual.AVISOS_SEM_ANALISE_VISUAL[".pptx"]
+
+    # --- A frase e a que o pedido exige, palavra por palavra -------------
+    for pedaco in ("o texto dos slides é revisado",
+                   "aparência gráfica",
+                   "posicionamento",
+                   "legibilidade visual",
+                   "não são analisados nesta versão"):
+        checar(pedaco.lower() in FRASE.lower(),
+               f"o aviso de PPTX contem {pedaco!r}", FRASE)
+
+    # --- 1. O worker nem tenta: a protecao de verdade --------------------
+    # Unica das quatro que protege quem contorna a tela chamando a API direto.
+    import app.worker.tasks as tasks
+
+    for formato, esperado, rotulo in (
+        ("pptx", False, "pptx"),
+        ("srt", False, "srt"),
+        ("docx", True, "docx (condicional — o export de traducao tem prints)"),
+        ("zip", True, "zip/SCORM"),
+    ):
+        checar(svc_visual.formato_tem_analise_visual(formato) is esperado,
+               f"o worker sabe que {rotulo} "
+               f"{'PODE' if esperado else 'NAO'} gerar tela")
+
+    telas = tasks._montar_telas("/pasta/que/nao/existe", "pptx", 0)
+    checar(telas == [],
+           "`_montar_telas` devolve lista vazia para PPTX sem sequer olhar a "
+           "pasta — o backend fica conservador mesmo se a tela for contornada",
+           str(telas))
+
+    # A assercao acima, sozinha, NAO prova que o worker consulta a lista: para
+    # `pptx` o fluxo normal ja cairia em lista vazia, e apagar a consulta
+    # deixava esta secao verde (achado por mutacao). O que prova a ligacao e
+    # pedir um formato que RENDERIZARIA e ver o worker obedecer a lista.
+    # E a assercao decisiva NAO pode ser sobre o RESULTADO: `_montar_telas`
+    # nunca derruba a revisao, entao uma renderizacao que falha tambem devolve
+    # lista vazia. Comparar `== []` deixava a mutacao verde (achado por
+    # mutacao, na segunda tentativa). O que distingue e o renderizador NAO SER
+    # CHAMADO — por isso a espia.
+    chamadas_render = []
+    original_pergunta = svc_visual.formato_tem_analise_visual
+    original_render = tasks.svc_render.renderizar_pacote
+    try:
+        tasks.svc_render.renderizar_pacote = (
+            lambda *a, **k: chamadas_render.append(a) or []
+        )
+        svc_visual.formato_tem_analise_visual = lambda f: f != "zip"
+        tasks._montar_telas("/pasta/que/nao/existe", "zip", 0)
+        checar(not chamadas_render,
+               "e o worker OBEDECE a lista: com 'zip' declarado sem analise "
+               "visual, o RENDERIZADOR nem e chamado — a lista e a fonte, nao "
+               "uma coincidencia do fluxo",
+               f"renderizador chamado {len(chamadas_render)}x")
+
+        # E o contrario, para a assercao nao passar por estar sempre vazia:
+        # com 'zip' permitido, o renderizador TEM de ser chamado.
+        chamadas_render.clear()
+        svc_visual.formato_tem_analise_visual = lambda f: True
+        tasks._montar_telas("/pasta/que/nao/existe", "zip", 0)
+        checar(len(chamadas_render) == 1,
+               "e com 'zip' permitido ele E chamado — sem este contraste, a "
+               "verificacao acima passaria com um renderizador morto",
+               f"renderizador chamado {len(chamadas_render)}x")
+    finally:
+        svc_visual.formato_tem_analise_visual = original_pergunta
+        tasks.svc_render.renderizar_pacote = original_render
+
+    # --- 2. ANTES de enviar: a tela recebe do SERVIDOR -------------------
+    from fastapi.testclient import TestClient
+
+    from app.api.dependencies import get_current_active_user
+    from app.main import app
+
+    class UsuarioFalso:
+        id = 1
+        email = "revisor@revvo.com.br"
+        is_active = True
+
+    app.dependency_overrides[get_current_active_user] = lambda: UsuarioFalso()
+    try:
+        corpo = TestClient(app).get("/api/v1/capacidades").json()
+    finally:
+        app.dependency_overrides.clear()
+    visual_api = corpo["analise_visual"]
+
+    checar(".pptx" in visual_api["extensoes_sem_suporte"],
+           "o servidor declara que .pptx nao tem analise visual",
+           str(visual_api["extensoes_sem_suporte"]))
+    checar(visual_api["avisos"].get(".pptx") == FRASE,
+           "e entrega a MESMA frase que a cobertura usa — uma redacao so")
+    checar(".docx" in visual_api["condicionais"],
+           "e .docx e declarado CONDICIONAL, nao proibido: o Word de "
+           "exportacao de traducao do Storyline TEM prints",
+           str(visual_api["condicionais"]))
+    checar(".zip" not in visual_api["extensoes_sem_suporte"],
+           "SCORM e .zip publicado continuam fora da lista — la a analise "
+           "pode rodar (se ela DE FATO rodou e outra pergunta: o P0.2)")
+
+    # --- 3. A TELA usa isso, e nao uma lista propria ---------------------
+    # Endpoint sem consumidor passa por qualquer assercao de API — a licao do
+    # FEAT-13 e da §5 do testar_e2e. Por isso esta verificacao le o `app.js`.
+    with open(os.path.join(raiz, "app", "static", "app.js"),
+              encoding="utf-8") as fh:
+        js_bruto = fh.read()
+    # COMENTARIOS FORA antes de procurar. A versao anterior desta verificacao
+    # buscava no arquivo inteiro e ficou VERDE quando a chamada foi apagada,
+    # porque o comentario que explica o endpoint cita o endpoint. E a
+    # armadilha do grep de fonte, terceira aparicao neste projeto.
+    js = re.sub(r"/\*.*?\*/", " ", js_bruto, flags=re.S)
+    js = re.sub(r"(?m)^\s*//.*$", " ", js)
+    checar("/api/v1/capacidades" in js,
+           "a TELA chama o endpoint, em CODIGO e nao em comentario — sem isso "
+           "o servidor declararia a limitacao para ninguem")
+    checar("carregarCapacidades()" in js,
+           "e a funcao que busca as capacidades e de fato CHAMADA no arranque")
+    checar("extensoes_sem_suporte" in js and "capacidades.analise_visual" in js,
+           "e usa a lista do servidor em vez de repetir uma lista propria no "
+           "JavaScript (duas listas divergem em silencio)")
+    checar("caixa.checked = false" in js and "caixa.disabled = true" in js,
+           "a caixa Telas e DESMARCADA e desabilitada — desmarcar antes "
+           "importa: caixa desabilitada mantem o valor, e um telas=true "
+           "chegaria ao servidor sem a pessoa poder mudar de ideia")
+    with open(os.path.join(raiz, "app", "static", "index.html"),
+              encoding="utf-8") as fh:
+        html = fh.read()
+    checar('id="aviso-visual-formato"' in html and 'role="note"' in html,
+           "e ha um lugar ACESSIVEL para a explicacao — controle desabilitado "
+           "nao recebe foco, entao a explicacao nao pode estar presa a ele por "
+           "aria-describedby")
+
+    # --- 4. DEPOIS de revisar: a cobertura declara a MESMA frase ---------
+    import sqlalchemy as sa
+    from sqlalchemy.orm import sessionmaker
+
+    from app.db.database import Base
+    from app.db.models import (Cliente, ProjetoCurso, RevisaoSCORM,
+                               StatusRevisao, Usuario)
+    from app.services import cobertura as mod_cobertura
+
+    motor = sa.create_engine("sqlite://", connect_args={"check_same_thread": False},
+                             poolclass=sa.pool.StaticPool)
+    Base.metadata.create_all(motor)
+    db = sessionmaker(bind=motor)()
+    try:
+        cliente = Cliente(nome="Cliente de teste")
+        db.add(cliente)
+        db.commit()
+        projeto = ProjetoCurso(cliente_id=cliente.id, nome="Projeto de teste")
+        usuario = Usuario(email="r@x.com", senha_hash="x", is_active=True)
+        db.add_all([projeto, usuario])
+        db.commit()
+        rev = RevisaoSCORM(
+            usuario_id=usuario.id, projeto_id=projeto.id,
+            nome_arquivo_original="Onboarding_B1.pptx",
+            caminho_arquivo_temp="/tmp/x.pptx",
+            status=StatusRevisao.CONCLUIDO,
+            # A caixa "Telas" MARCADA de proposito: e o caso que o P0.3
+            # existe para tratar.
+            escopo_json='{"texto": true, "telas": true, "parecer": false}',
+        )
+        db.add(rev)
+        db.commit()
+
+        quadro = mod_cobertura.descrever(db, rev)
+        tudo = " ".join(quadro["nao_revisado"])
+        checar(FRASE in tudo,
+               "o quadro de cobertura de um PPTX traz a MESMA frase, verbatim",
+               tudo[:220])
+        checar(not any("renderizada" in x for x in quadro["revisado"]),
+               "e NAO afirma ter renderizado tela nenhuma — mesmo com a caixa "
+               "'Telas' marcada no envio", str(quadro["revisado"]))
+
+        rev.nome_arquivo_original = "legendas.srt"
+        db.commit()
+        quadro = mod_cobertura.descrever(db, rev)
+        checar(svc_visual.AVISOS_SEM_ANALISE_VISUAL[".srt"]
+               in " ".join(quadro["nao_revisado"]),
+               "e o .srt declara o dele: legenda nao tem tela, e o video em si "
+               "nao e verificado")
+    finally:
+        db.close()
+        motor.dispose()
 
 
 def main() -> int:
@@ -628,6 +844,8 @@ def main() -> int:
             bloco.group(1).count("contrato:") == bloco.group(1).count("rotulo:"),
             "toda aba declara o que o usuario recebe de volta",
         )
+
+    teste_limitacao_pptx()
 
     print("\n" + "=" * 70)
     if _falhas:

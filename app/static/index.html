@@ -655,6 +655,14 @@
                 (abre o curso num navegador e captura cada tela).
                 Medido: <strong>US$ 0,0077 por tela</strong> (173 telas ≈ US$ 1,33).
               </span>
+              <!-- P0.3: por que a caixa esta desabilitada para este formato.
+                   Fica FORA do <label> e sempre no DOM (so o texto muda), para
+                   o leitor de tela alcanca-la: controle desabilitado nao recebe
+                   foco, entao uma explicacao presa a ele por aria-describedby
+                   nunca seria anunciada. O texto vem do SERVIDOR
+                   (/api/v1/capacidades) — a tela nao decide o que o sistema faz. -->
+              <span id="aviso-visual-formato" role="note" hidden
+                    class="block text-xs mt-1 rounded bg-amber-50 border border-amber-200 px-2 py-1 text-amber-800"></span>
             </span>
           </label>
 
