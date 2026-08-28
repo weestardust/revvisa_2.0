@@ -62,6 +62,8 @@ from datetime import datetime, timedelta, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
 import jwt  # noqa: E402  (PyJWT)
 from fastapi.testclient import TestClient  # noqa: E402
 from sqlalchemy import create_engine  # noqa: E402
@@ -689,6 +691,128 @@ def teste_cabecalhos(cli, ativo) -> None:
 
 
 # ---------------------------------------------------------------------------
+def teste_troca_de_senha(db, cli, ativo) -> None:
+    """
+    POST /auth/senha — a pessoa troca a PROPRIA senha (2026-08-27).
+
+    Ate esta data a senha so podia ser definida por um administrador: ele
+    escolhia, conhecia, e ela ficava assim. Num sistema exposto na internet
+    isso e o elo mais fraco, e o achado N.5 mostrou onde essas senhas param.
+
+    O que esta secao trava, e cada uma responde a uma forma de errar:
+
+    - **a senha atual e exigida mesmo com token valido.** Sem isso, um token
+      roubado viraria tomada de conta PERMANENTE — o atacante troca a senha e
+      o dono perde o acesso. E o risco que o M20 discute, e a exigencia e o
+      que impede o token sozinho de bastar;
+    - **a senha nova de verdade passa a valer, e a antiga PARA de valer.** Sao
+      duas afirmacoes, e a segunda e a que pega o defeito silencioso: gravar o
+      hash novo sem invalidar o antigo daria um sistema com duas senhas boas;
+    - **a regra de tamanho e a MESMA da tela de Cadastro**;
+    - **trocar por uma senha igual a atual e recusado** — seria aceito sem
+      mudar nada, dando a quem trocou a impressao de ter trocado;
+    - **a senha nunca aparece na trilha de auditoria**, nem quando a troca e
+      recusada.
+    """
+    secao("9. POST /auth/senha — trocar a propria senha")
+
+    from app.db.models import LogAuditoria
+
+    nova = "OutraSenhaLonga!77-tambem-nao-vaza"
+    token = _login(cli, EMAIL_ATIVO, SENHA).json()["access_token"]
+    cab = {"Authorization": f"Bearer {token}"}
+
+    # 9a. Sem estar logado, nao ha o que trocar.
+    r = cli.post("/api/v1/auth/senha",
+                 json={"senha_atual": SENHA, "senha_nova": nova})
+    checar(r.status_code == 401,
+           "sem token, a troca e recusada com 401", f"veio {r.status_code}")
+
+    # 9b. Com token valido mas senha atual ERRADA: recusa.
+    #     E a trava contra token roubado virar tomada de conta permanente.
+    r = cli.post("/api/v1/auth/senha", headers=cab,
+                 json={"senha_atual": "nao-e-a-senha", "senha_nova": nova})
+    checar(r.status_code == 422,
+           "token valido NAO basta: a senha atual e exigida — senao um token "
+           "roubado trocaria a senha e o dono perderia a conta",
+           f"veio {r.status_code}")
+    checar(r.status_code != 401,
+           "e a recusa NAO e 401 — o helper api() da tela desloga em "
+           "qualquer 401, entao errar a senha atual expulsaria a pessoa "
+           "do sistema, o que pareceria defeito e ensinaria a nao usar "
+           "a funcao",
+           f"veio {r.status_code}")
+    checar(_login(cli, EMAIL_ATIVO, SENHA).status_code == 200,
+           "e a senha continua sendo a antiga depois da recusa")
+
+    # 9c. Senha curta: mesma regra da tela de Cadastro.
+    r = cli.post("/api/v1/auth/senha", headers=cab,
+                 json={"senha_atual": SENHA, "senha_nova": "curta"})
+    checar(r.status_code == 422,
+           "senha nova curta e recusada (mesma regra do Cadastro)",
+           f"veio {r.status_code}")
+
+    # 9d. Senha igual a atual: recusada, para nao fingir que trocou.
+    r = cli.post("/api/v1/auth/senha", headers=cab,
+                 json={"senha_atual": SENHA, "senha_nova": SENHA})
+    checar(r.status_code == 422,
+           "trocar por uma senha IGUAL a atual e recusado — seria aceito sem "
+           "mudar nada, e quem trocou acharia que trocou",
+           f"veio {r.status_code}")
+
+    # 9e. A troca de verdade.
+    r = cli.post("/api/v1/auth/senha", headers=cab,
+                 json={"senha_atual": SENHA, "senha_nova": nova})
+    checar(r.status_code == 204,
+           "a troca legitima responde 204", f"veio {r.status_code}: {r.text[:120]}")
+    checar(_login(cli, EMAIL_ATIVO, nova).status_code == 200,
+           "a senha NOVA passa a valer no login")
+    checar(_login(cli, EMAIL_ATIVO, SENHA).status_code == 401,
+           "e a senha ANTIGA para de valer — gravar o hash novo sem invalidar "
+           "o antigo daria duas senhas boas, e nenhum teste de 'a nova "
+           "funciona' pegaria isso")
+
+    # 9f. A trilha registra o ato, e nunca o valor.
+    logs = db.query(LogAuditoria).all()
+    textos = " | ".join((l.detalhe or "") for l in logs)
+    checar(any("senha trocada pelo proprio usuario" in (l.detalhe or "")
+               for l in logs),
+           "a troca entra na trilha de auditoria")
+    checar(any("RECUSADA" in (l.detalhe or "") for l in logs),
+           "e a TENTATIVA recusada tambem — num usuario ja autenticado, isso e "
+           "sinal de sessao alheia, e so serve se estiver registrado")
+    checar(nova not in textos and SENHA not in textos,
+           "nenhuma das senhas aparece na trilha", textos[:200])
+
+    # 9g. A TELA chama o endpoint.
+    #
+    # Sem esta verificacao, tudo acima fica verde com a funcao inalcancavel
+    # para quem usa o sistema — o defeito predileto deste projeto: o
+    # `progresso.tocar()` sem chamador, o `REVISAO_REPROCESSAR` orfao no enum,
+    # e o `GET /revisoes` que existia desde o inicio e a tela nunca chamou, o
+    # que custou uma revisao dada como "perdida". Asercao de API nenhuma pega
+    # isso: cada peca passa, e o que falta e a ligacao.
+    import re as _re
+
+    caminho_js = os.path.join(RAIZ, "app", "static", "app.js")
+    with open(caminho_js, encoding="utf-8") as f:
+        js = f.read()
+    checar(bool(_re.search(r"""['"]/auth/senha['"]""", js)),
+           "o app.js CHAMA /auth/senha — endpoint sem chamador nao aparece "
+           "em verificacao de API nenhuma")
+    caminho_html = os.path.join(RAIZ, "app", "static", "index.html")
+    with open(caminho_html, encoding="utf-8") as f:
+        html = f.read()
+    checar('id="form-minha-senha"' in html and 'id="btn-minha-senha"' in html,
+           "e a tela tem o botao e o formulario que levam ate ele")
+
+    # Devolve o estado, para as secoes seguintes nao herdarem a senha nova.
+    cli.post("/api/v1/auth/senha",
+             headers={"Authorization":
+                      f"Bearer {_login(cli, EMAIL_ATIVO, nova).json()['access_token']}"},
+             json={"senha_atual": nova, "senha_nova": SENHA})
+
+
 def main() -> int:
     print("=" * 70)
     print("PORTAO DE ENTRADA: LOGIN, TOKEN E CABECALHOS — CUSTO ZERO")
@@ -713,6 +837,7 @@ def main() -> int:
         teste_rota_protegida(cli, ativo, inativo)
         teste_renovar_rota(cli, ativo)
         teste_cabecalhos(cli, ativo)
+        teste_troca_de_senha(db, cli, ativo)
     finally:
         auth_router.rate_limit_permitir = permitir_original
         app.dependency_overrides.clear()

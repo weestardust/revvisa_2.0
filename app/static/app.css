@@ -56,6 +56,8 @@ svg { display: block; }
 .border-red-300 { border-color:#fca5a5; }
 .border-slate-100 { border-color:#f1f5f9; }
 .border-slate-200 { border-color:#e2e8f0; }
+.border-slate-300 { border-color:#cbd5e1; }
+.border-slate-400 { border-color:#94a3b8; }
 .border-t { border-top-width:1px;border-top-style:solid; }
 .border-traco { border-color:#74869f; }
 .border-white\/25 { border-color:rgba(255, 255, 255, 0.25); }
@@ -90,6 +92,7 @@ svg { display: block; }
 .h-6 { height:1.5rem; }
 .h-9 { height:2.25rem; }
 .h-full { height:100%; }
+.hidden { display:none; }
 .inline-block { display:inline-block; }
 .inline-flex { display:inline-flex; }
 .inset-0 { top:0;right:0;bottom:0;left:0; }
@@ -212,6 +215,7 @@ svg { display: block; }
 .hover\:bg-red-50:hover { background-color:#fef2f2; }
 .hover\:bg-slate-50:hover { background-color:#f8fafc; }
 .hover\:bg-slate-50\/70:hover { background-color:rgba(248, 250, 252, 0.7); }
+.hover\:bg-slate-700:hover { background-color:#334155; }
 .hover\:bg-white:hover { background-color:#ffffff; }
 .hover\:bg-white\/10:hover { background-color:rgba(255, 255, 255, 0.1); }
 .hover\:border-marca-500:hover { border-color:#2E5AAC; }

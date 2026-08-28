@@ -47,6 +47,7 @@ from app.core.security import (
 from app.db.database import get_db
 from app.db.models import AcaoAuditoria, Usuario
 from app.services.auditoria import registrar as registrar_auditoria
+from app.api.routers.admin import SENHA_MINIMA
 
 router = APIRouter(prefix="/api/v1/auth", tags=["Autenticacao"])
 
@@ -184,3 +185,99 @@ def renovar(
         ) from e
 
     return TokenResponse(access_token=novo)
+
+
+class TrocaDeSenha(BaseModel):
+    """A senha atual e exigida mesmo com o usuario ja autenticado."""
+
+    senha_atual: str
+    senha_nova: str
+
+
+@router.post(
+    "/senha",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Troca a propria senha",
+)
+def trocar_senha(
+    dados: TrocaDeSenha,
+    request: Request,
+    usuario: Usuario = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+) -> None:
+    """
+    Troca a senha de QUEM ESTA LOGADO.
+
+    Por que existe (2026-08-27): ate aqui a senha de uma pessoa so podia ser
+    definida por um administrador, em `PATCH /admin/usuarios/{id}`. Ou seja: o
+    administrador escolhia, conhecia e a senha ficava assim para sempre. Numa
+    ferramenta interna isso passaria; num sistema EXPOSTO NA INTERNET (decisao
+    da secao 6 do plano de producao) e o elo mais fraco da cadeia — e o achado
+    N.5 ja mostrou onde essas senhas acabam parando: num arquivo de anotacoes
+    sincronizado na nuvem, ainda validas dez dias depois.
+
+    Isto NAO e recuperacao de senha esquecida. Esta rota exige estar logado; a
+    pessoa que nao consegue entrar precisa de outra prova de identidade
+    (tipicamente um link por e-mail), e este sistema nao envia e-mail nenhum.
+    Nesse caso o caminho continua sendo o administrador redefinir na tela.
+
+    Tres decisoes que a implementacao carrega:
+
+    1. **exige a senha atual**, mesmo com o token valido. Sem isso, um token
+       roubado — exatamente o risco que o M20 discute — viraria tomada de conta
+       permanente: o atacante trocaria a senha e o dono perderia o acesso. Com
+       a exigencia, o token sozinho nao basta;
+    2. **a senha nova passa pela mesma validacao da tela de Cadastro**
+       (`SENHA_MINIMA`, importada de la). Duas regras de senha em dois lugares
+       terminam com o elo fraco decidindo qual vale;
+    3. **recusa trocar por uma senha igual a atual** — o pedido seria aceito e
+       nada mudaria, o que da a quem trocou a impressao de ter trocado.
+
+    O token ATUAL continua valendo depois da troca, e isso e deliberado: sem
+    lista de revogacao (o P0.11 registra que nao ha refresh token de verdade),
+    invalidar sessao exigiria estado novo. A consequencia esta declarada aqui —
+    trocar a senha fecha a porta para quem NAO tem sessao, nao derruba as
+    sessoes ja abertas. Quem precisa disso hoje desativa o usuario no Cadastro,
+    que e relido do banco a cada requisicao.
+    """
+    if not verificar_senha(dados.senha_atual, usuario.senha_hash):
+        # Auditoria ANTES do 401: tentativa de troca com senha errada num
+        # usuario ja autenticado e sinal de sessao alheia, e e o tipo de evento
+        # que so serve se estiver registrado quando alguem for procurar.
+        registrar_auditoria(
+            db, usuario, AcaoAuditoria.USUARIO_EDITAR, f"usuario:{usuario.id}",
+            detalhe="troca de senha RECUSADA: senha atual incorreta",
+        )
+        # 422 e NAO 401, e a diferenca importa no cliente: o helper
+        # `api()` da tela trata QUALQUER 401 como sessao expirada e
+        # desloga. Com 401 aqui, errar a senha atual expulsaria a
+        # pessoa do sistema — que pareceria defeito e ensinaria a nao
+        # usar a funcao. E o 401 tambem seria impreciso: a sessao E
+        # valida; o que esta errado e o campo enviado.
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="A senha atual esta incorreta.",
+        )
+
+    if len(dados.senha_nova) < SENHA_MINIMA:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"A senha nova precisa de pelo menos {SENHA_MINIMA} "
+                   "caracteres.",
+        )
+
+    if verificar_senha(dados.senha_nova, usuario.senha_hash):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="A senha nova e igual a atual.",
+        )
+
+    usuario.senha_hash = gerar_hash_senha(dados.senha_nova)
+    db.commit()
+
+    # O detalhe registra o ATO, nunca o valor — mesma regra do endpoint do
+    # Admin e do scripts/criar_admin.
+    registrar_auditoria(
+        db, usuario, AcaoAuditoria.USUARIO_EDITAR, f"usuario:{usuario.id}",
+        detalhe="senha trocada pelo proprio usuario",
+    )

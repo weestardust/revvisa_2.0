@@ -3183,3 +3183,62 @@ el('btn-nova').addEventListener('click', () => {
      pelo login nunca ve o que falta na outra. */
   await iniciarApp();
 })();
+
+// ---------- Trocar a propria senha (2026-08-27) ----------
+//
+// Passa pelo helper `api()` e nao por fetch cru: e ele que renova o token
+// antes da requisicao e centraliza o tratamento de sessao expirada. Vale
+// notar por que isso e seguro aqui: o `api()` DESLOGA em qualquer 401, e por
+// isso o endpoint devolve 422 (nao 401) quando a senha atual esta errada —
+// senao errar a senha expulsaria a pessoa do sistema.
+//
+// Endpoint sem esta ligacao seria capacidade sem consumidor, o defeito
+// predileto deste projeto (o `progresso.tocar()` sem chamador, o
+// `REVISAO_REPROCESSAR` orfao, o `GET /revisoes` que a tela nunca chamou).
+function mostrarMsgSenha(texto, ok) {
+  const p = el('msg-minha-senha');
+  p.textContent = texto;
+  p.className = 'text-sm ' + (ok ? 'text-emerald-700' : 'text-red-700');
+  p.classList.remove('hidden');
+}
+
+el('btn-minha-senha').addEventListener('click', () => {
+  const painel = el('painel-minha-senha');
+  painel.classList.toggle('hidden');
+  el('msg-minha-senha').classList.add('hidden');
+  if (!painel.classList.contains('hidden')) el('senha-atual').focus();
+});
+
+el('fechar-minha-senha').addEventListener('click', () => {
+  el('painel-minha-senha').classList.add('hidden');
+});
+
+el('form-minha-senha').addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  try {
+    const r = await api('/auth/senha', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        senha_atual: el('senha-atual').value,
+        senha_nova: el('senha-nova').value
+      })
+    });
+    if (r.status === 204) {
+      // Limpa SEMPRE que da certo: senha digitada que fica na tela e senha
+      // que alguem le por cima do ombro.
+      el('senha-atual').value = '';
+      el('senha-nova').value = '';
+      mostrarMsgSenha('Senha trocada. Use a nova no proximo login.', true);
+      return;
+    }
+    let detalhe = 'Nao foi possivel trocar a senha.';
+    try {
+      const corpo = await r.json();
+      if (corpo && typeof corpo.detail === 'string') detalhe = corpo.detail;
+    } catch (e) { /* resposta sem JSON: fica a mensagem generica */ }
+    mostrarMsgSenha(detalhe, false);
+  } catch (e) {
+    mostrarMsgSenha(e.message || 'Falha ao trocar a senha.', false);
+  }
+});

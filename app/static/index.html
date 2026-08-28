@@ -105,12 +105,46 @@
              linhas dentro da barra; cortado com reticências, o e-mail continua
              identificando quem está logado, que é a única função dele. -->
         <span id="rotulo-usuario" class="text-sm text-white/80 truncate min-w-0"></span>
+        <button id="btn-minha-senha" type="button"
+                class="text-sm rounded-lg border border-white/25 px-3 py-1.5 hover:bg-white/10 transition">Minha senha</button>
         <button id="btn-sair" class="text-sm rounded-lg border border-white/25 px-3 py-1.5 hover:bg-white/10 transition">Sair</button>
       </div>
     </div>
   </header>
 
   <main class="flex-1 max-w-6xl w-full mx-auto px-4 py-8 space-y-6">
+
+    <!-- ---------- TROCAR A PROPRIA SENHA (2026-08-27) ----------
+         Ate esta data a senha de uma pessoa so podia ser definida por um
+         administrador: ele escolhia, conhecia, e ela ficava assim. Num sistema
+         exposto na internet isso e o elo mais fraco da cadeia.
+
+         NAO e recuperacao de senha esquecida: exige estar logado e saber a
+         senha atual. Quem nao consegue entrar precisa de outra prova de
+         identidade (link por e-mail), e este sistema nao envia e-mail. Nesse
+         caso o caminho continua sendo o administrador redefinir no Cadastro. -->
+    <section id="painel-minha-senha" class="hidden bg-white rounded-2xl shadow-sm border border-slate-200 p-5 space-y-4">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <h2 class="font-semibold text-slate-900">Trocar minha senha</h2>
+        <button id="fechar-minha-senha" type="button"
+                class="text-sm rounded-lg border border-slate-300 px-3 py-1.5 hover:bg-slate-50 transition">Fechar</button>
+      </div>
+      <form id="form-minha-senha" class="flex flex-wrap gap-3 items-center">
+        <div class="flex-1 min-w-0">
+          <label for="senha-atual" class="block text-sm text-slate-600 mb-1">Senha atual</label>
+          <input id="senha-atual" type="password" autocomplete="current-password" required
+                 class="w-full rounded-lg border border-slate-400 px-3 py-2 text-sm">
+        </div>
+        <div class="flex-1 min-w-0">
+          <label for="senha-nova" class="block text-sm text-slate-600 mb-1">Senha nova (minimo 8 caracteres)</label>
+          <input id="senha-nova" type="password" autocomplete="new-password" required minlength="8"
+                 class="w-full rounded-lg border border-slate-400 px-3 py-2 text-sm">
+        </div>
+        <button type="submit"
+                class="rounded-lg bg-slate-800 text-white px-4 py-2 text-sm hover:bg-slate-700 transition">Trocar</button>
+      </form>
+      <p id="msg-minha-senha" class="text-sm hidden"></p>
+    </section>
 
     <!-- ---------- CADASTRO ADMINISTRATIVO (P1.6 fatia 1) ----------
          Mesma regra do painel de custo: só AdminGlobal. Quem não é admin
