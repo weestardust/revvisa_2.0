@@ -416,3 +416,177 @@ def registrar_consumo(
     if custo_da_etapa is not None:
         revisao.ia_custo_usd = (revisao.ia_custo_usd or 0.0) + custo_da_etapa
     return custo_da_etapa
+
+# ---------------------------------------------------------------------------
+# Pior caso de UMA revisao (P1.2, 2026-08-28)
+# ---------------------------------------------------------------------------
+# O teto deste modulo e MENSAL e por provedor. Ele responde "quanto ja
+# gastamos" e nao responde "quanto UMA revisao pode custar" — e as duas
+# perguntas se separaram em 2026-08-28, quando a revisao de texto passou a
+# fazer duas passadas: o pior caso por revisao DOBROU e nada no sistema
+# refletia isso.
+#
+# Por que isso importa mesmo havendo teto mensal: o teto mensal so age DEPOIS.
+# Ele bloqueia o proximo upload quando o mes ja estourou; nao impede que uma
+# unica revisao, com uma configuracao infeliz, consuma o mes inteiro de uma
+# vez. Um `IA_MAX_LOTES=400` com tres passadas e analise visual ligada faz
+# exatamente isso, e hoje nada avisa antes.
+#
+# O QUE ESTE CALCULO NAO E, e a distincao esta na saida para quem le:
+#
+#   - nao e cobranca, nem previsao do que a revisao VAI custar. E um TETO:
+#     "com esta configuracao, nenhuma revisao passa de X". A revisao tipica
+#     medida custa uma fracao disso, porque quase nenhum material enche todos
+#     os lotes permitidos;
+#   - nao substitui o teto mensal. Os dois medem coisas diferentes e o mensal
+#     continua sendo quem bloqueia.
+#
+# Os custos por unidade vem de MEDICAO deste projeto, e estao nomeados aqui
+# para que quem mudar de modelo saiba que precisa remedi-los:
+#
+#   texto:  ~US$ 0,11 por lote de 100 fragmentos, por passada — a #53
+#           real gastou US$ 0,54 em 5 lotes numa passada so
+#   tela:   ~US$ 0,0077 por tela (medido em 2026-08-02, 173 telas)
+#   parecer: ~US$ 0,02 por revisao (uma chamada sobre o material recortado)
+CUSTO_POR_LOTE_TEXTO_USD: float = float(
+    os.getenv("IA_CUSTO_ESTIMADO_LOTE_TEXTO_USD", "0.11")
+)
+CUSTO_POR_TELA_USD: float = float(os.getenv("IA_CUSTO_ESTIMADO_TELA_USD", "0.0077"))
+CUSTO_PARECER_USD: float = float(os.getenv("IA_CUSTO_ESTIMADO_PARECER_USD", "0.02"))
+
+
+@dataclass
+class PiorCaso:
+    """O teto de UMA revisao com a configuracao atual, e de onde ele vem."""
+
+    lotes_texto: int
+    passadas: int
+    chamadas_texto: int
+    telas: int
+    chamadas_visual: int
+    parecer: bool
+    usd: float
+    fatores: dict[str, float]
+
+    @property
+    def resumo(self) -> str:
+        """Uma linha para log e para o painel do operador."""
+        return (
+            f"pior caso por revisao: US$ {self.usd:.2f} "
+            f"({self.chamadas_texto} chamadas de texto = {self.lotes_texto} "
+            f"lotes x {self.passadas} passada(s)"
+            + (f", {self.chamadas_visual} chamadas visuais de "
+               f"{self.telas} telas" if self.chamadas_visual else "")
+            + (", 1 parecer" if self.parecer else "")
+            + ")"
+        )
+
+
+def pior_caso_por_revisao(
+    *,
+    max_lotes: int | None = None,
+    passadas: int | None = None,
+    max_telas: int | None = None,
+    telas_por_chamada: int | None = None,
+    visual_ativa: bool | None = None,
+    parecer_ativo: bool | None = None,
+) -> PiorCaso:
+    """
+    Teto de gasto de UMA revisao, derivado dos limites CONFIGURADOS.
+
+    Le a configuracao no momento da chamada (e nao no import) de proposito:
+    `IA_PASSADAS_TEXTO` e a alavanca de quem opera e muda sem reiniciar o
+    worker — uma constante de import faria o painel mostrar o numero de ontem.
+
+    Os argumentos existem para o teste poder exercitar combinacoes sem mexer
+    no ambiente de quem roda. Nenhum deles e usado em producao.
+
+    Returns:
+        `PiorCaso`, com o valor e os fatores que o produziram. Os fatores vao
+        junto porque um numero sozinho nao permite conferir nada — e este e um
+        numero que ninguem consegue verificar de cabeca.
+    """
+    # Import adiado: `custos` e importado pela API no boot, e `worker.tasks`
+    # puxa meio mundo. Adiar mantem a dependencia no sentido certo.
+    from app.services import andragogia as svc_andragogia
+    from app.services import ia as svc_ia
+    from app.worker import tasks as _tasks
+
+    lotes = max_lotes if max_lotes is not None else _tasks._MAX_LOTES_IA
+    if passadas is None:
+        try:
+            passadas = _tasks._passadas_de_texto()
+        except Exception:
+            # Configuracao invalida de passadas ja e recusada na revisao, com
+            # mensagem propria. Aqui ela nao pode derrubar um painel: o pior
+            # caso e calculado com o teto, que e o numero conservador.
+            passadas = _tasks._PASSADAS_TEXTO_MAX
+    telas_max = max_telas if max_telas is not None else _tasks._MAX_TELAS_VISUAL
+    por_chamada = (
+        telas_por_chamada if telas_por_chamada is not None
+        else svc_ia.TELAS_POR_CHAMADA
+    )
+    visual = (
+        visual_ativa if visual_ativa is not None else _tasks._IA_VISUAL_ATIVA
+    )
+    parecer = (
+        parecer_ativo if parecer_ativo is not None
+        else svc_andragogia.PARECER_ATIVO
+    )
+
+    chamadas_texto = lotes * passadas
+    telas = telas_max if visual else 0
+    chamadas_visual = -(-telas // por_chamada) if telas else 0
+
+    usd = (
+        chamadas_texto * CUSTO_POR_LOTE_TEXTO_USD
+        + telas * CUSTO_POR_TELA_USD
+        + (CUSTO_PARECER_USD if parecer else 0.0)
+    )
+    return PiorCaso(
+        lotes_texto=lotes,
+        passadas=passadas,
+        chamadas_texto=chamadas_texto,
+        telas=telas,
+        chamadas_visual=chamadas_visual,
+        parecer=bool(parecer),
+        usd=usd,
+        fatores={
+            "usd_por_lote_texto": CUSTO_POR_LOTE_TEXTO_USD,
+            "usd_por_tela": CUSTO_POR_TELA_USD,
+            "usd_parecer": CUSTO_PARECER_USD,
+        },
+    )
+
+
+def configuracao_absurda(provedor: str = "anthropic") -> str | None:
+    """
+    A configuracao permite UMA revisao consumir o mes inteiro?
+
+    Devolve a explicacao, ou `None` se estiver sa. Este e o unico limite deste
+    modulo que olha para a frente: o teto mensal so age depois do gasto, e uma
+    revisao que sozinha estoura o mes torna o teto mensal uma formalidade —
+    ele bloquearia a SEGUNDA revisao do mes, depois de a primeira ja ter
+    gasto tudo.
+
+    Aviso, nao excecao: quem decide derrubar o boot por configuracao e o M19
+    (`core/ambiente.py`), e ele consulta esta funcao. Levantar daqui faria um
+    painel de custo derrubar a API.
+    """
+    teto = teto_do_provedor(provedor)
+    if teto is None:
+        # Teto mensal desligado. Sem ele nao ha com o que comparar, e inventar
+        # um numero absoluto aqui seria escolher orcamento no lugar de quem
+        # opera.
+        return None
+    caso = pior_caso_por_revisao()
+    if caso.usd <= teto:
+        return None
+    return (
+        f"Uma unica revisao pode custar ate US$ {caso.usd:.2f} com a "
+        f"configuracao atual, acima do teto MENSAL de US$ {teto:.2f} do "
+        f"provedor {provedor}. O teto mensal so bloqueia a revisao SEGUINTE: "
+        f"com esta configuracao, a primeira revisao do mes ja o estoura. "
+        f"Reduza IA_MAX_LOTES, IA_PASSADAS_TEXTO ou IA_VISUAL_MAX_TELAS, ou "
+        f"suba o teto conscientemente. ({caso.resumo})"
+    )

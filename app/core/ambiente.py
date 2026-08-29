@@ -190,6 +190,28 @@ def _problemas() -> list[str]:
             f"{str(e)[:200]}"
         )
 
+    # --- 7. Uma revisao que sozinha estoura o mes (P1.2) -------------------
+    # O teto do OPS-1 e MENSAL e so age DEPOIS: ele bloqueia o proximo
+    # upload quando o mes ja estourou. Se a configuracao permitir que UMA
+    # revisao passe do teto do mes inteiro, o freio vira formalidade — ele
+    # bloquearia a SEGUNDA revisao, depois de a primeira ja ter gasto tudo.
+    #
+    # A conta mudou em 2026-08-28: com a revisao dupla, o pior caso por
+    # revisao DOBROU, e nada no sistema refletia isso.
+    try:
+        from app.services import custos as svc_custos
+        from app.services.ia import provedores_conhecidos
+
+        for provedor in provedores_conhecidos():
+            absurdo = svc_custos.configuracao_absurda(provedor)
+            if absurdo:
+                problemas.append(absurdo)
+    except Exception as e:  # pragma: no cover - blindagem da propria checagem
+        problemas.append(
+            f"Checagem de pior caso por revisao falhou: "
+            f"{type(e).__name__}: {str(e)[:200]}"
+        )
+
     return problemas
 
 

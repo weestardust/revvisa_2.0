@@ -555,6 +555,122 @@ def teste_registro_consumo() -> None:
 # ---------------------------------------------------------------------------
 # 8. Painel do Admin
 # ---------------------------------------------------------------------------
+def teste_pior_caso_por_revisao() -> None:
+    """
+    O teto de UMA revisao (P1.2) — a pergunta que o teto MENSAL nao responde.
+
+    O teto do OPS-1 e mensal e so age DEPOIS: ele bloqueia o proximo upload
+    quando o mes ja estourou, e nao impede que uma unica revisao consuma o mes
+    de uma vez. E em 2026-08-28 a conta mudou sozinha, sem ninguem mexer em
+    configuracao nenhuma: a revisao de texto passou a fazer duas passadas, e o
+    pior caso por revisao DOBROU.
+
+    O que esta secao trava, em ordem de dano:
+
+    1. **As passadas entrarem na conta.** Uma estimativa que ignore
+       `IA_PASSADAS_TEXTO` diz metade do valor e continua parecendo certa —
+       e o pedido do release exige explicitamente que as duas passadas entrem.
+    2. **A comparacao com o teto mensal.** Configuracao em que uma revisao
+       sozinha estoura o mes torna o freio uma formalidade.
+    3. **Nao apresentar estimativa como cobranca.** O texto que vai para quem
+       le tem de dizer que e teto, nao previsao.
+    """
+    secao("P1.2. Pior caso de UMA revisao (o que o teto mensal nao ve)")
+
+    # --- As passadas MULTIPLICAM ------------------------------------------
+    uma = custos.pior_caso_por_revisao(
+        max_lotes=10, passadas=1, visual_ativa=False, parecer_ativo=False,
+    )
+    duas = custos.pior_caso_por_revisao(
+        max_lotes=10, passadas=2, visual_ativa=False, parecer_ativo=False,
+    )
+    checar(uma.chamadas_texto == 10,
+           "uma passada com 10 lotes = 10 chamadas de texto",
+           str(uma.chamadas_texto))
+    checar(duas.chamadas_texto == 20,
+           "duas passadas com os MESMOS 10 lotes = 20 chamadas — a passada "
+           "multiplica, e e o que dobrou o pior caso em 28/08",
+           str(duas.chamadas_texto))
+    checar(abs(duas.usd - 2 * uma.usd) < 1e-9,
+           "e o custo do pior caso dobra junto — uma estimativa que ignore "
+           "as passadas diz METADE e continua parecendo certa",
+           f"{uma.usd} -> {duas.usd}")
+
+    # --- Visual e parecer entram, e so quando ligados ----------------------
+    sem_visual = custos.pior_caso_por_revisao(
+        max_lotes=1, passadas=1, visual_ativa=False, parecer_ativo=False,
+    )
+    com_visual = custos.pior_caso_por_revisao(
+        max_lotes=1, passadas=1, max_telas=60, telas_por_chamada=4,
+        visual_ativa=True, parecer_ativo=False,
+    )
+    checar(sem_visual.telas == 0 and sem_visual.chamadas_visual == 0,
+           "analise visual desligada nao entra na conta",
+           f"telas={sem_visual.telas}")
+    checar(com_visual.telas == 60 and com_visual.chamadas_visual == 15,
+           "ligada, entra pelo TETO de telas e pelo agrupamento por chamada "
+           "(60 telas / 4 por chamada = 15)",
+           f"telas={com_visual.telas} chamadas={com_visual.chamadas_visual}")
+    checar(com_visual.usd > sem_visual.usd,
+           "e o pior caso sobe com ela", f"{sem_visual.usd} -> {com_visual.usd}")
+
+    com_parecer = custos.pior_caso_por_revisao(
+        max_lotes=1, passadas=1, visual_ativa=False, parecer_ativo=True,
+    )
+    checar(com_parecer.usd > sem_visual.usd and com_parecer.parecer,
+           "o parecer tambem entra quando ligado",
+           f"{sem_visual.usd} -> {com_parecer.usd}")
+
+    # --- Os fatores viajam junto ------------------------------------------
+    # Um numero sozinho nao permite conferir nada, e este e um numero que
+    # ninguem verifica de cabeca.
+    checar(set(duas.fatores) == {"usd_por_lote_texto", "usd_por_tela",
+                                 "usd_parecer"},
+           "o resultado carrega os fatores que o produziram, para o numero "
+           "poder ser conferido", str(duas.fatores))
+    checar("passada" in duas.resumo and "chamadas de texto" in duas.resumo,
+           "e o resumo em uma linha diz de onde o valor veio", duas.resumo)
+
+    # --- Configuracao absurda ---------------------------------------------
+    guardado = os.environ.get("IA_TETO_USD_ANTHROPIC")
+    guardadas_lotes = os.environ.get("IA_MAX_LOTES")
+    try:
+        os.environ["IA_TETO_USD_ANTHROPIC"] = "50"
+        checar(custos.configuracao_absurda("anthropic") is None,
+               "configuracao normal contra teto de US$ 50: nada a declarar",
+               str(custos.configuracao_absurda("anthropic")))
+
+        # Teto minusculo: qualquer revisao o estoura.
+        os.environ["IA_TETO_USD_ANTHROPIC"] = "0.01"
+        aviso = custos.configuracao_absurda("anthropic")
+        if checar(aviso is not None,
+                  "uma revisao que sozinha passa do teto MENSAL e acusada — "
+                  "senao o freio bloquearia so a SEGUNDA revisao, depois de a "
+                  "primeira ja ter gasto o mes"):
+            checar("mensal" in aviso.lower(),
+                   "e a mensagem explica que o teto comparado e o do MES",
+                   aviso[:160])
+            checar("IA_PASSADAS_TEXTO" in aviso,
+                   "e nomeia as alavancas que reduzem o pior caso, incluindo "
+                   "as passadas", aviso[:200])
+
+        # Sem teto mensal nao ha com o que comparar, e inventar um numero
+        # absoluto seria escolher orcamento no lugar de quem opera.
+        os.environ.pop("IA_TETO_USD_ANTHROPIC", None)
+        checar(custos.configuracao_absurda("anthropic") is None,
+               "sem teto mensal configurado, a checagem fica CALADA em vez de "
+               "inventar um orcamento")
+    finally:
+        if guardado is None:
+            os.environ.pop("IA_TETO_USD_ANTHROPIC", None)
+        else:
+            os.environ["IA_TETO_USD_ANTHROPIC"] = guardado
+        if guardadas_lotes is None:
+            os.environ.pop("IA_MAX_LOTES", None)
+        else:
+            os.environ["IA_MAX_LOTES"] = guardadas_lotes
+
+
 def teste_painel() -> None:
     secao("8. Painel de custos: so o Admin ve")
 
@@ -624,6 +740,7 @@ def main() -> int:
     teste_bloqueio()
     teste_registro_consumo()
     teste_painel()
+    teste_pior_caso_por_revisao()
 
     print("\n" + "=" * 70)
     if _falhas:

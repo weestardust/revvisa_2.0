@@ -282,6 +282,29 @@ def main() -> int:  # noqa: PLR0915 - roteiro linear, uma secao por pergunta
                and svc_rec._reivindicar(db, pendente.id, "m3") is False,
                "a reivindicacao do reconciliador e atomica tambem aqui (M15)")
 
+        # P0.5: o lease de execucao. Ele compara um `timestamptz` com um
+        # datetime AWARE e decide por rowcount — as duas coisas que mudam
+        # entre SQLite e Postgres, e a razao de o M3 ter capturado aqui o
+        # `rowcount = -1` do psycopg3 que fazia o M15 reivindicar em dobro.
+        from datetime import datetime, timedelta, timezone as _tz
+
+        from app.services import execucao as svc_execucao
+
+        alvo = revisoes[StatusRevisao.PENDENTE]
+        primeiro = svc_execucao.reivindicar(db, alvo.id)
+        checar(primeiro is not None,
+               "o lease de execucao e tomado no motor de producao (P0.5)")
+        checar(svc_execucao.reivindicar(db, alvo.id) is None,
+               "e o segundo pedido, com o lease vivo, e RECUSADO tambem aqui")
+        db.query(RevisaoSCORM).filter(RevisaoSCORM.id == alvo.id).update(
+            {"processamento_expira_em":
+             datetime.now(_tz.utc) - timedelta(seconds=1)},
+            synchronize_session=False,
+        )
+        db.commit()
+        checar(svc_execucao.reivindicar(db, alvo.id) is not None,
+               "lease VENCIDO e reivindicavel no Postgres — a comparacao de timestamptz com datetime aware decide certo")
+
         db.close()
         motor.dispose()
     finally:

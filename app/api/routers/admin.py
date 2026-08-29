@@ -106,6 +106,26 @@ class RevisaoCusto(BaseModel):
     custo_usd: float | None
 
 
+class PiorCasoRevisao(BaseModel):
+    """O teto de UMA revisao com a configuracao atual (P1.2).
+
+    Existe porque o teto do OPS-1 e MENSAL e so age DEPOIS: ele bloqueia o
+    proximo upload quando o mes ja estourou, e nao impede que uma unica
+    revisao consuma o mes de uma vez. Com a revisao dupla (28/08) este
+    numero DOBROU e nada o mostrava.
+    """
+
+    usd: float
+    lotes_texto: int
+    passadas: int
+    chamadas_texto: int
+    telas: int
+    chamadas_visual: int
+    parecer: bool
+    resumo: str
+    aviso: str
+
+
 class PainelCustos(BaseModel):
     mes: str
     provedor_ativo: str
@@ -113,6 +133,7 @@ class PainelCustos(BaseModel):
     precos_configurados: int
     provedores: list[ProvedorCusto]
     ultimas_revisoes: list[RevisaoCusto]
+    pior_caso: PiorCasoRevisao
     aviso: str
 
 
@@ -133,6 +154,10 @@ def painel_custos(
     ativo = provedor_configurado()
 
     avaliacoes = custos.avaliar_todos(db, agora)
+    # Lido a cada requisicao, e nao no import: `IA_PASSADAS_TEXTO` e a
+    # alavanca de quem opera e muda sem reiniciar o worker — um valor
+    # congelado no import faria o painel mostrar a configuracao de ontem.
+    pior = custos.pior_caso_por_revisao()
 
     # As ultimas revisoes COM consumo medido. As anteriores ao P0.12 tem tudo
     # nulo e sairiam como linhas vazias, sugerindo custo zero onde ha apenas
@@ -182,6 +207,23 @@ def painel_custos(
             )
             for r in linhas
         ],
+        pior_caso=PiorCasoRevisao(
+            usd=round(pior.usd, 2),
+            lotes_texto=pior.lotes_texto,
+            passadas=pior.passadas,
+            chamadas_texto=pior.chamadas_texto,
+            telas=pior.telas,
+            chamadas_visual=pior.chamadas_visual,
+            parecer=pior.parecer,
+            resumo=pior.resumo,
+            aviso=(
+                "Isto e um TETO, nao uma previsao e nao uma cobranca: com esta "
+                "configuracao, nenhuma revisao passa deste valor. A revisao "
+                "tipica custa uma fracao dele, porque quase nenhum material "
+                "enche todos os lotes permitidos. O teto MENSAL continua sendo "
+                "quem bloqueia."
+            ),
+        ),
         aviso=(
             "Estimativa calculada a partir dos tokens registrados e da tabela de "
             "precos configurada — nao e o saldo da conta do fornecedor. Se "
