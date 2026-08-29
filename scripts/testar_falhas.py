@@ -1244,6 +1244,122 @@ def teste_limites_de_tempo(db, usuario, projeto) -> None:
 # ---------------------------------------------------------------------------
 # 15. Revisao DUPLA (2026-08-28)
 # ---------------------------------------------------------------------------
+def teste_limites_do_compactado() -> None:
+    """
+    Os quatro limites de pacote que o total descompactado nao cobre (P1.3).
+
+    O sistema ja tinha anti-slip e teto de bytes REAIS durante a extracao —
+    as duas defesas certas, e nenhuma das duas dispara nos tres pacotes
+    hostis abaixo, que nao estouram byte nenhum: milhoes de membros
+    minusculos, caminho fundo demais para o sistema de arquivos, e taxa de
+    compressao de bomba.
+
+    METADE DAS VERIFICACOES CONFERE O QUE **NAO** PODE SER RECUSADO, e a
+    proporcao e deliberada: este e um filtro de ENTRADA, e um limite apertado
+    demais nao levanta erro visivel nem aparece na tela — ele recusa o curso
+    legitimo do cliente com uma frase sobre bomba de descompactacao. O PPTX
+    real do arnes tem que continuar passando por todos os quatro.
+    """
+    print("\n--- 14. P1.3: os limites do arquivo compactado -----------------")
+
+    import tempfile
+    import zipfile as _zip
+
+    import app.worker.tasks as tasks
+
+    pasta = tempfile.mkdtemp(prefix="p13_")
+    destino = os.path.join(pasta, "saida")
+
+    def _extrair(caminho):
+        """Roda a validacao de verdade e devolve (ok, mensagem)."""
+        alvo = os.path.join(pasta, f"destino_{os.path.basename(caminho)}")
+        try:
+            tasks._validar_e_extrair_pacote(caminho, alvo)
+            return True, ""
+        except tasks.ErroProcessamento as e:
+            return False, str(e)
+
+    def _pacote(nome, membros):
+        caminho = os.path.join(pasta, nome)
+        with _zip.ZipFile(caminho, "w", _zip.ZIP_DEFLATED) as zf:
+            zf.writestr("imsmanifest.xml", "<manifest/>")
+            for interno, conteudo in membros:
+                zf.writestr(interno, conteudo)
+        return caminho
+
+    try:
+        # --- O que TEM de passar --------------------------------------
+        ok, msg = _extrair(_pacote("normal.zip", [
+            ("tela1.html", "<html><body><p>Bem-vindo</p></body></html>"),
+            ("assets/css/estilo.css", "body{color:#000}" * 200),
+            ("assets/js/curso.js", "var a=1;" * 500),
+        ]))
+        checar(ok, "um pacote normal continua passando pelos quatro limites",
+               msg)
+
+        # XML repetitivo comprime MUITO. E o miolo de todo PPTX e DOCX, e
+        # seria o primeiro falso positivo de um limite de razao apertado.
+        conteudo_repetitivo = "<a:t>texto igual</a:t>" * 20000
+        ok, msg = _extrair(_pacote("xml_repetitivo.zip", [
+            ("ppt/slides/slide1.xml", conteudo_repetitivo),
+        ]))
+        checar(ok,
+               "XML repetitivo (o miolo de PPTX/DOCX, que comprime dezenas de "
+               "vezes) NAO e confundido com bomba", msg)
+
+        # Caminho no limite: 24 niveis exatos passam.
+        no_limite = "/".join(["n"] * tasks.MAX_PROFUNDIDADE_CAMINHO) + ".html"
+        ok, msg = _extrair(_pacote("no_limite.zip", [(no_limite, "<p>ok</p>")]))
+        checar(ok, "caminho com exatamente o numero maximo de niveis passa — "
+                   "o limite recusa ACIMA, nao no valor", msg)
+
+        # --- O que TEM de ser recusado ---------------------------------
+        fundo = "/".join(["n"] * (tasks.MAX_PROFUNDIDADE_CAMINHO + 3)) + ".html"
+        ok, msg = _extrair(_pacote("fundo.zip", [(fundo, "<p>x</p>")]))
+        checar(not ok, "caminho fundo demais e RECUSADO", msg)
+        checar("niveis de pasta" in msg,
+               "e a mensagem diz que o problema e a profundidade, nao 'erro "
+               "inesperado'", msg)
+
+        muitos = [(f"a/f{i}.html", "x") for i in range(tasks.MAX_MEMBROS + 5)]
+        ok, msg = _extrair(_pacote("muitos.zip", muitos))
+        checar(not ok,
+               "pacote com membros demais e RECUSADO — o teto de BYTES nunca "
+               "dispararia aqui, porque cada arquivo tem 1 byte", msg)
+        checar("arquivos" in msg and str(tasks.MAX_MEMBROS) in msg,
+               "e a mensagem traz o limite, para quem enviou saber o que "
+               "mudar", msg)
+
+        # Bomba: muito zero comprime perto de 1000:1.
+        bomba = "0" * (40 * 1024 * 1024)
+        ok, msg = _extrair(_pacote("bomba.zip", [("carga.bin", bomba)]))
+        checar(not ok,
+               "taxa de compressao de bomba e RECUSADA antes de a extracao "
+               "escrever o arquivo inteiro em disco", msg)
+        checar("compressao" in msg, "e a mensagem nomeia a taxa", msg)
+
+        # --- A ordem importa: recusa ANTES de escrever ------------------
+        # Se a validacao rodasse depois da extracao, o material ja teria
+        # saido do container — e recusar depois de gravar nao e recusar.
+        alvo_bomba = os.path.join(pasta, "destino_bomba.zip")
+        escritos = []
+        if os.path.isdir(alvo_bomba):
+            for raiz, _dirs, arquivos in os.walk(alvo_bomba):
+                escritos.extend(os.path.join(raiz, a) for a in arquivos)
+        checar(not any(a.endswith("carga.bin") for a in escritos),
+               "e o membro recusado NAO chegou a ser escrito em disco — "
+               "recusar depois de gravar nao e recusar",
+               str(escritos)[:200])
+
+        # --- As constantes sao configuraveis, e a razao tem piso --------
+        checar(tasks.MIN_BYTES_PARA_RAZAO > 0,
+               "a razao so e avaliada acima de um piso de bytes: com poucos "
+               "bytes de entrada qualquer razao e ruido, e recusar por ela "
+               "barraria pacote legitimo")
+    finally:
+        shutil.rmtree(pasta, ignore_errors=True)
+
+
 def teste_revisao_dupla(db, usuario, projeto) -> None:
     """
     A revisao de texto passa a olhar o material DUAS vezes e unir o resultado.
@@ -2268,6 +2384,7 @@ def main() -> int:
     teste_limites_de_tempo(db, usuario, projeto)
     teste_espaco_em_disco(db, usuario, projeto)
     teste_revisao_dupla(db, usuario, projeto)
+    teste_limites_do_compactado()
 
     db.close()
 

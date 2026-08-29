@@ -180,6 +180,58 @@ logger = logging.getLogger(__name__)
 # Um .zip de 1GB com taxa de compressao anomala (ex.: 100:1) e rejeitado.
 MAX_EXTRACTED_BYTES: int = int(os.getenv("MAX_EXTRACTED_BYTES", str(5 * 1024**3)))
 
+# Os outros quatro limites do compactado (P1.3, 2026-08-28). O total
+# descompactado acima e o anti-slip ja existiam; sozinhos eles deixam
+# passar tres formas de pacote hostil que nao estouram byte nenhum:
+#
+# - MILHOES DE MEMBROS minusculos. O teto de bytes nunca dispara, e o
+#   custo vai para o sistema de arquivos e para a varredura — cada membro
+#   e um `open`, um `write` e uma passada de extrator.
+# - CAMINHO FUNDO. `a/a/a/...` centenas de niveis nao escapa da pasta (o
+#   anti-slip esta certo e continua valendo), mas passa dos 260 caracteres
+#   do Windows e faz a extracao morrer no meio, deixando material do
+#   cliente pela metade em disco.
+# - UM membro gigante. Cabe no total de 5 GB e nenhum extrator deste
+#   sistema tem uso legitimo para um arquivo assim.
+#
+# E a RAZAO DE COMPRESSAO, que e o unico sinal que distingue material
+# real de bomba ANTES de descompactar. Ela e conferida por MEMBRO e so
+# quando o membro ja e grande o bastante para a conta significar algo —
+# um XML de 300 bytes comprime 400:1 sem nada de errado, e recusar por
+# isso barraria pacote legitimo, que e o defeito oposto e mais caro.
+MAX_MEMBROS: int = int(os.getenv("MAX_MEMBROS_PACOTE", "20000"))
+MAX_PROFUNDIDADE_CAMINHO: int = int(os.getenv("MAX_PROFUNDIDADE_CAMINHO", "24"))
+MAX_BYTES_POR_MEMBRO: int = int(
+    os.getenv("MAX_BYTES_POR_MEMBRO", str(1024**3))
+)
+#
+# A razao e o limite mais fraco dos quatro, e o numero vem de MEDICAO, nao
+# de intuicao. Com DEFLATE real:
+#
+#     bomba (40 MB de zeros)        1.028:1
+#     XML repetitivo (miolo PPTX)     396:1   <- material LEGITIMO
+#     CSS repetido                     74:1
+#     HTML normal                       1:1
+#
+# A primeira versao deste limite foi escrita em 200:1 'com folga', e a
+# medicao mostrou que ela RECUSARIA o miolo de todo PPTX e DOCX — pacote
+# do cliente barrado com uma frase sobre bomba de descompactacao, que e o
+# defeito oposto e mais caro. 800:1 fica acima do legitimo medido e abaixo
+# da bomba medida.
+#
+# A MARGEM E ESTREITA (396 contra 1.028) e isso esta declarado de
+# proposito: a razao NAO e a defesa principal contra bomba, e uma recusa
+# barata e antecipada do caso grosseiro. Quem defende de verdade e a
+# contagem de bytes REAIS durante a extracao, que aborta no teto sem
+# confiar em metadado nenhum. Uma bomba desenhada para ficar em 500:1
+# passa por aqui e morre la.
+MAX_RAZAO_COMPRESSAO: int = int(os.getenv("MAX_RAZAO_COMPRESSAO", "800"))
+# Piso do tamanho DESCOMPACTADO abaixo do qual a razao nao e avaliada.
+# Na coluna descompactada, e nao na comprimida: bomba tem justamente o
+# comprimido pequeno, entao um piso ali desligaria a checagem no unico
+# caso que ela existe para pegar (defeito real, achado por teste).
+MIN_BYTES_PARA_RAZAO: int = int(os.getenv("MIN_BYTES_PARA_RAZAO", str(64 * 1024)))
+
 # Retencao do relatorio (RNF-009), com granularidade de HORAS desde
 # 2026-08-16: a decisao de produto da §6 do plano fixou a retencao de
 # PRODUCAO em 24 h (gordura maxima de 48 h) — "tudo e feito na hora" — e
@@ -500,6 +552,74 @@ def _validar_caminhos(nomes: list[str], pasta_destino: str) -> None:
             raise ErroProcessamento("Pacote contem caminhos de arquivo ilegais.")
 
 
+def _validar_limites_de_membros(
+    nomes: list[str],
+    tamanhos: list[tuple[str, int, int]],
+) -> None:
+    """
+    Recusa o pacote por quantidade, profundidade, tamanho ou razao (P1.3).
+
+    Roda ANTES de escrever qualquer byte em disco — recusar depois de
+    extrair metade e recusar tarde: o material ja saiu do container e ja
+    esta na pasta de trabalho.
+
+    Args:
+        nomes: nomes dos membros, como vem do container.
+        tamanhos: `(nome, tamanho_declarado, tamanho_comprimido)` por
+            membro. O declarado e metadado do cabecalho e NAO e confiavel
+            como garantia (achado S.1) — aqui ele serve para recusar de
+            cara o que ja se declara absurdo, e a contagem real durante a
+            extracao continua sendo a defesa de verdade.
+
+    Raises:
+        ErroProcessamento: com a mensagem que a tela vai mostrar.
+    """
+    if len(nomes) > MAX_MEMBROS:
+        raise ErroProcessamento(
+            f"O pacote tem {len(nomes)} arquivos, acima do limite de "
+            f"{MAX_MEMBROS}. Pacotes de curso legitimos nao chegam perto "
+            "desse numero — verifique se o .zip nao contem uma pasta de "
+            "projeto inteira por engano."
+        )
+
+    for nome in nomes:
+        # Conta os niveis pelas DUAS barras: o zip usa `/` por
+        # especificacao, mas arquivo gerado no Windows aparece com `\\` em
+        # pacote real, e contar so uma delas mediria profundidade 1 num
+        # caminho de 40 niveis.
+        partes = [p for p in nome.replace("\\", "/").split("/") if p]
+        if len(partes) > MAX_PROFUNDIDADE_CAMINHO:
+            raise ErroProcessamento(
+                f"O pacote tem caminho com {len(partes)} niveis de pasta, "
+                f"acima do limite de {MAX_PROFUNDIDADE_CAMINHO}. Caminhos "
+                "muito profundos passam do limite do sistema de arquivos e "
+                "fazem a extracao falhar no meio."
+            )
+
+    for nome, declarado, comprimido in tamanhos:
+        if declarado > MAX_BYTES_POR_MEMBRO:
+            raise ErroProcessamento(
+                f"O pacote contem um arquivo de "
+                f"{declarado / (1024 ** 3):.1f} GB, acima do limite de "
+                f"{MAX_BYTES_POR_MEMBRO / (1024 ** 3):.1f} GB por arquivo."
+            )
+        # Razao so onde ela significa alguma coisa (ver o bloco de
+        # constantes). O piso e sobre o DESCOMPACTADO: conferi-lo contra o
+        # comprimido desligava a checagem exatamente na bomba, que tem o
+        # comprimido minusculo por definicao. `comprimido` zero acontece em
+        # diretorio e em membro vazio — dividir por ele seria erro, e nao
+        # ha bomba de 0 byte.
+        if declarado >= MIN_BYTES_PARA_RAZAO and comprimido > 0:
+            razao = declarado / comprimido
+            if razao > MAX_RAZAO_COMPRESSAO:
+                raise ErroProcessamento(
+                    f"O pacote contem um arquivo com taxa de compressao de "
+                    f"{razao:.0f}:1, acima do limite de "
+                    f"{MAX_RAZAO_COMPRESSAO}:1. Taxa assim alta e a "
+                    "assinatura de um arquivo criado para ocupar todo o "
+                    "disco ao ser descompactado."
+                )
+
 def _validar_e_extrair_pacote(caminho_pacote: str, pasta_destino: str) -> str:
     """
     Valida o pacote e descompacta em `pasta_destino`.
@@ -606,6 +726,11 @@ def _validar_e_extrair_pacote(caminho_pacote: str, pasta_destino: str) -> str:
                     "Pacote excede o tamanho maximo descompactado permitido."
                 )
             _validar_caminhos(nomes, pasta_destino)
+            _validar_limites_de_membros(
+                nomes,
+                [(i.filename, i.file_size, i.compress_size)
+                 for i in zf.infolist()],
+            )
             # Defesa real: extrai membro a membro, contando os bytes REAIS
             # que saem do stream DEFLATE, e aborta ao ultrapassar o teto —
             # em vez de confiar no `file_size` declarado e chamar
@@ -649,6 +774,13 @@ def _validar_e_extrair_pacote(caminho_pacote: str, pasta_destino: str) -> str:
                 "Pacote excede o tamanho maximo descompactado permitido."
             )
         _validar_caminhos(nomes, pasta_destino)
+        # No tar a compressao e do FLUXO, nao do membro: nao existe
+        # tamanho comprimido por arquivo, entao a razao nao e avaliavel
+        # aqui (o 0 abaixo desliga aquela checagem). Os outros tres
+        # limites valem igual.
+        _validar_limites_de_membros(
+            nomes, [(m.name, m.size, 0) for m in membros],
+        )
         # filter="data" e obrigatorio: sem ele, o extractall de tar aceita
         # caminhos absolutos, links simbolicos e permissoes do arquivo —
         # vulnerabilidade conhecida (CVE-2007-4559).
