@@ -22,7 +22,7 @@ gerenciado.
 | **O que pedir** | 1 VM `e2-medium` (2 vCPU, 4 GB), Ubuntu 24.04, **50 GB** de disco, IP fixo |
 | **Custo estimado** | **~US$ 48/mês** em São Paulo (~US$ 37 em us-central1) |
 | **Conta** | **já existe**: todo projeto Firebase É um projeto Google Cloud. Não precisa criar nada novo |
-| **Não usar** | **Firebase Hosting/Functions** — este sistema tem tarefa de ~55 min, e Functions são processos curtos |
+| **Não usar** | **Firebase Hosting/Functions** — este sistema tem tarefa de ~110 min, e Functions são processos curtos |
 | **Prazo** | é meio dia de trabalho para quem conhece GCP |
 
 **Duas decisões seguram o custo baixo:** o material do cliente é apagado automaticamente
@@ -46,7 +46,7 @@ IA e devolve relatório + arquivo corrigido. **Não é site estático e não é 
 | Peça | O que é | Por que importa para a infraestrutura |
 |---|---|---|
 | **API** | Python 3.12 / FastAPI, servida por uvicorn | processo longo, precisa subir como serviço |
-| **Worker** | Celery, tarefas de **até ~55 min** (medido na revisão #43) | não cabe em serverless de requisição curta |
+| **Worker** | Celery, tarefas de **até ~110 min** (a mais longa medida gastou 55,7 min por passada, e a revisão é dupla desde 28/08) | não cabe em serverless de requisição curta |
 | **Fila** | Redis, com **append-only ligado** | é onde a tarefa vive; perder o Redis = perder revisão em andamento |
 | **Banco** | PostgreSQL 16 | hoje SQLite no notebook; mais de 2 usuários simultâneos exige Postgres |
 | **Disco** | upload de até **1 GB** por arquivo; extração mede **1,03x** o zip (medido) | material de cliente, apagado automaticamente em **24 h** — por isso 50 GB bastam |
@@ -74,7 +74,7 @@ lugar do revvodesk — são formatos diferentes, não uma escolha errada lá.
 **Se você preferir contêiner (Cloud Run / GKE), a conversa está aberta** — mas três pontos
 precisam de resposta antes, e é por eles que a VM foi recomendada como caminho mais curto:
 
-1. o **worker de ~55 min** e o disco local que ele usa entre etapas;
+1. o **worker de ~110 min** e o disco local que ele usa entre etapas;
 2. o **Chromium** dentro da imagem, que em Linux exige `--no-sandbox` — e este navegador
    abre **conteúdo de cliente**, então remover isolamento tem preço declarado;
 3. **persistência**: contêiner é efêmero; banco, uploads e Redis precisam de serviço
@@ -126,8 +126,9 @@ de negócio, não impedimento técnico.
 
 ## 4. Variáveis que o deploy precisa definir
 
-O sistema lê 58 variáveis e todas estão documentadas em `.env.example` (conferido por
-verificação automática a cada push). Só estas mudam em relação ao padrão:
+O sistema lê **90 variáveis** e todas estão documentadas em `.env.example` (conferido
+por verificação automática a cada push — é o `verificar_env`, e ele falha se alguém
+acrescentar uma variável sem declará-la). Só estas mudam em relação ao padrão:
 
 | Variável | Valor em produção | Quem fornece | Segredo? |
 |---|---|---|---|
@@ -141,6 +142,20 @@ verificação automática a cada push). Só estas mudam em relação ao padrão:
 | `IA_PRECOS_USD` | tabela de preços, em JSON de uma linha | **Igor** | não |
 | `IA_TETO_USD_ANTHROPIC` | teto mensal (hoje US$ 50 em dev) | **Igor** | não |
 | `RELEASE_ID` | tag ou commit do deploy | seu pipeline | não |
+| `IA_PASSADAS_TEXTO` | **2** (o padrão; deixe em branco para herdá-lo) | já decidido | não |
+| `ENTRADA_URL_ATIVA` | **não defina** — ausente significa desligada | já decidido | não |
+
+**As duas últimas entraram em 2026-08-28 e mudam o custo e a superfície de ataque:**
+
+- `IA_PASSADAS_TEXTO` é o número de vezes que cada lote vai à IA. O padrão é **2** desde a
+  decisão do responsável de 28/08 (revisão dupla), e isso **dobra o custo por revisão** em
+  relação a qualquer estimativa anterior a essa data. Valor fora da faixa 1–3 faz a revisão
+  ser recusada antes da primeira chamada paga.
+- `ENTRADA_URL_ATIVA` liga a entrada de curso por endereço web. **Deixe-a ausente.** Fora
+  de `dev` ela nasce desligada e o backend recusa o endpoint na primeira linha — ver a §
+  do aviso de egress mais abaixo, que descreve as defesas de SSRF em código: elas
+  continuam valendo, mas hoje a mitigação mais forte é esta chave, e o risco só se
+  materializa se alguém a ligar.
 
 **A URL do banco tem uma pegadinha:** o driver é **psycopg v3**, então o prefixo é
 `postgresql+psycopg://`. `postgresql+psycopg2://` **não** é intercambiável e falha no boot.
@@ -199,10 +214,23 @@ Esta é a parte que economiza um dia de trabalho. Todos vêm de código já escr
    processa **uma revisão por vez**. Em Linux:
    `celery -A app.core.celery_app.celery_app worker --pool=prefork --concurrency=2`.
    É o M2, e só depois do Postgres — paralelismo sobre SQLite dá `database is locked`.
-5. **Não reduza o `CELERY_VISIBILITY_TIMEOUT` (3 h).** O padrão do Celery é 1 h, e uma
-   revisão legítima já levou ~55 min: abaixo do tempo real de tarefa, o broker reentrega a
-   mesma revisão **em plena execução** e ela é paga duas vezes. A ordem é invariante e o
-   sistema a verifica: `soft (2 h) < hard (2 h 10) < visibility (3 h)`.
+5. **Não reduza o `CELERY_VISIBILITY_TIMEOUT` (4 h).** O padrão do Celery é 1 h, e uma
+   revisão de texto legítima leva até ~110 min (a mais longa medida gastou 55,7 min por
+   passada, e desde 2026-08-28 a revisão é **dupla**): abaixo do tempo real de tarefa, o
+   broker reentrega a mesma revisão **em plena execução** e ela é paga duas vezes. A ordem
+   é invariante e o sistema a verifica no boot:
+   `soft (3 h) < hard (3 h 10) < visibility (4 h)`.
+
+   **Os três subiram 1 h em 2026-08-28**, junto com a revisão dupla — os números antigos
+   (2 h / 2 h 10 / 3 h) estão neste documento até aquela data e **não servem mais**: fixar
+   `CELERY_VISIBILITY_TIMEOUT=10800` hoje o deixa **abaixo do limite hard**, que é
+   exatamente a incoerência que o sistema avisa em log ao subir.
+
+   E há um quarto número amarrado a estes: `EXECUCAO_LEASE_SEGUNDOS` (P0.5), o prazo da
+   reivindicação que impede duas execuções da mesma revisão. Ele acompanha o
+   `visibility` (padrão 4 h) e **precisa ser maior que o hard** — é o limite hard que
+   garante que a tarefa morreu antes de o prazo vencer. Mexer nos três sem revisitar o
+   lease reabre o processamento concorrente.
 6. **A migração roda UMA vez, antes de a instância nova receber tráfego** (M10):
    `alembic upgrade head`. Duas instâncias subindo juntas e migrando em paralelo é o
    cenário que corrompe banco. Existe `downgrade` para a última migração, e o procedimento

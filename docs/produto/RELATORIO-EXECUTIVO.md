@@ -608,13 +608,13 @@ capacidade que virou o produto da Fase 2.
 | **Revisão travada sem saída** | Interromper o worker deixou uma revisão presa em estado intermediário; só saiu com intervenção no banco | ✅ **Resolvido**: endpoint e botão de cancelar + encerramento automático após 45 min sem progresso |
 | **Um lote instável derruba a revisão inteira** | Uma conexão caiu no meio da resposta (`incomplete chunked read`) e descartou o resultado dos outros 8 lotes já pagos | ✅ **Resolvido**: 3 tentativas por lote com espera progressiva; se ainda falhar, a revisão conclui como **parcial** em vez de perder tudo |
 | **Um usuário pode monopolizar a fila** | Processamento é sequencial | ✅ **Resolvido**: máximo de 3 revisões em andamento por usuário (429 com mensagem clara) |
-| **Sem trilha de auditoria** | RNF-012 exige 180 dias | ✅ **Resolvido**: tabela `logs_auditoria` registrando upload, triagem, exportação e cancelamento |
+| **Sem trilha de auditoria** | RNF-012 exige 180 dias | ✅ **Resolvido**, em duas etapas: a tabela `logs_auditoria` registra upload, triagem, exportação e cancelamento desde o início — mas a **expiração aos 180 dias** existia como função **sem nenhum chamador** até 2026-08-28, quando entrou na limpeza operacional. Até aquela data, "180 dias" era o requisito, não o comportamento |
 | **Reprocessamento cobra novamente** | Uma interrupção acidental gerou US$ 1,25 de trabalho duplicado | 🟡 **Contido, não resolvido**: uma queda do worker não duplica mais apontamento nem trilha, e revisão já concluída não é reprocessada (achado W.1, 27/07). Continua sem **retomada por lote** — cair no lote 7 de 12 recomeça do 1 (P0.6) |
 | **Sem versionamento de esquema** | Qualquer alteração de coluna exige apagar o banco | ✅ **Resolvido em 2026-07-27**: Alembic adotado (P0.2). São 18 migrações com cabeça única, cada uma aplicada com contagem conferida antes e depois; a CI recusa duas cabeças |
 | **Acessibilidade não verificada** | WCAG 2.1 AA é requisito Must e ninguém auditou | 🟡 **Quase fechado.** Estática desde 2026-07-26 (contraste calculado de 27 pares, **8 defeitos reais corrigidos**). **Com navegador desde 2026-08-04**: teclado ponta a ponta, reflow em 320 px e zoom 200% medidos no Edge headless sobre a API no ar, nas 3 telas — **6 defeitos reais corrigidos**, entre eles o cabeçalho rolando de lado em 320 px em todas as telas pós-login. Falta só **leitor de tela real (NVDA)**, que é trabalho de humano (P0.8) |
 | **Custo sem teto por período** | Existe teto por revisão, não por mês | ✅ **Resolvido**: mecanismo em 2026-07-29 (P0.12), **ligado de fato em 2026-08-02** — avisa em 80% e recusa upload em 100%, com teto de US$ 50/mês por fornecedor. Entre as duas datas o mecanismo existia e estava desligado por falta da tabela de preços |
-| **Ausência de achado lida como aprovação** | Dois relatos de uso real em 2026-08-02: um DOCX que "voltou sem ajuste" (voltou com 35) e um link "sem achado visual" (não havia imagem no material) | ✅ **Resolvido em 2026-08-02**: o relatório declara, acima da tabela, o que foi revisado, o que **não** foi *com o motivo* e onde o ajuste entra. Derivado do que já estava gravado, então **vale para as revisões antigas** |
-| **Revisar de novo e unir os achados não existe** | Uma execução encontra ~55% do que três encontram (§4.2), e a mitigação recomendada é rodar duas vezes | ⏳ **Aberto**: não há função de reprocessar — hoje "revisar de novo" é subir o arquivo outra vez e receber **dois relatórios separados, sem união**. É a pendência de negócio nº 1 da seção 7 |
+| **Ausência de achado lida como aprovação** | Dois relatos de uso real em 2026-08-02: um DOCX que "voltou sem ajuste" (voltou com 35) e um link "sem achado visual" (não havia imagem no material) | ✅ **Resolvido em 2026-08-02**, e **reforçado em 2026-08-28**: o relatório declara, acima da tabela, o que foi revisado, o que **não** foi *com o motivo* e onde o ajuste entra. A parte de texto é derivada do que já estava gravado e vale para as revisões antigas. **A parte visual deixou de ser derivada**: até 28/08 a cobertura declarava a análise de telas a partir da CAIXA MARCADA no envio — ou seja, do pedido, não da execução. Agora ela sai de um registro do que o worker de fato fez, e **revisão anterior a esse registro passa a dizer que não sabe**, em vez de afirmar |
+| **Revisar de novo e unir os achados não existe** | Uma execução encontra ~55% do que três encontram (§4.2), e a mitigação recomendada é rodar duas vezes | ✅ **Resolvido em 2026-08-28**: a revisão de texto passou a fazer **duas passadas por padrão**, unidas por concordância exata num relatório só. Não é opção de quem envia — é o padrão do sistema. **Dobra o custo por revisão**, e a decisão foi tomada com esse preço declarado. Achado que só uma passada viu chega marcado e **não pode ser aceito em lote** |
 
 ### 6.2 A ação mais importante e que não depende de código
 
@@ -652,10 +652,12 @@ inteira parecer parada.*
 
 **Ainda pendentes:**
 
-1. **Execução dupla para maior cobertura** (seção 4.2): dobrar o custo em troca de
-   encontrar cerca de 70% mais problemas? Hoje isso significa ~US$ 0,26 em vez de ~US$ 0,13
-   por revisão de texto, e **não há mecanismo** — reprocessar com união dos achados não
-   existe (§6.1).
+1. ~~**Execução dupla para maior cobertura**~~ — **decidida e implementada em
+   2026-08-28.** A revisão de texto faz duas passadas por padrão e une os achados. O
+   custo por revisão de texto passou de ~US$ 0,13 para ~US$ 0,26, como esta linha
+   previa, e a decisão foi do responsável, com o gabarito do Santander em mãos. Fica
+   registrada aqui porque **toda estimativa de custo anterior a 28/08 neste documento
+   vale metade do que o sistema gasta hoje**.
 2. **Meta de tempo**: confirmar 10 minutos para 95% das revisões (o RNF-001 vigente diz
    12 horas, herdado de quando o limite de upload era 10 GB).
 3. **Modelo padrão**: o sistema roda hoje no **`gemini-3.5-flash`**, não no Sonnet 5.

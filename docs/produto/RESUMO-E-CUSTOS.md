@@ -94,7 +94,7 @@ o catálogo tenha mudado.
 |---|---|
 | Revisão de texto (SCORM, PPTX, DOCX) | ✅ ponta a ponta, validado com 4 pacotes reais |
 | Geração do pacote corrigido | ✅ com validação antes de entregar |
-| Relatório e triagem (aceitar/rejeitar em massa) | ✅ 45% dos apontamentos caem na aba "objetiva" |
+| Relatório e triagem (aceitar/rejeitar em massa) | ✅ 45% dos apontamentos caem na aba "objetiva" — e desde 28/08 **aceitar em lote alcança menos que a aba**: o servidor recusa o que exige decisão item a item, e diz quantos e por quê |
 | Exportação em Excel, com o diff do que foi aplicado | ✅ |
 | Cadastro completo pelo Admin (clientes, projetos, usuários, regras, critérios, guias) | ✅ concluído em 30/07 |
 | Leitura de guia de estilo por IA, com aprovação humana | ✅ |
@@ -114,11 +114,13 @@ conferir de graça quebrou.
 |---|---|
 | **Roteiros: legenda `.srt`** | ✅ 01/08 — entra como texto, sai como `.srt`, com travas que protegem a sincronia com o vídeo |
 | **Storyline pelo Word de tradução** | ✅ 01/08 — texto **e** um print de cada tela; é hoje o material melhor coberto |
-| **Curso publicado na web (`.zip` ou endereço)** | ✅ 01/08 — gera relatório; o ajuste não volta para o curso |
-| **Revisão de tela (análise visual por IA)** | ✅ medida em 02/08: **US$ 0,0077 por tela**. Achou defeito que a revisão de texto não vê (um "ç" solto sob o título, bordas verdes nos ícones) |
+| **Curso publicado na web (`.zip`)** | ✅ 01/08 — gera relatório; o ajuste não volta para o curso |
+| **Curso publicado por endereço (link)** | ⛔ **desligado desde 28/08** fora de desenvolvimento. O código existe; o servidor recusa. Ligar é decisão consciente, por causa do risco de o servidor buscar endereço que o usuário forneceu |
+| **Revisão de tela (análise visual por IA)** | ✅ medida em 02/08: **US$ 0,0077 por tela**. Achou defeito que a revisão de texto não vê (um "ç" solto sob o título, bordas verdes nos ícones). **Só onde existe tela:** SCORM e `.zip` de web (renderizados em navegador) e o Word de tradução do Storyline (que já traz os prints). **PPTX e legenda não têm análise visual nesta versão** — ver a linha própria abaixo |
+| **Aparência gráfica de PPTX** | ⛔ **não existe nesta versão.** O texto dos slides é revisado; o posicionamento, o alinhamento e a legibilidade visual não são analisados. Renderizar uma apresentação exigiria LibreOffice no servidor, que não está provisionado |
 | **Print da tela em cada apontamento** | ✅ 02/08 — 98% dos apontamentos com a imagem, aberta na própria tela junto dos comentários daquela tela |
 | **Parecer andragógico do material** | ✅ 13 critérios de educação de adultos, com evidência obrigatória do próprio curso |
-| **Quem envia escolhe o que revisar** | ✅ 02/08 — texto, telas e parecer marcáveis por revisão, com o custo de cada um ao lado da caixa |
+| **Quem envia escolhe o que revisar** | ✅ 02/08 — texto, telas e parecer marcáveis por revisão, com o custo de cada um ao lado da caixa. **Marcar não garante executar**, e desde 28/08 o relatório distingue as duas coisas: se as telas foram pedidas e nada foi analisado (formato sem tela, navegador ausente, lotes perdidos), ele diz qual foi o caso em vez de mostrar "nenhum problema encontrado" |
 | **O relatório declara o que NÃO foi revisado** | ✅ 02/08 — e por quê. Nasceu de dois relatos reais em que "nenhum achado" foi lido como "aprovado" |
 
 ## 4. Custos de IA — o que foi medido de verdade
@@ -291,7 +293,7 @@ Nenhuma destas é impossível. A tabela separa o que é limite técnico real do 
 | **não executa o curso**: não clica em botão, não testa navegação, não conversa com o LMS | **Sim, tecnicamente** | A mesma renderização acima, mais um LMS simulado. O que falta primeiro não é código: é a **decisão de produto** — aceitar isso muda a proposta de valor de "revisão de conteúdo" para "revisão + QA funcional", que é outra disciplina e outro contrato |
 | **não transcreve áudio nem vídeo** | **Sim, é viável — mas é uma fase à frente** | Exige um fornecedor de transcrição (Whisper, AWS, Google), com custo **por minuto de áudio** somado ao custo por texto. Depois de transcrito, o texto entra no mesmo pipeline que já existe. Fase seguinte, não próxima |
 | **avalia qualidade instrucional dentro do que for parametrizado** | **Sim, e já faz em parte** | Já existe: tom, público-alvo, instruções livres e exemplos de "bom" e "ruim" por cliente e por projeto, e a categoria *Qualidade Instrucional* nos apontamentos. Quanto mais específico o parâmetro, melhor o resultado. O que ele **não** faz é julgar desenho instrucional sem parâmetro — sequência didática, carga cognitiva, adequação da avaliação —, porque isso exige um modelo pedagógico declarado, não uma opinião da IA |
-| **não substitui o revisor** | — | Correto, e é por desenho. Mas atenção: **depois que a pessoa decide, o sistema aplica os ajustes e gera o arquivo corrigido sozinho.** O trabalho manual é decidir, não corrigir — e nem decidir tudo: 45% dos apontamentos caem na aba objetiva, onde "aceitar todos" é um clique defensável |
+| **não substitui o revisor** | — | Correto, e é por desenho. Mas atenção: **depois que a pessoa decide, o sistema aplica os ajustes e gera o arquivo corrigido sozinho.** O trabalho manual é decidir, não corrigir. Sobre o "decidir menos": 45% dos apontamentos caem na aba objetiva, mas **desde 28/08 nem todos eles são aprováveis em lote** — o servidor só aceita em massa o que veio de regra determinística ou de termo cadastrado pelo cliente, e devolve o resto para decisão individual, dizendo quantos e por quê. Reescrita de redação nunca entra no arquivo do cliente a partir de um clique só |
 
 ## 7. Riscos que valem estar na mesa
 

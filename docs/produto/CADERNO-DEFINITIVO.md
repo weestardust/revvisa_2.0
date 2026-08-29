@@ -217,7 +217,7 @@ RF-041/042 e RF-051). IDs preservados exatamente como no v1.0/adendos para rastr
 | RNF-008 | Retenção de relatórios por 30 dias | v1.0 | ✅ |
 | RNF-009 | Backup diário de relatórios em retenção | v1.0 | Não confirmado |
 | RNF-010 | Restauração em até 24h | v1.0 | Não confirmado |
-| RNF-011 | Retenção de logs de auditoria por 180 dias | v1.0 | ✅ — tabela existe; rotina de expurgo aos 180 dias não confirmada |
+| RNF-011 | Retenção de logs de auditoria por 180 dias | v1.0 | ✅ **2026-08-28** — a tabela existia desde v1.0; o expurgo aos 180 dias era função sem nenhum chamador e passou a ser executado pela limpeza diária (simulação por padrão, remoção só com `--aplicar`) |
 | RNF-012 | Chrome, Edge, Firefox (duas últimas versões) | v1.0 | 🟡 — testado formalmente só em um navegador (backlog P0.10) |
 | RNF-013 | Safari não obrigatório | v1.0 | **Won't** (mantido) |
 | RNF-014 | WCAG 2.1 AA nos fluxos principais | v1.0 | 🟡 — auditoria estática feita em 2026-07-26 (contraste calculado de 27 pares, 8 defeitos reais corrigidos) e **com navegador em 2026-08-04** (teclado ponta a ponta, reflow 320px e zoom 200% no Edge headless, nas 3 telas; 6 defeitos reais corrigidos). Falta só **leitor de tela real (NVDA)**, que é de humano (backlog P0.8) |
@@ -368,7 +368,8 @@ Detalhe completo em [RELATORIO-EXECUTIVO.md](RELATORIO-EXECUTIVO.md) §4.
   **núcleo estável** (11 problemas presentes nas três execuções, exatamente os de maior valor:
   conteúdo não finalizado, violações de regra do cliente). Uma execução isolada encontra ~55%
   do que três execuções juntas encontram. **Mitigação recomendada: execução dupla** (custo
-  dobra, cobertura sobe ~47%) — decisão de negócio pendente, seção 18.
+  dobra, cobertura sobe ~47%) — **implementada em 2026-08-28**, e é hoje o padrão do
+  sistema (ver [CAPACIDADES-RELEASE-31-08.md](CAPACIDADES-RELEASE-31-08.md) §4).
 - **Sem falso positivo confirmado** nas revisões analisadas até agora.
 - Modelos Claude atuais não expõem parâmetro de temperatura — não há como forçar
   determinismo por configuração.
@@ -506,7 +507,7 @@ Análise completa das três demandas, com mais detalhe técnico, está em
 | Cobertura de extração de textos visíveis | ≥95% | Não mensurável formalmente; elegibilidade informal 77–92% por ferramenta |
 | Tempo máximo de processamento | ≤12h (v1.0) → proposta ≤10 min para 95% (v1.3) | Medido: 2 min 37 s no curso médio — bate a proposta nova; meta formal ainda não atualizada |
 | Disponibilidade do relatório após conclusão | ≤1 min | Não medido formalmente, mas a ordem de grandeza observada é compatível |
-| Retenção de relatórios / logs | 30 dias / 180 dias | ✅ implementado |
+| Retenção de relatórios / logs | 30 dias / 180 dias | ✅ implementado — os 180 dias da auditoria eram função **sem chamador** até 2026-08-28, quando entraram na limpeza operacional |
 | E-mails com conteúdo sensível | 0 ocorrências | N/A — SMTP não implementado ainda |
 
 ---
@@ -521,8 +522,10 @@ posterior, mais as que a auditoria e este caderno acrescentam:
    da variabilidade (seção 11). **Ação de agenda, não de código.**
 2. **Atualizar formalmente RNF-001** de 12h para a proposta de 10 min (v1.3) — hoje é só
    proposta registrada, não meta oficial.
-3. **Política de execução dupla** (seção 11) — dobrar custo por ~47% mais cobertura: decisão
-   de negócio, não técnica.
+3. ~~**Política de execução dupla**~~ — **decidida em 2026-08-28**: a revisão de texto faz
+   **duas passadas por padrão**, unidas por concordância exata. O custo dobrou, como esta
+   linha previa, e a decisão foi tomada com esse preço declarado. Não é opção de quem
+   envia; quem opera pode voltar a uma passada por variável de ambiente.
 4. **Teto de custo por período e alerta** (v1.1 §9) — existe por revisão, falta por mês.
 5. **Texto formal de não-treinamento** com evidência contratual dos termos da API Anthropic
    (pendência desde v1.1).

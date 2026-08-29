@@ -19,6 +19,7 @@ Comece por ele se a pergunta for *"como está isso hoje?"*.
 
 | Documento | Para quê |
 |---|---|
+| [CAPACIDADES-RELEASE-31-08.md](produto/CAPACIDADES-RELEASE-31-08.md) | **O que o sistema faz e o que NAO faz, em 2026-08-28.** Uma pergunta so, conferida contra o codigo e nao contra o backlog: implementado, beta, indisponivel, dependente de infraestrutura ou planejado. E a lista das afirmacoes que ele corrige nos outros documentos. **Quando divergir de outro documento sobre o estado de HOJE, vale este** |
 | [RELATORIO-EXECUTIVO.md](produto/RELATORIO-EXECUTIVO.md) | **Documento de apresentação à diretoria.** Medições de tempo, custo, qualidade da revisão e cobertura por ferramenta de autoria. É onde moram os **custos medidos por tipo de revisão** |
 | [RESUMO-E-CUSTOS.md](produto/RESUMO-E-CUSTOS.md) · [.html](produto/RESUMO-E-CUSTOS.html) · [.pdf](produto/RESUMO-E-CUSTOS.pdf) | Visão de negócio: como o sistema funciona, preços de tabela conferidos na fonte e modelo de cobrança dos fornecedores. O `.html` é a fonte do PDF — regere com `gerar-pdf.bat` |
 | [COMPARACAO-TRES-REVISOES.md](produto/COMPARACAO-TRES-REVISOES.md) | **O mesmo curso revisado por Gemini, Anthropic e ChatGPT** (2026-08-06). O que cada um acha e o que só um deles acha; onde o nosso relatório tinha 51% de ruído; o recall medido contra erros reais; e por que as três não respondem a mesma pergunta |
