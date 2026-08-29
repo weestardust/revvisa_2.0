@@ -1429,6 +1429,38 @@ class RevisaoSCORM(Base):
     # Sem preenchimento retroativo, pela mesma razao do `prompt_versao`.
     visual_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 
+    # --- Quem esta EXECUTANDO esta revisao agora (P0.5, 2026-08-28) -------
+    # A guarda anterior do worker era `if revisao.status in (Concluido,
+    # Concluido Parcial): return` — uma LEITURA de status. Duas entregas
+    # concorrentes da mesma tarefa (redelivery do Celery durante
+    # `Revisando IA`, dois workers no prefork do M1/M2) liam o mesmo valor
+    # nao-terminal, as duas seguiam, e as duas pagavam IA sobre a mesma
+    # revisao. Pior que o custo dobrado: as duas usam a MESMA pasta
+    # `extract_<id>`, e o `finally` de qualquer uma apaga o material da
+    # outra no meio da extracao.
+    #
+    # O par abaixo e um LEASE, nao um cadeado: `token` diz quem detem, e
+    # `expira_em` diz ate quando. Cadeado sem prazo troca "custo dobrado"
+    # por "revisao presa para sempre" — o desfecho pior, e o que o pedido
+    # do release manda evitar explicitamente.
+    #
+    # O prazo NAO e renovado durante a execucao, e isso e desenho, nao
+    # esquecimento: o `task_time_limit` do M16 (hard, 3 h 10) mata a tarefa
+    # ANTES de o lease vencer (4 h), entao um lease so pode expirar se a
+    # execucao que o tomou ja estiver morta. A invariante que sustenta isso
+    # — `hard < TTL <= visibility` — e verificada em teste, junto dos
+    # numeros do M16 de onde ela sai.
+    #
+    # NULO nas duas colunas = ninguem executando. E o estado de toda revisao
+    # anterior a esta coluna, de toda revisao ainda na fila e de toda
+    # revisao ja terminada (o `finally` libera).
+    processamento_token: Mapped[Optional[str]] = mapped_column(
+        String(36), nullable=True
+    )
+    processamento_expira_em: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
     # --- Relacionamentos -------------------------------------------------
     usuario: Mapped["Usuario"] = relationship(back_populates="revisoes")
     projeto: Mapped["ProjetoCurso"] = relationship(back_populates="revisoes")

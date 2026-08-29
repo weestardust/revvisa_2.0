@@ -1894,6 +1894,246 @@ def teste_registro_visual_no_worker(db, cli, projeto) -> None:
                str(reg2))
 
 
+# ---------------------------------------------------------------------------
+# P0.5. Execucao unica da mesma revisao (lease com prazo)
+# ---------------------------------------------------------------------------
+def teste_execucao_unica(db, cli, projeto) -> None:
+    """
+    Duas invocacoes da MESMA tarefa: uma processa, a outra desiste sem estragar.
+
+    Ate 2026-08-28 a unica guarda era `if revisao.status in (Concluido,
+    Concluido Parcial)` — uma LEITURA. Duas entregas concorrentes liam o mesmo
+    valor nao-terminal, as duas seguiam, as duas pagavam IA, e as duas
+    trabalhavam na MESMA pasta `extract_<id>`.
+
+    O criterio de aceite do pedido e "apenas uma prossegue". Mas o dano maior
+    nao e a segunda prosseguir: e o `finally` dela apagar a pasta da primeira
+    no meio da extracao. Por isso a secao verifica as DUAS coisas, e a segunda
+    e a que exige a janela aberta — a perdedora precisa terminar ENQUANTO a
+    vencedora ainda trabalha, senao a assercao nao distingue "nao apagou" de
+    "apagou depois de a vencedora ja ter limpado".
+    """
+    secao("P0.5. Execucao unica da mesma revisao (lease com prazo)")
+
+    from datetime import datetime, timedelta, timezone
+
+    from app.core.celery_app import TIME_LIMIT
+    from app.services import execucao as svc_execucao
+
+    # --- a. A invariante que dispensa renovacao de lease -------------------
+    # O lease nao e renovado durante a execucao, e o que torna isso correto e
+    # o limite hard do M16 matar a tarefa ANTES de o prazo vencer. Se alguem
+    # subir os limites de tempo (foi o que a revisao dupla exigiu em 28/08)
+    # sem revisitar o lease, esta verificacao fica vermelha — como a do M16
+    # ja fica.
+    checar(TIME_LIMIT < svc_execucao.LEASE_SEGUNDOS,
+           "o limite hard da tarefa e MENOR que o prazo do lease — execucao "
+           "viva nunca tem o lease expirado debaixo dela",
+           f"hard={TIME_LIMIT}s lease={svc_execucao.LEASE_SEGUNDOS}s")
+
+    # --- b. Semantica do lease, direto no servico --------------------------
+    caminho = os.path.join(_TMP, "lease.srt")
+    with open(caminho, "wb") as f:
+        f.write(b"1\r\n00:00:01,000 --> 00:00:03,000\r\n"
+                b"Texto de teste para o lease.\r\n")
+
+    class Gravador:
+        """`.delay()` que so anota: a revisao nasce sem ser processada."""
+
+        def __init__(self) -> None:
+            self.chamadas: list = []
+
+        def delay(self, *args, **kwargs):
+            self.chamadas.append(args)
+
+    anotador = Gravador()
+    anterior = router_upload.processar_scorm_task
+    router_upload.processar_scorm_task = anotador
+    try:
+        codigo, corpo = revisar(cli, projeto.id, caminho, "text/plain")
+        if not checar(codigo == 202, "upload aceito", f"{codigo}: {corpo}"):
+            return
+        rev_id = (
+            db.query(RevisaoSCORM).order_by(RevisaoSCORM.id.desc()).first().id
+        )
+        checar(not anotador.chamadas or len(anotador.chamadas) == 1,
+               "a revisao nasceu enfileirada, e nao processada",
+               str(anotador.chamadas))
+    finally:
+        router_upload.processar_scorm_task = anterior
+
+    sessao = SessionLocal()
+    try:
+        rev = sessao.get(RevisaoSCORM, rev_id)
+        checar(rev.processamento_token is None,
+               "revisao recem-criada nasce SEM lease — nulo significa "
+               "'ninguem executando', nao 'lease vencido'",
+               f"token={rev.processamento_token!r}")
+
+        primeiro = svc_execucao.reivindicar(sessao, rev_id)
+        checar(primeiro is not None, "a primeira reivindicacao assume")
+
+        segundo = svc_execucao.reivindicar(sessao, rev_id)
+        checar(segundo is None,
+               "a segunda reivindicacao, com o lease vivo, e RECUSADA",
+               f"token={segundo!r}")
+
+        # Liberar com o token errado nao pode funcionar: uma execucao velha
+        # que perdeu o lease para outra nao pode apagar o lease da nova.
+        checar(svc_execucao.liberar(sessao, rev_id, "token-de-outra") is False,
+               "liberar com token alheio NAO libera")
+        sessao.expire_all()
+        rev = sessao.get(RevisaoSCORM, rev_id)
+        checar(rev.processamento_token == primeiro,
+               "e o lease do dono continua intacto depois dessa tentativa",
+               f"token={rev.processamento_token!r}")
+
+        # Recuperacao: lease vencido pode ser tomado. E o que impede a
+        # revisao de ficar presa para sempre quando o worker morre.
+        vencido = datetime.now(timezone.utc) - timedelta(seconds=1)
+        sessao.query(RevisaoSCORM).filter(RevisaoSCORM.id == rev_id).update(
+            {"processamento_expira_em": vencido}, synchronize_session=False
+        )
+        sessao.commit()
+        terceiro = svc_execucao.reivindicar(sessao, rev_id)
+        checar(terceiro is not None and terceiro != primeiro,
+               "lease VENCIDO e reivindicavel — worker morto nao prende a "
+               "revisao para sempre (a diferenca entre lease e cadeado)",
+               f"token={terceiro!r}")
+
+        checar(svc_execucao.liberar(sessao, rev_id, terceiro) is True,
+               "o dono libera o proprio lease")
+        sessao.expire_all()
+        rev = sessao.get(RevisaoSCORM, rev_id)
+        checar(rev.processamento_token is None
+               and rev.processamento_expira_em is None,
+               "e as duas colunas voltam a nulo",
+               f"token={rev.processamento_token!r} "
+               f"expira={rev.processamento_expira_em!r}")
+    finally:
+        sessao.close()
+
+    # --- c. Duas invocacoes CONCORRENTES da tarefa de verdade --------------
+    # A vencedora fica presa dentro do provedor ate a perdedora terminar. Sem
+    # essa janela, a perdedora encontraria a revisao ja `Concluido` e sairia
+    # pela guarda de redelivery — que e outro caminho, e deixaria o lease sem
+    # prova nenhuma.
+    janela_aberta = threading.Event()
+    pode_seguir = threading.Event()
+    chamadas_ia: list[int] = []
+    trava = threading.Lock()
+
+    class DublaQueSegura(ProvedorDubla):
+        """Segura a vencedora dentro da chamada de IA, com a pasta montada."""
+
+        def revisar_lote(self, system_prompt, lote, numero_lote):
+            with trava:
+                chamadas_ia.append(numero_lote)
+            janela_aberta.set()
+            # Teto de seguranca: se algo der errado, o teste falha por
+            # assercao e nao por travar a suite inteira.
+            pode_seguir.wait(timeout=30)
+            return super().revisar_lote(system_prompt, lote, numero_lote)
+
+    dubla = DublaQueSegura()
+    criar_antes = tasks.criar_provedor
+    tasks.criar_provedor = lambda *a, **k: dubla
+
+    pasta = os.path.join(tasks.SCORM_TEMP_DIR, f"extract_{rev_id}")
+    resultados: list = []
+
+    def _executar() -> None:
+        for _ in range(4):
+            try:
+                r = tasks.processar_scorm_task.apply(args=(rev_id,))
+                with trava:
+                    resultados.append(r.result if r.successful() else
+                                      f"exc:{r.result!r}"[:160])
+                return
+            except OperationalError:
+                time.sleep(0.05)
+            except Exception as e:  # fio morto mudo viraria "resultado sumido"
+                with trava:
+                    resultados.append(f"exc:{type(e).__name__}:{e}"[:160])
+                return
+        with trava:
+            resultados.append("exc:OperationalError persistente")
+
+    try:
+        vencedora = threading.Thread(target=_executar)
+        vencedora.start()
+        # So solta a segunda depois de a primeira ter DE FATO comecado a
+        # falar com a IA: nesse ponto o lease esta tomado e a pasta montada.
+        if not checar(janela_aberta.wait(timeout=30),
+                      "a primeira invocacao chegou a chamar a IA (janela "
+                      "aberta com o lease tomado e a pasta montada)"):
+            pode_seguir.set()
+            vencedora.join(timeout=30)
+            tasks.criar_provedor = criar_antes
+            return
+
+        checar(os.path.isdir(pasta),
+               "a pasta de trabalho da vencedora existe neste instante",
+               pasta)
+
+        perdedora = threading.Thread(target=_executar)
+        perdedora.start()
+        perdedora.join(timeout=30)
+        checar(not perdedora.is_alive(),
+               "a segunda invocacao terminou sozinha, sem esperar a primeira")
+
+        # A prova central do P0.5, e ela e sobre a PASTA: a perdedora ja
+        # passou pelo proprio `finally` neste ponto. Se ele nao fosse
+        # condicionado ao lease, o material da vencedora ja teria sido
+        # apagado — e a vencedora, ainda dentro da IA, so descobriria isso ao
+        # tentar ler o pacote de novo.
+        checar(os.path.isdir(pasta),
+               "e a pasta de trabalho da VENCEDORA continua intacta — a "
+               "perdedora nao apagou o material de quem esta trabalhando",
+               f"{pasta} existe={os.path.isdir(pasta)}")
+
+        recusadas = [r for r in resultados
+                     if isinstance(r, dict) and r.get("execucao_recusada")]
+        checar(len(recusadas) == 1,
+               "exatamente UMA invocacao foi recusada pelo lease",
+               str(resultados)[:300])
+
+        with trava:
+            antes_de_soltar = list(chamadas_ia)
+        checar(len(antes_de_soltar) == 1,
+               "e a IA foi chamada por UMA execucao so — a recusada nao "
+               "chega a primeira chamada paga",
+               f"chamadas={antes_de_soltar}")
+
+        pode_seguir.set()
+        vencedora.join(timeout=60)
+        checar(not vencedora.is_alive(), "a vencedora concluiu")
+    finally:
+        pode_seguir.set()
+        tasks.criar_provedor = criar_antes
+
+    # --- d. O lease e DEVOLVIDO no fim ------------------------------------
+    # Sem devolucao, uma revisao que falha no minuto 2 ficaria com o lease
+    # preso pelas 4 h do prazo, e uma retentativa legitima seria recusada.
+    sessao = SessionLocal()
+    try:
+        rev = sessao.get(RevisaoSCORM, rev_id)
+        checar(rev.processamento_token is None,
+               "terminada a execucao, o lease foi devolvido — retentativa "
+               "legitima nao espera o prazo vencer",
+               f"token={rev.processamento_token!r}")
+        checar(rev.status in (StatusRevisao.CONCLUIDO,
+                              StatusRevisao.CONCLUIDO_PARCIAL),
+               "e a revisao chegou a um desfecho normal",
+               f"status={rev.status.value}")
+    finally:
+        sessao.close()
+
+    checar(not os.path.isdir(pasta),
+           "a pasta de trabalho foi removida pela vencedora ao terminar "
+           "(RNF-006: conteudo de cliente nao fica residente)", pasta)
+
+
 def teste_aplicacao_unica(db, cli, tarefa_aplicar, usuario) -> None:
     """
     Secao 8 — M14: aplicacao unica, transicao atomica e guarda de redelivery.
@@ -2165,6 +2405,7 @@ def main() -> int:
         teste_parcial_continua_parcial(db, cli, tarefa_aplicar)
         teste_barreira_de_massa(db, cli, projeto, dubla, tarefa_aplicar)
         teste_registro_visual_no_worker(db, cli, projeto)
+        teste_execucao_unica(db, cli, projeto)
 
         teste_sem_achado(db, cli, projeto)
         teste_todos_os_lotes_perdidos(db, cli, projeto)

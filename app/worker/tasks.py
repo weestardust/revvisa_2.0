@@ -94,6 +94,7 @@ from app.core.progresso import (
 )
 from app.services import andragogia as svc_andragogia
 from app.services import config_ia as svc_config_ia
+from app.services import execucao as svc_execucao
 from app.services import ia as svc_ia
 from app.services import integridade as svc_integridade
 from app.services import imagem as svc_imagem
@@ -3168,6 +3169,10 @@ def processar_scorm_task(self, tarefa_id: int) -> dict:
 
     db = SessionLocal()
     revisao: RevisaoSCORM | None = None
+    # P0.5: preenchido SO se esta invocacao reivindicar a execucao. E o
+    # que autoriza o `finally` a apagar a pasta de trabalho — sem ele,
+    # quem perdeu a corrida destruiria o material de quem ganhou.
+    lease: str | None = None
     # Pasta de trabalho exclusiva desta tarefa — id na raiz configurada.
     pasta_extracao = os.path.join(SCORM_TEMP_DIR, f"extract_{tarefa_id}")
 
@@ -3195,6 +3200,32 @@ def processar_scorm_task(self, tarefa_id: int) -> dict:
                 "revisao_id": tarefa_id,
                 "status": revisao.status.value,
                 "redelivery_ignorado": True,
+            }
+
+        # P0.5: reivindicacao ATOMICA da execucao, com prazo.
+        #
+        # Ate aqui a unica guarda era o `if status` logo acima — uma leitura.
+        # Duas entregas concorrentes da mesma tarefa liam o mesmo valor
+        # nao-terminal, as duas seguiam, e as duas pagavam IA sobre a mesma
+        # revisao usando a MESMA pasta `extract_<id>`.
+        #
+        # Vem DEPOIS da guarda de redelivery de proposito: revisao ja
+        # concluida nao deve nem tomar lease para devolve-lo em seguida.
+        # E vem ANTES de tudo que gasta ou escreve — a primeira chamada de
+        # IA esta a dezenas de linhas daqui, e quem nao reivindicou nao
+        # chega la.
+        lease = svc_execucao.reivindicar(db, tarefa_id)
+        if lease is None:
+            # Nao mexer em NADA: nem status (a execucao viva e quem manda
+            # nele), nem pasta de trabalho, nem detalhe de progresso, nem
+            # pedido de cancelamento. Sair por aqui, antes do bloco cujo
+            # `finally` limpa, e o que impede a invocacao perdedora de
+            # sabotar a vencedora. O `finally` abaixo ainda roda — e por
+            # isso ele confere `lease` antes de apagar qualquer coisa.
+            return {
+                "revisao_id": tarefa_id,
+                "status": revisao.status.value,
+                "execucao_recusada": True,
             }
 
         # ANTES de mexer no status. Uma revisao cancelada enquanto esperava na
@@ -3811,18 +3842,35 @@ def processar_scorm_task(self, tarefa_id: int) -> dict:
 
     finally:
         # ------------------------------------------------------ 8. Limpeza
-        # A pasta extraida SEMPRE e removida (sucesso ou falha) — conteudo
-        # do cliente nao pode ficar residente em disco (RNF-006).
-        # O .zip original permanece: o RF-035 precisa dele para gerar a copia
-        # revisada. A retencao e feita pelo job `scripts/limpeza.py`.
-        shutil.rmtree(pasta_extracao, ignore_errors=True)
-        # Detalhe de progresso removido tambem em caso de falha, para a tela
-        # nao ficar exibindo "Analisando lote 3 de 12" de uma revisao morta.
-        limpar_detalhe(tarefa_id)
-        # O pedido de cancelamento tem TTL de horas. Sem esta limpeza, um
-        # pedido nao consumido sobreviveria a tarefa e abortaria por engano
-        # qualquer reprocessamento desta mesma revisao.
-        limpar_cancelamento(tarefa_id)
+        #
+        # TUDO aqui e condicionado ao lease (P0.5), e essa condicao e o
+        # centro da protecao — nao um detalhe dela. A invocacao que
+        # PERDEU a reivindicacao passa por este bloco na saida, e as tres
+        # limpezas abaixo sao destrutivas para a execucao viva: apagam a
+        # pasta que ela esta lendo, o progresso que ela publica e o
+        # pedido de cancelamento que ela ainda vai consumir. Sem esta
+        # guarda, a segunda entrega deixaria de duplicar o custo e
+        # passaria a SABOTAR a primeira — troca ruim.
+        if lease is not None:
+            # A pasta extraida SEMPRE e removida (sucesso ou falha) —
+            # conteudo do cliente nao pode ficar residente em disco
+            # (RNF-006). O .zip original permanece: o RF-035 precisa dele
+            # para gerar a copia revisada. A retencao e feita pelo job
+            # `scripts/limpeza.py`.
+            shutil.rmtree(pasta_extracao, ignore_errors=True)
+            # Detalhe de progresso removido tambem em caso de falha, para
+            # a tela nao ficar exibindo "Analisando lote 3 de 12" de uma
+            # revisao morta.
+            limpar_detalhe(tarefa_id)
+            # O pedido de cancelamento tem TTL de horas. Sem esta limpeza,
+            # um pedido nao consumido sobreviveria a tarefa e abortaria
+            # por engano qualquer reprocessamento desta mesma revisao.
+            limpar_cancelamento(tarefa_id)
+            # Devolve a execucao. Condicionada ao token: se o lease ja
+            # tinha expirado e outra invocacao o tomou, esta NAO apaga o
+            # lease dela. Falhar aqui nao levanta — o lease expira
+            # sozinho, que e a diferenca entre lease e cadeado.
+            svc_execucao.liberar(db, tarefa_id, lease)
         db.close()
 
 
