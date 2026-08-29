@@ -4003,6 +4003,39 @@ def aplicar_ajustes_task(self, revisao_id: int, terminal_origem: str | None = No
             )
         return {"revisao_id": revisao_id, "status": "recusado", "erro": str(e)}
 
+    except ErroProcessamento as e:
+        # Erro de NEGOCIO na aplicacao — hoje, na pratica, um so: o
+        # material enviado nao esta mais no disco (a retencao apagou o
+        # upload antes de o revisor terminar a triagem; em producao a
+        # retencao e de 24 h, entao isto acontece de verdade).
+        #
+        # Sem este bloco a excecao caia no `except Exception` abaixo, e a
+        # tela recebia 'Falha inesperada ao gerar o pacote' — que soa como
+        # defeito nosso e nao diz o que fazer — no lugar da frase que a
+        # propria excecao ja carrega: 'o material nao esta mais no
+        # servidor... envie o material novamente'. A causa existia e era
+        # ENGOLIDA por um except largo, que e a familia de 2026-08-01 e a
+        # mesma forma do OBS-1. Achado pela secao P0.7c do `testar_e2e`.
+        #
+        # Nao re-levanta, pelo mesmo motivo do bloco equivalente no
+        # processamento: falha de validacao e resultado esperado do
+        # dominio, nao um crash. E o desfecho volta ao terminal DE ORIGEM
+        # (decisao B) — o relatorio continua valido, so o pacote nao saiu.
+        logger.warning("Revisao %s: pacote nao gerado — %s", revisao_id, e)
+        if revisao is not None:
+            db.rollback()
+            revisao = db.get(RevisaoSCORM, revisao_id)
+            svc_transicao.transicionar(
+                db, revisao, final_de_volta,
+                valores={
+                    "caminho_pacote_revisado": None,
+                    "resumo_aplicacao": json.dumps(
+                        {"erro": str(e)}, ensure_ascii=False
+                    ),
+                },
+            )
+        return {"revisao_id": revisao_id, "status": "recusado", "erro": str(e)}
+
     except Exception:
         logger.exception("Erro inesperado ao gerar o pacote da revisao %s.", revisao_id)
         if revisao is not None:

@@ -1897,6 +1897,437 @@ def teste_registro_visual_no_worker(db, cli, projeto) -> None:
 # ---------------------------------------------------------------------------
 # P0.5. Execucao unica da mesma revisao (lease com prazo)
 # ---------------------------------------------------------------------------
+def montar_scorm(caminho: str) -> None:
+    """
+    Pacote SCORM minimo: manifesto + duas telas HTML com o defeito.
+
+    E o formato ORIGINAL do produto e o unico dos quatro aceitos que o
+    `testar_e2e` nao atravessava — o caminho mais antigo do sistema era o
+    menos coberto de ponta a ponta (P0.7).
+
+    O manifesto e o que separa SCORM de "zip com html": `_validar_zip` o
+    exige, e ele entra aqui como arquivo de verdade em vez de dublê, porque
+    e por ele que a deteccao de formato decide.
+    """
+    with zipfile.ZipFile(caminho, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr(
+            "imsmanifest.xml",
+            '<?xml version="1.0"?><manifest identifier="curso-e2e" '
+            'version="1.2"><organizations/><resources><resource '
+            'identifier="R1" href="tela1.html"/></resources></manifest>',
+        )
+        zf.writestr(
+            "tela1.html",
+            "<!doctype html><html lang=\"pt-BR\"><head><title>Tela 1</title>"
+            "</head><body><h1>Bem-vindo ao curso</h1>"
+            f"<p>Damos {ERRADO} ao modulo anterior.</p></body></html>",
+        )
+        zf.writestr(
+            "tela2.html",
+            "<!doctype html><html lang=\"pt-BR\"><head><title>Tela 2</title>"
+            "</head><body><p>Uma boa " + ORTO_ERRADO + " para a proxima tela."
+            "</p></body></html>",
+        )
+        # Testemunha: arquivo que a remontagem nao pode alterar.
+        zf.writestr("assets/leia-me.txt", "testemunha")
+
+
+# ---------------------------------------------------------------------------
+# P0.7a. SCORM: o formato original, de ponta a ponta
+# ---------------------------------------------------------------------------
+def teste_scorm(db, cli, projeto, dubla, tarefa_processar, tarefa_aplicar) -> None:
+    """SCORM/HTML: upload -> worker -> triagem -> pacote -> conferencia."""
+    secao("P0.7a. SCORM/HTML: o caminho completo no formato original")
+
+    caminho = os.path.join(_TMP, "curso.zip")
+    montar_scorm(caminho)
+
+    codigo, corpo = revisar(cli, projeto.id, caminho, "application/zip")
+    if not checar(codigo == 202, "upload de SCORM aceito", f"{codigo}: {corpo}"):
+        return
+    rev_id = corpo.get("revisao_id") or corpo.get("id")
+    if not checar(bool(rev_id), "a resposta traz o id da revisao", str(corpo)):
+        return
+
+    db.expire_all()
+    rev = db.get(RevisaoSCORM, rev_id)
+    if not checar(rev is not None and rev.status == StatusRevisao.CONCLUIDO,
+                  "a revisao de SCORM concluiu",
+                  f"status={rev.status.value if rev else None} "
+                  f"erro={rev.erro if rev else None} "
+                  f"{tarefa_processar.ultimo_erro()[:400]}"):
+        return
+
+    itens = [a for a in rev.apontamentos]
+    checar(bool(itens), "o SCORM produziu apontamentos", f"{len(itens)}")
+    arquivos = {a.arquivo for a in itens}
+    checar(any(a.endswith(".html") for a in arquivos),
+           "e eles apontam para os HTML do pacote, nao para o manifesto",
+           str(arquivos))
+
+    # Triagem pelo MESMO caminho do revisor: lote para o que a politica
+    # permite, individual para o resto (o auxiliar do P0.1).
+    aceitar_todos(cli, rev_id, [a.id for a in itens])
+    db.expire_all()
+    aceitos = [a for a in db.get(RevisaoSCORM, rev_id).apontamentos
+               if a.status == StatusApontamento.ACEITO]
+    if not checar(bool(aceitos),
+                  "a triagem aceitou apontamentos do SCORM",
+                  f"{len(aceitos)} de {len(itens)}"):
+        return
+    r = cli.post(f"/api/v1/revisoes/{rev_id}/aplicar")
+    if not checar(r.status_code == 202, "aplicacao aceita",
+                  f"{r.status_code}: {r.text}"):
+        return
+
+    db.expire_all()
+    rev = db.get(RevisaoSCORM, rev_id)
+    if not checar(bool(rev.caminho_pacote_revisado),
+                  "o pacote revisado foi gerado",
+                  f"status={rev.status.value} erro={rev.erro} "
+                  f"{tarefa_aplicar.ultimo_erro()[:400]}"):
+        return
+
+    r = cli.get(f"/api/v1/revisoes/{rev_id}/pacote")
+    if not checar(r.status_code == 200, "download autorizado",
+                  f"{r.status_code}"):
+        return
+
+    entregue = os.path.join(_TMP, "curso-revisado.zip")
+    with open(entregue, "wb") as f:
+        f.write(r.content)
+    checar(zipfile.is_zipfile(entregue),
+           "o arquivo entregue continua sendo um zip valido")
+    with zipfile.ZipFile(entregue) as zf:
+        nomes = set(zf.namelist())
+        tela1 = zf.read("tela1.html").decode("utf-8")
+        testemunha = zf.read("assets/leia-me.txt").decode("utf-8")
+        manifesto = zf.read("imsmanifest.xml").decode("utf-8")
+    checar("imsmanifest.xml" in nomes and "assets/leia-me.txt" in nomes,
+           "o pacote entregue preserva manifesto e demais membros",
+           str(sorted(nomes)))
+    checar(CERTO in tela1 and ERRADO not in tela1,
+           "a correcao FOI escrita no HTML entregue",
+           tela1[:200])
+    checar(testemunha == "testemunha",
+           "e o arquivo que ninguem corrigiu ficou intacto", testemunha)
+    checar("curso-e2e" in manifesto,
+           "o manifesto nao foi reescrito", manifesto[:120])
+
+
+# ---------------------------------------------------------------------------
+# P0.7b. Cancelamento no meio: o custo para de verdade
+# ---------------------------------------------------------------------------
+def teste_cancelamento(db, cli, projeto) -> None:
+    """
+    Cancelar durante o processamento interrompe os lotes SEGUINTES.
+
+    O cancelamento e cooperativo: a API grava `Falha` e o worker checa nas
+    fronteiras de lote. O que precisa de prova nao e o rotulo na tela — e que
+    o lote 2 NAO foi enviado a IA. Um cancelamento que so pinta a tela de
+    vermelho e continua pagando e pior que nenhum, porque afirma uma economia
+    que nao aconteceu.
+
+    E o pedido no Redis e DESLIGADO de proposito (`cancelamento_pedido`
+    dublado para sempre False), que e o mundo depois de um restart do
+    Redis: a chave tem TTL de 6 h e some. Nesse mundo so a leitura do
+    BANCO no checkpoint pode parar os lotes seguintes — a protecao do
+    M17. Sem o dublê a secao ficava verde pelo Redis da maquina de quem
+    roda, e desligar a leitura do banco nao a deixava vermelha (medido).
+    """
+    secao("P0.7b. Cancelamento no meio: os lotes seguintes nao sao pagos")
+
+    guardado = os.environ.get("IA_TAMANHO_LOTE")
+    lotes_vistos: list[int] = []
+
+    class DublaQueCancela(ProvedorDubla):
+        """Pede o cancelamento de dentro do primeiro lote."""
+
+        def __init__(self) -> None:
+            super().__init__()
+            self.revisao_id: int | None = None
+
+        def revisar_lote(self, system_prompt, lote, numero_lote):
+            lotes_vistos.append(numero_lote)
+            if len(lotes_vistos) == 1 and self.revisao_id:
+                r = cli.post(f"/api/v1/revisoes/{self.revisao_id}/cancelar")
+                checar(r.status_code == 200,
+                       "o cancelamento foi aceito com a revisao em andamento",
+                       f"{r.status_code}: {r.text[:200]}")
+            return super().revisar_lote(system_prompt, lote, numero_lote)
+
+    dubla = DublaQueCancela()
+    criar_antes = tasks.criar_provedor
+    tasks.criar_provedor = lambda *a, **k: dubla
+    # O Redis desta maquina existe e responde. Sem desliga-lo, quem
+    # interrompe e o pedido no Redis, e a secao passaria a medir o
+    # caminho rapido em vez do duravel.
+    pedido_antes = tasks.cancelamento_pedido
+    tasks.cancelamento_pedido = lambda _id: False
+
+    # Lote de 1 fragmento para haver MAIS DE UM lote — sem isso nao existe
+    # "lote seguinte" e a secao nao mede nada.
+    os.environ["IA_TAMANHO_LOTE"] = "1"
+    try:
+        caminho = os.path.join(_TMP, "cancelar.srt")
+        with open(caminho, "wb") as f:
+            f.write(b"1\r\n00:00:01,000 --> 00:00:03,000\r\n"
+                    b"Damos concinuacao ao primeiro bloco.\r\n"
+                    b"\r\n2\r\n00:00:04,000 --> 00:00:06,000\r\n"
+                    b"Damos concinuacao ao segundo bloco.\r\n"
+                    b"\r\n3\r\n00:00:07,000 --> 00:00:09,000\r\n"
+                    b"Damos concinuacao ao terceiro bloco.\r\n")
+
+        # O id precisa existir ANTES de o worker rodar, e o upload roda o
+        # worker em processo. Entao a revisao e criada com o enfileiramento
+        # anotado, e a tarefa e disparada a mao depois.
+        class Anotador:
+            def __init__(self) -> None:
+                self.chamadas: list = []
+
+            def delay(self, *args, **kwargs):
+                self.chamadas.append(args)
+
+        anotador = Anotador()
+        anterior = router_upload.processar_scorm_task
+        router_upload.processar_scorm_task = anotador
+        try:
+            codigo, corpo = revisar(cli, projeto.id, caminho, "text/plain")
+            if not checar(codigo == 202, "upload aceito", f"{codigo}: {corpo}"):
+                return
+        finally:
+            router_upload.processar_scorm_task = anterior
+
+        rev_id = (
+            db.query(RevisaoSCORM).order_by(RevisaoSCORM.id.desc()).first().id
+        )
+        dubla.revisao_id = rev_id
+        tasks.processar_scorm_task.apply(args=(rev_id,))
+
+        db.expire_all()
+        rev = db.get(RevisaoSCORM, rev_id)
+        checar(rev.status == StatusRevisao.FALHA,
+               "a revisao cancelada termina em Falha, nao em Concluido",
+               f"status={rev.status.value}")
+        checar(bool(rev.erro) and "cancel" in (rev.erro or "").lower(),
+               "e o motivo na tela diz CANCELAMENTO, nao 'algo deu errado' — "
+               "quem pediu para parar nao pode receber cara de defeito",
+               f"erro={rev.erro!r}")
+        checar(tasks.cancelamento_pedido(rev_id) is False,
+               "o pedido no Redis esta DESLIGADO nesta secao: o que "
+               "interrompeu foi a leitura do banco (M17), nao o "
+               "caminho rapido")
+        checar(len(lotes_vistos) == 1,
+               "so o lote em curso foi enviado a IA; os seguintes nao foram "
+               "pagos — a interrupcao e de CUSTO, nao de rotulo",
+               f"lotes={lotes_vistos}")
+
+        # O lease tambem tem de voltar: revisao cancelada nao pode ficar com
+        # a execucao presa pelas 4 h do prazo.
+        checar(rev.processamento_token is None,
+               "e o lease de execucao foi devolvido no cancelamento (P0.5)",
+               f"token={rev.processamento_token!r}")
+
+        r = cli.post(f"/api/v1/revisoes/{rev_id}/cancelar")
+        checar(r.status_code == 409,
+               "cancelar de novo, ja terminada, recebe 409 em vez de mexer "
+               "num estado terminal", f"{r.status_code}")
+    finally:
+        tasks.criar_provedor = criar_antes
+        tasks.cancelamento_pedido = pedido_antes
+        if guardado is None:
+            os.environ.pop("IA_TAMANHO_LOTE", None)
+        else:
+            os.environ["IA_TAMANHO_LOTE"] = guardado
+
+
+# ---------------------------------------------------------------------------
+# P0.7c. Original ausente na hora de aplicar
+# ---------------------------------------------------------------------------
+def teste_original_ausente(db, cli, projeto, tarefa_aplicar) -> None:
+    """
+    O arquivo enviado sumiu do disco: a aplicacao recusa com motivo.
+
+    Acontece de verdade — a retencao apaga o upload (24 h em producao) antes
+    de o revisor terminar a triagem, e o OPS-7 registra 41 de 41 revisoes que
+    perderam o material por o `SCORM_TEMP_DIR` cair na pasta temporaria do
+    Windows. O que nao pode acontecer e a revisao ficar presa em
+    `Aplicando Ajustes` para sempre, nem a tela dizer "erro inesperado".
+    """
+    secao("P0.7c. Original ausente: a aplicacao recusa sem prender a revisao")
+
+    # A revisao precisa ter apontamento ACEITO — senao o endpoint recusa
+    # por 'nenhum apontamento aprovado' e a secao mediria outra coisa,
+    # ficando verde sem nunca chegar ao caminho do original ausente.
+    rev = None
+    candidatas = (
+        db.query(RevisaoSCORM)
+        .filter(RevisaoSCORM.status == StatusRevisao.CONCLUIDO)
+        .order_by(RevisaoSCORM.id.desc())
+        .all()
+    )
+    for candidata in candidatas:
+        if any(a.status == StatusApontamento.ACEITO
+               for a in candidata.apontamentos):
+            rev = candidata
+            break
+    if not checar(rev is not None,
+                  "ha revisao concluida COM ajuste aceito para exercitar",
+                  f"{len(candidatas)} concluida(s) examinada(s)"):
+        return
+    rev_id = rev.id
+    origem = rev.caminho_arquivo_temp
+
+    # Some com o original, como a retencao faria.
+    guardado = origem + ".guardado"
+    if os.path.exists(origem):
+        shutil.move(origem, guardado)
+    checar(not os.path.exists(origem),
+           "o arquivo enviado nao esta mais no disco", origem)
+
+    try:
+        r = cli.post(f"/api/v1/revisoes/{rev_id}/aplicar")
+        checar(r.status_code < 500,
+               "o pedido de aplicar NAO devolve 5xx — material expirado e "
+               "desfecho previsto, nao defeito nosso",
+               f"{r.status_code}: {r.text[:200]}")
+
+        db.expire_all()
+        rev = db.get(RevisaoSCORM, rev_id)
+        checar(rev.status != StatusRevisao.APLICANDO_AJUSTES,
+               "e a revisao NAO fica presa em 'Aplicando Ajustes'",
+               f"status={rev.status.value}")
+        resumo = json.loads(rev.resumo_aplicacao or "{}")
+        motivo = str(resumo.get("erro") or rev.erro or "")
+        checar(bool(motivo),
+               "com o motivo registrado para a tela",
+               f"status={rev.status.value} resumo={rev.resumo_aplicacao!r} "
+               f"{tarefa_aplicar.ultimo_erro()[:300]}")
+        # A parte que importa, e a que estava quebrada: o motivo tem de
+        # ser o ACIONAVEL. 'Falha inesperada ao gerar o pacote' e
+        # tecnicamente um motivo, soa como defeito nosso e nao diz o que
+        # fazer — e era o que a tela recebia, porque a excecao de
+        # negocio caia no `except Exception`.
+        checar("inesperada" not in motivo.lower(),
+               "e ele NAO e o generico 'falha inesperada' — a causa de "
+               "negocio nao pode ser engolida pelo except largo",
+               motivo[:200])
+        checar("envie o material novamente" in motivo.lower(),
+               "a frase diz o que a pessoa pode FAZER (reenviar o "
+               "material), em vez de mandar procurar o log",
+               motivo[:200])
+        checar(rev.caminho_pacote_revisado is None,
+               "e nenhum caminho de pacote e gravado — nao ha pacote, e "
+               "afirmar que ha daria 404 no download sem explicacao",
+               f"{rev.caminho_pacote_revisado!r}")
+        checar(rev.processamento_token is None,
+               "e sem lease de execucao preso", f"{rev.processamento_token!r}")
+    finally:
+        if os.path.exists(guardado):
+            shutil.move(guardado, origem)
+
+
+# ---------------------------------------------------------------------------
+# P0.7d. Autorizacao entre projetos
+# ---------------------------------------------------------------------------
+def teste_autorizacao_entre_projetos(db, cli, projeto) -> None:
+    """
+    Revisao de projeto a que o usuario nao esta vinculado e INVISIVEL.
+
+    O acesso e concedido pelo PROJETO (RF-040), e o usuario deste arnes e
+    `DI`, nao AdminGlobal — entao a regra vale para ele. Vale a pena provar
+    isto no E2E e nao so no `testar_auth` porque a pergunta e sobre um objeto
+    que atravessa upload, listagem, relatorio e download: proteger a
+    listagem e esquecer o download entrega o pacote do cliente errado.
+    """
+    secao("P0.7d. Autorizacao entre projetos: o que nao e seu nao aparece")
+
+    outro_cliente = Cliente(nome="Cliente de Outro Time", is_active=True)
+    db.add(outro_cliente)
+    db.commit()
+    outro = ProjetoCurso(
+        cliente_id=outro_cliente.id, nome="Projeto Alheio", is_active=True
+    )
+    db.add(outro)
+    db.commit()
+
+    # 1. Enviar PARA o projeto alheio tem de ser recusado na porta.
+    caminho = os.path.join(_TMP, "alheio.srt")
+    with open(caminho, "wb") as f:
+        f.write(b"1\r\n00:00:01,000 --> 00:00:03,000\r\nTexto alheio.\r\n")
+    codigo, corpo = revisar(cli, outro.id, caminho, "text/plain")
+    checar(codigo in (403, 404),
+           "upload para projeto sem vinculo e recusado (403/404), e nao "
+           "aceito para so depois sumir da lista",
+           f"{codigo}: {str(corpo)[:200]}")
+
+    # 2. Uma revisao que JA exista no projeto alheio nao pode ser alcancada
+    #    por nenhuma das rotas que entregam conteudo.
+    # O pacote precisa EXISTIR no disco. Sem isso `/pacote` devolve 404
+    # por falta de arquivo, e a verificacao ficaria verde mesmo com a
+    # autorizacao removida — medido por mutacao.
+    pacote_alheio = os.path.join(_TMP, "pacote-do-outro-time.zip")
+    with zipfile.ZipFile(pacote_alheio, "w") as zf:
+        zf.writestr("segredo.txt", "curso de outro cliente")
+    alheia = RevisaoSCORM(
+        usuario_id=db.query(Usuario).first().id,
+        projeto_id=outro.id,
+        nome_arquivo_original="curso-do-outro-time.zip",
+        caminho_arquivo_temp=pacote_alheio,
+        caminho_pacote_revisado=pacote_alheio,
+        status=StatusRevisao.CONCLUIDO,
+    )
+    db.add(alheia)
+    db.commit()
+    alheia_id = alheia.id
+
+    # As rotas sao as REAIS, conferidas no roteador. Inventar caminho
+    # aqui deixaria a secao verde por 404 de rota inexistente, sem
+    # nunca ter passado pela autorizacao — o verde mais caro que existe.
+    for rota, descricao in (
+        (f"/api/v1/revisoes/{alheia_id}/status", "status"),
+        (f"/api/v1/revisoes/{alheia_id}/apontamentos", "apontamentos"),
+        (f"/api/v1/revisoes/{alheia_id}/exportar", "exportar (XLSX)"),
+        (f"/api/v1/revisoes/{alheia_id}/pacote", "download do pacote"),
+        # `/captura` fica FORA por decisao: exercita-la exigiria montar
+        # container com imagem e `captura_ref` registrada, e sem isso ela
+        # recusaria por recurso inexistente — verde sem provar nada. Ela
+        # passa pelo mesmo `validar_acesso_revisao` das cinco acima.
+    ):
+        r = cli.get(rota)
+        checar(r.status_code in (403, 404),
+               f"a rota de {descricao} recusa revisao de projeto alheio",
+               f"{rota} -> {r.status_code}")
+
+    # Testemunha: as mesmas rotas, na revisao PROPRIA, respondem. Sem
+    # isto, um roteador quebrado (ou um prefixo trocado) deixaria o
+    # bloco acima inteiro verde afirmando protecao que nao existe.
+    propria = (
+        db.query(RevisaoSCORM)
+        .filter(RevisaoSCORM.projeto_id == projeto.id)
+        .order_by(RevisaoSCORM.id.desc())
+        .first()
+    )
+    if propria is not None:
+        r = cli.get(f"/api/v1/revisoes/{propria.id}/status")
+        checar(r.status_code == 200,
+               "e a MESMA rota, na revisao propria, responde 200 — a "
+               "recusa acima e da autorizacao, nao de rota inexistente",
+               f"{r.status_code}")
+
+    r = cli.post(f"/api/v1/revisoes/{alheia_id}/aplicar")
+    checar(r.status_code in (403, 404),
+           "e aplicar ajustes em revisao alheia tambem e recusado",
+           f"{r.status_code}: {r.text[:160]}")
+
+    r = cli.get("/api/v1/revisoes")
+    if r.status_code == 200:
+        ids = {item.get("id") for item in r.json()}
+        checar(alheia_id not in ids,
+               "e ela nao aparece na lista de revisoes recentes",
+               f"ids={sorted(i for i in ids if i)}")
+
+
 def teste_execucao_unica(db, cli, projeto) -> None:
     """
     Duas invocacoes da MESMA tarefa: uma processa, a outra desiste sem estragar.
@@ -2406,6 +2837,13 @@ def main() -> int:
         teste_barreira_de_massa(db, cli, projeto, dubla, tarefa_aplicar)
         teste_registro_visual_no_worker(db, cli, projeto)
         teste_execucao_unica(db, cli, projeto)
+        dubla_scorm = ProvedorDubla()
+        tasks.criar_provedor = lambda *a, **k: dubla_scorm
+        teste_scorm(db, cli, projeto, dubla_scorm, tarefa_processar,
+                    tarefa_aplicar)
+        teste_cancelamento(db, cli, projeto)
+        teste_original_ausente(db, cli, projeto, tarefa_aplicar)
+        teste_autorizacao_entre_projetos(db, cli, projeto)
 
         teste_sem_achado(db, cli, projeto)
         teste_todos_os_lotes_perdidos(db, cli, projeto)
