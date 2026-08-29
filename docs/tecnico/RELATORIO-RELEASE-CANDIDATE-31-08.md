@@ -12,10 +12,29 @@
 
 Os sete P0 estão fechados e os quatro P1 também. O que impede o GO pleno não é
 deste ciclo e o próprio pedido o nomeia: o token de autenticação vive no
-`localStorage`, não há revogação de sessão, e o sistema nasce exposto. Um token
-roubado vale até expirar e não há como invalidá-lo antes disso. Reescrever
-autenticação às pressas, sem teste completo, trocaria um risco conhecido e
-contido por um desconhecido — e o pedido proíbe isso pelo nome.
+`localStorage` e o sistema nasce exposto. Reescrever autenticação às pressas,
+sem teste completo, trocaria um risco conhecido e contido por um desconhecido —
+e o pedido proíbe isso pelo nome.
+
+**Correção a uma frase da primeira versão deste relatório** (2026-08-28, depois
+da entrega, a pedido do responsável): eu escrevi *"não há revogação de sessão"*
+e isso está **incompleto** — o efeito é fazer o risco parecer maior do que é.
+
+**Desativar o usuário tem efeito imediato.** O `Usuario` é relido do banco a
+cada requisição e `is_active` é checado ali
+([dependencies.py:98](../../app/api/dependencies.py)): um JWT
+criptograficamente válido para de servir na requisição seguinte, devolvendo
+403. O token dura **60 minutos** ([security.py:55](../../app/core/security.py)).
+
+Então o pior caso de um token vazado é 60 minutos — ou **zero**, se a conta for
+desativada, o que é mais rápido que esperar o vencimento. O que **não** existe é
+invalidar um token específico sem mexer na conta.
+
+**A alavanca existe; o que falta é saber que precisa puxá-la.** É por isso que
+o veredito continua sendo piloto controlado e não muda para GO pleno: o grupo
+pequeno e conhecido não compra uma defesa técnica melhor, compra **detecção**.
+O desenho operacional disso está no
+[PILOTO-CONTROLADO-31-08.md](../produto/PILOTO-CONTROLADO-31-08.md).
 
 **Se o diretor exigir acesso público irrestrito na segunda-feira, autenticação
 segura passa a ser bloqueador e o lançamento precisa ser adiado.** Para um
@@ -266,8 +285,10 @@ colunas das três migrações deste ciclo, como estava.
 
 ## 9. Riscos ainda abertos
 
-1. **Autenticação** (§1) — token em `localStorage`, sem revogação de sessão. É
-   o que separa GO pleno de GO para piloto.
+1. **Autenticação** (§1) — token em `localStorage`; não há como invalidar um
+   token específico, embora **desativar a conta funcione e seja imediato**. É o
+   que separa GO pleno de GO para piloto, e o que o contém é detecção, não
+   mecanismo.
 2. **Conflito de âncoras e conteúdo divergente** não cobertos pelo E2E (§4).
 3. **Pool `solo` e os time limits inertes** (§4, P0.5) — declarado, risco nulo
    na configuração de piloto.

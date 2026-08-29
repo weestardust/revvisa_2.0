@@ -29,6 +29,121 @@ link chegou a ser escrita**.
 
 Decisões e medições de cada fase em `docs/requisitos/REQUISITOS-v2.0.md`.
 
+## O release candidate de 31/08: sete P0, quatro P1, e o achado mais grave num documento (✅ 2026-08-28)
+
+Ciclo pedido pelo responsável e registrado verbatim no
+[PEDIDO-RELEASE-CANDIDATE-31-08.md](docs/tecnico/PEDIDO-RELEASE-CANDIDATE-31-08.md),
+com análise prévia contra o código (a
+[ANALISE](docs/tecnico/ANALISE-DO-PEDIDO-RELEASE-31-08.md) confirmou os sete
+diagnósticos e achou dois **subestimados**). Branch **`rc-31-08`**, HEAD
+`67a1805`; **`master` continua em `e265bd1` e não tem uma linha de código deste
+ciclo** — o deploy sai de lá, então alguém precisa levar um ao outro antes de
+segunda. **Zero IA paga, zero segredo acessado, `scorm_review.db` byte a byte
+intocado. 77 mutações no ciclo, 77 acusadas.** Decisões na
+[v4.7](docs/requisitos/REQUISITOS-v4.7.md); entrega dos 18 itens no
+[relatório](docs/tecnico/RELATORIO-RELEASE-CANDIDATE-31-08.md); como operar a
+primeira semana no [piloto](docs/produto/PILOTO-CONTROLADO-31-08.md).
+
+**Veredito: GO apenas para piloto controlado.** E a frase que eu escrevi
+primeiro — *"não há revogação de sessão"* — estava **incompleta**, de um jeito
+que fazia o risco parecer maior: **desativar o usuário tem efeito imediato**
+(`dependencies.py:98` relê o `Usuario` do banco a cada requisição e checa
+`is_active`; JWT válido passa a devolver 403). Com token de 60 min, o pior caso
+de vazamento é 60 min — ou zero, desativando a conta. O que **não** existe é
+invalidar um token específico. **A alavanca existe; falta saber que precisa
+puxá-la** — e é isso que o grupo pequeno compra: detecção, não mecanismo.
+
+- **P0.5 — a única guarda era `if status`, uma LEITURA.** Duas entregas
+  concorrentes passavam e as duas pagavam IA. **O custo dobrado é a parte
+  visível e não é a cara:** as duas usam a MESMA pasta `extract_<id>`, e o
+  `finally` de qualquer uma faz `rmtree` no material da outra — deixar a
+  segunda "só gastar dinheiro" seria o desfecho BOM. Nasce
+  `app/services/execucao.py`: **LEASE, não cadeado** (cadeado sem prazo troca
+  "custo dobrado" por "revisão presa para sempre", que o pedido proíbe pelo
+  nome). **O prazo NÃO é renovado, e isso dispensou thread, sessão por batida e
+  contabilidade nova:** o hard do M16 (3 h 10) mata a tarefa ANTES de o lease
+  vencer (4 h), então lease expirado significa que quem o tomou morreu — sem
+  depender de heartbeat nem de Redis. A invariante `hard < TTL <= visibility`
+  está travada em teste, junto dos números do M16. **O lease não toca em
+  `status`** de propósito: revisão cancelada chega ao worker em `Falha`, e
+  `Falha -> Extraindo` é a regressão que o M17 proíbe. Migração
+  `a71f4d2c9e83`, testada em SQLite descartável (upgrade/downgrade/upgrade) e
+  contra **PostgreSQL 16 real** — onde o lease compara `timestamptz` com
+  datetime aware e decide por `rowcount`, as duas semânticas que mudam entre
+  motores. **Limite declarado:** no pool `solo` os time limits são inertes, e
+  uma tarefa pendurada pode passar das 4 h; risco nulo com um processo, escrito
+  no módulo em vez de omitido. A prova exigiu **abrir a janela** (a vencedora
+  fica presa no provedor até a perdedora terminar) — sem isso a asserção sobre
+  a pasta não distinguiria "não apagou" de "apagou depois".
+- **P0.7 — quatro cenários, um defeito real e TRÊS defeitos meus.** SCORM/HTML
+  (o formato original, que o E2E não atravessava), cancelamento, original
+  ausente e autorização entre projetos. **O defeito real:** a aplicação
+  levantava `ErroProcessamento` com a frase acionável *"envie o material
+  novamente"* e ela caía no `except Exception`, virando *"Falha inesperada"* —
+  a família de 2026-08-01, a forma do OBS-1, num caminho que acontece de
+  verdade (retenção de 24 h, triagem no dia seguinte). **Os três meus, todos
+  "verde por motivo errado", dois só visíveis por mutação:** a seção de
+  cancelamento afirmava testar o banco e era salva pelo **Redis desta
+  máquina** (desligar `_terminal_no_banco` deixava tudo verde); a de
+  autorização usava rotas **inexistentes** (`/download`, `/relatorio`), e 404
+  de rota não é 404 de permissão; e `/pacote` continuava verde com a
+  autorização removida porque recusava por *recurso* inexistente — a revisão
+  alheia ganhou um `.zip` de verdade e a `/captura` **saiu da lista**,
+  declarada como não coberta. **Ficam de fora, registrados como NÃO feitos:**
+  conflito de âncoras e conteúdo divergente.
+- **P1.3 — o número que eu escrevi "com folga" recusaria todo PPTX.** Medido
+  com DEFLATE real: bomba **1.028:1**, XML repetitivo (o miolo de PPTX/DOCX)
+  **396:1**, CSS 74:1. Meu limite de 200:1 barraria pacote legítimo com uma
+  frase sobre bomba de descompactação — o defeito oposto e mais caro. Ficou
+  800:1, **com a margem estreita declarada**: a razão não é a defesa
+  principal, é recusa barata do caso grosseiro. **Segundo defeito meu:** o piso
+  estava na coluna **comprimida**, que é justamente a que a bomba tem pequena —
+  a checagem era pulada no único caso que existe para pegar.
+- **P1.1 — a homônima que escondia a função sem chamador.**
+  `auditoria.limpar_expirados` (180 dias) tinha zero chamadores, e havia uma
+  **homônima em `scripts/limpeza.py`** que era chamada: procurar pelo nome
+  levava a concluir que a retenção rodava. Renomeada para
+  `limpar_revisoes_expiradas`. O teste prova o **elo** chamando o `main`, e
+  carrega uma **testemunha que é condição de segurança** — `main()` abre sessão
+  no banco REAL, e chamá-lo sem substituir isso apagaria auditoria de verdade.
+- **P1.2 — o teto era mensal, e mensal só age depois.** Ele não impede que UMA
+  revisão consuma o mês (aí bloqueia a segunda, tarde demais), e com a revisão
+  dupla o pior caso por revisão **dobrou** sem ninguém mexer em configuração.
+  `pior_caso_por_revisao()` deriva o teto dos limites configurados;
+  `configuracao_absurda()` compara com o mensal e o M19 recusa o boot fora de
+  dev. **Sem teto mensal a checagem fica calada** em vez de inventar orçamento.
+- **P1.4 — o achado mais grave do ciclo não estava no código.** O
+  `PEDIDO-DE-INFRAESTRUTURA.md` manda, **em segunda pessoa para quem provisiona
+  a VM**, fixar `CELERY_VISIBILITY_TIMEOUT` em 3 h e afirma `soft (2 h) < hard
+  (2 h 10) < visibility (3 h)`. Os três subiram 1 h em 28/08: **seguido ao pé
+  da letra hoje, aquele parágrafo põe o visibility ABAIXO do hard**. Corrigidas
+  também quatro famílias nos documentos vivos — "execução dupla" como pendência
+  nº 1 em três deles (entregue há uma semana), "45% … aceitar todos é um
+  clique" em quatro, retenção de auditoria "✅ implementado" em três, e o
+  `RESUMO-E-CUSTOS` (o material que SAI da casa) afirmando PPTX e análise
+  visual sem ressalva de formato. Nasce o
+  [CAPACIDADES-RELEASE-31-08.md](docs/produto/CAPACIDADES-RELEASE-31-08.md).
+
+**Cinco lições de método:** (1) **mutação separa teste de teatro, e três dos
+meus eram teatro** — a asserção passava por motivo diferente do que a descrição
+afirmava, e nenhum apareceria numa releitura. (2) **Número escrito "com folga"
+é chute**; medir custou dez linhas. (3) **A árvore tem arquivos CRLF e arquivos
+LF** — alvo na convenção errada dá zero ocorrências, e *mutação que não se
+aplica parece prova*; o arnês passou a detectar a quebra do arquivo. (4)
+**Substring de linha indentada casa a linha mais funda** (âncora de 8 espaços
+dentro da de 12). (5) **`git add <pasta>` é largo demais** — levou ao índice os
+dois `.pdf` sujos que não eram meus; conferir o `status` DEPOIS do `add`.
+
+**Fica aberto e é decisão do responsável:** nada deste ciclo rodou com IA real
+(inclusive a barreira de massa e o lease, que decidem o que é ESCRITO no
+arquivo do cliente); a revisão dupla segue sem medição do ganho; as **baselines
+expiram entre 30/08 e 11/09**, a primeira no dia do lançamento; e **o código
+está em `rc-31-08` enquanto o deploy sai de `master`**. Números:
+`testar_e2e` 173 → **233**, `testar_falhas` 223 → **234**, `testar_custos`
+58 → **72**, `testar_limpeza` 32 → **42**, `testar_postgres` 11 → **14**;
+41 de 41 scripts verdes, **2.684 verificações** (contagem não comparável com os
+2.027 anteriores — conjuntos de scripts diferentes, nenhum recontado).
+
 ## O gabarito do Santander: mandávamos pedaços de frase para a IA, e a revisão passou a ser dupla (✅ 2026-08-28)
 
 Pedido do responsável, com um gabarito real em mãos (`Santander/3929 - Onboarding

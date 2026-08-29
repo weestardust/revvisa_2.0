@@ -19,6 +19,7 @@ Comece por ele se a pergunta for *"como está isso hoje?"*.
 
 | Documento | Para quê |
 |---|---|
+| [PILOTO-CONTROLADO-31-08.md](produto/PILOTO-CONTROLADO-31-08.md) | **Como operar a primeira semana.** Por que o piloto e controlado (cada risco aberto tem uma contencao que so funciona com pouca gente e gente conhecida), quem entra, o que olhar todo dia, **como parar** e quando o piloto acaba — com criterios de saida e de aborto |
 | [CAPACIDADES-RELEASE-31-08.md](produto/CAPACIDADES-RELEASE-31-08.md) | **O que o sistema faz e o que NAO faz, em 2026-08-28.** Uma pergunta so, conferida contra o codigo e nao contra o backlog: implementado, beta, indisponivel, dependente de infraestrutura ou planejado. E a lista das afirmacoes que ele corrige nos outros documentos. **Quando divergir de outro documento sobre o estado de HOJE, vale este** |
 | [RELATORIO-EXECUTIVO.md](produto/RELATORIO-EXECUTIVO.md) | **Documento de apresentação à diretoria.** Medições de tempo, custo, qualidade da revisão e cobertura por ferramenta de autoria. É onde moram os **custos medidos por tipo de revisão** |
 | [RESUMO-E-CUSTOS.md](produto/RESUMO-E-CUSTOS.md) · [.html](produto/RESUMO-E-CUSTOS.html) · [.pdf](produto/RESUMO-E-CUSTOS.pdf) | Visão de negócio: como o sistema funciona, preços de tabela conferidos na fonte e modelo de cobrança dos fornecedores. O `.html` é a fonte do PDF — regere com `gerar-pdf.bat` |
