@@ -41,6 +41,7 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import select
 
 from app.db.database import SessionLocal
+from app.services import auditoria as svc_auditoria
 from app.db.models import RevisaoSCORM, StatusRevisao
 
 HORAS_RETENCAO_FALHA = int(os.getenv("RETENCAO_FALHA_HORAS", "24"))
@@ -135,7 +136,7 @@ def limpar_falhas(db, aplicar: bool) -> tuple[int, int]:
     return qtd, bytes_liberados
 
 
-def limpar_expirados(db, aplicar: bool) -> tuple[int, int]:
+def limpar_revisoes_expiradas(db, aplicar: bool) -> tuple[int, int]:
     """Politica 2: revisoes cujo relatorio expirou (RNF-009)."""
     revisoes = db.execute(
         select(RevisaoSCORM).where(RevisaoSCORM.data_expiracao.is_not(None))
@@ -176,8 +177,9 @@ def _revisoes_vivas(db) -> set[int]:
 
     Consulta simples e proposital: a alternativa seria filtrar por expiracao
     aqui, e ai duas politicas decidiriam a mesma coisa em lugares diferentes.
-    Quem apaga revisao expirada e `limpar_expirados`, que remove as capturas
-    junto. Enquanto a linha existir no banco, a pasta dela nao e orfa.
+    Quem apaga revisao expirada e `limpar_revisoes_expiradas`, que remove as
+    capturas junto. Enquanto a linha existir no banco, a pasta dela nao e
+    orfa.
     """
     from app.db.models import RevisaoSCORM     # noqa: PLC0415
 
@@ -214,8 +216,9 @@ def limpar_pastas_orfas(aplicar: bool, db=None) -> tuple[int, int]:
     O revisor abriria "ver a tela" e nao haveria print, sem nada explicando.
 
     Agora `capturas_<id>` so e removida quando a revisao `<id>` **nao existe
-    mais** no banco. Enquanto ela existir, quem apaga e `limpar_expirados`,
-    junto do relatorio a que a captura pertence.
+    mais** no banco. Enquanto ela existir, quem apaga e
+    `limpar_revisoes_expiradas`, junto do relatorio a que a captura
+    pertence.
     """
     if not os.path.isdir(SCORM_TEMP_DIR):
         return 0, 0
@@ -286,16 +289,34 @@ def main() -> None:
         print(f"   {q1} arquivo(s), {_mb(b1)}")
 
         print("\n2. Relatorios expirados (RNF-009)")
-        q2, b2 = limpar_expirados(db, args.aplicar)
+        q2, b2 = limpar_revisoes_expiradas(db, args.aplicar)
         print(f"   {q2} revisao(oes), {_mb(b2)}")
 
         print("\n3. Pastas de extracao orfas")
         q3, b3 = limpar_pastas_orfas(args.aplicar, db)
         print(f"   {q3} pasta(s), {_mb(b3)}")
 
+        # P1.1 (2026-08-28): a retencao de auditoria (RNF-012, 180 dias)
+        # existia em `app/services/auditoria.py` e nao era chamada por
+        # NINGUEM. E o defeito que este projeto ja catalogou tres vezes
+        # — capacidade construida sem consumidor —, agravado por a
+        # funcao ter uma HOMONIMA aqui, que e chamada normalmente: quem
+        # procurasse pelo nome acharia a chamada e concluiria que a
+        # retencao rodava. Por isso a daqui virou
+        # `limpar_revisoes_expiradas`.
+        #
+        # Contagem SEPARADA, e nao somada ao total de itens: log de
+        # auditoria nao e material de cliente e nao libera disco
+        # mensuravel — junta-los faria o relatorio da limpeza dizer
+        # '1.482 itens, 0,0 MB' e esconder as duas naturezas.
+        print(f"\n4. Logs de auditoria (RNF-012, > {svc_auditoria.RETENCAO_DIAS} dias)")
+        q4 = svc_auditoria.limpar_expirados(db, aplicar=args.aplicar)
+        print(f"   {q4} registro(s) de auditoria")
+
         print("\n" + "=" * 68)
-        print(f"Total: {q1 + q2 + q3} item(ns), {_mb(b1 + b2 + b3)} liberados")
-        if not args.aplicar and (q1 + q2 + q3):
+        print(f"Total: {q1 + q2 + q3} item(ns), {_mb(b1 + b2 + b3)} liberados"
+              f" + {q4} registro(s) de auditoria")
+        if not args.aplicar and (q1 + q2 + q3 + q4):
             print("Rode com --aplicar para executar de verdade.")
         print("=" * 68 + "\n")
     finally:

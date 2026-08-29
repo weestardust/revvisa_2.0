@@ -179,7 +179,7 @@ bloco("1. Sem --aplicar, nada e removido")
 # 40 linhas antes da verificacao que existe para pegar exatamente isso.
 try:
     limpeza.limpar_falhas(db, aplicar=False)
-    limpeza.limpar_expirados(db, aplicar=False)
+    limpeza.limpar_revisoes_expiradas(db, aplicar=False)
     limpeza.limpar_pastas_orfas(aplicar=False, db=db)
 except Exception as _e:
     checar("a simulacao roda sem levantar", False,
@@ -239,7 +239,7 @@ checar("a revisao falhada CONTINUA no banco (some o arquivo, fica o registro)",
 # --------------------------------------------------------------------------
 bloco("4. Relatorio expirado sai inteiro")
 
-qtd, _ = limpeza.limpar_expirados(db, aplicar=True)
+qtd, _ = limpeza.limpar_revisoes_expiradas(db, aplicar=True)
 checar("revisao expirada e removida do banco", db.get(RevisaoSCORM, 4) is None)
 checar("...o zip dela tambem", not os.path.exists(zip_expirada))
 checar("...e as capturas junto", not os.path.isdir(cap_expirada))
@@ -298,6 +298,143 @@ finally:
             os.environ.pop(_nome, None)
         else:
             os.environ[_nome] = _valor
+
+# --------------------------------------------------------------------------
+bloco("P1.1 — retencao de auditoria (RNF-012, 180 dias)")
+# --------------------------------------------------------------------------
+# A funcao `app.services.auditoria.limpar_expirados` existia desde sempre e
+# nao era chamada por NINGUEM. Pior: havia uma HOMONIMA aqui em `limpeza.py`
+# (a que apaga revisao), essa sim chamada — entao procurar pelo nome levava a
+# concluir que a retencao de auditoria ja rodava. A homonima virou
+# `limpar_revisoes_expiradas` nesta rodada.
+#
+# O que precisa de prova nao e a funcao (ela sempre funcionou): e o ELO. Por
+# isso a secao chama o `main` do script, e nao a funcao do servico.
+from app.db.models import AcaoAuditoria, LogAuditoria      # noqa: E402
+from app.services import auditoria as svc_auditoria        # noqa: E402
+
+# TESTEMUNHA, e ela e a condicao de seguranca desta secao: `limpeza.main()`
+# abre a propria sessao com `SessionLocal` — o do BANCO REAL. Chamar o main
+# sem esta substituicao apagaria auditoria de verdade com `--aplicar`. A
+# assercao existe para que uma refatoracao que desfaca a substituicao pare o
+# teste em vez de deixar o script comer o banco de desenvolvimento.
+limpeza.SessionLocal = Sessao
+checar(
+    "a limpeza vai rodar contra o banco EM MEMORIA deste teste, nao o real",
+    limpeza.SessionLocal is Sessao and str(engine.url) == "sqlite://",
+    f"SessionLocal={limpeza.SessionLocal!r} url={engine.url}",
+)
+
+_admin = Usuario(
+    email="admin-auditoria@revvo.com.br", senha_hash="x",
+    role=RoleUsuario.ADMIN_GLOBAL, is_active=True,
+)
+db.add(_admin)
+db.commit()
+
+_agora = datetime.now(timezone.utc)
+for _dias, _quantos in ((400, 3), (200, 2), (10, 4)):
+    for _i in range(_quantos):
+        db.add(LogAuditoria(
+            usuario_id=_admin.id,
+            usuario_email=_admin.email,
+            acao=AcaoAuditoria.REVISAO_CANCELAR,
+            recurso=f"revisao:{_dias}-{_i}",
+            detalhe="semeado pelo teste",
+            data_evento=_agora - timedelta(days=_dias),
+        ))
+db.commit()
+_total_antes = db.query(LogAuditoria).count()
+checar(
+    "o banco descartavel tem 9 registros de auditoria semeados "
+    "(5 vencidos, 4 dentro do prazo)",
+    _total_antes == 9, f"{_total_antes}",
+)
+
+# --- Simulacao: conta e NAO apaga -----------------------------------------
+_previstos = svc_auditoria.limpar_expirados(db, aplicar=False)
+checar(
+    "a simulacao conta os 5 registros com mais de 180 dias",
+    _previstos == 5, f"{_previstos}",
+)
+checar(
+    "e NAO apaga nenhum — simulacao por padrao e a regra do M12",
+    db.query(LogAuditoria).count() == 9,
+    f"{db.query(LogAuditoria).count()}",
+)
+
+# --- O ELO: o script de limpeza CHAMA a retencao de auditoria -------------
+# Esta e a verificacao que o P1.1 existe para fazer. Ela roda o `main` com o
+# argv de verdade, e nao a funcao do servico: chamar a funcao provaria a
+# funcao, que nunca esteve em duvida.
+_argv = sys.argv[:]
+try:
+    sys.argv = ["limpeza.py"]
+    limpeza.main()
+finally:
+    sys.argv = _argv
+checar(
+    "a limpeza em SIMULACAO nao apagou auditoria nenhuma",
+    db.query(LogAuditoria).count() == 9,
+    f"{db.query(LogAuditoria).count()}",
+)
+
+_argv = sys.argv[:]
+try:
+    sys.argv = ["limpeza.py", "--aplicar"]
+    limpeza.main()
+finally:
+    sys.argv = _argv
+
+_restantes = db.query(LogAuditoria).count()
+checar(
+    "com --aplicar, a limpeza APAGA os 5 vencidos — o elo existe, e e ele "
+    "que faltava (a funcao tinha zero chamadores)",
+    _restantes == 4, f"restaram {_restantes} de 9",
+)
+_sobrou_vencido = (
+    db.query(LogAuditoria)
+    .filter(LogAuditoria.data_evento < _agora - timedelta(days=180))
+    .count()
+)
+checar(
+    "e nenhum vencido sobrou", _sobrou_vencido == 0, f"{_sobrou_vencido}",
+)
+_novos = (
+    db.query(LogAuditoria)
+    .filter(LogAuditoria.data_evento >= _agora - timedelta(days=180))
+    .count()
+)
+checar(
+    "e os 4 DENTRO do prazo continuam la — a retencao apaga por idade, nao "
+    "esvazia a trilha",
+    _novos == 4, f"{_novos}",
+)
+
+# Idempotencia: rodar de novo nao apaga o que esta no prazo.
+_argv = sys.argv[:]
+try:
+    sys.argv = ["limpeza.py", "--aplicar"]
+    limpeza.main()
+finally:
+    sys.argv = _argv
+checar(
+    "rodar a limpeza de novo nao apaga mais nada — a segunda execucao do dia "
+    "nao pode comer a trilha recente",
+    db.query(LogAuditoria).count() == 4,
+    f"{db.query(LogAuditoria).count()}",
+)
+
+# A homonima desfeita: as duas funcoes existem com nomes que dizem o que
+# apagam. Se alguem recriar o nome antigo aqui, a confusao volta.
+checar(
+    "a funcao que apaga REVISAO se chama `limpar_revisoes_expiradas` — o "
+    "nome diz o que ela remove, e nao colide com a da auditoria",
+    hasattr(limpeza, "limpar_revisoes_expiradas")
+    and not hasattr(limpeza, "limpar_expirados"),
+    f"revisoes={hasattr(limpeza, 'limpar_revisoes_expiradas')} "
+    f"antiga={hasattr(limpeza, 'limpar_expirados')}",
+)
 
 # --------------------------------------------------------------------------
 print("\n" + "=" * 70)
