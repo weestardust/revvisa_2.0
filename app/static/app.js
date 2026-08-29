@@ -2321,6 +2321,17 @@ function desenharTabela() {
     const marcaAuto = a.auto_aplicavel
       ? '<span class="ml-1 text-[10px] uppercase tracking-wide rounded bg-marca-100 text-marca-700 px-1.5 py-0.5">auto</span>'
       : '';
+    /* P0.6 — achado que só UMA das passadas da revisão dupla encontrou.
+       Sem esta marca, ele chega à triagem idêntico ao que as duas
+       confirmaram. O servidor já o impede de ser aceito em lote; a marca é
+       para o revisor SABER, e não descobrir pelo bloqueio.
+
+       `null` não vira marca: significa "revisão de uma passada só, ou
+       anterior à revisão dupla", e ali a pergunta não se aplica. */
+    const marcaDivergente = a.passadas_que_acharam === 1
+      ? '<span class="ml-1 text-[10px] uppercase tracking-wide rounded bg-amber-50 text-amber-800 px-1.5 py-0.5"'
+        + ' title="Apenas uma das duas passadas da revisão encontrou este ajuste.">1 de 2</span>'
+      : '';
     const marcaEscopo = a.escopo !== 'Texto'
       ? `<span class="ml-1 text-[10px] uppercase tracking-wide rounded bg-purple-100 text-purple-700 px-1.5 py-0.5">${esc(a.escopo)}</span>`
       : '';
@@ -2357,7 +2368,7 @@ function desenharTabela() {
         </td>
         <td class="px-4 py-3 whitespace-nowrap">
           <span class="text-xs font-medium rounded-full px-2 py-0.5 ${CORES_SEVERIDADE[a.severidade] || ''}">${esc(a.severidade)}</span>
-          <p class="text-xs text-slate-600 mt-1">${esc(a.categoria)}${marcaEscopo}${marcaAuto}</p>
+          <p class="text-xs text-slate-600 mt-1">${esc(a.categoria)}${marcaEscopo}${marcaAuto}${marcaDivergente}</p>
         </td>
         <td class="px-4 py-3 max-w-md">
           <p class="text-slate-500 line-through decoration-red-400">${esc(a.trecho_original)}</p>

@@ -1386,6 +1386,46 @@ def teste_revisao_dupla(db, usuario, projeto) -> None:
     checar(len(tres) == 1 and resumo["concordantes"] == 1,
            "a uniao funciona com mais de duas passadas (o dial aceita ate 3)")
 
+
+    # --- 15f. P0.6: a uniao MARCA quem foi confirmado por mais de uma passada
+    # A politica sabe rebaixar o divergente (`testar_politica_aplicacao`), mas
+    # ela le um campo. Quem PREENCHE o campo e a uniao — e se ela parar de
+    # marcar, o rebaixamento nunca acontece e tudo fica verde la.
+    a1 = ap("Pontuacao", "ola  mundo", "ola mundo")
+    b1 = ap("Ortografia", "recibimento", "recebimento")
+
+    unidos, _res = tasks._unir_passadas([[a1, b1], [dict(a1)]])
+    por_trecho = {u["trecho_original"]: u for u in unidos}
+    checar(por_trecho["ola  mundo"].get("passadas_que_acharam") == 2,
+           "o achado que as DUAS passadas viram e marcado com 2",
+           str(por_trecho["ola  mundo"]))
+    checar(por_trecho["recibimento"].get("passadas_que_acharam") == 1,
+           "e o que so UMA viu e marcado com 1 — sem essa marca a politica "
+           "nao teria como rebaixar, e o divergente iria em massa",
+           str(por_trecho["recibimento"]))
+
+    # Com UMA passada, nao ha o que marcar: todo achado veio de uma so, e
+    # gravar 1 rebaixaria a revisao inteira por uma pergunta que nao se aplica.
+    unidos_uma, _r = tasks._unir_passadas([[a1, b1]])
+    checar(all("passadas_que_acharam" not in u for u in unidos_uma),
+           "com UMA passada nenhum apontamento e marcado — a pergunta 'as "
+           "passadas concordaram?' nao existe quando ha uma passada so",
+           str(unidos_uma))
+
+    # Tres passadas: o numero e o real, nao um booleano disfarcado.
+    unidos_tres, _r = tasks._unir_passadas([[a1], [dict(a1)], [dict(a1)]])
+    checar(unidos_tres[0].get("passadas_que_acharam") == 3,
+           "com tres passadas a marca e 3 — e contagem, nao 'sim/nao'",
+           str(unidos_tres[0]))
+
+    # E a uniao NAO carimba os dicionarios do chamador. Sem isto, a resposta
+    # que o provedor devolveu chegaria marcada a uma segunda uniao, e a
+    # contagem da segunda herdaria a da primeira. Foi assim que este defeito
+    # apareceu: um teste reusando os mesmos fixtures em duas chamadas.
+    checar("passadas_que_acharam" not in a1 and "passadas_que_acharam" not in b1,
+           "e a uniao nao MUTA os apontamentos que recebeu — ela copia",
+           f"a1={a1}")
+
     # --- 15c. A contabilidade do lote perdido ----------------------------
     # O cenario que uma implementacao por CONTAGEM erra: cada passada perde um
     # lote DIFERENTE. Nenhum trecho ficou sem revisao, e a revisao NAO e

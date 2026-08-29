@@ -295,6 +295,70 @@ checar("a matriz declara que editorial nunca e automatica",
        any("NUNCA automatica" in linha["nota"] for linha in matriz))
 
 
+
+# --------------------------------------------------------------------------
+# P0.6 — achado de UMA passada nao ganha a confianca de um confirmado
+# --------------------------------------------------------------------------
+bloco("P0.6. Divergente entre as passadas nao vai em massa")
+# A revisao de texto e dupla desde 2026-08-28 e a uniao devolve UMA lista. Sem
+# esta regra, o achado que a segunda passada NAO confirmou chega a triagem com
+# o mesmo peso do confirmado pelas duas — e, sendo ORT-1 ou regra do cliente,
+# vai para o arquivo do cliente a partir de um clique em lote.
+#
+# "Ganhar confianca equivalente" nao e metafora aqui: e a diferenca entre ir e
+# nao ir para o arquivo de outra pessoa sem ninguem ter olhado aquele item.
+
+CASOS_EM_MASSA = (
+    ("ORT-1", dict(categoria="Ortografia",
+                   justificativa="grafia abolida pelo Acordo Ortografico")),
+    ("regra do cliente", dict(categoria="Regra do Cliente",
+                              regra_origem="cliente")),
+)
+
+for rotulo, kw in CASOS_EM_MASSA:
+    categoria = kw.pop("categoria")
+
+    confirmado = ap(categoria, **kw)
+    confirmado.passadas_que_acharam = 2
+    divergente = ap(categoria, **kw)
+    divergente.passadas_que_acharam = 1
+    sem_marca = ap(categoria, **kw)
+    sem_marca.passadas_que_acharam = None
+
+    checar(f"{rotulo} confirmado pelas DUAS passadas continua indo em massa",
+           pol.avaliar(confirmado).nivel == pol.EM_MASSA,
+           pol.avaliar(confirmado).nivel)
+    d = pol.avaliar(divergente)
+    checar(f"{rotulo} que SO UMA passada achou cai para decisao individual",
+           d.nivel == pol.INDIVIDUAL, d.nivel)
+    checar(f"{rotulo} divergente CONTINUA aplicavel item a item — rebaixar "
+           f"nao pode virar descartar",
+           d.pode_ser_aplicado is True)
+    checar(f"{rotulo} divergente: o motivo diz que a outra passada nao "
+           f"confirmou", "passada" in (d.motivo or "").lower(), str(d.motivo))
+    checar(f"{rotulo} SEM marca (uma passada so, ou revisao antiga) NAO e "
+           f"rebaixado — tratar ausencia como divergencia rebaixaria todo o "
+           f"banco anterior a revisao dupla",
+           pol.avaliar(sem_marca).nivel == pol.EM_MASSA,
+           pol.avaliar(sem_marca).nivel)
+
+# A concordancia nao PROMOVE nada.
+editorial = ap("Clareza", objetivo=True)
+editorial.passadas_que_acharam = 2
+checar("concordancia entre passadas NAO promove: editorial confirmado pelas "
+       "duas continua sendo apenas sugestao — duas leituras do mesmo modelo "
+       "concordando nao viram julgamento humano",
+       pol.avaliar(editorial).nivel == pol.APENAS_SUGESTAO,
+       pol.avaliar(editorial).nivel)
+
+# E as barreiras absolutas nao sao afetadas pelo rebaixamento.
+visual = ap("Ortografia", escopo="Visual")
+visual.passadas_que_acharam = 2
+checar("visual confirmado pelas duas passadas continua sem ir ao arquivo",
+       pol.avaliar(visual).nivel == pol.APENAS_SUGESTAO,
+       pol.avaliar(visual).nivel)
+
+
 # --------------------------------------------------------------------------
 print("\n" + "=" * 70)
 if _falhas:

@@ -93,6 +93,11 @@ class ApontamentoOut(BaseModel):
     # agrupem igual — duas implementacoes divergiriam com o tempo.
     aba: AbaRevisao
     regra_origem: Optional[str]
+    # P0.6: quantas passadas da revisao dupla acharam este apontamento.
+    # `None` = revisao de uma passada so, ou anterior a revisao dupla — a
+    # pergunta nao se aplica. 1 = so uma das passadas o viu. A tela mostra a
+    # diferenca; a politica de aplicacao ja a respeita.
+    passadas_que_acharam: Optional[int] = None
     grupo_ocorrencia: str
     status: StatusApontamento
     observacao_revisor: Optional[str]

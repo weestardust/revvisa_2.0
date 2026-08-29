@@ -1546,6 +1546,23 @@ class Apontamento(Base):
     # Hash de (categoria + trecho + sugestao): o mesmo erro repetido em 30
     # telas compartilha a chave, permitindo colapsar 30 linhas em 1 no
     # relatorio (RNF: ate 5.000 apontamentos em <=5s).
+    # Quantas passadas INDEPENDENTES da revisao dupla acharam este
+    # apontamento (P0.6, 2026-08-28).
+    #
+    # NULO significa "a pergunta nao se aplica": revisao de UMA passada (onde
+    # todo achado vem de uma so, e chamar isso de divergencia nao diria nada)
+    # ou revisao anterior a revisao dupla. 1 = so uma das N passadas o viu.
+    # 2+ = passadas independentes concordaram.
+    #
+    # Existe porque a uniao das passadas devolvia uma lista PLANA: um achado
+    # que so uma passada viu chegava a triagem indistinguivel de um que as
+    # duas confirmaram, e podia ser aceito em lote do mesmo jeito. "Ganhar
+    # confianca equivalente" nao e uma metafora neste sistema — e a diferenca
+    # entre ir e nao ir para o arquivo do cliente a partir de um clique so.
+    passadas_que_acharam: Mapped[Optional[int]] = mapped_column(
+        Integer, nullable=True
+    )
+
     grupo_ocorrencia: Mapped[str] = mapped_column(String(40), nullable=False, index=True)
 
     # --- Triagem pelo revisor (RF-016/RF-022) ----------------------------

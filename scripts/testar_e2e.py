@@ -1495,7 +1495,9 @@ def teste_revisao_dupla_no_worker(db, cli, projeto) -> None:
         caminho = os.path.join(_TMP, "dupla.srt")
         with open(caminho, "wb") as f:
             f.write(b"1\r\n00:00:01,000 --> 00:00:03,000\r\n"
-                    b"Texto para a segunda passada conferir.\r\n")
+                    b"Texto para a segunda passada conferir.\r\n"
+                    b"\r\n2\r\n00:00:04,000 --> 00:00:06,000\r\n"
+                    b"Erro de concinuacao visto pelas duas.\r\n")
         codigo, corpo = revisar(cli, projeto.id, caminho, "text/plain")
         if not checar(codigo == 202, "upload aceito", f"{codigo}: {corpo}"):
             return
@@ -1529,6 +1531,31 @@ def teste_revisao_dupla_no_worker(db, cli, projeto) -> None:
                "o apontamento que SO a segunda passada achou esta no "
                "relatorio — a uniao acontece, a segunda lista nao e "
                "descartada", str(trechos)[:200])
+
+        # --- P0.6: a marca de concordancia CHEGA AO BANCO ----------------
+        # O `testar_politica_aplicacao` prova que a politica rebaixa o
+        # divergente, e o `testar_falhas` prova que a uniao o marca. Nenhum
+        # dos dois prova que a marca e PERSISTIDA — e sem isso a coluna nasce
+        # nula, a politica nunca rebaixa e as duas secoes ficam verdes.
+        marcas = {a.sugestao: a.passadas_que_acharam for a in rev.apontamentos}
+        exclusivo = [v for k, v in marcas.items() if "SEGUNDA" in k]
+        checar(exclusivo and exclusivo[0] == 1,
+               "o achado que SO a segunda passada viu foi gravado com "
+               "`passadas_que_acharam=1` — a marca chega ao banco, nao para "
+               "na memoria do worker", str(marcas))
+        comuns = [v for k, v in marcas.items() if "SEGUNDA" not in k]
+        checar(comuns and all(v == 2 for v in comuns),
+               "e os que as DUAS passadas viram foram gravados com 2",
+               str(marcas))
+
+        # E a politica, lendo a marca, rebaixa o divergente.
+        divergentes = [a for a in rev.apontamentos
+                       if a.passadas_que_acharam == 1]
+        checar(divergentes and all(
+            not a.permite_aprovacao_em_massa for a in divergentes),
+            "e o divergente NAO pode ser aceito em massa — a marca no banco "
+            "muda o comportamento, que e a razao de ela existir",
+            str([(a.id, a.permite_aprovacao_em_massa) for a in divergentes]))
 
         # E a cobertura DECLARA, para quem le a tela.
         from app.services import cobertura as mod_cobertura

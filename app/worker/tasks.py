@@ -2399,7 +2399,12 @@ def _unir_passadas(passadas: list[list[dict]]) -> tuple[list[dict], dict]:
             )
             if chave not in posicao:
                 posicao[chave] = len(unidos)
-                unidos.append(ap)
+                # COPIA, e nao o objeto do chamador: a marca de concordancia
+                # (P0.6) e escrita nestes dicionarios, e carimbar a lista que
+                # o provedor devolveu faria a mesma resposta chegar diferente
+                # a uma segunda uniao. Descoberto por um teste que reusava os
+                # mesmos fixtures em duas chamadas e via a marca da primeira.
+                unidos.append(dict(ap))
                 por_chave[chave] = 0
             # Repeticao DENTRO da mesma passada nao conta como concordancia:
             # a IA que aponta o mesmo trecho duas vezes numa resposta nao esta
@@ -2408,6 +2413,18 @@ def _unir_passadas(passadas: list[list[dict]]) -> tuple[list[dict], dict]:
             if chave not in vistas_nesta:
                 vistas_nesta.add(chave)
                 por_chave[chave] += 1
+    # P0.6: cada apontamento carrega QUANTAS passadas o acharam. Sem isto a
+    # uniao devolve uma lista plana e o achado visto por uma so passada chega
+    # a triagem indistinguivel do que as duas confirmaram — e aceitavel em
+    # lote do mesmo jeito.
+    #
+    # So marca quando houve MAIS DE UMA passada. Com uma so, todo achado veio
+    # de uma so, e chamar isso de "divergente" seria rebaixar a revisao
+    # inteira por uma pergunta que nao se aplica.
+    if len(passadas) > 1:
+        for chave, indice in posicao.items():
+            unidos[indice]["passadas_que_acharam"] = por_chave[chave]
+
     concordantes = sum(1 for n in por_chave.values() if n > 1)
     resumo = {
         "concordantes": concordantes,
@@ -3040,6 +3057,10 @@ def _persistir_apontamentos(
                     objetivo=objetivo,
                     regra_origem=regra_origem,
                     grupo_ocorrencia=chave_grupo,
+                    # P0.6: a marca de concordancia entre passadas. `None`
+                    # quando a revisao teve uma passada so — a pergunta nao se
+                    # aplica, e gravar 1 ali rebaixaria a revisao inteira.
+                    passadas_que_acharam=ap.get("passadas_que_acharam"),
                     status=StatusApontamento.PENDENTE,
                 )
             )

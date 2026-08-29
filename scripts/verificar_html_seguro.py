@@ -114,6 +114,11 @@ FRAGMENTOS_CONFIAVEIS = {
     "teto": "painel de custos: literal ou usd() de numeros",
     "marcaOcorrencias": "tabela: <span> com contagem numerica",
     "marcaAuto": "tabela: <span> literal, sem dado",
+    # Nome NOVO para HTML NOVO (a regra que o CFG-1 deixou escrita aqui em
+    # 2026-08-06, depois de um HTML novo passar herdando a permissao dada a
+    # outro codigo por reusar o nome `selo`). O <span> e literal e o unico
+    # dado que decide se ele aparece e um inteiro comparado com ===.
+    "marcaDivergente": "tabela: <span> literal, sem dado (P0.6)",
     "marcaEscopo": "tabela: <span> com esc(a.escopo)",
     "selo": "abas: <span> com contagem numerica",
     "cor": "painel de custos: classe CSS vinda de mapa literal",

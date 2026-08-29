@@ -151,6 +151,38 @@ def detectar_origem(apontamento: "Apontamento") -> str:
     return ORIGEM_IA
 
 
+def _rebaixar_se_divergente(apontamento: "Apontamento", decisao: Decisao) -> Decisao:
+    """
+    Achado visto por UMA passada nao entra em aprovacao em massa (P0.6).
+
+    A revisao de texto e dupla desde 2026-08-28, e a uniao das passadas devolve
+    uma lista so. Sem esta regra, um achado que a segunda passada NAO confirmou
+    chegaria a triagem com o mesmo peso de um confirmado pelas duas — e, sendo
+    ORT-1 ou regra do cliente, iria para o arquivo do cliente a partir de um
+    clique em lote.
+
+    Nao e uma recusa: continua aplicavel item a item. E a diferenca entre
+    "duas leituras independentes concordaram" e "uma leitura viu, a outra nao"
+    — e essa diferenca nao pode ser gratuita.
+
+    `None` em `passadas_que_acharam` NAO rebaixa: significa "revisao de uma
+    passada so, ou anterior a revisao dupla", e ali a pergunta nao se aplica.
+    Tratar ausencia como divergencia rebaixaria toda revisao antiga do banco.
+    """
+    n = getattr(apontamento, "passadas_que_acharam", None)
+    if n is None or n > 1:
+        return decisao
+    return Decisao(
+        INDIVIDUAL,
+        origem=decisao.origem,
+        motivo=(
+            "apenas uma das passadas da revisao dupla encontrou este ajuste; "
+            "a outra nao o confirmou. Confira o trecho e aceite item a item."
+        ),
+        validacoes_posteriores=decisao.validacoes_posteriores,
+    )
+
+
 def avaliar(apontamento: "Apontamento") -> Decisao:
     """
     A matriz, em ordem de precedencia. As barreiras absolutas vem primeiro.
@@ -232,13 +264,19 @@ def avaliar(apontamento: "Apontamento") -> Decisao:
     # julgamento: a lista fechada do Acordo (ORT-1) e o termo que o cliente
     # mandou trocar por outro, cadastrado com substituto explicito.
     if origem == ORIGEM_ORT1:
-        return Decisao(EM_MASSA, origem=origem,
-                       validacoes_posteriores=("ancora_confere", "dicionario_aceita",
-                                               "pacote_valido"))
+        return _rebaixar_se_divergente(
+            apontamento,
+            Decisao(EM_MASSA, origem=origem,
+                    validacoes_posteriores=("ancora_confere", "dicionario_aceita",
+                                            "pacote_valido")),
+        )
     if apontamento.categoria == CategoriaApontamento.REGRA_CLIENTE and \
             (getattr(apontamento, "regra_origem", "") or "").strip():
-        return Decisao(EM_MASSA, origem=origem,
-                       validacoes_posteriores=("ancora_confere", "pacote_valido"))
+        return _rebaixar_se_divergente(
+            apontamento,
+            Decisao(EM_MASSA, origem=origem,
+                    validacoes_posteriores=("ancora_confere", "pacote_valido")),
+        )
 
     # ---- 7. Gramatica, ortografia, pontuacao e terminologia da IA ---------
     # Objetivas por categoria, mas produzidas por julgamento de um modelo. Vao
