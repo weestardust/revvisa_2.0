@@ -126,23 +126,50 @@ conferir de graça quebrou.
 ## 4. Custos de IA — o que foi medido de verdade
 
 Estas são medições reais do projeto, não estimativas de catálogo. Modelo
-`claude-sonnet-5`, esforço padrão:
+`claude-sonnet-5`, esforço padrão.
 
-| Pacote | Tamanho | Textos revisados | Tempo | **Custo** |
-|---|---|---|---|---|
-| Curso corporativo grande (CAIXA) | 43 MB, 868 trechos | 821 distintos | 2 min 37 s | **US$ 1,25** |
-| Curso médio (builder) | 21 MB, 420 trechos | 119 distintos | 1 min 01 s | **US$ 0,115** |
-| Curso pequeno (Storyline) | 222 trechos | ~200 | — | **~US$ 0,12** |
+> ### ⚠️ Leia isto antes da tabela (atualizado em 01/09/2026)
+>
+> Os números medidos abaixo foram tomados com **uma passada de revisão** e com
+> o preço **promocional** do Sonnet 5. **As duas premissas mudaram, e as duas
+> multiplicam:**
+>
+> | O que mudou | Quando | Efeito |
+> |---|---|---|
+> | A revisão de texto passou a ser **dupla** — cada lote vai à IA duas vezes | 28/08/2026 | **×2** |
+> | O preço promocional do Sonnet 5 venceu (US$ 2/10 → **US$ 3/15**) | 31/08/2026 | **×1,5** |
+>
+> **Custo real hoje ≈ 3× o medido.** A coluna "hoje" das tabelas abaixo já traz
+> a conta feita; a coluna "medido" fica ao lado porque é o dado bruto, e apagá‑lo
+> tornaria o número impossível de conferir.
+>
+> A revisão dupla **não é opção de quem envia** — é o padrão do sistema
+> (`IA_PASSADAS_TEXTO`, alavanca de quem opera). Ela existe porque está medido
+> que **27% dos casos perdidos mudam entre execuções idênticas**: a segunda
+> passada não é redundante, pega outra fatia. O que ainda **não** está medido é
+> quanto ela melhora o resultado final — ver §7.
+
+| Pacote | Tamanho | Textos revisados | Tempo | Medido (1 passada, US$ 2/10) | **Hoje (2 passadas, US$ 3/15)** |
+|---|---|---|---|---|---|
+| Curso corporativo grande (CAIXA) | 43 MB, 868 trechos | 821 distintos | 2 min 37 s | US$ 1,25 | **~US$ 3,75** |
+| Curso médio (builder) | 21 MB, 420 trechos | 119 distintos | 1 min 01 s | US$ 0,115 | **~US$ 0,35** |
+| Curso pequeno (Storyline) | 222 trechos | ~200 | — | ~US$ 0,12 | **~US$ 0,36** |
 
 Convertendo para a régua que interessa na hora de orçar (dólar a R$ 5,50, ordem de
-grandeza):
+grandeza), **já com as duas correções**:
 
 | Porte do curso | Custo de IA por revisão | Em reais |
 |---|---|---|
-| Pequeno (até ~250 trechos) | US$ 0,10 – 0,15 | **R$ 0,55 – 0,85** |
-| Médio (~400 trechos) | US$ 0,12 – 0,30 | **R$ 0,65 – 1,65** |
-| Grande (~850 trechos) | US$ 1,25 | **R$ 6,90** |
-| Muito grande (2.700 trechos) | ~US$ 0,55 – 2,00 | **R$ 3,00 – 11,00** |
+| Pequeno (até ~250 trechos) | US$ 0,30 – 0,45 | **R$ 1,65 – 2,50** |
+| Médio (~400 trechos) | US$ 0,36 – 0,90 | **R$ 2,00 – 5,00** |
+| Grande (~850 trechos) | ~US$ 3,75 | **R$ 20,60** |
+| Muito grande (2.700 trechos) | ~US$ 1,65 – 6,00 | **R$ 9,00 – 33,00** |
+
+**Como conferir estes números sem acreditar em ninguém:** o próprio sistema
+calcula o teto por revisão a partir da configuração vigente
+(`custos.pior_caso_por_revisao()`), e desde 01/09 ele **deriva o valor do preço
+e do modelo configurados** em vez de somar constantes — trocar a tabela de preço
+muda o número.
 
 > **O custo é por trecho de texto distinto, não por megabyte.** O curso de 43 MB custou 10×
 > mais que o de 21 MB não pelo tamanho do arquivo, mas porque tinha 7× mais texto único. Um
@@ -158,24 +185,34 @@ Vale insistir nisto, porque é contraintuitivo:
 - **verificação de paleta de marca e de integridade do pacote**: zero;
 - **reprocessar a triagem, mudar de ideia, regerar o pacote**: zero.
 
-**Só o passo 4 (revisão por IA) gasta.** E ele gasta uma vez por revisão: reenviar o mesmo
-pacote é uma revisão nova e cobra de novo.
+**Só o passo 4 (revisão por IA) gasta.** Reenviar o mesmo pacote é uma revisão
+nova e cobra de novo.
+
+**Desde 28/08/2026 ele gasta DUAS vezes por revisão, e não uma.** Cada lote de
+texto vai à IA em duas passadas independentes, e os apontamentos das duas são
+unidos por concordância exata. É o padrão do sistema — quem envia não escolhe,
+e o relatório declara quantas passadas houve. Esta linha dizia "uma vez por
+revisão" até 01/09/2026, e estava errada desde a virada da revisão dupla.
 
 Uma exceção pequena: **ler um guia de estilo com IA** (para propor regras) é uma chamada
 paga por guia — alguns centavos, uma vez por documento. Por isso é um botão separado, com
 aviso, e não acontece sozinho ao enviar o arquivo.
 
-### 4.2 Preços de tabela vigentes (2026-07-30)
+### 4.2 Preços de tabela vigentes (atualizado em 2026-09-01)
 
 **Anthropic (Claude) — o que usamos hoje**, por milhão de tokens:
 
 | Modelo | Entrada | Saída | Leitura de cache |
 |---|---|---|---|
 | Claude Opus 5 | US$ 5 | US$ 25 | US$ 0,50 |
-| **Claude Sonnet 5** (em uso) | **US$ 2** | **US$ 10** | US$ 0,20 |
+| **Claude Sonnet 5** (em uso) | **US$ 3** | **US$ 15** | US$ 0,30 |
 | Claude Haiku 4.5 | US$ 1 | US$ 5 | US$ 0,10 |
 
-**Google (Gemini) — implementado, nunca testado com dado real:**
+> O Sonnet 5 esteve em **US$ 2/10 promocional até 31/08/2026**. Todo número
+> deste documento anterior a 01/09 foi calculado naquela tabela.
+
+**Google (Gemini) — implementado e já usado com material real** (revisões #33 e
+#46 em 01/08/2026, e a comparação de três provedores de 17/08):
 
 | Modelo | Entrada | Saída |
 |---|---|---|
@@ -183,14 +220,23 @@ aviso, e não acontece sozinho ao enviar o arquivo.
 | Gemini 3.5 Flash-Lite | US$ 0,30 | US$ 2,50 |
 | Gemini 2.5 Pro | US$ 1,25 | US$ 10,00 |
 
-### 4.3 ⚠️ Aviso com data marcada: o custo sobe 50% em 1º de setembro de 2026
+### 4.3 O aviso com data marcada — e ele já venceu
 
-O preço do Sonnet 5 que usamos hoje (US$ 2 / US$ 10) é **promocional de lançamento e vale
-até 31 de agosto de 2026**. A partir de 1º de setembro passa a US$ 3 / US$ 15.
+O preço do Sonnet 5 era **promocional de lançamento e valia até 31 de agosto de
+2026**. **Desde 1º de setembro ele é US$ 3 / US$ 15**, +50%.
 
-Efeito prático, sem mudar mais nada: **a revisão do curso grande vai de US$ 1,25 para
-~US$ 1,88** (R$ 6,90 → R$ 10,30). Se houver proposta comercial com preço fechado por
-curso, esta data precisa entrar na conta.
+Efeito prático isolado: a revisão do curso grande iria de US$ 1,25 para
+~US$ 1,88. Somado à revisão dupla de 28/08, ela vai para **~US$ 3,75**
+(R$ 6,90 → R$ 20,60).
+
+**Se houver proposta comercial com preço fechado por curso feita antes de
+01/09/2026, ela foi calculada sobre um terço do custo atual.**
+
+Do lado da operação, há uma consequência que não é de proposta: o custo que o
+sistema **registra** por revisão vem da tabela em `IA_PRECOS_USD`. Enquanto
+essa variável não for atualizada para 3/15 no servidor, cada revisão fica
+gravada com ⅔ do valor real, e o teto mensal de US$ 50 só bloqueia depois de
+~US$ 75 de gasto efetivo. **É uma linha de configuração, e é da operação.**
 
 ### 4.4 Três alavancas para reduzir custo, com o ganho de cada uma
 

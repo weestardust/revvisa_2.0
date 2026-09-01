@@ -506,13 +506,14 @@
             <th scope="col">Pacote</th>
             <th scope="col" class="num">Textos revisados</th>
             <th scope="col" class="num">Tempo</th>
-            <th scope="col" class="num">Custo</th>
+            <th scope="col" class="num">Medido<br><small>1 passada, US$ 2/10</small></th>
+            <th scope="col" class="num">Hoje<br><small>2 passadas, US$ 3/15</small></th>
           </tr>
         </thead>
         <tbody>
-          <tr><td>Curso corporativo grande (43 MB)</td><td class="num">821</td><td class="num">2 min 37 s</td><td class="num destaque">US$ 1,25</td></tr>
-          <tr><td>Curso médio (21 MB)</td><td class="num">119</td><td class="num">1 min 01 s</td><td class="num destaque">US$ 0,115</td></tr>
-          <tr><td>Curso pequeno (Storyline)</td><td class="num">~200</td><td class="num">—</td><td class="num destaque">~US$ 0,12</td></tr>
+          <tr><td>Curso corporativo grande (43 MB)</td><td class="num">821</td><td class="num">2 min 37 s</td><td class="num">US$ 1,25</td><td class="num destaque">~US$ 3,75</td></tr>
+          <tr><td>Curso médio (21 MB)</td><td class="num">119</td><td class="num">1 min 01 s</td><td class="num">US$ 0,115</td><td class="num destaque">~US$ 0,35</td></tr>
+          <tr><td>Curso pequeno (Storyline)</td><td class="num">~200</td><td class="num">—</td><td class="num">~US$ 0,12</td><td class="num destaque">~US$ 0,36</td></tr>
         </tbody>
       </table>
     </div>
@@ -528,10 +529,10 @@
           </tr>
         </thead>
         <tbody>
-          <tr><td>Pequeno — até ~250 trechos</td><td class="num">US$ 0,10 – 0,15</td><td class="num destaque">R$ 0,55 – 0,85</td></tr>
-          <tr><td>Médio — ~400 trechos</td><td class="num">US$ 0,12 – 0,30</td><td class="num destaque">R$ 0,65 – 1,65</td></tr>
-          <tr><td>Grande — ~850 trechos</td><td class="num">US$ 1,25</td><td class="num destaque">R$ 6,90</td></tr>
-          <tr><td>Muito grande — ~2.700 trechos</td><td class="num">US$ 0,55 – 2,00</td><td class="num destaque">R$ 3,00 – 11,00</td></tr>
+          <tr><td>Pequeno — até ~250 trechos</td><td class="num">US$ 0,30 – 0,45</td><td class="num destaque">R$ 1,65 – 2,50</td></tr>
+          <tr><td>Médio — ~400 trechos</td><td class="num">US$ 0,36 – 0,90</td><td class="num destaque">R$ 2,00 – 5,00</td></tr>
+          <tr><td>Grande — ~850 trechos</td><td class="num">~US$ 3,75</td><td class="num destaque">R$ 20,60</td></tr>
+          <tr><td>Muito grande — ~2.700 trechos</td><td class="num">US$ 1,65 – 6,00</td><td class="num destaque">R$ 9,00 – 33,00</td></tr>
         </tbody>
       </table>
     </div>
@@ -552,10 +553,12 @@
         vezes quiser.
       </p>
       <p>
-        <strong>Só o passo 4 gasta</strong>, uma vez por revisão. Reenviar o mesmo
-        pacote é uma revisão nova e cobra de novo. A única outra chamada paga é ler
-        um guia de estilo com IA: alguns centavos, uma vez por documento, num botão
-        separado e com aviso.
+        <strong>Só o passo 4 gasta</strong>, e desde 28/08/2026 ele gasta
+        <strong>duas vezes por revisão</strong>: cada lote de texto vai à IA em duas
+        passadas independentes, e os apontamentos das duas são unidos. É o padrão do
+        sistema — quem envia não escolhe. Reenviar o mesmo pacote é uma revisão nova
+        e cobra de novo. A única outra chamada paga é ler um guia de estilo com IA:
+        alguns centavos, uma vez por documento, num botão separado e com aviso.
       </p>
     </div>
 
@@ -568,14 +571,14 @@
         </thead>
         <tbody>
           <tr><td>Claude Opus 5</td><td class="num">US$ 5</td><td class="num">US$ 25</td><td class="num">US$ 0,50</td></tr>
-          <tr><td class="destaque">Claude Sonnet 5 — em uso</td><td class="num destaque">US$ 2</td><td class="num destaque">US$ 10</td><td class="num">US$ 0,20</td></tr>
+          <tr><td class="destaque">Claude Sonnet 5 — em uso</td><td class="num destaque">US$ 3</td><td class="num destaque">US$ 15</td><td class="num">US$ 0,30</td></tr>
           <tr><td>Claude Haiku 4.5</td><td class="num">US$ 1</td><td class="num">US$ 5</td><td class="num">US$ 0,10</td></tr>
         </tbody>
       </table>
     </div>
     <div class="rolagem">
       <table>
-        <caption>Google (Gemini) — implementado, nunca testado com dado real</caption>
+        <caption>Google (Gemini) — implementado e já usado com material real (revisões #33 e #46, 01/08/2026)</caption>
         <thead>
           <tr><th scope="col">Modelo</th><th scope="col" class="num">Entrada</th><th scope="col" class="num">Saída</th></tr>
         </thead>
@@ -588,16 +591,17 @@
     </div>
 
     <div class="aviso dinheiro">
-      <span class="t">Aviso com data marcada · 1º de setembro de 2026</span>
+      <span class="t">O aviso com data marcada já venceu · atualizado em 01/09/2026</span>
       <p>
-        O preço do Sonnet 5 que usamos hoje (US$ 2 / US$ 10) é
-        <strong>promocional de lançamento e vale até 31 de agosto de 2026</strong>.
-        A partir de 1º de setembro passa a US$ 3 / US$ 15.
+        O preço do Sonnet 5 era <strong>promocional de lançamento e valia até 31 de
+        agosto de 2026</strong>. <strong>Desde 1º de setembro ele é US$ 3 / US$ 15</strong>,
+        +50%.
       </p>
       <p>
-        Efeito prático, sem mudar mais nada: a revisão do curso grande vai de
-        <strong>US$ 1,25 para cerca de US$ 1,88</strong> — de R$ 6,90 para R$ 10,30.
-        Qualquer proposta com preço fechado por curso precisa considerar esta data.
+        Somado à revisão dupla de 28/08, a revisão do curso grande vai de
+        <strong>US$ 1,25 para cerca de US$ 3,75</strong> — de R$ 6,90 para R$ 20,60.
+        <strong>Proposta com preço fechado por curso feita antes de 01/09/2026 foi
+        calculada sobre um terço do custo atual.</strong>
       </p>
     </div>
 

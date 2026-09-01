@@ -29,6 +29,139 @@ link chegou a ser escrita**.
 
 Decisões e medições de cada fase em `docs/requisitos/REQUISITOS-v2.0.md`.
 
+## A auditoria de 01/09 e as duas rodadas que sairam dela (✅ 2026-09-01)
+
+Auditoria completa pedida pelo responsavel **sem tocar em nada** (`git status`
+identico antes e depois), seguida de duas rodadas de correcao autorizadas por
+ele. **Zero IA paga, zero segredo lido, `.env` e `scorm_review.db` intocados.**
+Branch **`rc-31-08`**; `master` continua sem uma linha deste ciclo.
+**31 mutacoes, 30 acusadas** — a que passou verde virou correcao do teste.
+
+**C1 — ninguem conseguia enviar arquivo, e o console estava limpo.**
+`app.js:1681` chamava `selecionarAba`, funcao que **nao existe** (o nome real e
+`selecionarTipoEntrada`). O `ReferenceError` matava `iniciarApp()` inteiro:
+sem abas, sem `accept` no campo, sem Cadastro, sem painel de custo. E o console
+tambem ficava vazio, porque o `catch` do login engolia. **O responsavel
+contestou o achado** — *"eu testei e enviei"* — e a reconferencia deu razao aos
+dois: o defeito e real no `app.js` de hoje e **nao alcanca** o `master`, nem
+teste feito antes de 28/08 18:31, nem aba ja carregada, nem chamada direta a
+API. Afirmacao corrigida no lugar em vez de defendida.
+
+- **P0.1 — `categorias_ativas = []` significava "todas".** A lista vazia
+  atravessava tres camadas sendo perdida: `criterios.py` (`if valor:`), o
+  `app.js` (so mandava se houvesse marcada) e os filtros do worker
+  (`if ativas:`). Quem desmarcasse tudo pagava revisao completa achando que
+  tinha desligado a analise. Agora sao **tres estados** (ausente = todas,
+  `[]` = nenhuma, lista = as marcadas) do formulario ate a cobertura, e a
+  chamada paga **nao acontece** quando o projeto nao tem categoria de IA.
+- **P0.2 — "Concluido" com a analise visual falhada.** O `parcial` so existia
+  para texto: telas ou parecer podiam morrer e a revisao terminava
+  `Concluido`. Nasce `app/services/escopos.py` (seis desfechos) e a coluna
+  `escopos_json` (migracao `7c4e1b98d5a2`): cada escopo PEDIDO declara como
+  terminou, e qualquer um que nao entregou puxa a revisao para
+  `Concluido Parcial`.
+- **P0.3 — a aplicacao nao sabia se o banco estava na migracao dela.**
+  `app/core/esquema.py`, **somente leitura** (nao importa `alembic.command`
+  de proposito: detectar nao pode virar migrar sozinho). Fora de dev o
+  `/ready` bloqueia; em dev registra ERRO e deixa passar.
+- **P0.4 — a trilha de 180 dias COPIAVA conteudo do curso.** O detalhe de
+  `apontamento.editar` guardava o texto da sugestao — material de cliente
+  sobrevivendo tres vezes a retencao de 24 h. Agora grava so
+  `chars_ia`/`chars_revisor`: **comprimento e nao hash**, porque hash de frase
+  curta se quebra por forca bruta.
+- **A6 — o teto de gasto era cego a preco e a modelo.** Eram tres constantes
+  em DOLAR medidas contra o Sonnet a 2/10. Agora o perfil e em TOKEN e o preco
+  sai da tabela: 2/10 -> **US$ 9,62**, 3/15 -> **US$ 14,43**, Opus ->
+  **US$ 24,05**; modelo sem preco devolve **NAO ESTIMAVEL**, nunca zero.
+- **A3 — `=` no comeco de uma sugestao virava FORMULA no XLSX.** O openpyxl
+  detecta pelo prefixo. `escrever_texto` forca `data_type='s'`; o texto **nao**
+  e sanitizado, so o tipo da celula muda.
+- **EST-2 — login que falha passou a existir.** `origem_ip` e `requisicao_id`
+  na trilha, acao `login.falha`. A resposta HTTP continua **identica** nas tres
+  recusas; o motivo fica so do lado de dentro. A senha nunca e gravada.
+- **M5 — a limpeza apagava revisao em voo.** Expirada em estado nao-terminal
+  agora e ADIADA e contada no estado; o ciclo seguinte a apaga.
+- **M1 — um bloco que falhava sumia com a secao Cadastro inteira.** Uma
+  chamada decide "e admin?"; as outras nove em `allSettled`.
+- **M3 — `CONFIA_EM_PROXY` virou condicao de boot** fora de dev, com a
+  consequencia na mensagem (sem `--proxy-headers` o rate limit do login
+  colapsa num balde unico para o mundo inteiro).
+
+**A segunda rodada (a lista que eu propus, com o que depende do responsavel
+deixado para ele):**
+
+- **M2 — a lista de scripts da cobertura era mantida A MAO, e divergia pela
+  SEGUNDA vez.** `testar_marcacao` e `testar_ooxml` estavam na CI e fora da
+  medicao — o segundo e o que reescreve o XML do arquivo do cliente, e o piso
+  estava sendo avaliado sem o unico script que o exercita. O comentario de
+  2026-08-06 previa: *"desta vez o modulo faltante ja tinha cobertura por
+  outro caminho; na proxima pode nao ter"*. Agora a lista **sai do YAML da
+  CI**; o que resta neste arquivo e a lista de EXCLUSOES, cada uma com o
+  motivo. 36 -> **43 scripts**, cobertura 84,7% -> **86,6%**, e o numero subiu
+  porque a lista parou de divergir, nao porque alguem escreveu teste novo.
+- **M8 — os pisos por modulo foram de 3 para 10**, ~6 pontos abaixo do medido
+  cada (piso colado no medido fica vermelho no primeiro refactor legitimo).
+  Piso global 75% -> **80%**.
+- **M4 — o lease do P0.5 nao cobria a APLICACAO.** A guarda do M14 fecha
+  redelivery de tarefa ja concluida e nao fecha duas invocacoes VIVAS: com
+  `acks_late` a reentrega chega enquanto a primeira roda, as duas acham
+  `GERANDO_PACOTE` (que a guarda permite de proposito) e as duas limpam a
+  MESMA pasta `aplicar_<id>`. Aqui ninguem paga IA dobrada — o que se corrompe
+  e o pacote que o cliente vai baixar.
+- **M6 — o reconciliador do M15 nao tinha gatilho proprio.** So a rota
+  `/status` o acionava, ou seja, alguem com a tela aberta; quem fecha a aba e
+  justamente quem precisa. Entrou no Agendador **de 15 em 15 min** e nao
+  diario — diario chegaria depois do watchdog de 45 min, que e quando a
+  revisao ja morreu. Nasce em modo relatorio como a limpeza, **e a assimetria
+  esta escrita**: o relatorio da limpeza e gratuito, o daqui custa uma revisao
+  paga de novo a cada orfa nao recuperada.
+- **EST-1 — sessao revogavel.** Ate 01/09 a UNICA alavanca contra token vazado
+  era desativar a conta, que derruba a pessoa junto com o atacante; trocar a
+  senha nao derrubava nada, e a docstring do endpoint dizia isso desde 27/08.
+  **O desenho mudou em relacao a proposta registrada**, e a diferenca decide:
+  a proposta era `token_versao` + claim `tv`, que exigiria a renovacao **reler
+  o banco** — e esquecer isso seria a implementacao parcial que a propria
+  proposta chamava de "pior que nenhuma". Ficou um INSTANTE comparado com o
+  `sli` que o token **ja carrega**: a renovacao preserva o `sli`, entao o token
+  renovado ja nasce revogado e **nao ha o que esquecer**. Migracao
+  `4e2a71c3f905`; gatilhos na troca da propria senha (corte no proprio `sli`,
+  comparacao estrita — a sessao de quem trocou SOBREVIVE), na redefinicao pelo
+  Admin, e no endpoint `POST /admin/usuarios/{id}/revogar-sessoes` com botao na
+  tela. Revogar UM token especifico segue inexistente em 2026-09-01, por decisao.
+
+**Quatro licoes de metodo:** (1) **o teste do botao do EST-1 era teatro** —
+`"derrubar sess" in js` passa VERDE com o botao criado e nunca anexado ao DOM,
+que e a forma exata do "capacidade sem consumidor" que ele existia para
+impedir; agora exige criado **e** anexado. (2) **`testar_admin` afirmava um elo
+por PROXIMIDADE no fonte** (900 caracteres entre duas linhas) e ficou vermelho
+num refactor legitimo — asercao que quebra sem defeito ensina a desligar
+verificacao. (3) **o `testar_postgres` recusou um valor de enum que eu inventei
+ao transcrever** para a migracao; no Postgres aquele caminho substitui o CHECK
+inteiro, entao teria removido um valor valido em producao. (4) **a primeira
+versao da §10 do `testar_auth` era flake por construcao** — fazia login de
+verdade e dormia entre um e outro, e o `sli` e epoch INTEIRO enquanto o corte
+tem microssegundos; virou relogio controlado por `inicio_sessao` explicito.
+
+**Fica aberto e e do responsavel:** as **6 copias de `.env` em `backups/`** com
+`SECRET_KEY`, Anthropic e Gemini **vigentes** (o item mais grave em aberto); o
+`IA_PRECOS_USD` ainda em 2/10 quando a tabela virou 3/15 em 01/09; **seis
+migracoes pendentes** no banco real — as tres do release de 31/08 mais as
+tres deste ciclo (`7c4e1b98d5a2`, `3b9f0c15ae47`, `4e2a71c3f905`);
+procedimento na §5b do `PEDIDO-DE-INFRAESTRUTURA`;
+`CONFIA_EM_PROXY` no `.env` do servidor; e levar `rc-31-08` para `master`.
+Continuam na fila: **EST-3** (streaming de verdade no baixador + DNS
+rebinding), **EST-4** (o corpus da extracao segue descartado) e **B1**
+(passlib/bcrypt, que exige mexer em dependencia).
+
+Numeros: `testar_auth` 111 -> **128**, `testar_admin` 212 -> **227**,
+`testar_e2e` 233 -> **259**, `testar_ambiente` 35 -> **75**, `testar_baixador`
+37 -> **66**, `testar_cobertura` 58 -> **85**, `testar_custos` 72 -> **80**,
+`testar_operacao` 48 -> **61**, `testar_gabarito` 82 -> **90**,
+`testar_limpeza` 42 -> **48**, `testar_edicao` 24 -> **32**, `testar_regras`
+84 -> **89**. **43 scripts, 2.882 verificacoes numeradas, zero vermelhos**
+(a lista sai da CI desde o M2; os 2.684 do ciclo anterior somavam 41 scripts e
+nao sao comparaveis). Cobertura **86,6%** (piso 80%), 10 pisos por modulo.
+
 ## O release candidate de 31/08: sete P0, quatro P1, e o achado mais grave num documento (✅ 2026-08-28)
 
 Ciclo pedido pelo responsável e registrado verbatim no
@@ -2699,7 +2832,9 @@ passos da CI **deixaram de trazer número**: quatro estavam errados ao mesmo tem
 `verificar_docs.py` passou a **recusar contagem sem data** nos documentos vivos — número de
 verificação envelhece mais rápido que qualquer outra afirmação deste projeto.
 
-**Medição de 2026-08-06 (fim da noite): 1.783 verificações numeradas** (soma da
+**Medição de 2026-09-01: os números da tabela abaixo foram recontados** (rodada de estabilização — `testar_auth`, `testar_admin`, `testar_e2e`, `testar_ambiente`, `testar_operacao`, `testar_cobertura`, `testar_custos`, `testar_baixador`, `testar_edicao`, `testar_limpeza`, `testar_regras` e `testar_falhas` mudaram). **A lista de scripts da cobertura passou a SAIR do YAML da CI (M2)** — antes era mantida a mão e divergia: `testar_marcacao` e `testar_ooxml` estavam na CI e fora da medição.
+
+Anterior — **medição de 2026-08-06 (fim da noite): 1.783 verificações numeradas** (soma da
 contagem que cada um dos **29** scripts numerados imprime no fim). O que mudou
 nesta rodada (PROV-1): **+39** no `testar_ia` (as cinco seções da OpenAI) e
 **+1** no `testar_admin`. Antes, na mesma noite (MARC-1): **+53** do
@@ -2743,11 +2878,11 @@ foi recontado retroativamente — servem para ordem de grandeza, não para aritm
 | `verificar_acessibilidade.py` (15) | contraste calculado, rótulo, foco — o que se vê no fonte |
 | `verificar_acessibilidade_navegador.py` (60) | **P0.8** — teclado ponta a ponta, reflow em 320 px e zoom 200% no **Edge headless**, sobre a API no ar, nas 3 telas; login **sem mouse**; o modal do print leva, prende e devolve o foco. Cada detector se autotesta contra defeito plantado antes de medir. **A semeadura usa um nome de arquivo REAL desde 2026-08-05** (58 caracteres, sem espaço): com o nome curto anterior, o reflow da tela de resultados ficava verde sobre um defeito de 468 px. **Na CI é pulado por DECISÃO (2026-08-05), e ele diz que foi**: o runner TEM Edge, mas reflow e zoom são medidos em pixel e pixel depende da fonte — as do Linux não são as do usuário final. **Desde 2026-08-06 mede também a tela de Cadastro** (§5b), que nunca havia sido medida: a seção nova do CFG-1 passa em 320 px, e o painel INTEIRO não — 609 px, defeito pré-existente impresso como `[ACHADO]` (A11Y-1) |
 | `testar_aplicacao.py` (89) | RF-035 — aplica ajuste real e confere byte a byte; a **seção 9 é o ROB-2**: casos de borda da ancoragem (primeiro/último byte, multibyte, âncora duplicada, as duas recusas do `.srt`, a aspa simples do V.1) que levaram `ancoragem.py` de 47,7% para 96,6% |
-| `testar_regras.py` (84) | RF-013/014/041/042/051 — precedência e trava do system prompt. A §6b trava sha256 ABSOLUTO de cada versão; desde o PRO-3 (2026-08-17) o sha do v2 é `8d5b8536…` (o antigo está em comentário, com a regra: a partir da primeira revisão real com v2, editar de novo exige versão nova) e há um marcador por família recuperada |
+| `testar_regras.py` (89) | RF-013/014/041/042/051 — precedência e trava do system prompt. A §6b trava sha256 ABSOLUTO de cada versão; desde o PRO-3 (2026-08-17) o sha do v2 é `8d5b8536…` (o antigo está em comentário, com a regra: a partir da primeira revisão real com v2, editar de novo exige versão nova) e há um marcador por família recuperada |
 | `testar_guias.py` (56) | RF-011 — candidata **nunca** vira regra sozinha (dublê da API) |
 | `testar_ia.py` (162) | RF-052 — requisição campo a campo, Anthropic, Gemini e **OpenAI** (dublê). A **§13 é o M18** (2026-08-15): status transiente da Anthropic vira `ErroTransienteIA` como nos outros dois, os três conjuntos de status são IGUAIS por asserção, 400 sobe cru sem repetição, e o lote com 503 é tentado 3 vezes pela camada. A **§12 é o PROV-1** (2026-08-06): Responses API com `input`/`text.format`/`output[]`, o dublê plantando um item de **raciocínio antes** da mensagem (quem pegar `output[0]` fica vermelho), o schema strict, o consumo que **não pode sair zero em silêncio** e a recusa explícita de PDF. **A §1 é o MOD-1** (2026-08-06): modelo de um provedor com o outro ligado é recusado **nos dois sentidos** — regra escrita de um lado só ficaria verde deixando passar o caso simétrico —, e o modelo de nome **desconhecido passa**, porque lista de modelos válidos envelhece e bloqueia modelo novo legítimo |
-| `testar_custos.py` (58) | P0.12 — aritmética, limiares, recusa no upload e **as etapas somam** |
-| `testar_edicao.py` (24) | RF-035b — o que pode ser gravado no pacote do cliente |
+| `testar_custos.py` (80) | P0.12 — aritmética, limiares, recusa no upload e **as etapas somam** |
+| `testar_edicao.py` (32) | RF-035b — o que pode ser gravado no pacote do cliente |
 | `testar_integridade.py` (23) | P6.2 — metade confere o que **não** deve ser apontado |
 | `testar_marca.py` (37) | RF-050 — normalização de cor no fonte |
 | `testar_marcacao.py` (53) | **MARC-1** — a marcação de código que o extrator de JS entrega como texto. **Segundo filtro do sistema que DESCARTA antes de qualquer verificação**, e por isso desconfiado de si: *mais da metade confere o que NÃO pode ser descartado* — título curto (`MISSÃO 01`), texto dentro de tag, `alt` de imagem, e português com hífen (`Raio-X`, `bem-vindo`), que não pode ser confundido com classe CSS. A §3 exige que a via de descarte continue **uma só**, e a §4 que o worker chame os dois detectores **antes** da IA |
@@ -2759,20 +2894,20 @@ foi recontado retroativamente — servem para ordem de grandeza, não para aritm
 | `testar_politica_aplicacao.py` (79) | **APL-1** — quem decide o que e ESCRITO no arquivo do cliente. A maior parte das verificacoes **planta `objetivo=true` de proposito** em categoria editorial e exige a recusa: era o furo real, com 52 reescritas que seriam gravadas no pacote. Tres niveis (apenas sugestao / individual / em massa), matriz por categoria x origem x portador |
 | `testar_regressao_linguistica.py` (109) | **MED-4** — o gabarito de regressao: 24 casos positivos (as 7 familias) e 17 negativos, com as reescritas que devem ser RECUSADAS. Distingue conserto de troca de erro: trocar 'geram' por 'geraram' acerta o lugar e e pior que nao achar |
 | `testar_experimento_lote.py` (81) | **MED-8/Etapa 5/Etapa 8** — o arnes do experimento (lote, prompt e provedor), com duble. Trava que o padrao do sistema e RESTAURADO mesmo quando a execucao levanta, que lote perdido nao vira zero em silencio, e que sem terminal a execucao paga e RECUSADA. **Nao pode depender do banco nem do `.env` de quem roda** — foi o defeito que deixou a CI vermelha por seis pushes. A **§7c e a Etapa 8** (2026-08-17): o par provedor:modelo pedido CHEGA a fabrica de producao, a TESTEMUNHA falha a execucao se quem respondeu nao for quem foi pedido (sem ela, os tres "provedores" rodariam no da configuracao com as tres colunas iguais), e a chave sem provedor sai IGUAL a de antes. A **§7d e o teto de gasto REAL** (`--teto-usd`): a primeira execucao roda, as demais sao puladas E declaradas uma a uma |
-| `testar_auth.py` (97) | A.3/S.3 — login, token, sessão, rate limit e cabeçalhos: o portão de entrada |
-| `testar_admin.py` (212) | RF-002 — cadastro, permissão e auditoria. **A §16 é o CFG-1** (2026-08-06): provedor e modelo por tipo de tarefa escolhidos na tela — precedência banco → `.env`, o cruzamento recusado **no campo** (400) e não na revisão, o aviso de modelo sem preço (que ficaria fora do teto do OPS-1), e a leitura do `app.js` provando que a **tela** chama o endpoint |
+| `testar_auth.py` (128) | A.3/S.3 — login, token, sessão, rate limit e cabeçalhos: o portão de entrada |
+| `testar_admin.py` (227) | RF-002 — cadastro, permissão e auditoria. **A §16 é o CFG-1** (2026-08-06): provedor e modelo por tipo de tarefa escolhidos na tela — precedência banco → `.env`, o cruzamento recusado **no campo** (400) e não na revisão, o aviso de modelo sem preço (que ficaria fora do teto do OPS-1), e a leitura do `app.js` provando que a **tela** chama o endpoint |
 | `testar_legendas.py` (32) | Fase 1 — sincronia do `.srt` (linha em branco e `-->` recusados). A **§7 é o ARQ-1** (2026-08-15): a extração saiu para `app/services/extracao/srt.py`, e a trava é **identidade de objeto** mais **árvore sintática** — igualdade de resultado não pega cópia esquecida, e grep de fonte já passou verde três vezes neste projeto. A sonda de isolamento **executa** as quatro funções antes de perguntar se o worker veio junto: a versão que só importava ficou verde com um import adiado dentro da função |
 | `testar_visual.py` (61) | Fase 2 — imagem nos dois dialetos + export de tradução |
 | `testar_parecer.py` (54) | parecer — critério não respondido não vira "atende"; `evidencia` obrigatória |
-| `testar_falhas.py` (218) | a causa da falha chega à tela; **todos os lotes perdidos = Falha**, não "Parcial" — e desde 2026-08-06 **com a CAUSA junto** (§4c: duas causas diferentes têm de produzir mensagens diferentes, senão texto chumbado passaria — e desde o M18 a causa sobrevive TAMBÉM no parcial; §4d: quem **coleta** as causas, exercitando os dois ramos, com dublê de sessão desde o M17 para o checkpoint novo não ler o banco real da máquina); o **watchdog do ROB-4** com dublê do sinal de vida — inclusive o caso que proíbe o falso positivo; a **§8 é o N.3** e a **§9 é o N.4**; a **§11 é o M17** (2026-08-15: estado terminal não regride — a corrida do watchdog reproduzida com objeto desatualizado de propósito, o cancelamento relido do BANCO quando o Redis reinicia, o conflito que vira log e não exceção); a **§12 é o M15** (Pendente órfã re-enfileirada UMA vez pela rota do `/status`, marcador atômico na auditoria, segunda janela pela idade do MARCADOR — senão o polling de 3 s depois mataria a retentativa); a **§13 é o M16** (soft < hard < visibility travados, e o `SoftTimeLimitExceeded` que SOBE nos dois pontos de lote em vez de virar "lote perdido") |
-| `testar_baixador.py` (37) | Fase 2 — **SSRF**: o servidor busca endereço que o usuário deu |
+| `testar_falhas.py` (234) | a causa da falha chega à tela; **todos os lotes perdidos = Falha**, não "Parcial" — e desde 2026-08-06 **com a CAUSA junto** (§4c: duas causas diferentes têm de produzir mensagens diferentes, senão texto chumbado passaria — e desde o M18 a causa sobrevive TAMBÉM no parcial; §4d: quem **coleta** as causas, exercitando os dois ramos, com dublê de sessão desde o M17 para o checkpoint novo não ler o banco real da máquina); o **watchdog do ROB-4** com dublê do sinal de vida — inclusive o caso que proíbe o falso positivo; a **§8 é o N.3** e a **§9 é o N.4**; a **§11 é o M17** (2026-08-15: estado terminal não regride — a corrida do watchdog reproduzida com objeto desatualizado de propósito, o cancelamento relido do BANCO quando o Redis reinicia, o conflito que vira log e não exceção); a **§12 é o M15** (Pendente órfã re-enfileirada UMA vez pela rota do `/status`, marcador atômico na auditoria, segunda janela pela idade do MARCADOR — senão o polling de 3 s depois mataria a retentativa); a **§13 é o M16** (soft < hard < visibility travados, e o `SoftTimeLimitExceeded` que SOBE nos dois pontos de lote em vez de virar "lote perdido") |
+| `testar_baixador.py` (66) | Fase 2 — **SSRF**: o servidor busca endereço que o usuário deu |
 | `testar_renderizador.py` (32) | P3 — captura por navegador, pacote extraído, sondagem por `#N`; tela com rolagem é descartada; **na CI as que exigem Edge RODAM desde 2026-08-05** — o runner tem Edge e o que faltava era `--no-sandbox` (o Chromium não inicia como root); onde não há navegador, são puladas e ele diz que foram |
 | `testar_escopo.py` (18) | quem envia escolhe o que revisar; "não pedi" ≠ "está desligado" |
-| `testar_cobertura.py` (42) | a tela **declara o que NÃO foi revisado**; rótulo de tela preenchido; reexpansão de ocorrências por âncora; a **§6b é o M18** (2026-08-15): `Concluido Parcial` mostra a CAUSA dos lotes perdidos, e `erro` num `Concluido` inteiro NÃO vira linha de perda |
-| `testar_ambiente.py` (35) | **M19** (2026-08-15) — `APP_ENV` com a assimetria do MOD-1: ausência = dev, valor errado recusa em qualquer ambiente, fora de dev o boot é RECUSADO com a lista INTEIRA de problemas (SECRET_KEY, SQLite, Redis/banco, diretório, modelo sem preço). `/docs` fechado fora de dev (testado por subprocesso — a decisão é tomada na construção do app), `release=` no envelope e o middleware do `req=`. A **§6 é o M9** (2026-08-16): `/ready` com dublês das três dependências — worker sem batida global e batida velha dão 503 dizendo qual caiu, o cache curto segura a carga (e o preço declarado: queda demora até 5 s a aparecer), `/health` continua 200 com tudo fora, e o `/ready` fica FORA do OpenAPI porque 503 é o contrato dele. Toda variável mexida é salva e restaurada — este teste não pode afirmar o estado do `.env` de quem roda |
-| `testar_operacao.py` (26) | **M12 + M8 parcial** (2026-08-16) — a limpeza agendada nasce em MODO RELATÓRIO (nem o `.bat` nem o agendador ligam `--aplicar` sozinhos, cada um com mutação própria); o backup roda ANTES da limpeza; a cópia externa é VERIFICADA NO DESTINO, reprovada não fica com nome de backup, falha externa é exit 1 com a cópia local mantida, e sem destino o script avisa que o backup segue no MESMO disco |
+| `testar_cobertura.py` (85) | a tela **declara o que NÃO foi revisado**; rótulo de tela preenchido; reexpansão de ocorrências por âncora; a **§6b é o M18** (2026-08-15): `Concluido Parcial` mostra a CAUSA dos lotes perdidos, e `erro` num `Concluido` inteiro NÃO vira linha de perda |
+| `testar_ambiente.py` (75) | **M19** (2026-08-15) — `APP_ENV` com a assimetria do MOD-1: ausência = dev, valor errado recusa em qualquer ambiente, fora de dev o boot é RECUSADO com a lista INTEIRA de problemas (SECRET_KEY, SQLite, Redis/banco, diretório, modelo sem preço). `/docs` fechado fora de dev (testado por subprocesso — a decisão é tomada na construção do app), `release=` no envelope e o middleware do `req=`. A **§6 é o M9** (2026-08-16): `/ready` com dublês das três dependências — worker sem batida global e batida velha dão 503 dizendo qual caiu, o cache curto segura a carga (e o preço declarado: queda demora até 5 s a aparecer), `/health` continua 200 com tudo fora, e o `/ready` fica FORA do OpenAPI porque 503 é o contrato dele. Toda variável mexida é salva e restaurada — este teste não pode afirmar o estado do `.env` de quem roda |
+| `testar_operacao.py` (61) | **M12 + M8 parcial** (2026-08-16) — a limpeza agendada nasce em MODO RELATÓRIO (nem o `.bat` nem o agendador ligam `--aplicar` sozinhos, cada um com mutação própria); o backup roda ANTES da limpeza; a cópia externa é VERIFICADA NO DESTINO, reprovada não fica com nome de backup, falha externa é exit 1 com a cópia local mantida, e sem destino o script avisa que o backup segue no MESMO disco |
 | `testar_gabarito.py` | **MED-1** — o arnês que mede recall e precisão: planilha escrita e lida de volta (o comparador acha as colunas pelo nome, e um rename silencioso viraria "precisão não medida"), branco nunca contado como "sem erro", e o caractere de controle que o XLSX proíbe |
-| `testar_e2e.py` (139) | **ROB-1 — o caminho inteiro**: upload → worker em processo → apontamentos → triagem → aplicação → download, conferindo o arquivo entregue byte a byte, em PPTX, DOCX e SRT. Dublê de IA, sem Celery e sem Redis. **Validado por mutação** (4 mutações no cabeçalho do script). A **§5 é o caminho de volta** (2026-08-05): triagem parcial reaberta só a partir da lista, `total_pendentes` menor que o total (senão o filtro poderia estar desligado) e — a que pega o defeito real — **a TELA chama o endpoint**, conferido no `app.js`, porque endpoint sem chamador não aparece em asserção de API nenhuma. A **§6 é o CFG-1** (2026-08-06): a configuração escolhida na tela **chega ao worker** — fábrica-espiã capturando o par pedido, nos **dois** sentidos (com linha no banco, o par dela; sem linha, o `.env`). É a trava que o grep de fonte do `testar_ia` não dá: naquela, a string sobrevive nos outros blocos e a mutação passa verde. A **§8 é o M14** (2026-08-15): a aplicação é única — dez pedidos concorrentes com threads de verdade geram **uma** tarefa (um 202, nove 409), a reentrega com revisão terminal é ignorada sem apagar o pacote, e a fila caindo depois da reivindicação reverte o estado. O dublê da §8 é um **gravador**, não o síncrono: o síncrono fecharia a janela por construção e a seção mediria outra coisa. A **§9 é a decisão B** (2026-08-16): revisão `Concluido Parcial` que gera pacote VOLTA a `Concluido Parcial` — o terminal de origem viaja como argumento da tarefa, e o download não depende do status |
+| `testar_e2e.py` (259) | **ROB-1 — o caminho inteiro**: upload → worker em processo → apontamentos → triagem → aplicação → download, conferindo o arquivo entregue byte a byte, em PPTX, DOCX e SRT. Dublê de IA, sem Celery e sem Redis. **Validado por mutação** (4 mutações no cabeçalho do script). A **§5 é o caminho de volta** (2026-08-05): triagem parcial reaberta só a partir da lista, `total_pendentes` menor que o total (senão o filtro poderia estar desligado) e — a que pega o defeito real — **a TELA chama o endpoint**, conferido no `app.js`, porque endpoint sem chamador não aparece em asserção de API nenhuma. A **§6 é o CFG-1** (2026-08-06): a configuração escolhida na tela **chega ao worker** — fábrica-espiã capturando o par pedido, nos **dois** sentidos (com linha no banco, o par dela; sem linha, o `.env`). É a trava que o grep de fonte do `testar_ia` não dá: naquela, a string sobrevive nos outros blocos e a mutação passa verde. A **§8 é o M14** (2026-08-15): a aplicação é única — dez pedidos concorrentes com threads de verdade geram **uma** tarefa (um 202, nove 409), a reentrega com revisão terminal é ignorada sem apagar o pacote, e a fila caindo depois da reivindicação reverte o estado. O dublê da §8 é um **gravador**, não o síncrono: o síncrono fecharia a janela por construção e a seção mediria outra coisa. A **§9 é a decisão B** (2026-08-16): revisão `Concluido Parcial` que gera pacote VOLTA a `Concluido Parcial` — o terminal de origem viaja como argumento da tarefa, e o download não depende do status |
 | `testar_postgres_suite.py` (4) | **M3.2** (2026-08-16) — `testar_e2e` e `testar_admin` INTEIROS contra o PostgreSQL real, cada um num banco recém-criado, com TESTEMUNHA (os dados aterrissaram no Postgres — senão, script que ignorasse a `TESTE_DATABASE_URL` rodaria no sqlite e o verde não provaria nada). As duas suítes passaram de primeira |
 | `testar_postgres.py` (11) | **M3.1** (2026-08-16) — a cadeia INTEIRA de migrações contra um PostgreSQL 16 REAL (embutido via `pgserver`, o mesmo caminho local e na CI): as 14 tabelas nascem, TODO valor de enum grava (a falha prevista: 15 valores fora do CHECK), FK/CHECK valem, índices parciais existem, e **M17/M15 rodam no motor de produção** — foi ele que capturou o `rowcount = -1` do psycopg3 que fazia o reconciliador reivindicar em dobro. Sem pgserver e sem `TESTE_POSTGRES_URL`, pula dizendo que pulou |
 | `verificar_env.py` (3) | **OPS-6** — o `.env.example` documenta **toda** variável que `app/` lê, e nenhuma que ele ignora. Achado de 2026-08-03: o código lia 58 e o exemplo documentava 31; faltavam blocos inteiros (`RENDER_*`, `IA_VISUAL_*`, os limites que contêm o SSRF) |
@@ -2916,7 +3051,13 @@ documento dizendo para que serve e para quem.
   igual na raiz); **não foram consolidados num só de propósito** — o valor deles é serem
   imutáveis e datados, e juntar tudo daria 3.000 linhas sem a cronologia, que é a parte
   útil quando alguém pergunta "por que isso é assim?".
-  A **v4.4 é a vigente** (2026-08-18): o primeiro cliente real no catálogo —
+  A **v4.8 é a vigente** (2026-09-01): a auditoria completa de 01/09 e as duas
+  rodadas de correção que saíram dela — quatro P0, o teto de gasto que era cego
+  a preço e a modelo, a lista de cobertura divergindo da CI pela segunda vez, o
+  lease estendido à aplicação, o reconciliador agendado e o **EST-1** (sessão
+  revogável, com desenho diferente do proposto na v4.7).
+  A v4.7 (2026-08-28): o release candidate de 31/08, os sete P0 e os quatro P1.
+  A v4.4 (2026-08-18): o primeiro cliente real no catálogo —
   GOL cadastrada (4 projetos, 33 regras via Admin com auditoria), os 488
   cartões de ajuste mapeados (83% alcançáveis pela revisão de texto) e os
   links da Articulate confirmados como não-entrada.

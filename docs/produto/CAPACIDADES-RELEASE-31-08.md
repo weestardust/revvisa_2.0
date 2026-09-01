@@ -156,3 +156,36 @@ de estado atual — não sumir com a história.
 Os documentos citados continuam servindo ao que foram escritos para fazer.
 Quando eles e este divergirem sobre **o estado de hoje**, vale este — e a §1
 diz por quê: as linhas daqui foram conferidas contra o código nesta data.
+
+## 9. Correções de 2026-09-01 — rodada de estabilização
+
+> Acrescentado na rodada de estabilização de **01/09/2026**, depois da
+> auditoria do mesmo dia. Cada linha foi conferida contra o código na data, e
+> substitui o que documentos vivos afirmavam antes.
+
+| Afirmação | Situação em 01/09 |
+|---|---|
+| **Cada pessoa troca a própria senha** | ✅ desde 27/08 — `POST /api/v1/auth/senha`, exigindo a senha atual mesmo com token válido, com a mesma regra de senha da tela de Cadastro. Documentos anteriores ainda listavam isto como pendente; **não é**. Redefinir a senha de OUTRA pessoa continua sendo ação do Admin |
+| **Retenção efetiva** | 🔌 configurável, e o valor **não é o mesmo nos dois lados**: produção deve rodar com **24 h** (`RETENCAO_RELATORIO_HORAS=24`, decisão de produto de 16/08) e a máquina de desenvolvimento roda com **30 dias**, porque as baselines de medição dependem do material histórico. **É a operação que define isso no `.env` do servidor.** As mensagens da API deixaram de citar prazo fixo em 01/09 — elas diziam "30 dias" para todo mundo |
+| **A limpeza não apaga nada sozinha** | ✅ e é deliberado. `scripts/limpeza.py` roda em **modo relatório** por padrão; apagar exige `--aplicar`, e a tarefa agendada só o recebe se alguém recriar o agendamento com `--limpeza-aplicar`. Enquanto isso não for feito **no servidor**, a retenção de 24 h é uma intenção registrada, não um comportamento |
+| **Migrações são aplicadas pela operação, nunca automaticamente** | ✅ a aplicação **não migra**, por decisão (M10). Desde 01/09 ela **confere**: fora de `dev`, `GET /ready` responde **503** quando o banco não está na migração que o código espera, dizendo qual é o estado. O procedimento em sete passos está na **§5b** do [PEDIDO-DE-INFRAESTRUTURA.md](../tecnico/PEDIDO-DE-INFRAESTRUTURA.md) |
+| **PPTX: texto sim, gráfico não** | ⛔ inalterado — ver §3. O que mudou em 01/09 é que a **tela** voltou a mostrar o aviso: um defeito de JavaScript introduzido em 28/08 impedia o carregamento das capacidades e o aviso nunca aparecia |
+| **Análise visual ≠ acessibilidade e ≠ QA funcional** | ⚠️ a análise de telas olha a **aparência** de uma captura estática. Ela **não** verifica contraste segundo WCAG, ordem de foco, leitor de tela ou navegação por teclado — isso é `verificar_acessibilidade_navegador`, que mede as telas **do sistema**, não as do curso. E não verifica se o curso **funciona**: botão, vídeo, modal e conclusão são interação, e a captura não clica |
+| **Prompt v2 existe e NÃO é o padrão** | ✅ `IA_PROMPT_VERSAO=v1` é o que roda. O v2 foi medido em 15/08 e corrigido em 17/08, e **a promoção continua sem base**: recall 34,8% × 37,0%, dentro dos 8,7 pontos de ruído de rodada. Promover exige n≥4 na mesma rodada |
+| **OpenAI para análise visual: existe no código, não foi validada** | ⚠️ `ProvedorOpenAI.analisar_telas` existe e é selecionável por tipo (`TIPO_VISUAL`), mas **nunca rodou contra a API real neste caminho**. Ligar é uma decisão consciente, e a primeira execução é uma medição — não uma entrega |
+| **Branch e commit do release** | ⚠️ o código deste ciclo está em **`rc-31-08`**; o deploy sai de **`master`**. Enquanto os dois não forem reconciliados, *o que está descrito neste documento não é o que um deploy entregaria*. A branch e o commit precisam ser explícitos em qualquer anúncio de release |
+
+### O que esta rodada corrigiu no comportamento
+
+| Item | Antes | Depois |
+|---|---|---|
+| **Nenhuma categoria de qualidade ativa** | a lista vazia era lida como "todas": o projeto desligava a revisão e recebia tudo de volta | `[]` significa **nenhuma**: a IA não é chamada, nada é cobrado, e a cobertura declara o motivo |
+| **Escopo pedido que falhou** | análise visual ou parecer podiam falhar por inteiro e a revisão terminava **"Concluído"** | cada escopo tem desfecho próprio; qualquer um pedido que não entregou faz a revisão terminar **"Concluído Parcial"**, com o motivo no quadro de cobertura |
+| **Token vazado** | a única alavanca era **desativar a conta** — derruba o atacante e a pessoa junto, e ela fica sem trabalhar até alguém reativar. Trocar a senha não derrubava sessão nenhuma | trocar a própria senha derruba as **outras** sessões e mantém a sua; o Admin tem **"derrubar sessões"** na tela, que deixa a conta ativa. Revogar **um** token específico continua não existindo (EST-1) |
+| **Login que falha** | não deixava rastro nenhum — 401 e pronto, sem auditoria e sem log | ação `login.falha` na trilha, com o e-mail tentado, o IP e o id da requisição. A **resposta HTTP não mudou**: as três recusas continuam indistinguíveis para quem chama (EST-2) |
+| **Duas aplicações de pacote ao mesmo tempo** | a guarda do M14 fechava reentrega de tarefa já concluída; duas invocações **vivas** passavam e limpavam a mesma pasta `aplicar_<id>` | lease, como no processamento. O que se corrompia aqui não era custo de IA: era o pacote que o cliente baixa (M4) |
+| **Revisão órfã (o processo web morreu antes de enfileirar)** | o reconciliador existia e só era acionado por quem estivesse com a **tela aberta**; quem fechava a aba esperava o watchdog de 45 min e recebia "envie o arquivo de novo" | tarefa agendada de 15 em 15 min. **Nasce em modo relatório**, e ligá-la é decisão de quem opera — mas aqui o modo relatório **custa**: cada órfã não recuperada é uma revisão paga de novo (M6) |
+| **Teto de custo por revisão** | três constantes em **dólar**, medidas contra o Sonnet a US$ 2/10: trocar o preço da tabela não mudava o número, e trocar para o Opus também não | o perfil é em **token** e o preço vem da tabela: 2/10 → US$ 9,62 · 3/15 → US$ 14,43 · Opus → US$ 24,05. Modelo sem preço vira **NÃO ESTIMÁVEL**, nunca zero (A6) |
+| **Sugestão começando com `=` no relatório XLSX** | o openpyxl a gravava como **fórmula**, e o Excel mostrava `#NAME?` no lugar do texto | célula forçada a texto. O conteúdo **não** é higienizado — o `=` chega inteiro; o que muda é o tipo (A3) |
+| **Banco desatualizado** | nada conferia; a falha aparecia como `no such column` no meio de uma revisão paga | conferido a cada readiness, sem migrar nunca |
+| **Trilha de auditoria** | a edição humana copiava 120 caracteres do texto da IA e do revisor para uma tabela de **180 dias** | guarda identidade, autor, instante e tamanho — o texto fica na revisão, que expira em 24 h |

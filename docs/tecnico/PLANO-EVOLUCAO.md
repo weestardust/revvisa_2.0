@@ -642,3 +642,157 @@ de que agora existe demonstração de valor, e não só hipótese.
    a lição da semana foi exatamente essa, quatro vezes.
 4. A nota nova só existe depois de **auditoria que não seja de quem implementou** ou,
    no mínimo, com o método medido e declarado da §13.
+
+## Pendências registradas na rodada de estabilização de 2026-09-01
+
+Itens **conscientemente não implementados** naquela rodada, com o motivo e a
+proposta técnica. Nenhum deles é esquecimento; todos são "grande demais para
+uma janela de estabilização", que é uma decisão diferente de "não importa".
+
+### ~~EST-1~~ ✅ — Sessões revogáveis (era o P1.3 do pedido)
+
+**Feito em 2026-09-01, em janela própria**, como a pendência pedia. Migração
+`4e2a71c3f905` (`usuarios.sessoes_revogadas_em`, nulável), a checagem em
+`dependencies.get_current_user`, dois gatilhos e um endpoint. `testar_auth`
+118 → **128**, `testar_admin` 215 → **227**; 7 mutações, 7 acusadas — **uma
+delas só depois de o teste ser corrigido** (abaixo).
+
+**O desenho mudou em relação à proposta desta seção, e a diferença importa.**
+A proposta era `token_versao` (inteiro) + claim `tv`. Ficou **um INSTANTE**
+(`sessoes_revogadas_em`) comparado com o `sli` que o token **já carrega** desde
+27/08:
+
+| | proposta (`tv` inteiro) | o que ficou (instante × `sli`) |
+|---|---|---|
+| Claim nova no JWT | sim (`tv`) | **nenhuma** — o `sli` já existe |
+| Token antigo | precisa de regra de compatibilidade (`tv` ausente = 0) | recusado enquanto houver revogação, e é o lado seguro |
+| Renovação | exigia `renovar_access_token` **reler o banco** — mudança no caminho mais quente | **nada a mudar**: a renovação preserva o `sli`, então o token renovado já nasce revogado |
+| Migração | coluna não-nulável com default | coluna nulável, `NULL` = nunca revogado |
+
+A linha da renovação é a que decidiu. Com `tv`, esquecer de reler o banco ali
+seria a implementação parcial que esta própria seção chamava de "pior que
+nenhuma". Com o corte por `sli` **não há o que esquecer** — a propriedade sai
+de graça, porque a renovação preserva o início da sessão por construção. É
+menos código no lugar onde o código erra mais.
+
+**Os dois gatilhos, e por que são diferentes:**
+
+- `POST /auth/senha` (a própria pessoa) grava o corte no **`sli` do próprio
+  token**, e a comparação é estrita. Toda sessão anterior cai; a de quem
+  trocou continua. Cortar em "agora" deslogaria quem acabou de trocar — o que
+  parece defeito e ensina a não usar a função;
+- `PATCH /admin/usuarios/{id}` com senha, e o endpoint próprio
+  `POST /admin/usuarios/{id}/revogar-sessoes`, gravam **"agora"**: quem revoga
+  é outra pessoa, não há sessão a preservar.
+
+**O endpoint próprio existe porque a alavanca que havia era grossa demais.**
+Desativar a conta funciona e derruba a pessoa junto com o atacante — ela fica
+sem trabalhar até alguém reativar. Numa *suspeita* (notebook perdido, sessão
+aberta em máquina emprestada) o custo de agir era alto demais para o tamanho
+da suspeita, e o resultado previsível é ninguém agir. Aqui as sessões caem, a
+conta continua ativa, a pessoa entra de novo — custo de agir quase zero, que é
+a condição para alguém agir na dúvida em vez de esperar a certeza.
+
+**O que em 2026-09-01 continua NÃO existindo, e é decisão:** revogar **um** token específico.
+A coluna guarda um instante, não uma lista — isso exigiria `jti` por token e um
+lugar para a lista viver, com prazo de limpeza próprio. Desproporcional para o
+caso que existe.
+
+**Limite declarado:** o `sli` é epoch **inteiro** e o corte tem microssegundos,
+então um login no **mesmo segundo** da revogação é recusado. Erra para o lado
+seguro e custa uma tentativa a mais dentro do primeiro segundo.
+
+**A lição da rodada, e ela é da família de sempre: o teste do botão era
+teatro.** A asserção era `"derrubar sess" in js`. A mutação que tira o botão do
+`append` deixa o objeto sendo **criado**, com texto e listener, e nunca
+chegando ao DOM — a string continua no arquivo e o usuário nunca vê o botão,
+que é exatamente a "capacidade sem consumidor" que a asserção existia para
+impedir. Passou **verde**. Agora exige-se o elo: criado **e** anexado.
+
+<details>
+<summary>A proposta original, preservada (o desenho que NÃO foi seguido)</summary>
+
+| Peça | Decisão |
+|---|---|
+| Coluna | `usuarios.token_versao` (inteiro, `default=0`, **não** nulável) |
+| Claim | `tv` no JWT, gravada na emissão |
+| Verificação | em `get_current_user`, **depois** de carregar o usuário: `payload["tv"] != usuario.token_versao` ⇒ 401. O usuário já é relido do banco a cada requisição — o custo é uma comparação |
+| Renovação | `renovar_access_token` **relê o banco**. Hoje ela não toca no banco, e é exatamente aí que uma revogação seria contornada |
+| Incremento | troca de senha, desativação, mudança de papel, e uma ação administrativa explícita ("encerrar todas as sessões") |
+| Token antigo | `tv` ausente (emitido antes da coluna) ⇒ tratar como `0`, que casa com o padrão. Sem isso, publicar a mudança desconecta todo mundo de uma vez |
+| Migração | uma só, junto com a de `logs_auditoria` do EST-2 — alterar o enum de auditoria **recria** a tabela, e recriá-la duas vezes é dobrar o risco |
+| Auditoria | ação nova `SESSAO_REVOGAR`; **nunca** registrar o token, nem prefixo dele |
+| Teste | os três caminhos, e um quarto que costuma faltar: token antigo continua valendo até o incremento acontecer |
+
+</details>
+
+**A mitigação anterior continua valendo como camada de baixo**, e agora não é
+a única: token de 60 min, teto absoluto de sessão de 12 h, e desativar a conta
+com efeito imediato. O pior caso de um token vazado passou de "60 minutos, ou
+zero desativando a conta" para "60 minutos, ou zero **sem** desativar a conta".
+
+### EST-2 — Auditoria com origem, e login falho registrado
+
+**Não implementado.** A trilha não guarda IP nem agente, e **login que falha não
+deixa rastro nenhum**: `auth.py` levanta 401 e sai, sem auditoria e sem log. A
+assimetria denuncia que a decisão não foi tomada — troca de senha com senha
+errada *é* auditada desde 27/08.
+
+Isso importa porque é a premissa do piloto: o argumento que sustenta o GO é que
+*"a alavanca existe; falta saber que precisa puxá-la — é isso que o grupo
+pequeno compra: detecção, não mecanismo"*. Detecção é justamente o que falta.
+
+**Proposta:** colunas `origem_ip` e `requisicao_id` (nuláveis, sem retroativo:
+nulo = "não registrado", que é a verdade) e ação `LOGIN_FALHA`, com o e-mail
+tentado no detalhe e **nunca** a senha. Numa migração só com o EST-1.
+
+**Dependência que não é opcional:** com `uvicorn` atrás de proxy sem
+`--proxy-headers`, o IP registrado é o do **proxy**, e o campo novo passa a
+mentir — e o mesmo defeito já está ativo hoje no rate limit do login, que
+colapsa num balde único para o mundo inteiro. O item 1 da §5 do
+`PEDIDO-DE-INFRAESTRUTURA` pede o flag, mas justifica só pelo HSTS.
+
+### EST-3 — Download por fluxo de verdade no baixador
+
+**Parcialmente feito em 01/09**, e o que ficou está declarado no código. Os
+tetos por resposta, o teto agregado durante a leitura, o orçamento de tempo da
+operação inteira e o limite de saltos como constante nomeada **existem e têm
+teste**. O que **não** existe é bounding de memória: `cliente.get()` materializa
+o corpo antes de o laço rodar, então uma resposta enorme ainda ocupa memória
+por um instante — o teto limita o que é **retido**, não o que é **recebido**.
+
+Isso foi descoberto por mutação (trocar o laço por `[resposta.content]`
+continuava verde) e está escrito em `app/services/baixador.py`, junto do
+código, em vez de omitido.
+
+**Proposta:** trocar `cliente.get()` por `cliente.stream("GET", ...)` e
+reescrever o laço de redirecionamento em volta dele — a reconferência de
+endereço a cada salto precisa continuar acontecendo **antes** de qualquer
+leitura de corpo. Também fica pendente o **DNS rebinding**: `_conferir_endereco`
+resolve e valida os IPs, e o `httpx` resolve de novo ao conectar. Fechar isso
+exige transporte com resolução fixada, e é mudança de mecanismo, não de limite.
+
+**Enquanto não existir:** a entrada por endereço **nasce desligada** fora de
+desenvolvimento (P0.4), e o endpoint recusa na primeira linha — antes de validar
+projeto, banco e teto.
+
+### EST-4 — O corpus da extração continua sendo descartado
+
+**Não é defeito; é uma decisão que fecha uma porta.** A pasta extraída morre no
+`finally` da tarefa e só os fragmentos que viraram apontamento sobrevivem
+(`trecho_original`). Medido: um curso com 868 trechos e 27 apontamentos deixa
+~3% do texto no banco.
+
+Registrado aqui porque a funcionalidade de **resumo e conteúdo programático em
+Word**, se for construída, precisa do corpus — e em 2026-09-01 o único caminho
+para obtê-lo era reabrir o arquivo original, que em produção existe por
+**24 h**. Um botão que
+dependa disso falha no dia seguinte com a mesma frase de "envie o material
+novamente" que o P0.7 acabou de consertar.
+
+**Nada foi construído para isso nesta rodada**, por escopo. O que a rodada fez
+foi **não fechar mais a porta**: nenhuma mudança de 01/09 descarta informação
+que a funcionalidade futura precisaria. A proposta de persistência
+(`fragmentos_revisao`, com a consequência de privacidade que ela traz — uma
+segunda cópia do texto do cliente no banco, e portanto no backup) está na §23 do
+relatório de auditoria de 01/09.

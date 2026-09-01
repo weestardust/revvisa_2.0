@@ -235,9 +235,70 @@ Esta é a parte que economiza um dia de trabalho. Todos vêm de código já escr
    `alembic upgrade head`. Duas instâncias subindo juntas e migrando em paralelo é o
    cenário que corrompe banco. Existe `downgrade` para a última migração, e o procedimento
    da casa é testar `upgrade`/`downgrade`/`upgrade` **numa cópia** antes.
+   **O passo a passo completo está na §5b, e ele não é opcional** — em 01/09 a máquina de
+   desenvolvimento estava três migrações atrasada sem ninguém saber, e terminou o dia com
+   seis pendentes (as três novas são das rodadas de correção do mesmo dia).
 7. **Os uploads NÃO precisam de backup.** A retenção é de 24 h por decisão de produto —
    fazer backup de material de cliente que deveria ter sido apagado cria exposição, não
    segurança. **Backup é do banco**, via Cloud SQL.
+
+## 5b. Migração do banco — o procedimento, passo a passo
+
+> Acrescentado em **2026-09-01** (P0.3). A auditoria daquele dia encontrou a
+> máquina de desenvolvimento com o código na migração `a71f4d2c9e83` e o banco
+> em `2f9513b8ad2c` — **três migrações atrás**, faltando quatro colunas, três
+> delas do próprio ciclo de release. **Ao fim das duas rodadas de correção do
+> mesmo dia são SEIS** (`ce26106a03a9`, `164e3457d19f`, `a71f4d2c9e83`,
+> `7c4e1b98d5a2`, `3b9f0c15ae47`, `4e2a71c3f905`) — as três últimas nasceram
+> naquelas rodadas, e nenhuma foi aplicada em banco nenhum além dos
+> descartáveis do teste e do PostgreSQL 16 embutido. Nada quebrava no boot: quebraria no meio
+> de uma revisão já paga, com `no such column`, sem nada dizendo que a causa
+> era o esquema.
+
+**A aplicação nunca migra sozinha, e isso é uma decisão.** `alembic upgrade` é
+ato da operação, com o serviço parado. O que a aplicação faz é **conferir e
+recusar tráfego**: fora de `dev`, `GET /ready` responde **503** quando o banco
+não está na migração que o código espera, e o corpo diz qual é o estado
+(`atrasado`, `adiantado`, `sem_versao`, `indisponivel`). O `/health` continua
+200 — o processo respira; o que ele não pode é receber upload.
+
+### Os sete passos
+
+| # | Passo | Comando / prova |
+|---|---|---|
+| 1 | **Ver em que versão o banco está** | `curl -s localhost:8000/ready \| jq .esquema` — ou, sem serviço no ar, `python -m alembic current`. **Não** abra o banco à mão para "dar uma olhada": a leitura pelo `/ready` é a mesma que a aplicação usa |
+| 2 | **Backup, antes de qualquer coisa** | `python -m scripts.backup` (verifica a cópia **no destino**, com `integrity_check` e `foreign_key_check`; cópia reprovada não fica com nome de backup). Em Cloud SQL, o snapshot sob demanda |
+| 3 | **Provar que o backup restaura** | restaure num banco vazio e **confira as contagens** de `revisoes_scorm`, `apontamentos` e `logs_auditoria`. **Cronometre.** Backup verificado não é restauração ensaiada, e "quanto tempo leva para voltar" é a pergunta do pior dia |
+| 4 | **Ensaiar a migração numa cópia** | `upgrade` → `downgrade` → `upgrade` na cópia restaurada. É o procedimento da casa desde o P1.5 e já pegou defeito real (o `recreate="always"` morrendo em `DependentObjectsStillExist` no Postgres) |
+| 5 | **Parar o tráfego e migrar** | tire a instância do balanceador (ou pare `revvo-api` e `revvo-worker`), então `alembic upgrade head` — **uma vez, de um lugar só**. Duas instâncias migrando em paralelo é o cenário que corrompe banco |
+| 6 | **Confirmar a nova cabeça** | `python -m alembic current` tem de imprimir a mesma revisão que `python -m alembic heads`. Suba os serviços e confira que `GET /ready` responde **200** com `"esquema": "ok"` |
+| 7 | **Smoke test antes de liberar** | login → upload de um material pequeno → revisão concluída → download do relatório. Sem isso, o que se provou é que o esquema subiu, não que o sistema funciona |
+
+### Se der errado
+
+- **Parar é sempre uma opção, e é a certa.** Com o serviço já parado (passo 5),
+  interromper não deixa ninguém sem sistema — deixa o sistema fora do ar, que é
+  um estado conhecido e reversível.
+- **Rollback:** `alembic downgrade -1` volta a última migração; existe
+  `downgrade` para todas. Ele foi ensaiado no passo 4 — se você **pulou** o
+  passo 4, não descubra agora se ele funciona: restaure o backup do passo 2.
+- **`/ready` dizendo `adiantado`** significa que o banco foi migrado por uma
+  versão mais nova da aplicação. **Suba o código, não reverta o banco** — o
+  downgrade aí apagaria coluna que a versão nova já está usando.
+- **`/ready` dizendo `sem_versao`** é banco sem `alembic_version`: ou é novo e
+  nunca foi migrado (rode `upgrade head`), ou foi criado por `create_all` sem
+  carimbo (aí `alembic stamp` **só** se você tiver certeza de qual versão o
+  esquema representa — na dúvida, restaure).
+
+### O que NÃO fazer
+
+- Não ligue migração automática no boot. É o M10, e o motivo é o passo 5.
+- Não rode `python -m scripts.inicializar` num servidor: é o semeador de
+  desenvolvimento, com senha publicada no repositório. Ele recusa fora de
+  `dev` desde 2026-08-27, e a alternativa é `python -m scripts.criar_admin`.
+- Não use o `/ready` como monitor de migração em `dev`: lá o esquema aparece no
+  corpo mas **não** bloqueia, de propósito — a suíte cria bancos por
+  `create_all`, que não carimba versão.
 
 ### O aviso de segurança antes de liberar egress
 

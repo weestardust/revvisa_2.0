@@ -35,6 +35,34 @@ cada fornecedor está em `SEGURANCA-DADOS-E-IA-MULTIPROVEDOR.md`.
 **Auditoria:** `logs_auditoria` registra upload, triagem, edição, aplicação, login e
 cadastro — 201 eventos. Não registra leitura de relatório nem download.
 
+**Correção de 2026-09-01 (P0.4): a trilha deixou de COPIAR conteúdo do curso.** Até essa
+data o registro de edição humana gravava, no campo `detalhe`, até 120 caracteres da
+sugestão da IA **e** 120 do texto que o revisor escreveu. Isso é conteúdo do curso do
+cliente numa tabela com retenção de **180 dias** (RNF-012), enquanto a revisão que o
+originou expira em **24 h** em produção — o material sobrevivia ao próprio material. E,
+como `auditoria.registrar` espelha o `detalhe` no log da aplicação, o mesmo trecho saía por
+um segundo caminho, esse sem retenção nenhuma.
+
+O registro novo guarda **identidade e metadado**, e nada de texto: revisão, apontamento,
+usuário, ação, status anterior e posterior, indicador de edição, **tamanho** dos dois
+textos, data e correlação. A pergunta da auditoria continua respondível — *quem alterou o
+quê, quando e em qual apontamento* —, com o "o quê" identificado pelo apontamento; o
+conteúdo (`sugestao_original` e `sugestao`) mora na linha dele e expira junto com a
+revisão.
+
+Guardar **tamanho e não hash** é decisão: hash de frase curta é reversível por força bruta,
+e seria conteúdo disfarçado de metadado.
+
+**Registros históricos não foram alterados nem apagados** — a correção vale para os
+registros novos. Os antigos continuam com o texto e seguem a retenção de 180 dias; apagá-los
+é decisão do responsável, com o efeito colateral de mexer numa trilha de auditoria.
+
+**Fica declarado o que a trilha ainda copia, e por quê:** o **nome do arquivo enviado**
+(`upload`), o **nome do cliente e do projeto** e o **termo de uma regra** (cadastro). São o
+*objeto* da ação auditada, não conteúdo do curso — remover isso destruiria a finalidade da
+trilha. O nome do arquivo é o caso mais próximo da fronteira, e está registrado aqui em vez
+de omitido.
+
 ## 2. Prioridade 1 — segredos válidos em cópia
 
 Comparação por hash (valores nunca impressos), `backups/` contra o `.env` vigente:
