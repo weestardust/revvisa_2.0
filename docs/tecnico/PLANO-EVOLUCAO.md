@@ -752,29 +752,108 @@ mentir — e o mesmo defeito já está ativo hoje no rate limit do login, que
 colapsa num balde único para o mundo inteiro. O item 1 da §5 do
 `PEDIDO-DE-INFRAESTRUTURA` pede o flag, mas justifica só pelo HSTS.
 
-### EST-3 — Download por fluxo de verdade no baixador
+### ~~EST-3~~ ✅ — Download por fluxo de verdade no baixador
 
-**Parcialmente feito em 01/09**, e o que ficou está declarado no código. Os
-tetos por resposta, o teto agregado durante a leitura, o orçamento de tempo da
-operação inteira e o limite de saltos como constante nomeada **existem e têm
-teste**. O que **não** existe é bounding de memória: `cliente.get()` materializa
-o corpo antes de o laço rodar, então uma resposta enorme ainda ocupa memória
-por um instante — o teto limita o que é **retido**, não o que é **recebido**.
+**Feito em 2026-09-01, as duas metades.** `testar_baixador` 66 → **75**;
+4 mutações, 4 acusadas — **uma delas só na terceira versão do cenário**
+(abaixo).
 
-Isso foi descoberto por mutação (trocar o laço por `[resposta.content]`
-continuava verde) e está escrito em `app/services/baixador.py`, junto do
-código, em vez de omitido.
+**1. O corpo deixou de chegar inteiro.** `cliente.get()` virou
+`cliente.stream("GET", ...)`, com o laço de redirecionamento reescrito em volta
+dele (`_abrir_em_fluxo`). O teto passou a limitar o que é **recebido**, e não só
+o que é **retido**: passar do limite interrompe a leitura e o resto nunca chega.
 
-**Proposta:** trocar `cliente.get()` por `cliente.stream("GET", ...)` e
-reescrever o laço de redirecionamento em volta dele — a reconferência de
-endereço a cada salto precisa continuar acontecendo **antes** de qualquer
-leitura de corpo. Também fica pendente o **DNS rebinding**: `_conferir_endereco`
-resolve e valida os IPs, e o `httpx` resolve de novo ao conectar. Fechar isso
-exige transporte com resolução fixada, e é mudança de mecanismo, não de limite.
+A prova é por **contagem na origem** — o servidor de mentira conta quantos
+blocos chegou a produzir. Com o corpo materializado ele produz os 512; com
+fluxo, para em 16. Contar do lado de cá não distinguiria os dois casos, porque
+de cá o número de blocos *lidos* é o mesmo. E o número é 16, não 3: `iter_bytes`
+foi chamado com 64 KiB, então a granularidade do corte é a do **pedido de
+leitura**, não a do servidor — está escrito no teste, porque um número
+"quase certo" sem explicação vira asserção frouxa no dia em que alguém mexer no
+tamanho do bloco.
 
-**Enquanto não existir:** a entrada por endereço **nasce desligada** fora de
-desenvolvimento (P0.4), e o endpoint recusa na primeira linha — antes de validar
-projeto, banco e teto.
+**2. DNS rebinding.** `_conferir_endereco` passou a **devolver** o IP validado,
+e `_fixar_ip` reescreve a URL para conectar nele — com `Host` e `sni_hostname`
+preservados. Não há segunda resolução de nome porque não há nome para resolver.
+
+O `sni_hostname` faz duas coisas e as duas são necessárias: escolhe o
+certificado no servidor **e** é o nome contra o qual o certificado é
+verificado. Sem ele, conectar por IP faria a verificação comparar o certificado
+com o IP, e toda origem HTTPS seria recusada — trocar "rebinding possível" por
+"HTTPS quebrado" não seria conserto.
+
+**Limite declarado:** dos IPs devolvidos pela resolução, todos são validados e o
+**primeiro** é fixado; não há tentativa nos demais se ele não conectar. Tentar o
+próximo exigiria repetir a conferência a cada tentativa (o conjunto pode mudar
+entre consultas, que é justamente o ataque), e o ganho seria resiliência num
+caminho que já nasce desligado fora de dev.
+
+**A lição, e ela é da família "mutação que parece prova":** a mutação que
+desliga a reconferência por salto passou **verde duas vezes**, por motivos
+diferentes. Na primeira o cenário não tinha redirecionamento nenhum — a mutação
+se aplicava ao arquivo e não alcançava caminho nenhum. Na segunda o
+redirecionamento estava no endereço **base**, e quem recusava era outra guarda:
+`_resolver_url_final` já reconfere o salto dele. A proteção existia em dois
+lugares e o teste media o lugar errado. O cenário que funciona é o salto de um
+**recurso interno** para **outro host** — o único caminho que só o laço de
+download protege.
+
+**Continua valendo:** a entrada por endereço **nasce desligada** fora de
+desenvolvimento (P0.4), e o endpoint recusa na primeira linha.
+
+### ~~A11Y-1~~ ✅ — O painel de Cadastro rolava de lado a 320 px
+
+**Corrigido em 2026-09-01**, aberto desde que o painel foi escrito e declarado
+com número desde 2026-08-06. **448 px medidos num viewport de 320** (WCAG
+1.4.10, nível Must da RNF-014).
+
+**A causa foi sempre a mesma, em cinco lugares:** item de flex e de grid nasce
+com `min-width: auto` e **recusa encolher abaixo do conteúdo** — o navegador
+nem chega a tentar quebrar. É a lição de 2026-08-05, onde `break-words` sozinho
+não resolveu.
+
+| Onde | O que faltava |
+|---|---|
+| 10 campos de formulário | `min-w-0` |
+| 5 agrupadores `flex gap-2` e 8 cartões do grid | `min-w-0` |
+| `<input type="file">` do guia | `max-w-full` — ele tem largura intrínseca grande (botão + nome do arquivo) |
+| 2 listas desenhadas pelo JS | `flex-wrap` nos itens |
+| a barra de ações da lista de usuários | perdeu o `shrink-0`, que **proibia** o navegador de tentar |
+
+**O diagnóstico teve de ser consertado antes da tela**, e essa parte vale mais
+que a correção. A primeira versão listava todo elemento cuja borda direita
+passava do viewport — e isso lista o painel inteiro, porque filho dentro de pai
+largo demais também passa: a causa ficava escondida no meio da consequência. A
+medida certa é `scrollWidth > clientWidth`, o elemento que não acomoda o próprio
+conteúdo. E ela precisou de um filtro: `.apenas-leitor` (o rótulo de leitor de
+tela) tem 1 px de largura com o texto inteiro dentro e `overflow:hidden` — ele
+transborda a si mesmo **por construção** e aparecia no topo da lista.
+
+**O `[ACHADO]` virou asserção**, validada por mutação: devolver o `shrink-0`
+deixa a verificação vermelha. Achado que não vira trava volta em silêncio no
+primeiro campo novo.
+
+### ~~M9~~ 🟡 — O `requirements.lock` sem `psycopg`
+
+**Fechado o perigo em 2026-09-01, e a regeneração continua pendente.** O lock
+foi congelado em 15/08; o `psycopg` virou dependência direta no dia seguinte
+(M3.1) e o `pip freeze` nunca foi refeito. Instalar por ele dava um sistema que
+sobe, com SQLite funcionando e **PostgreSQL inexistente** — com um erro de
+import que não diz que a causa é o arquivo.
+
+As duas linhas (`psycopg==3.3.4`, `psycopg-binary==3.3.4`) foram
+**acrescentadas à mão**, na versão que produziu os testes verdes contra o
+PostgreSQL 16 real. Nenhum dos 58 pacotes que já estavam lá foi tocado.
+
+**Por que não um `pip freeze` novo:** ele muda várias versões de uma vez, e a
+série de baselines de medição (v3.5, v3.6, BASELINE-PROMPT-V1, Etapa 8) foi
+produzida com **estas** versões — a comparação entre elas deixaria de valer sem
+aviso, que é exatamente o que este arquivo existe para impedir.
+
+**O que continua pendente e está escrito no próprio arquivo:** o lock foi
+editado, não **resolvido** por instalação limpa. Dependência transitiva nova
+desde 15/08 não está ali. A regeneração de verdade quer um venv novo, a suíte
+verde nele, e o `freeze` desse venv.
 
 ### EST-4 — O corpus da extração continua sendo descartado
 

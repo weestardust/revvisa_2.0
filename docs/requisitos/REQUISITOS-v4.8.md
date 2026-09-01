@@ -294,6 +294,75 @@ seguro e custa uma tentativa a mais dentro do primeiro segundo.
 
 ---
 
+## 3b. Terceira rodada — o que não dependia de decisão nem de crédito
+
+### EST-3 — o teto limitava o retido, não o recebido
+
+`cliente.get()` materializa o corpo **antes** de qualquer conta: o teto de bytes
+valia para o que ficava retido, e uma resposta de 5 GB ainda passava pela
+memória do processo da API. Virou `cliente.stream()`, com o laço de
+redirecionamento reescrito em volta (`_abrir_em_fluxo`) — o `httpx` não sabe
+fazer, entre um salto e outro, as duas coisas que este download precisa:
+reconferir o destino e reconectar no IP validado.
+
+**A prova é por contagem NA ORIGEM.** O servidor de mentira conta quantos blocos
+chegou a produzir: 512 com o corpo materializado, 16 com fluxo. Contar do lado
+de cá não distinguiria — de cá o número de blocos *lidos* é o mesmo. E são 16 e
+não 3 porque `iter_bytes` foi chamado com 64 KiB: a granularidade do corte é a
+do **pedido de leitura**, não a do servidor. Está escrito no teste, porque um
+número "quase certo" sem explicação vira asserção frouxa no dia em que alguém
+mexer no tamanho do bloco.
+
+**E o DNS rebinding fechou junto.** `_conferir_endereco` resolvia e validava; o
+`httpx` resolvia **de novo** ao conectar. Entre as duas resoluções cabe um
+servidor de DNS que devolve IP público na primeira e `169.254.169.254` na
+segunda — o endereço de metadados da nuvem buscado com a nossa conferência tendo
+dito "é público". Nenhum teto alcança isso: é mecanismo. Agora a função
+**devolve** o IP e `_fixar_ip` reescreve a URL para conectar nele, com `Host` e
+`sni_hostname` preservados. O `sni_hostname` faz duas coisas necessárias:
+escolhe o certificado no servidor **e** é o nome contra o qual ele é verificado
+— sem ele, conectar por IP faria toda origem HTTPS ser recusada, e trocar
+"rebinding possível" por "HTTPS quebrado" não é conserto.
+
+**A mutação que desliga a reconferência por salto passou verde duas vezes**, por
+motivos diferentes: na primeira o cenário não tinha redirecionamento nenhum (a
+mutação se aplicava ao arquivo e não alcançava caminho nenhum); na segunda o
+redirecionamento estava no endereço **base**, e quem recusava era outra guarda —
+`_resolver_url_final` já reconfere o salto dele. A proteção existia em dois
+lugares e o teste media o errado. O cenário que funciona é o salto de um
+**recurso interno** para **outro host**.
+
+### A11Y-1 — o painel de Cadastro rolava de lado desde sempre
+
+448 px num viewport de 320 (WCAG 1.4.10, Must). A causa foi a mesma em cinco
+lugares: item de flex e de grid nasce com `min-width: auto` e **recusa encolher
+abaixo do conteúdo** — o navegador nem chega a tentar quebrar.
+
+**O diagnóstico teve de ser consertado antes da tela, e essa parte vale mais.**
+Listar todo elemento cuja borda direita passa do viewport lista o painel
+inteiro, porque filho dentro de pai largo demais também passa: a causa fica
+escondida no meio da consequência. A medida certa é `scrollWidth > clientWidth`
+— quem não acomoda o próprio conteúdo. E ela precisou de um filtro:
+`.apenas-leitor`, o rótulo de leitor de tela, tem 1 px de largura com o texto
+inteiro dentro e `overflow:hidden` — transborda a si mesmo **por construção** e
+aparecia no topo da lista.
+
+O `[ACHADO]` virou asserção, validada por mutação. Achado que não vira trava
+volta em silêncio no primeiro campo novo.
+
+### M9 — o lock sem `psycopg`
+
+Congelado em 15/08; o `psycopg` virou dependência direta no dia seguinte e o
+`freeze` nunca foi refeito. Instalar por ele dava um sistema que sobe, com
+SQLite funcionando e **PostgreSQL inexistente**. As duas linhas foram
+acrescentadas à mão, na versão que produziu os testes verdes contra o Postgres
+real; nenhum dos 58 pacotes existentes foi tocado, porque um `freeze` novo
+mudaria várias versões e invalidaria a série de baselines de medição. **A
+regeneração por venv limpo continua pendente, e está escrita no próprio
+arquivo.**
+
+---
+
 ## 4. Cinco lições de método
 
 1. **O teste do botão do EST-1 era teatro.** A asserção era `"derrubar sess" in

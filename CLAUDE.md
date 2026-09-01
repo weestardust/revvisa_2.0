@@ -129,6 +129,27 @@ deixado para ele):**
   Admin, e no endpoint `POST /admin/usuarios/{id}/revogar-sessoes` com botao na
   tela. Revogar UM token especifico segue inexistente em 2026-09-01, por decisao.
 
+**A terceira rodada (o que nao dependia do responsavel nem de credito):**
+
+- **EST-3 — o teto do baixador limitava o RETIDO, nao o RECEBIDO.**
+  `cliente.get()` virou `cliente.stream()`, com o laco de redirecionamento
+  reescrito em volta. E o **DNS rebinding** fechou junto: `_conferir_endereco`
+  passou a DEVOLVER o IP validado e a conexao vai NELE, com `Host` e
+  `sni_hostname` preservados — nao ha segunda resolucao porque nao ha nome
+  para resolver. A prova do fluxo e por **contagem na origem** (o servidor de
+  mentira conta quantos blocos produziu: 512 com `get`, 16 com `stream`);
+  contar do lado de ca nao distinguiria.
+- **A11Y-1 fechado** — o painel de Cadastro rolava de lado a 320 px desde que
+  foi escrito (448 px medidos). A causa era `min-width:auto` em item de flex e
+  de grid, em cinco lugares. **O diagnostico teve de ser consertado antes da
+  tela:** listar quem passa do viewport lista o painel inteiro; a medida util e
+  `scrollWidth > clientWidth`, com filtro para `.apenas-leitor`, que transborda
+  a si mesmo por construcao. O `[ACHADO]` virou asercao.
+- **M9 parcial** — as duas linhas do `psycopg` entraram no `requirements.lock`
+  a mao; instalar por ele dava PostgreSQL inexistente. A regeneracao por venv
+  limpo continua pendente, e o motivo esta no arquivo: `freeze` novo mudaria
+  varias versoes e invalidaria a serie de baselines de medicao.
+
 **Quatro licoes de metodo:** (1) **o teste do botao do EST-1 era teatro** —
 `"derrubar sess" in js` passa VERDE com o botao criado e nunca anexado ao DOM,
 que e a forma exata do "capacidade sem consumidor" que ele existia para
