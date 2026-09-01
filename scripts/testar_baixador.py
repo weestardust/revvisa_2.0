@@ -139,14 +139,11 @@ def teste_tetos_de_download() -> None:
         # Quem responde controla o cabecalho; quem decide sao os bytes
         # contados. A resposta abaixo vem em fluxo e nao declara tamanho.
         #
-        # O QUE ESTA SECAO NAO PROVA, e a distincao custou uma mutacao verde:
-        # trocar `iter_bytes(...)` por `[resposta.content]` continua sendo
-        # RECUSADO por este teto — a soma estoura de qualquer jeito. Ou seja,
-        # o que esta verificado e que o teto **corta**, nao que a memoria seja
-        # limitada. Bounding de memoria de verdade exige `cliente.stream()`,
-        # que ainda nao existe aqui e esta registrado como pendencia; com
-        # `cliente.get()` o corpo ja chegou inteiro antes de qualquer laco.
-        # Deixar a afirmacao mais forte aqui seria teatro.
+        # A ressalva que estava aqui ate 2026-09-01 dizia que esta secao
+        # provava o CORTE e nao o bounding de memoria, porque `cliente.get()`
+        # ja tinha materializado o corpo. O EST-3 fechou isso, e quem prova a
+        # diferenca e a secao EST-3 abaixo — nao esta: aqui continua-se
+        # verificando que o teto corta, que e outra pergunta.
         def responder_em_fluxo(pedido: httpx.Request) -> httpx.Response:
             def fluxo():
                 for _ in range(64):
@@ -383,6 +380,236 @@ def teste_entrada_desligada() -> None:
         "nenhum pedaco da query sobrevive — nem como substring")
 
 
+def teste_est3_fluxo_e_ip_fixado() -> None:
+    """
+    EST-3 (2026-09-01): fluxo de verdade, e o IP que foi validado e o que
+    recebe a conexao.
+
+    Duas mudancas de MECANISMO, e nenhuma delas e um limite novo:
+
+    1. **O corpo deixou de chegar inteiro.** Ate esta data o laco usava
+       `cliente.get()`, que materializa a resposta antes de qualquer conta —
+       o teto de bytes valia para o que ficava RETIDO, e uma resposta de 5 GB
+       ainda passava pela memoria do processo da API. Agora e
+       `cliente.stream()`: passar do teto interrompe a leitura, e o resto
+       nunca e recebido.
+
+    2. **DNS rebinding.** `_conferir_endereco` resolvia o nome e validava os
+       IPs, e o `httpx` resolvia OUTRA VEZ ao conectar. Um servidor de DNS
+       hostil devolve um IP publico na primeira consulta e `169.254.169.254`
+       na segunda — e o endereco de metadados da nuvem era buscado com a
+       nossa conferencia tendo dito "e publico". Nenhum teto alcanca isso.
+
+    A prova da primeira e por CONTAGEM NA ORIGEM: o servidor de mentira conta
+    quantos blocos chegou a produzir. Com o corpo materializado ele produz
+    todos; com fluxo ele para logo depois do teto. Contar do lado de ca nao
+    distinguiria os dois — de ca, o numero de blocos LIDOS e o mesmo.
+
+    A prova da segunda e por SUBSTITUICAO DA RESOLUCAO: a segunda consulta de
+    DNS devolve um endereco interno, e a asercao e que a conexao foi para o
+    IP da PRIMEIRA. Sem fixar, o pedido sairia para o segundo.
+    """
+    print("\nEST-3. Fluxo de verdade e IP fixado")
+
+    import socket
+
+    import httpx
+
+    from app.services import baixador as bx
+
+    cliente_real = httpx.Client
+    getaddrinfo_real = socket.getaddrinfo
+    max_resp_antes = bx.MAX_BYTES_POR_RESPOSTA
+    max_total_antes = bx.MAX_BYTES
+    conferir_antes = bx._conferir_endereco
+
+    try:
+        # --- 1. O corpo NAO chega inteiro ---------------------------------
+        bx._conferir_endereco = lambda url: None      # SSRF tem secao propria
+        bx.MAX_BYTES_POR_RESPOSTA = 8 * 1024
+        bx.MAX_BYTES = 100 * 1024 * 1024
+
+        produzidos = {"blocos": 0}
+
+        def responder_contando(pedido: httpx.Request) -> httpx.Response:
+            def fluxo():
+                for _ in range(512):                  # 2 MiB no total
+                    produzidos["blocos"] += 1
+                    yield b"x" * 4096
+            return httpx.Response(200, content=fluxo(),
+                                  headers={"content-type": "text/html"})
+
+        httpx.Client = lambda *a, **k: cliente_real(
+            *a, transport=httpx.MockTransport(responder_contando),
+            **{x: y for x, y in k.items() if x != "transport"})
+
+        destino = os.path.join(tempfile.mkdtemp(prefix="est3_"), "curso.zip")
+        try:
+            bx.baixar_curso("https://exemplo.com/curso/", destino)
+        except bx.ErroDownload:
+            pass
+
+        # O `head()` do `_resolver_url_final` tambem passa pelo responder e
+        # LE a resposta inteira (nao e fluxo), entao 512 blocos ja estao
+        # contados por ele. O que se mede e o EXCEDENTE do GET.
+        blocos_do_get = produzidos["blocos"] - 512
+        # O numero nao e 3 (8 KiB / 4 KiB) e nem tinha como ser: `iter_bytes`
+        # foi chamado com 64 KiB, entao ele junta 16 blocos da origem antes de
+        # devolver o primeiro. A granularidade do corte e a do PEDIDO de
+        # leitura, e nao a do servidor — 64 KiB e o pior caso de excesso, e
+        # esta escrito aqui porque um numero "quase certo" sem explicacao vira
+        # asercao frouxa na primeira vez que alguem mexer no tamanho do bloco.
+        checar(0 < blocos_do_get <= 32,
+               f"o GET recebeu {blocos_do_get} bloco(s) de 4 KiB da origem e "
+               "parou — com o corpo materializado seriam 512, e o teto so "
+               "cortaria DEPOIS de a resposta inteira ter passado pela "
+               "memoria do processo da API",
+               f"total contado={produzidos['blocos']}")
+        checar(blocos_do_get < 512 // 4,
+               "e a diferenca e de ORDEM, nao de ajuste fino: menos de um "
+               "quarto do que a origem produziria",
+               f"{blocos_do_get} de 512")
+
+        # --- 2. O IP validado e o que recebe a conexao --------------------
+        bx._conferir_endereco = conferir_antes
+        bx.MAX_BYTES_POR_RESPOSTA = max_resp_antes
+        bx.MAX_BYTES = max_total_antes
+
+        PUBLICO = "93.184.216.34"
+        INTERNO = "169.254.169.254"       # metadados da nuvem
+
+        pedidos: list[tuple[str, str]] = []
+
+        def responder_registrando(pedido: httpx.Request) -> httpx.Response:
+            pedidos.append((str(pedido.url), pedido.headers.get("host", "")))
+            return httpx.Response(200, content=b"<html>ok</html>",
+                                  headers={"content-type": "text/html"})
+
+        socket.getaddrinfo = lambda host, port, *a, **k: [
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", (PUBLICO, port or 443))
+        ]
+        httpx.Client = lambda *a, **k: cliente_real(
+            *a, transport=httpx.MockTransport(responder_registrando),
+            **{x: y for x, y in k.items() if x != "transport"})
+
+        destino = os.path.join(tempfile.mkdtemp(prefix="est3b_"), "curso.zip")
+        try:
+            bx.baixar_curso("https://exemplo.com/curso/", destino)
+        except bx.ErroDownload:
+            pass
+
+        # O GET sai enderecado ao IP, e e ISSO que fecha o rebinding: nao ha
+        # segunda resolucao de nome porque nao ha nome para resolver. Olhar o
+        # cabecalho `Host` nao provaria nada — o `httpx` o preenche sozinho a
+        # partir da URL, entao ele diria "exemplo.com" nos dois desenhos.
+        do_get = [(u, h) for u, h in pedidos if u.rstrip("/").endswith("curso")
+                  or "/curso/" in u]
+        checar(bool(do_get), "o download chegou a pedir o curso",
+               f"pedidos={pedidos!r}")
+        if do_get:
+            urls = [u for u, _h in do_get]
+            checar(any(PUBLICO in u for u in urls),
+                   "o pedido sai ENDERECADO AO IP que a conferencia validou — "
+                   "sem isso o `httpx` resolveria o nome de novo, e entre as "
+                   "duas resolucoes cabe o DNS rebinding",
+                   f"urls={urls!r}")
+            checar(all(h.startswith("exemplo.com") for _u, h in do_get),
+                   "e o cabecalho `Host` continua sendo o NOME — sem ele, "
+                   "servidor com virtual host devolveria outro site, e o "
+                   "download traria conteudo que nao e o curso",
+                   f"hosts={[h for _u, h in do_get]!r}")
+
+        # --- 2b. E o DNS que MUDA entre um salto e outro e recusado --------
+        # A fixacao fecha a janela dentro de um pedido; a reconferencia a cada
+        # salto fecha a janela ENTRE pedidos. Sao defesas diferentes, e esta
+        # secao existe porque a primeira sozinha nao cobre a segunda.
+        # **O salto tem de acontecer num RECURSO, e para outro host.** Duas
+        # versoes anteriores desta secao ficaram VERDES sob a mutacao que
+        # desliga a reconferencia por salto (M34), por dois motivos
+        # diferentes, e os dois valem registro:
+        #
+        # 1. sem redirecionamento nenhum, a mutacao se aplicava ao arquivo e
+        #    nao alcancava caminho nenhum — mutacao que nao percorre o codigo
+        #    que mutila parece prova;
+        # 2. com o redirecionamento no endereco BASE, quem recusava era outra
+        #    guarda: `_resolver_url_final` ja reconfere o salto dele. A
+        #    protecao existia em dois lugares, e o teste media o lugar errado.
+        #
+        # O caminho que SO `_abrir_em_fluxo` protege e o salto de um recurso
+        # interno — a pagina aponta para `/recurso.html`, e ele redireciona.
+        # E o host de destino e OUTRO, para a recusa nao depender de contar
+        # consultas de DNS: contagem quebra ao primeiro pedido a mais.
+        HOST_INTERNO = "metadados.exemplo.com"
+
+        def dns_por_host(host, port, *a, **k):
+            ip = INTERNO if host == HOST_INTERNO else PUBLICO
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (ip, port or 443))]
+
+        def responder_com_salto(pedido: httpx.Request) -> httpx.Response:
+            url = str(pedido.url)
+            pedidos.append((url, pedido.headers.get("host", "")))
+            if "/recurso.html" in url:
+                return httpx.Response(
+                    302, headers={"location": f"https://{HOST_INTERNO}/x.html"})
+            return httpx.Response(
+                200,
+                content=b'<html><a href="/curso/recurso.html">x</a></html>',
+                headers={"content-type": "text/html"})
+
+        socket.getaddrinfo = dns_por_host
+        httpx.Client = lambda *a, **k: cliente_real(
+            *a, transport=httpx.MockTransport(responder_com_salto),
+            **{x: y for x, y in k.items() if x != "transport"})
+        pedidos.clear()
+        destino = os.path.join(tempfile.mkdtemp(prefix="est3c_"), "curso.zip")
+        try:
+            bx.baixar_curso("https://exemplo.com/curso/", destino)
+            recusou_virada = False
+            motivo = ""
+        except bx.ErroDownload as e:
+            recusou_virada, motivo = True, str(e)
+        # A asercao NOMEIA o endereco, e nao so exige que algo tenha sido
+        # recusado: `baixar_curso` levanta `ErroDownload` por varios motivos
+        # (nenhum arquivo utilizavel, resposta grande demais), e uma versao
+        # anterior desta linha ficou verde com a recusa vindo de outra causa.
+        # E a licao da v3.1: asercao sobre PRESENCA nao distingue o motivo
+        # certo do errado.
+        checar(recusou_virada and INTERNO in motivo,
+               "redirecionamento de um RECURSO para host que resolve interno "
+               "e RECUSADO nomeando o endereco — e o salto que so o laco de "
+               "download reconfere; a guarda do endereco base nao o alcanca",
+               motivo or "nao recusou")
+        alcancados = [u for u, _h in pedidos]
+        checar(all(HOST_INTERNO not in u for u in alcancados),
+               "e nenhum pedido chegou a sair para o host interno",
+               f"pedidos={alcancados!r}")
+        checar(any("/recurso.html" in u for u in alcancados),
+               "a montagem e valida: o recurso que redireciona foi mesmo "
+               "pedido (sem isso, a recusa acima seria de outro caminho)",
+               f"pedidos={alcancados!r}")
+
+        # --- 3. E o veto continua valendo na PRIMEIRA consulta ------------
+        # Fixar o IP nao pode ter desligado a recusa: se a primeira resolucao
+        # ja der endereco interno, nao ha o que fixar — ha o que recusar.
+        socket.getaddrinfo = lambda host, port, *a, **k: [
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", port or 443))
+        ]
+        try:
+            bx._conferir_endereco("https://exemplo.com/curso/")
+            recusou = False
+        except bx.ErroDownload:
+            recusou = True
+        checar(recusou,
+               "e endereco interno na PRIMEIRA consulta continua sendo "
+               "recusado — fixar o IP nao pode ter substituido a recusa")
+    finally:
+        httpx.Client = cliente_real
+        socket.getaddrinfo = getaddrinfo_real
+        bx._conferir_endereco = conferir_antes
+        bx.MAX_BYTES_POR_RESPOSTA = max_resp_antes
+        bx.MAX_BYTES = max_total_antes
+
+
 def main() -> int:
     print("=" * 70)
     print("ENTRADA POR ENDERECO WEB (Fase 2) - CUSTO ZERO, SEM REDE")
@@ -544,6 +771,7 @@ def main() -> int:
 
     teste_entrada_desligada()
     teste_tetos_de_download()
+    teste_est3_fluxo_e_ip_fixado()
 
     print("\n" + "=" * 70)
     if _falhas:

@@ -40,6 +40,7 @@ As defesas, todas obrigatorias:
       de links) nao consumir o worker.
 """
 
+import contextlib
 import ipaddress
 import logging
 import os
@@ -214,13 +215,30 @@ _RE_REFERENCIA = re.compile(
 )
 
 
-def _conferir_endereco(url: str) -> None:
+def _conferir_endereco(url: str) -> str | None:
     """
     Recusa endereco que nao deve ser buscado pelo servidor.
 
     Resolve o nome ANTES de conectar e confere TODOS os IPs devolvidos: um
     host publico pode apontar para `127.0.0.1` ou para a faixa de metadados da
     nuvem, e confiar no nome deixaria a porta aberta.
+
+    **Devolve o IP validado (EST-3, 2026-09-01), e devolver e o ponto.** Ate
+    esta data a funcao so recusava, e quem conectava era o `httpx` — que
+    resolve o nome DE NOVO. Entre a nossa conferencia e a conexao dele havia
+    uma janela: um servidor de DNS hostil (ou envenenado) devolve um IP
+    publico na primeira consulta e `169.254.169.254` na segunda, e o
+    endereco de metadados da nuvem passa a ser buscado com a nossa
+    conferencia tendo dito "e publico". E o DNS rebinding, e nenhum limite de
+    bytes ou de tempo o alcanca — e mecanismo, nao teto.
+
+    Devolvendo o IP, o chamador conecta NAQUELE endereco (com `Host` e SNI
+    preservados), e a segunda resolucao deixa de existir.
+
+    Devolve `None` quando nao ha o que fixar (nao deveria acontecer com host
+    resolvido); o chamador trata como "seguir sem fixar", que e o
+    comportamento anterior — pior que fixar, melhor que recusar um download
+    legitimo por um detalhe de plataforma.
     """
     partes = urlparse(url)
 
@@ -244,6 +262,7 @@ def _conferir_endereco(url: str) -> None:
     except socket.gaierror as e:
         raise ErroDownload(f"Nao foi possivel resolver o endereco {host!r}: {e}") from e
 
+    primeiro: str | None = None
     for info in infos:
         ip = ipaddress.ip_address(info[4][0])
         # `is_global` cobre de uma vez privado, loopback, link-local (onde vive
@@ -253,6 +272,49 @@ def _conferir_endereco(url: str) -> None:
                 f"Endereco recusado: {host!r} resolve para {ip}, que e um "
                 "endereco interno. O servidor nao busca conteudo da propria rede."
             )
+        if primeiro is None:
+            primeiro = str(ip)
+
+    # TODOS foram validados acima; fixa-se o primeiro. Nao ha tentativa nos
+    # demais se ele nao conectar, e isso e escolha: tentar o proximo exigiria
+    # repetir a conferencia a cada tentativa (o conjunto pode mudar entre
+    # consultas, que e justamente o ataque) e o ganho seria resiliencia num
+    # caminho que ja nasce desligado fora de dev.
+    return primeiro
+
+
+def _fixar_ip(url: str, ip: str | None) -> tuple[str, dict, dict]:
+    """
+    Reescreve a URL para conectar no IP JA VALIDADO, preservando a identidade.
+
+    Devolve `(url_no_ip, cabecalhos, extensoes)`:
+
+    - a URL troca so o host pelo IP — esquema, porta, caminho e query ficam;
+    - `Host` continua sendo o nome, senao servidor com virtual host devolve o
+      site errado (ou 404), e o download traria outro conteudo;
+    - `sni_hostname` continua sendo o nome, e ele faz DUAS coisas: escolhe o
+      certificado no servidor (SNI) e e o nome contra o qual o certificado e
+      VERIFICADO. Sem ele, conectar por IP faria a verificacao comparar o
+      certificado com o IP e toda origem HTTPS seria recusada — trocar
+      "rebinding possivel" por "HTTPS quebrado" nao e conserto.
+
+    Com `ip=None` devolve a URL como veio: seguir sem fixar e o comportamento
+    anterior, e nao ha por que recusar um download legitimo por nao ter
+    conseguido fixar.
+    """
+    if not ip:
+        return url, {}, {}
+    p = urlparse(url)
+    host = (p.hostname or "").lower()
+    # IPv6 na URL vai entre colchetes; `Host` mantem o NOME, com porta quando
+    # ela existe, porque porta faz parte da identidade do virtual host.
+    literal = f"[{ip}]" if ":" in ip else ip
+    autoridade = f"{literal}:{p.port}" if p.port else literal
+    cabecalho_host = f"{host}:{p.port}" if p.port else host
+    url_no_ip = urlunparse(
+        (p.scheme, autoridade, p.path or "/", p.params, p.query, "")
+    )
+    return url_no_ip, {"Host": cabecalho_host}, {"sni_hostname": host}
 
 
 def _normalizar(url: str) -> str:
@@ -419,6 +481,50 @@ def _resolver_base(url: str) -> str:
     return atual
 
 
+@contextlib.contextmanager
+def _abrir_em_fluxo(cliente, url: str):
+    """
+    Abre a resposta EM FLUXO, seguindo redirecionamento com o endereco
+    reconferido e o IP fixado a cada salto.
+
+    Existe porque o `httpx` nao sabe fazer as duas coisas que este download
+    precisa entre um salto e outro: reconferir o destino (SSRF) e reconectar
+    no IP que a conferencia validou (rebinding). Por isso `follow_redirects`
+    e `False` no cliente e o laco mora aqui.
+
+    **O corpo nao e lido em lugar nenhum desta funcao.** `stream()` devolve
+    assim que os CABECALHOS chegam, e e isso que torna o teto de bytes um
+    teto de MEMORIA e nao so do que fica retido: o chamador conta os blocos e
+    para. Ate 2026-09-01 aqui havia `cliente.get()`, que materializa o corpo
+    inteiro antes de qualquer conta — o teto existia e chegava tarde.
+
+    A resposta de um redirecionamento e FECHADA sem ler: `location` esta no
+    cabecalho, e o corpo de um 302 nao interessa a ninguem.
+
+    Devolve `(resposta, url_final)`. A URL final e a do ultimo salto, e o
+    chamador precisa dela para resolver os links relativos da pagina — usar a
+    original faria toda pagina redirecionada montar caminho errado.
+    """
+    atual = url
+    saltos = 0
+    while True:
+        ip = _conferir_endereco(atual)
+        alvo, cabecalhos, extensoes = _fixar_ip(atual, ip)
+        ctx = cliente.stream("GET", alvo, headers=cabecalhos,
+                             extensions=extensoes)
+        resposta = ctx.__enter__()
+        if resposta.is_redirect and saltos < MAX_REDIRECIONAMENTOS:
+            destino = _normalizar(urljoin(atual, resposta.headers["location"]))
+            ctx.__exit__(None, None, None)
+            atual, saltos = destino, saltos + 1
+            continue
+        try:
+            yield resposta, atual
+        finally:
+            ctx.__exit__(None, None, None)
+        return
+
+
 def baixar_curso(url: str, destino_zip: str, com_midia: bool = False) -> dict:
     """
     Baixa o curso publicado em `url` e grava um `.zip` em `destino_zip`.
@@ -474,17 +580,119 @@ def baixar_curso(url: str, destino_zip: str, com_midia: bool = False) -> dict:
 
             atual, profundidade = fila.pop(0)
 
+            # O bloco inteiro roda DENTRO do fluxo aberto: a leitura por
+            # blocos so existe enquanto a resposta esta viva, e fecha-la
+            # antes deixaria `iter_bytes` sem de onde ler.
             try:
-                resposta = cliente.get(atual)
-                saltos = 0
-                while resposta.is_redirect and saltos < MAX_REDIRECIONAMENTOS:
-                    destino = _normalizar(urljoin(atual, resposta.headers["location"]))
-                    _conferir_endereco(destino)
-                    resposta = cliente.get(destino)
-                    atual, saltos = destino, saltos + 1
+                with _abrir_em_fluxo(cliente, atual) as (resposta, atual_final):
+                    atual = atual_final
+                    if resposta.status_code >= 400:
+                        if atual == base:
+                            raise ErroDownload(
+                                "O endereco informado respondeu HTTP "
+                                f"{resposta.status_code}."
+                            )
+                        ignorados += 1
+                        continue
+
+                    # Dois tetos por resposta (P1.2, 2026-09-01): o desta resposta e
+                    # o agregado, conferidos DURANTE a leitura. Antes, o agregado so
+                    # era olhado no topo da volta seguinte do laco — uma resposta
+                    # sozinha podia passar de `MAX_BYTES` inteira sem nada reclamar.
+                    #
+                    # `Content-Length` NAO decide nada: e cabecalho, e quem responde o
+                    # controla. Quem decide sao os bytes contados — a mesma regra do
+                    # upload e da extracao de ZIP.
+                    #
+                    # **EST-3 (2026-09-01): agora limita o que e RECEBIDO.** Ate
+                    # esta data o `cliente.get()` acima materializava o corpo
+                    # inteiro antes de qualquer conta, entao o teto valia para o
+                    # que ficava RETIDO e uma resposta de 5 GB ainda ocupava 5 GB
+                    # por um instante — no processo da API, que e onde este
+                    # download roda. Com `_abrir_em_fluxo` a resposta chega pelos
+                    # cabecalhos e o corpo so existe bloco a bloco: passar do teto
+                    # interrompe a leitura, e o resto nunca e recebido.
+                    #
+                    # O historico fica porque ele e o motivo de a asercao ser como
+                    # e: a primeira versao deste bloco AFIRMAVA limitar memoria, e
+                    # uma mutacao mostrou que nao limitava — o teste continuava
+                    # verde com `[resposta.content]` no lugar do laco. Aquela
+                    # mutacao agora e impossivel de passar despercebida, porque
+                    # `resposta.content` levanta em resposta de fluxo nao lida.
+                    pedacos: list[bytes] = []
+                    desta_resposta = 0
+                    grande_demais = False
+                    for bloco in resposta.iter_bytes(64 * 1024):
+                        desta_resposta += len(bloco)
+                        if (desta_resposta > MAX_BYTES_POR_RESPOSTA
+                                or total_bytes + desta_resposta > MAX_BYTES):
+                            grande_demais = True
+                            break
+                        pedacos.append(bloco)
+                    resposta.close()
+
+                    if grande_demais:
+                        # O endereco RAIZ grande demais e recusa do pedido: seguir
+                        # daria um pacote sem o curso. Um recurso interno grande
+                        # demais e ignorado, como os outros erros de recurso.
+                        if atual == base:
+                            raise ErroDownload(
+                                "O endereco informado devolveu uma resposta grande "
+                                "demais para ser revisada."
+                            )
+                        logger.warning(
+                            "Recurso ignorado por tamanho (%d+ bytes): %s",
+                            desta_resposta, endereco_para_registro(atual),
+                        )
+                        ignorados += 1
+                        continue
+
+                    corpo = b"".join(pedacos)
+                    total_bytes += len(corpo)
+                    baixados[_nome_interno(atual, base)] = corpo
+
+                    # So paginas HTML levam a outros arquivos; um .js nao e varrido
+                    # atras de links, porque montar caminho em JavaScript e comum e
+                    # tentar adivinhar geraria pedido para URL que nao existe.
+                    tipo = resposta.headers.get("content-type", "")
+                    if profundidade >= MAX_PROFUNDIDADE or "html" not in tipo.lower():
+                        continue
+
+                    texto = corpo.decode("utf-8", errors="replace")
+
+                    # Reconhecedor do Builder: a pagina inicial nao tem o curso, mas
+                    # tem o inventario dele. Sem isto, o download traria uma casca
+                    # vazia — e o relatorio sairia dizendo que o curso nao tem texto.
+                    if atual == base and _RE_BUILDER_PROJETO.match(atual):
+                        ids = _paginas_do_builder(texto)
+                        logger.info("Builder reconhecido: %d pagina(s) no projeto.", len(ids))
+                        origem = urlparse(atual)
+                        for pagina_id in ids:
+                            alvo = (
+                                f"{origem.scheme}://{origem.netloc}/preview/get_page_content/"
+                                f"{IDIOMA_BUILDER}/{pagina_id}.html"
+                            )
+                            if alvo not in vistos:
+                                vistos.add(alvo)
+                                fila.append((alvo, profundidade + 1))
+                        # A casca nao tem texto de curso e so geraria ruido no relatorio.
+                        baixados.pop(_nome_interno(atual, base), None)
+                        continue
+                    for aspas_duplas, aspas_simples in _RE_REFERENCIA.findall(texto):
+                        referencia = (aspas_duplas or aspas_simples).strip()
+                        if not referencia or referencia.startswith(("data:", "#", "mailto:", "javascript:")):
+                            continue
+                        alvo = _normalizar(urljoin(atual, referencia))
+                        if alvo in vistos or not _e_baixavel(alvo, base, com_midia):
+                            continue
+                        vistos.add(alvo)
+                        fila.append((alvo, profundidade + 1))
             except ErroDownload:
                 raise
             except httpx.HTTPError as e:
+                # Cobre tambem a queda NO MEIO do corpo, que com `get()` nao
+                # existia como caso separado: la o corpo ja tinha chegado
+                # inteiro antes de qualquer codigo nosso rodar.
                 if atual == base:
                     raise ErroDownload(
                         f"Nao foi possivel abrir o endereco informado: {e}"
@@ -493,104 +701,6 @@ def baixar_curso(url: str, destino_zip: str, com_midia: bool = False) -> dict:
                             endereco_para_registro(atual))
                 ignorados += 1
                 continue
-
-            if resposta.status_code >= 400:
-                if atual == base:
-                    raise ErroDownload(
-                        f"O endereco informado respondeu HTTP {resposta.status_code}."
-                    )
-                ignorados += 1
-                continue
-
-            # Dois tetos por resposta (P1.2, 2026-09-01): o desta resposta e
-            # o agregado, conferidos DURANTE a leitura. Antes, o agregado so
-            # era olhado no topo da volta seguinte do laco — uma resposta
-            # sozinha podia passar de `MAX_BYTES` inteira sem nada reclamar.
-            #
-            # `Content-Length` NAO decide nada: e cabecalho, e quem responde o
-            # controla. Quem decide sao os bytes contados — a mesma regra do
-            # upload e da extracao de ZIP.
-            #
-            # LIMITE DECLARADO, e ele importa: isto limita o que e RETIDO, nao
-            # o que e RECEBIDO. `cliente.get()` acima ja materializou o corpo
-            # inteiro antes de chegar aqui, entao uma resposta de 5 GB ainda
-            # ocupa 5 GB de memoria por um instante. Bounding de verdade exige
-            # trocar o `get` por `cliente.stream()` e reescrever o laco de
-            # redirecionamento em volta dele — mudanca maior que o escopo
-            # desta rodada de estabilizacao, e registrada como pendencia.
-            #
-            # Isto esta escrito porque a primeira versao deste bloco AFIRMAVA
-            # limitar a memoria, e uma mutacao mostrou que nao limitava: o
-            # teste continuava verde com `[resposta.content]` no lugar do
-            # laco. O teto e real; a promessa e que era maior que ele.
-            pedacos: list[bytes] = []
-            desta_resposta = 0
-            grande_demais = False
-            for bloco in resposta.iter_bytes(64 * 1024):
-                desta_resposta += len(bloco)
-                if (desta_resposta > MAX_BYTES_POR_RESPOSTA
-                        or total_bytes + desta_resposta > MAX_BYTES):
-                    grande_demais = True
-                    break
-                pedacos.append(bloco)
-            resposta.close()
-
-            if grande_demais:
-                # O endereco RAIZ grande demais e recusa do pedido: seguir
-                # daria um pacote sem o curso. Um recurso interno grande
-                # demais e ignorado, como os outros erros de recurso.
-                if atual == base:
-                    raise ErroDownload(
-                        "O endereco informado devolveu uma resposta grande "
-                        "demais para ser revisada."
-                    )
-                logger.warning(
-                    "Recurso ignorado por tamanho (%d+ bytes): %s",
-                    desta_resposta, endereco_para_registro(atual),
-                )
-                ignorados += 1
-                continue
-
-            corpo = b"".join(pedacos)
-            total_bytes += len(corpo)
-            baixados[_nome_interno(atual, base)] = corpo
-
-            # So paginas HTML levam a outros arquivos; um .js nao e varrido
-            # atras de links, porque montar caminho em JavaScript e comum e
-            # tentar adivinhar geraria pedido para URL que nao existe.
-            tipo = resposta.headers.get("content-type", "")
-            if profundidade >= MAX_PROFUNDIDADE or "html" not in tipo.lower():
-                continue
-
-            texto = corpo.decode("utf-8", errors="replace")
-
-            # Reconhecedor do Builder: a pagina inicial nao tem o curso, mas
-            # tem o inventario dele. Sem isto, o download traria uma casca
-            # vazia — e o relatorio sairia dizendo que o curso nao tem texto.
-            if atual == base and _RE_BUILDER_PROJETO.match(atual):
-                ids = _paginas_do_builder(texto)
-                logger.info("Builder reconhecido: %d pagina(s) no projeto.", len(ids))
-                origem = urlparse(atual)
-                for pagina_id in ids:
-                    alvo = (
-                        f"{origem.scheme}://{origem.netloc}/preview/get_page_content/"
-                        f"{IDIOMA_BUILDER}/{pagina_id}.html"
-                    )
-                    if alvo not in vistos:
-                        vistos.add(alvo)
-                        fila.append((alvo, profundidade + 1))
-                # A casca nao tem texto de curso e so geraria ruido no relatorio.
-                baixados.pop(_nome_interno(atual, base), None)
-                continue
-            for aspas_duplas, aspas_simples in _RE_REFERENCIA.findall(texto):
-                referencia = (aspas_duplas or aspas_simples).strip()
-                if not referencia or referencia.startswith(("data:", "#", "mailto:", "javascript:")):
-                    continue
-                alvo = _normalizar(urljoin(atual, referencia))
-                if alvo in vistos or not _e_baixavel(alvo, base, com_midia):
-                    continue
-                vistos.add(alvo)
-                fila.append((alvo, profundidade + 1))
 
     if not baixados:
         raise ErroDownload(
