@@ -164,13 +164,13 @@
 
         <div class="grid gap-4 sm:grid-cols-2">
           <!-- Clientes -->
-          <div class="rounded-lg border border-slate-200 p-3">
+          <div class="min-w-0 rounded-lg border border-slate-200 p-3">
             <h3 class="text-sm font-medium text-slate-900 mb-2">Clientes</h3>
             <form id="form-cliente" class="flex gap-2 mb-3">
               <label for="novo-cliente" class="apenas-leitor">Nome do novo cliente</label>
               <input id="novo-cliente" type="text" required minlength="2" maxlength="255"
                      placeholder="Nome do cliente"
-                     class="flex-1 rounded-lg border border-traco px-3 py-1.5 text-sm bg-white focus:border-marca-500 focus:ring-2 focus:ring-marca-100 outline-none">
+                     class="flex-1 min-w-0 rounded-lg border border-traco px-3 py-1.5 text-sm bg-white focus:border-marca-500 focus:ring-2 focus:ring-marca-100 outline-none">
               <button type="submit"
                       class="rounded-lg bg-marca-900 text-white text-sm px-3 py-1.5 hover:bg-marca-700 transition">Adicionar</button>
             </form>
@@ -178,7 +178,7 @@
           </div>
 
           <!-- Projetos do cliente selecionado -->
-          <div class="rounded-lg border border-slate-200 p-3">
+          <div class="min-w-0 rounded-lg border border-slate-200 p-3">
             <h3 class="text-sm font-medium text-slate-900 mb-2">
               Projetos <span id="admin-cliente-atual" class="text-slate-500 font-normal"></span>
             </h3>
@@ -186,7 +186,7 @@
               <label for="novo-projeto" class="apenas-leitor">Nome do novo projeto</label>
               <input id="novo-projeto" type="text" required minlength="2" maxlength="255"
                      placeholder="Nome do projeto"
-                     class="flex-1 rounded-lg border border-traco px-3 py-1.5 text-sm bg-white focus:border-marca-500 focus:ring-2 focus:ring-marca-100 outline-none">
+                     class="flex-1 min-w-0 rounded-lg border border-traco px-3 py-1.5 text-sm bg-white focus:border-marca-500 focus:ring-2 focus:ring-marca-100 outline-none">
               <button type="submit"
                       class="rounded-lg bg-marca-900 text-white text-sm px-3 py-1.5 hover:bg-marca-700 transition">Adicionar</button>
             </form>
@@ -196,20 +196,20 @@
 
         <div class="grid gap-4 sm:grid-cols-2">
           <!-- Usuários -->
-          <div class="rounded-lg border border-slate-200 p-3">
+          <div class="min-w-0 rounded-lg border border-slate-200 p-3">
             <h3 class="text-sm font-medium text-slate-900 mb-2">Usuários</h3>
             <form id="form-usuario" class="space-y-2 mb-3">
               <label for="novo-email" class="apenas-leitor">E-mail do novo usuário</label>
               <input id="novo-email" type="email" required placeholder="e-mail"
                      class="w-full rounded-lg border border-traco px-3 py-1.5 text-sm bg-white focus:border-marca-500 focus:ring-2 focus:ring-marca-100 outline-none">
-              <div class="flex gap-2">
+              <div class="flex gap-2 min-w-0">
                 <label for="nova-senha" class="apenas-leitor">Senha inicial</label>
                 <input id="nova-senha" type="password" required minlength="8"
                        placeholder="senha inicial (mín. 8)"
-                       class="flex-1 rounded-lg border border-traco px-3 py-1.5 text-sm bg-white focus:border-marca-500 focus:ring-2 focus:ring-marca-100 outline-none">
+                       class="flex-1 min-w-0 rounded-lg border border-traco px-3 py-1.5 text-sm bg-white focus:border-marca-500 focus:ring-2 focus:ring-marca-100 outline-none">
                 <label for="novo-papel" class="apenas-leitor">Papel</label>
                 <select id="novo-papel"
-                        class="rounded-lg border border-traco px-2 py-1.5 text-sm bg-white focus:border-marca-500 focus:ring-2 focus:ring-marca-100 outline-none"></select>
+                        class="min-w-0 rounded-lg border border-traco px-2 py-1.5 text-sm bg-white focus:border-marca-500 focus:ring-2 focus:ring-marca-100 outline-none"></select>
                 <button type="submit"
                         class="rounded-lg bg-marca-900 text-white text-sm px-3 py-1.5 hover:bg-marca-700 transition">Criar</button>
               </div>
@@ -218,7 +218,7 @@
           </div>
 
           <!-- Projetos que o usuário selecionado enxerga -->
-          <div class="rounded-lg border border-slate-200 p-3">
+          <div class="min-w-0 rounded-lg border border-slate-200 p-3">
             <h3 class="text-sm font-medium text-slate-900 mb-2">
               Acesso a projetos <span id="admin-usuario-atual" class="text-slate-500 font-normal"></span>
             </h3>
@@ -228,7 +228,7 @@
             <form id="form-vinculo" class="flex gap-2 mb-3">
               <label for="vinculo-projeto" class="apenas-leitor">Projeto a vincular</label>
               <select id="vinculo-projeto"
-                      class="flex-1 rounded-lg border border-traco px-2 py-1.5 text-sm bg-white focus:border-marca-500 focus:ring-2 focus:ring-marca-100 outline-none"></select>
+                      class="flex-1 min-w-0 rounded-lg border border-traco px-2 py-1.5 text-sm bg-white focus:border-marca-500 focus:ring-2 focus:ring-marca-100 outline-none"></select>
               <button type="submit"
                       class="rounded-lg bg-marca-900 text-white text-sm px-3 py-1.5 hover:bg-marca-700 transition">Vincular</button>
             </form>
@@ -250,10 +250,10 @@
             <p class="text-sm font-semibold text-marca-900">Cadastrando para:</p>
             <label for="alvo-cliente" class="apenas-leitor">Cliente do cadastro</label>
             <select id="alvo-cliente"
-                    class="rounded-lg border border-traco px-2 py-1.5 text-sm bg-white focus:border-marca-500 focus:ring-2 focus:ring-marca-100 outline-none"></select>
+                    class="min-w-0 rounded-lg border border-traco px-2 py-1.5 text-sm bg-white focus:border-marca-500 focus:ring-2 focus:ring-marca-100 outline-none"></select>
             <label for="regras-projeto" class="apenas-leitor">Projeto do cadastro</label>
             <select id="regras-projeto"
-                    class="rounded-lg border border-traco px-2 py-1.5 text-sm bg-white focus:border-marca-500 focus:ring-2 focus:ring-marca-100 outline-none"></select>
+                    class="min-w-0 rounded-lg border border-traco px-2 py-1.5 text-sm bg-white focus:border-marca-500 focus:ring-2 focus:ring-marca-100 outline-none"></select>
             <!-- w-full num filho de flex-wrap: joga a frase para a linha de
                  baixo, ocupando a largura toda. -->
             <p id="alvo-resumo" role="status" aria-live="polite"
@@ -265,28 +265,28 @@
              aqui só existia por SQL. Os três níveis do catálogo aparecem
              juntos, com quem vence marcado — a precedência resolvida é a MESMA
              que o worker manda para a IA. -->
-        <div class="rounded-lg border border-slate-200 p-3">
+        <div class="min-w-0 rounded-lg border border-slate-200 p-3">
           <div class="flex flex-wrap items-baseline justify-between gap-2 mb-2">
             <h3 class="text-sm font-medium text-slate-900">Regras de estilo</h3>
           </div>
 
           <form id="form-regra" class="grid gap-2 sm:grid-cols-2 mb-3">
-            <div class="flex gap-2">
+            <div class="flex gap-2 min-w-0">
               <label for="regra-nivel" class="apenas-leitor">Nível da regra</label>
               <select id="regra-nivel"
-                      class="rounded-lg border border-traco px-2 py-1.5 text-sm bg-white focus:border-marca-500 focus:ring-2 focus:ring-marca-100 outline-none">
+                      class="min-w-0 rounded-lg border border-traco px-2 py-1.5 text-sm bg-white focus:border-marca-500 focus:ring-2 focus:ring-marca-100 outline-none">
                 <option value="casa">Padrão da casa (todos)</option>
                 <option value="cliente">Só o cliente acima</option>
                 <option value="projeto">Só o projeto acima</option>
               </select>
               <label for="regra-tipo" class="apenas-leitor">Tipo</label>
               <select id="regra-tipo"
-                      class="flex-1 rounded-lg border border-traco px-2 py-1.5 text-sm bg-white focus:border-marca-500 focus:ring-2 focus:ring-marca-100 outline-none"></select>
+                      class="flex-1 min-w-0 rounded-lg border border-traco px-2 py-1.5 text-sm bg-white focus:border-marca-500 focus:ring-2 focus:ring-marca-100 outline-none"></select>
             </div>
-            <div class="flex gap-2">
+            <div class="flex gap-2 min-w-0">
               <label for="regra-severidade" class="apenas-leitor">Severidade</label>
               <select id="regra-severidade"
-                      class="rounded-lg border border-traco px-2 py-1.5 text-sm bg-white focus:border-marca-500 focus:ring-2 focus:ring-marca-100 outline-none">
+                      class="min-w-0 rounded-lg border border-traco px-2 py-1.5 text-sm bg-white focus:border-marca-500 focus:ring-2 focus:ring-marca-100 outline-none">
                 <option value="Alta">Alta</option>
                 <option value="Media" selected>Média</option>
                 <option value="Baixa">Baixa</option>
@@ -301,10 +301,10 @@
               <input id="regra-termo" type="text" required maxlength="255" placeholder="termo (o que evitar)"
                      class="w-full rounded-lg border border-traco px-3 py-1.5 text-sm bg-white focus:border-marca-500 focus:ring-2 focus:ring-marca-100 outline-none">
             </div>
-            <div class="flex gap-2">
+            <div class="flex gap-2 min-w-0">
               <label for="regra-recomendacao" class="apenas-leitor">Recomendação</label>
               <input id="regra-recomendacao" type="text" required maxlength="500" placeholder="recomendação (o que usar)"
-                     class="flex-1 rounded-lg border border-traco px-3 py-1.5 text-sm bg-white focus:border-marca-500 focus:ring-2 focus:ring-marca-100 outline-none">
+                     class="flex-1 min-w-0 rounded-lg border border-traco px-3 py-1.5 text-sm bg-white focus:border-marca-500 focus:ring-2 focus:ring-marca-100 outline-none">
               <button type="submit"
                       class="rounded-lg bg-marca-900 text-white text-sm px-3 py-1.5 hover:bg-marca-700 transition">Adicionar</button>
             </div>
@@ -320,13 +320,13 @@
         <!-- Critérios de qualidade: diferente das regras, a sobreposição é
              CAMPO A CAMPO — o projeto muda só o tom e herda o resto. Por isso
              existe um critério por nível, e o formulário edita esse registro. -->
-        <div class="rounded-lg border border-slate-200 p-3">
+        <div class="min-w-0 rounded-lg border border-slate-200 p-3">
           <div class="flex flex-wrap items-baseline justify-between gap-2 mb-2">
             <h3 class="text-sm font-medium text-slate-900">Critérios de qualidade</h3>
             <div class="flex items-center gap-2">
               <label for="criterio-nivel" class="text-xs text-slate-500">editando o nível</label>
               <select id="criterio-nivel"
-                      class="rounded-lg border border-traco px-2 py-1 text-xs bg-white focus:border-marca-500 focus:ring-2 focus:ring-marca-100 outline-none">
+                      class="min-w-0 rounded-lg border border-traco px-2 py-1 text-xs bg-white focus:border-marca-500 focus:ring-2 focus:ring-marca-100 outline-none">
                 <option value="casa">Padrão da casa (todos)</option>
                 <option value="cliente">Só o cliente acima</option>
                 <option value="projeto">Só o projeto acima</option>
@@ -335,13 +335,13 @@
           </div>
 
           <form id="form-criterio" class="space-y-2 mb-3">
-            <div class="flex gap-2">
+            <div class="flex gap-2 min-w-0">
               <label for="criterio-tom" class="apenas-leitor">Tom</label>
               <input id="criterio-tom" type="text" maxlength="255" placeholder="tom (ex.: formal, conversacional)"
-                     class="flex-1 rounded-lg border border-traco px-3 py-1.5 text-sm bg-white focus:border-marca-500 focus:ring-2 focus:ring-marca-100 outline-none">
+                     class="flex-1 min-w-0 rounded-lg border border-traco px-3 py-1.5 text-sm bg-white focus:border-marca-500 focus:ring-2 focus:ring-marca-100 outline-none">
               <label for="criterio-publico" class="apenas-leitor">Público-alvo</label>
               <input id="criterio-publico" type="text" maxlength="255" placeholder="público-alvo"
-                     class="flex-1 rounded-lg border border-traco px-3 py-1.5 text-sm bg-white focus:border-marca-500 focus:ring-2 focus:ring-marca-100 outline-none">
+                     class="flex-1 min-w-0 rounded-lg border border-traco px-3 py-1.5 text-sm bg-white focus:border-marca-500 focus:ring-2 focus:ring-marca-100 outline-none">
             </div>
             <label for="criterio-instrucoes" class="apenas-leitor">Instruções livres</label>
             <textarea id="criterio-instrucoes" rows="2" placeholder="instruções livres para a revisão"
@@ -376,16 +376,16 @@
              custa dinheiro, então a extração é um botão separado e explícito.
              E nenhuma regra proposta pela IA passa a valer sozinha — a
              aprovação humana é obrigatória. -->
-        <div class="rounded-lg border border-slate-200 p-3">
+        <div class="min-w-0 rounded-lg border border-slate-200 p-3">
           <h3 class="text-sm font-medium text-slate-900 mb-2">Guias de estilo</h3>
 
           <form id="form-guia" class="flex flex-wrap gap-2 mb-3 items-center">
             <label for="guia-arquivo" class="apenas-leitor">Arquivo do guia</label>
             <input id="guia-arquivo" type="file" required accept=".pdf,.docx,.xlsx,.csv"
-                   class="text-sm">
+                   class="text-sm max-w-full min-w-0">
             <label for="guia-nivel" class="apenas-leitor">Nível do guia</label>
             <select id="guia-nivel"
-                    class="rounded-lg border border-traco px-2 py-1.5 text-sm bg-white focus:border-marca-500 focus:ring-2 focus:ring-marca-100 outline-none">
+                    class="min-w-0 rounded-lg border border-traco px-2 py-1.5 text-sm bg-white focus:border-marca-500 focus:ring-2 focus:ring-marca-100 outline-none">
               <option value="casa">Padrão da casa (todos)</option>
               <option value="cliente">Só o cliente acima</option>
               <option value="projeto">Só o projeto acima</option>
@@ -411,20 +411,20 @@
             <form id="form-paleta" class="flex flex-wrap gap-2 items-center mb-2">
               <label for="paleta-nivel" class="apenas-leitor">Nível da paleta</label>
               <select id="paleta-nivel"
-                      class="rounded-lg border border-traco px-2 py-1.5 text-sm bg-white focus:border-marca-500 focus:ring-2 focus:ring-marca-100 outline-none">
+                      class="min-w-0 rounded-lg border border-traco px-2 py-1.5 text-sm bg-white focus:border-marca-500 focus:ring-2 focus:ring-marca-100 outline-none">
                 <option value="casa">Padrão da casa (todos)</option>
                 <option value="cliente">Só o cliente acima</option>
                 <option value="projeto">Só o projeto acima</option>
               </select>
               <label for="paleta-lista" class="apenas-leitor">Tipo de lista</label>
               <select id="paleta-lista"
-                      class="rounded-lg border border-traco px-2 py-1.5 text-sm bg-white focus:border-marca-500 focus:ring-2 focus:ring-marca-100 outline-none">
+                      class="min-w-0 rounded-lg border border-traco px-2 py-1.5 text-sm bg-white focus:border-marca-500 focus:ring-2 focus:ring-marca-100 outline-none">
                 <option value="cores_proibidas">Proibidas</option>
                 <option value="cores_permitidas">Permitidas</option>
               </select>
               <label for="paleta-cores" class="apenas-leitor">Cores</label>
               <input id="paleta-cores" type="text" placeholder="#FF0000, #F00, rgb(0,0,0)"
-                     class="flex-1 rounded-lg border border-traco px-3 py-1.5 text-sm bg-white focus:border-marca-500 focus:ring-2 focus:ring-marca-100 outline-none">
+                     class="flex-1 min-w-0 rounded-lg border border-traco px-3 py-1.5 text-sm bg-white focus:border-marca-500 focus:ring-2 focus:ring-marca-100 outline-none">
               <button type="submit"
                       class="rounded-lg bg-marca-900 text-white text-sm px-3 py-1.5 hover:bg-marca-700 transition">Salvar</button>
             </form>
@@ -452,7 +452,7 @@
              reiniciar o worker. São duas linhas que precisam andar juntas —
              trocar só o provedor mandou nome de modelo do Google para a API da
              Anthropic e custou a revisão #47 inteira. -->
-        <div class="rounded-lg border border-slate-200 p-3">
+        <div class="min-w-0 rounded-lg border border-slate-200 p-3">
           <div class="flex flex-wrap items-baseline justify-between gap-2 mb-1">
             <h3 class="text-sm font-medium text-slate-900">Qual IA revisa o quê</h3>
             <span class="text-xs text-slate-500">vale para todos os clientes</span>
@@ -551,7 +551,7 @@
           <div class="flex gap-2">
             <input id="url-curso" type="url" inputmode="url"
                    placeholder="https://exemplo.com.br/curso/"
-                   class="flex-1 rounded-lg border border-traco px-3 py-2 text-sm">
+                   class="flex-1 min-w-0 rounded-lg border border-traco px-3 py-2 text-sm">
             <button id="btn-enviar-url" type="button" disabled
                     class="rounded-lg bg-marca-900 text-white px-4 py-2 text-sm font-medium disabled:opacity-40">
               Revisar

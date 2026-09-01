@@ -304,7 +304,7 @@ async function apiAdmin(caminho, opcoes) {
 
 function linhaCadastro(item, rotuloExtra, aoRenomear, aoAlternar, aoSelecionar) {
   const li = document.createElement('li');
-  li.className = 'flex items-center justify-between gap-2 rounded-lg px-2 py-1 hover:bg-slate-50';
+  li.className = 'flex flex-wrap items-center justify-between gap-2 rounded-lg px-2 py-1 hover:bg-slate-50';
 
   const nome = document.createElement(aoSelecionar ? 'button' : 'span');
   nome.textContent = item.nome;
@@ -510,7 +510,12 @@ async function desenharUsuarios() {
     }));
 
     const acoes = document.createElement('span');
-    acoes.className = 'flex flex-wrap gap-2 shrink-0';
+    /* `shrink-0` saiu junto com o A11Y-1: com tres botoes (senha,
+       derrubar sessoes, desativar) a barra nao cabia em 320 px, e
+       `shrink-0` proibia o navegador de tentar. `flex-wrap` sozinho nao
+       resolve — ele quebra ENTRE os filhos, e o que faltava era deixar a
+       propria barra encolher. */
+    acoes.className = 'flex flex-wrap gap-2 min-w-0';
     const btnSenha = document.createElement('button');
     btnSenha.className = 'text-xs text-marca-700 hover:underline';
     btnSenha.textContent = 'senha';
@@ -603,7 +608,7 @@ async function selecionarUsuario(usuario) {
   }
   vinculos.forEach((v) => {
     const li = document.createElement('li');
-    li.className = 'flex items-center justify-between gap-2 rounded-lg px-2 py-1 hover:bg-slate-50';
+    li.className = 'flex flex-wrap items-center justify-between gap-2 rounded-lg px-2 py-1 hover:bg-slate-50';
     const nome = document.createElement('span');
     /* Projeto ou cliente inativo aparece riscado: o vínculo continua existindo,
        mas não dá acesso a nada — mostrar como se estivesse valendo enganaria. */

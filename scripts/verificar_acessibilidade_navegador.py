@@ -1390,9 +1390,49 @@ def main(argv=None) -> int:
                                 Math.round(r.right) + 'px');
                     }
                   }
+                  // A11Y-1: o achado NOMEIA a causa, e a medida importa.
+                  //
+                  // A primeira versao listava todo elemento cuja borda direita
+                  // passava do viewport — e isso lista o painel inteiro, porque
+                  // filho dentro de pai largo demais tambem passa. O que serve
+                  // para corrigir e quem transborda A SI MESMO: `scrollWidth`
+                  // maior que `clientWidth` significa que aquele elemento tem
+                  // conteudo que ele proprio nao consegue acomodar. Os demais
+                  // sao consequencia.
+                  var painel = document.getElementById('painel-admin') ||
+                               document.body;
+                  var largos = [];
+                  var tudo = painel.querySelectorAll('*');
+                  for (var j = 0; j < tudo.length; j++) {
+                    var el = tudo[j];
+                    var rj = el.getBoundingClientRect();
+                    if (rj.width === 0 || rj.height === 0) continue;
+                    var excesso = el.scrollWidth - el.clientWidth;
+                    if (excesso <= 1) continue;
+                    // Elemento que CLIPA o proprio excesso nao empurra
+                    // ninguem: `.apenas-leitor` (o rotulo de leitor de
+                    // tela) tem 1px de largura e texto inteiro dentro,
+                    // com `overflow:hidden` — ele transborda a si mesmo
+                    // POR CONSTRUCAO. Sem este filtro ele aparece no
+                    // topo da lista e esconde a causa de verdade.
+                    var cs = getComputedStyle(el);
+                    if (cs.overflowX !== 'visible') continue;
+                    if (cs.position === 'absolute' ||
+                        cs.position === 'fixed') continue;
+                    var cls = (el.className || '').toString();
+                    largos.push({
+                      alvo: el.tagName.toLowerCase() +
+                            (el.id ? '#' + el.id : '') +
+                            (cls ? '.' + cls.split(/\s+/).slice(0, 3).join('.') : ''),
+                      ate: excesso
+                    });
+                  }
+                  largos.sort(function (a, b) { return b.ate - a.ate; });
                   return {fora: fora.slice(0, 6), total: fora.length,
                           pagina: document.documentElement.scrollWidth,
-                          limite: limite};
+                          limite: limite,
+                          largos: largos.slice(0, 8),
+                          n_largos: largos.length};
                 })()"""
             )
             checar(
@@ -1401,25 +1441,45 @@ def main(argv=None) -> int:
                 f"'Qual IA revisa o que' sai da area visivel",
                 f"{medida['total']} elemento(s): " + "; ".join(medida["fora"]),
             )
-            # ACHADO PRE-EXISTENTE, declarado com numero em vez de escondido.
-            # O painel de Cadastro INTEIRO rola de lado em 320 px, e os
-            # transbordos sao dos formularios antigos (Clientes, Projetos,
-            # Usuarios) — nao da secao acrescentada aqui. Ele nunca foi medido:
-            # ate 2026-08-06 este script cobria login, upload e resultados, e o
-            # defeito existe desde que o painel foi escrito.
+            # A11Y-1, CORRIGIDO em 2026-09-01 e travado aqui.
             #
-            # Nao vira falha NESTA rodada porque corrigi-lo e outro trabalho
-            # (oito formularios pedindo `flex-wrap` e `min-w-0`, a mesma
-            # familia da correcao de 2026-08-05), e commitar vermelho e pior
-            # que declarar. Registrado como A11Y-1 na v3.2.
-            if medida["pagina"] > medida["limite"] + 1:
-                print(
-                    f"  [ACHADO] [cadastro] o PAINEL INTEIRO rola de lado a "
-                    f"{LARGURA_REFLOW} px: pagina com {medida['pagina']}px. "
-                    f"Defeito pre-existente nos formularios antigos (WCAG "
-                    f"1.4.10, Must). Registrado como A11Y-1 — nao regride, "
-                    f"nao esta corrigido."
-                )
+            # De 2026-08-06 ate esta data isto era um `[ACHADO]` impresso: o
+            # painel de Cadastro INTEIRO rolava de lado em 320 px (448 px
+            # medidos), por defeito dos formularios antigos, e nao virava falha
+            # porque corrigi-lo era outro trabalho. Virou asercao agora que o
+            # trabalho foi feito — achado que nao vira trava volta em silencio
+            # no primeiro campo novo.
+            #
+            # A correcao foi toda da mesma familia, e ela e a licao de
+            # 2026-08-05: item de flex e de grid nasce com `min-width:auto` e
+            # RECUSA encolher abaixo do conteudo, entao o navegador nem chega a
+            # tentar quebrar. `min-w-0` nos campos, nos agrupadores e nos
+            # cartoes; `max-w-full` no `<input type="file">` (que tem largura
+            # intrinseca grande); `flex-wrap` nas listas desenhadas pelo JS; e
+            # a barra de acoes perdeu o `shrink-0`, que proibia o navegador de
+            # tentar. 448 px -> cabe.
+            #
+            # A mensagem de falha NOMEIA quem transborda, e a medida e
+            # `scrollWidth > clientWidth` (o elemento que nao acomoda o proprio
+            # conteudo) e nao "borda direita passou do viewport" — esta segunda
+            # lista o painel inteiro, porque filho dentro de pai largo demais
+            # tambem passa, e esconde a causa no meio da consequencia.
+            detalhe = "\n  ".join(
+                f"{item['alvo']}: {item['ate']}px alem do que cabe nele"
+                for item in medida.get("largos", [])
+            )
+            if medida.get("n_largos", 0) > len(medida.get("largos", [])):
+                detalhe += (f"\n  ... e mais "
+                            f"{medida['n_largos'] - len(medida['largos'])} "
+                            f"elemento(s)")
+            checar(
+                medida["pagina"] <= medida["limite"] + 1,
+                f"[cadastro] a {LARGURA_REFLOW} px o PAINEL INTEIRO nao rola "
+                f"de lado (WCAG 1.4.10, Must) — era o A11Y-1, aberto desde que "
+                f"o painel foi escrito",
+                f"pagina com {medida['pagina']}px num limite de "
+                f"{medida['limite']}px\n  " + detalhe,
+            )
             nav.viewport(LARGURA_NORMAL, ALTURA_NORMAL)
             nav.avaliar("document.getElementById('nav-revisao').click()")
             nav.drenar()

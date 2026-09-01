@@ -106,6 +106,7 @@ svg { display: block; }
 .line-through { text-decoration-line:line-through; }
 .max-w-5xl { max-width:64rem; }
 .max-w-6xl { max-width:72rem; }
+.max-w-full { max-width:100%; }
 .max-w-md { max-width:28rem; }
 .mb-1 { margin-bottom:0.25rem; }
 .mb-2 { margin-bottom:0.5rem; }

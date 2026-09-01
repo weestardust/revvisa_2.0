@@ -198,6 +198,10 @@ def regra(classe: str) -> str | None:
         "mx-auto": "margin-left:auto;margin-right:auto",
         "ml-auto": "margin-left:auto",
         "min-w-0": "min-width:0",
+        # A11Y-1: `<input type="file">` tem largura intrinseca grande
+        # (botao + nome do arquivo) e sem isto ele fixa a largura do
+        # formulario, quebrando o reflow de 320 px.
+        "max-w-full": "max-width:100%",
         "min-h-screen": "min-height:100vh",
         "h-full": "height:100%",
         "w-full": "width:100%",
