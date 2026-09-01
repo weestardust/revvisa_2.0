@@ -11,23 +11,36 @@
 # producao inteira ficam sem driver, com um erro de import que nao explica que
 # a causa e este arquivo.
 #
-# Por que ele NAO foi regenerado nesta rodada: regenerar exige instalar e
-# congelar de novo o ambiente, o que muda as versoes de 15 pacotes de uma vez,
-# no meio de uma rodada de estabilizacao — e a serie de baselines de medicao
-# (v3.5, v3.6, BASELINE-PROMPT-V1, Etapa 8) foi produzida com ESTAS versoes. A
-# comparacao entre elas deixaria de valer sem aviso, que e exatamente o que
-# este arquivo existe para impedir.
+# CORRIGIDO PARCIALMENTE em 2026-09-01: as duas linhas do `psycopg` foram
+# ACRESCENTADAS abaixo, na versao que esta instalada e que produziu os testes
+# verdes contra o PostgreSQL 16 real (3.3.4). Nenhum dos 58 pacotes que ja
+# estavam aqui foi tocado.
 #
-# O que fazer, quando for a hora (fora de uma janela de estabilizacao):
+# Por que so isso, e nao um `pip freeze` novo: regenerar muda as versoes de
+# varios pacotes de uma vez, e a serie de baselines de medicao (v3.5, v3.6,
+# BASELINE-PROMPT-V1, Etapa 8) foi produzida com ESTAS versoes — a comparacao
+# entre elas deixaria de valer sem aviso, que e exatamente o que este arquivo
+# existe para impedir. Acrescentar o que faltava fecha o perigo (subir sem
+# driver de Postgres) sem criar esse outro.
+#
+# O QUE CONTINUA PENDENTE: o lock nao foi RESOLVIDO por instalacao limpa, so
+# editado. Se algum pacote tiver ganhado dependencia transitiva nova desde
+# 15/08, ela nao esta aqui. A regeneracao de verdade, fora de uma janela de
+# estabilizacao:
 #   1. criar um venv NOVO, so com `pip install -r requirements.txt`;
 #   2. rodar a suite inteira nele e conferir que fica verde;
 #   3. `pip freeze > requirements.lock` DESSE venv;
 #   4. anotar aqui a data e o que mudou de versao.
 #
-# Enquanto isso, a CI continua instalando do `requirements.txt` de proposito:
-# instalar do lock hoje deixaria a verificacao do Postgres sem driver, e um
-# lock que quebra a CI e pior que lock nenhum.
+# A CI continua instalando do `requirements.txt` de proposito — ela e o lugar
+# onde a resolucao limpa acontece a cada push, e trocar por este arquivo
+# esconderia justamente o tipo de deriva que ele acabou de ter.
 # ============================================================================
+
+# Acrescentados a mao em 2026-09-01 (ver acima). Versao conferida no ambiente
+# que rodou `testar_postgres` verde contra PostgreSQL 16 real.
+psycopg==3.3.4
+psycopg-binary==3.3.4
 
 # LOCK do ambiente que produziu as medicoes desta semana.
 #
