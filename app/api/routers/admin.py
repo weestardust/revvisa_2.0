@@ -107,6 +107,12 @@ class RevisaoCusto(BaseModel):
 
 
 class PiorCasoRevisao(BaseModel):
+    # `usd` e NULAVEL desde o A6 (2026-09-01): quando o modelo configurado nao
+    # esta em `IA_PRECOS_USD`, o pior caso e NAO ESTIMAVEL — e nulo aqui e a
+    # unica resposta honesta. Zero diria "cabe no teto" sobre o que ninguem
+    # consegue estimar, que e o defeito que o A6 existe para fechar. Foi a CI
+    # que pegou a outra metade disto: ela roda sem `.env`, entao TODO modelo
+    # fica sem preco, e o `round()` deste endpoint estourava 500.
     """O teto de UMA revisao com a configuracao atual (P1.2).
 
     Existe porque o teto do OPS-1 e MENSAL e so age DEPOIS: ele bloqueia o
@@ -115,7 +121,7 @@ class PiorCasoRevisao(BaseModel):
     numero DOBROU e nada o mostrava.
     """
 
-    usd: float
+    usd: float | None
     lotes_texto: int
     passadas: int
     chamadas_texto: int
@@ -208,7 +214,7 @@ def painel_custos(
             for r in linhas
         ],
         pior_caso=PiorCasoRevisao(
-            usd=round(pior.usd, 2),
+            usd=None if pior.usd is None else round(pior.usd, 2),
             lotes_texto=pior.lotes_texto,
             passadas=pior.passadas,
             chamadas_texto=pior.chamadas_texto,

@@ -50,6 +50,27 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+# O AMBIENTE E FIXADO ANTES DE IMPORTAR `app`, e nao e conveniencia.
+#
+# Este script ficou VERMELHO SO NA CI em 2026-09-01, e o motivo e a armadilha do
+# `testar_parecer` outra vez (a quinta): metade da configuracao e lida no
+# import, e o `.env` da maquina de quem programa tem tabela de precos enquanto
+# a CI nao tem. Sem preco, `pior_caso_por_revisao()` devolve NAO ESTIMAVEL
+# (`usd is None`) — o estado que o A6 criou de proposito — e o
+# `GET /admin/custos` estourava 500 no `round()`. O defeito era REAL e so a CI
+# o via, porque so ela roda sem `.env`.
+#
+# **Os dois valores sao fixados de proposito, e um deles NAO tem preco.**
+# `IA_PRECOS_USD` com um modelo conhecido faz o caminho normal ser exercitado;
+# `IA_TEXTO_MODELO` apontando para um modelo FORA da tabela faz o caminho do
+# NAO ESTIMAVEL ser exercitado — que e justamente o que a CI pegou e a maquina
+# local nunca via. Fixar so o primeiro consertaria o vermelho e apagaria a
+# unica prova que existia do segundo.
+os.environ["IA_PRECOS_USD"] = (
+    '{"claude-sonnet-5": {"entrada": 3.0, "saida": 15.0}}'
+)
+os.environ["IA_TEXTO_MODELO"] = "modelo-sem-preco-de-proposito"
+
 from fastapi.testclient import TestClient  # noqa: E402
 from sqlalchemy import create_engine  # noqa: E402
 from sqlalchemy.orm import sessionmaker  # noqa: E402
