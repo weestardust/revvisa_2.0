@@ -577,6 +577,82 @@ def teste_pior_caso_por_revisao() -> None:
     """
     secao("P1.2. Pior caso de UMA revisao (o que o teto mensal nao ve)")
 
+    # O PRECO E O MODELO SAO FIXADOS AQUI, e nao e conveniencia.
+    #
+    # Esta secao ficou VERMELHA SO NA CI em 2026-09-01: desde o A6 o pior caso
+    # deriva do preco de tabela, e sem `IA_PRECOS_USD` ele e NAO ESTIMAVEL
+    # (`usd is None`) — entao `2 * uma.usd` estourava `TypeError`. Na maquina
+    # de quem programa o `.env` tem a tabela e o ramo nulo nunca era
+    # percorrido. E a armadilha do `testar_parecer` outra vez: teste que
+    # afirma o ambiente de quem roda fica verde num lugar e vermelho no outro.
+    #
+    # **O dubla de `resolver` e a parte que importa, e nao a variavel de
+    # ambiente.** `pior_caso_por_revisao` resolve o modelo por
+    # `config_ia.resolver(tipo)`, e `resolver` com `db=None` ABRE SESSAO NO
+    # BANCO REAL — entao esta secao estava lendo a configuracao de IA da
+    # maquina de quem roda. Aqui, com um `claude-opus-5` gravado na tabela
+    # `configuracoes_ia` para 'visual', o pior caso saia nulo; na CI, sem banco
+    # e sem `.env`, saia nulo por outro caminho. Verde em lugar nenhum pelo
+    # motivo certo. E a mesma correcao que o `testar_experimento_lote` recebeu
+    # em 2026-08-15, depois de seis pushes com a CI vermelha.
+    def _resolver_fixo(tipo, db=None):
+        return ("anthropic", "claude-sonnet-5")
+
+    precos_antes = com_precos({"claude-sonnet-5": {"entrada": 3.0,
+                                                   "saida": 15.0}})
+    from app.services import config_ia as _cfg
+    resolver_antes = _cfg.resolver
+    _cfg.resolver = _resolver_fixo
+    try:
+        _teste_pior_caso_com_preco_fixo()
+    finally:
+        _cfg.resolver = resolver_antes
+        restaurar("IA_PRECOS_USD", precos_antes)
+
+    # --- E o estado que a CI descobriu, agora com asercao PROPRIA ---------
+    #
+    # Sem preco na tabela, o pior caso NAO E ZERO: e nao estimavel. Zero diria
+    # "cabe no teto" sobre o que ninguem consegue estimar, que e exatamente o
+    # freio do OPS-1 parando de contar em silencio. Isto tinha de ser
+    # verificado de proposito — ate 2026-09-01 o unico lugar que exercitava o
+    # ramo era a CI, por acidente de nao ter `.env`, e o acidente derrubava o
+    # script antes de chegar a qualquer conclusao.
+    def _resolver_sem_preco(tipo, db=None):
+        return ("anthropic", "modelo-que-nao-esta-na-tabela")
+
+    precos_antes = com_precos(None)
+    resolver_antes = _cfg.resolver
+    _cfg.resolver = _resolver_sem_preco
+    try:
+        sem_preco = custos.pior_caso_por_revisao(
+            max_lotes=10, passadas=2, visual_ativa=False, parecer_ativo=False,
+        )
+        checar(sem_preco.usd is None,
+               "modelo fora de IA_PRECOS_USD torna o pior caso NAO ESTIMAVEL "
+               "(nulo), e nao zero — zero diria 'cabe no teto' sobre o que "
+               "ninguem consegue estimar", f"usd={sem_preco.usd!r}")
+        checar(sem_preco.chamadas_texto == 20,
+               "e as CHAMADAS continuam sendo contadas — o que falta e o "
+               "preco, nao o trabalho; sem isto o painel diria que a revisao "
+               "nao faz nada", f"chamadas={sem_preco.chamadas_texto}")
+        checar("estim" in (sem_preco.resumo or "").lower()
+               or "preco" in (sem_preco.resumo or "").lower(),
+               "e o resumo DIZ que nao da para estimar, em vez de omitir",
+               f"resumo={sem_preco.resumo!r}")
+        # A configuracao absurda nao pode acusar sobre um numero que nao
+        # existe: sem preco, ela fica CALADA em vez de inventar orcamento.
+        absurda = custos.configuracao_absurda()
+        checar(absurda is None,
+               "e `configuracao_absurda` fica CALADA sem preco (devolve None), "
+               "em vez de acusar comparando com nulo — sem numero para "
+               "comparar ela nao inventa orcamento", f"absurda={absurda!r}")
+    finally:
+        _cfg.resolver = resolver_antes
+        restaurar("IA_PRECOS_USD", precos_antes)
+
+
+def _teste_pior_caso_com_preco_fixo() -> None:
+    """O corpo original da P1.2, agora com preco garantido pelo chamador."""
     # --- As passadas MULTIPLICAM ------------------------------------------
     uma = custos.pior_caso_por_revisao(
         max_lotes=10, passadas=1, visual_ativa=False, parecer_ativo=False,
