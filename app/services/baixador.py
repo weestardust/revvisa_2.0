@@ -45,6 +45,7 @@ import logging
 import os
 import re
 import socket
+import time
 import zipfile
 from urllib.parse import urljoin, urlparse, urlunparse
 
@@ -171,6 +172,33 @@ MAX_ARQUIVOS: int = int(os.getenv("BAIXADOR_MAX_ARQUIVOS", "300"))
 MAX_BYTES: int = int(os.getenv("BAIXADOR_MAX_BYTES", str(80 * 1024**2)))
 MAX_PROFUNDIDADE: int = int(os.getenv("BAIXADOR_PROFUNDIDADE", "3"))
 TIMEOUT: float = float(os.getenv("BAIXADOR_TIMEOUT", "30"))
+
+# P1.2 (2026-09-01). Os tres tetos que faltavam.
+#
+# `MAX_BYTES` acima era conferido SO no topo do laco, e o corpo era lido
+# com `resposta.content` — isto e, uma unica resposta entrava inteira na
+# memoria do processo da API antes de qualquer conta. Um servidor hostil
+# (ou um curso mal publicado) respondendo 5 GB derrubava a API, e o teto
+# agregado so descobria depois. Agora a leitura e em blocos e para no
+# limite — a mesma tecnica que a extracao de ZIP ja usa desde sempre:
+# contar os bytes REAIS que saem do fluxo, sem confiar em cabecalho.
+MAX_BYTES_POR_RESPOSTA: int = int(
+    os.getenv("BAIXADOR_MAX_BYTES_RESPOSTA", str(20 * 1024**2))
+)
+
+# Orcamento de tempo da operacao INTEIRA. O `TIMEOUT` acima e por
+# requisicao: 300 arquivos a 29 s cada cabem nele e somam duas horas e
+# meia dentro de um endpoint sincrono.
+MAX_SEGUNDOS_TOTAL: float = float(
+    os.getenv("BAIXADOR_MAX_SEGUNDOS_TOTAL", "120")
+)
+
+# Saltos de redirecionamento. Era um `5` solto no meio do laco; vira
+# constante porque e um limite de seguranca, e limite de seguranca que so
+# existe como literal nao aparece para quem procura por eles.
+MAX_REDIRECIONAMENTOS: int = int(
+    os.getenv("BAIXADOR_MAX_REDIRECIONAMENTOS", "5")
+)
 
 # Lista branca opcional: vazia = qualquer host publico. Existe para quem
 # preferir restringir a origem, sem impedir os testes de ferramenta nova.
@@ -415,6 +443,8 @@ def baixar_curso(url: str, destino_zip: str, com_midia: bool = False) -> dict:
     baixados: dict[str, bytes] = {}
     total_bytes = 0
     ignorados = 0
+    comeco = time.monotonic()
+    truncado_por_tempo = False
 
     with httpx.Client(
         timeout=TIMEOUT,
@@ -425,6 +455,16 @@ def baixar_curso(url: str, destino_zip: str, com_midia: bool = False) -> dict:
         headers={"User-Agent": "RevvoRevisor/1.0 (revisao linguistica)"},
     ) as cliente:
         while fila:
+            # O relogio da operacao inteira (P1.2): `TIMEOUT` e por
+            # requisicao, e 300 requisicoes dentro do limite dele somam
+            # horas num endpoint sincrono.
+            if time.monotonic() - comeco > MAX_SEGUNDOS_TOTAL:
+                logger.warning(
+                    "Download interrompido pelo tempo (%ds): %d arquivo(s).",
+                    int(MAX_SEGUNDOS_TOTAL), len(baixados),
+                )
+                truncado_por_tempo = True
+                break
             if len(baixados) >= MAX_ARQUIVOS or total_bytes >= MAX_BYTES:
                 logger.warning(
                     "Download interrompido pelo teto: %d arquivo(s), %d byte(s).",
@@ -437,7 +477,7 @@ def baixar_curso(url: str, destino_zip: str, com_midia: bool = False) -> dict:
             try:
                 resposta = cliente.get(atual)
                 saltos = 0
-                while resposta.is_redirect and saltos < 5:
+                while resposta.is_redirect and saltos < MAX_REDIRECIONAMENTOS:
                     destino = _normalizar(urljoin(atual, resposta.headers["location"]))
                     _conferir_endereco(destino)
                     resposta = cliente.get(destino)
@@ -462,7 +502,56 @@ def baixar_curso(url: str, destino_zip: str, com_midia: bool = False) -> dict:
                 ignorados += 1
                 continue
 
-            corpo = resposta.content
+            # Dois tetos por resposta (P1.2, 2026-09-01): o desta resposta e
+            # o agregado, conferidos DURANTE a leitura. Antes, o agregado so
+            # era olhado no topo da volta seguinte do laco — uma resposta
+            # sozinha podia passar de `MAX_BYTES` inteira sem nada reclamar.
+            #
+            # `Content-Length` NAO decide nada: e cabecalho, e quem responde o
+            # controla. Quem decide sao os bytes contados — a mesma regra do
+            # upload e da extracao de ZIP.
+            #
+            # LIMITE DECLARADO, e ele importa: isto limita o que e RETIDO, nao
+            # o que e RECEBIDO. `cliente.get()` acima ja materializou o corpo
+            # inteiro antes de chegar aqui, entao uma resposta de 5 GB ainda
+            # ocupa 5 GB de memoria por um instante. Bounding de verdade exige
+            # trocar o `get` por `cliente.stream()` e reescrever o laco de
+            # redirecionamento em volta dele — mudanca maior que o escopo
+            # desta rodada de estabilizacao, e registrada como pendencia.
+            #
+            # Isto esta escrito porque a primeira versao deste bloco AFIRMAVA
+            # limitar a memoria, e uma mutacao mostrou que nao limitava: o
+            # teste continuava verde com `[resposta.content]` no lugar do
+            # laco. O teto e real; a promessa e que era maior que ele.
+            pedacos: list[bytes] = []
+            desta_resposta = 0
+            grande_demais = False
+            for bloco in resposta.iter_bytes(64 * 1024):
+                desta_resposta += len(bloco)
+                if (desta_resposta > MAX_BYTES_POR_RESPOSTA
+                        or total_bytes + desta_resposta > MAX_BYTES):
+                    grande_demais = True
+                    break
+                pedacos.append(bloco)
+            resposta.close()
+
+            if grande_demais:
+                # O endereco RAIZ grande demais e recusa do pedido: seguir
+                # daria um pacote sem o curso. Um recurso interno grande
+                # demais e ignorado, como os outros erros de recurso.
+                if atual == base:
+                    raise ErroDownload(
+                        "O endereco informado devolveu uma resposta grande "
+                        "demais para ser revisada."
+                    )
+                logger.warning(
+                    "Recurso ignorado por tamanho (%d+ bytes): %s",
+                    desta_resposta, endereco_para_registro(atual),
+                )
+                ignorados += 1
+                continue
+
+            corpo = b"".join(pedacos)
             total_bytes += len(corpo)
             baixados[_nome_interno(atual, base)] = corpo
 
@@ -517,7 +606,13 @@ def baixar_curso(url: str, destino_zip: str, com_midia: bool = False) -> dict:
         "arquivos": len(baixados),
         "bytes": total_bytes,
         "ignorados": ignorados,
-        "truncado": len(baixados) >= MAX_ARQUIVOS or total_bytes >= MAX_BYTES,
+        # `truncado` passa a incluir o corte por TEMPO (P1.2): a mensagem
+        # que a tela mostra ("parte do curso pode ter ficado de fora")
+        # vale igual, e omitir esse caso a faria calar justamente quando
+        # o corte foi maior.
+        "truncado": (len(baixados) >= MAX_ARQUIVOS
+                     or total_bytes >= MAX_BYTES
+                     or truncado_por_tempo),
     }
     logger.info("Curso baixado de %s: %s", endereco_para_registro(base), resumo)
     return resumo

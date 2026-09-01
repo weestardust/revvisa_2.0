@@ -95,6 +95,7 @@ from app.core.progresso import (
 from app.services import andragogia as svc_andragogia
 from app.services import config_ia as svc_config_ia
 from app.services import execucao as svc_execucao
+from app.services import escopos as svc_escopos
 from app.services import ia as svc_ia
 from app.services import integridade as svc_integridade
 from app.services import imagem as svc_imagem
@@ -2123,6 +2124,37 @@ def _analisar_telas_por_ia(
     return apontamentos, parcial
 
 
+def _desfecho_visual(execucao: dict) -> tuple[str, str | None]:
+    """
+    Traduz o registro da execucao visual (P0.2) num desfecho de escopo.
+
+    Le o MESMO dicionario que a cobertura ja consome — nao um segundo registro
+    paralelo, que divergiria em silencio.
+
+    `analisadas == 0` e FALHOU e nao "concluido sem achados": a diferenca entre
+    "olhamos e esta bom" e "nao olhamos" e a razao de todo este item existir.
+    """
+    if not execucao.get("pedido"):
+        return svc_escopos.NAO_PEDIDO, None
+    if execucao.get("aplicavel_ao_formato") is False:
+        return svc_escopos.NAO_APLICAVEL, execucao.get("motivo")
+
+    analisadas = int(execucao.get("analisadas") or 0)
+    if not analisadas:
+        return svc_escopos.FALHOU, execucao.get("motivo")
+
+    perdidos = int(execucao.get("lotes_perdidos") or 0)
+    descartadas = int(execucao.get("descartadas_por_teto") or 0)
+    if perdidos or descartadas:
+        partes = []
+        if perdidos:
+            partes.append(f"{perdidos} lote(s) de telas falharam")
+        if descartadas:
+            partes.append(f"{descartadas} tela(s) ficaram de fora pelo teto")
+        return svc_escopos.PARCIAL, "; ".join(partes) + "."
+    return svc_escopos.CONCLUIDO, None
+
+
 def _montar_system_prompt_visual() -> str:
     """
     System prompt da analise visual.
@@ -2323,22 +2355,39 @@ def _formatar_categorias(ativas: list[str] | None) -> str:
     """
     Renderiza o bloco 2 do prompt, filtrado pelas categorias ativas (RF-042).
 
-    `ativas` vazio ou None = todas ligadas, que e o padrao e o comportamento
-    anterior a esta fatia. O ultimo item recebe "." e os demais ";" — assim o
-    bloco fecha certo mesmo quando a ultima categoria da lista foi desligada.
+    `ativas` None = nao configurado, todas ligadas. O ultimo item recebe "."
+    e os demais ";" — assim o bloco fecha certo mesmo quando a ultima
+    categoria da lista foi desligada.
+
+    LISTA VAZIA nao chega aqui (P0.1, 2026-09-01): ela significa "nenhuma
+    categoria de IA neste alvo", e nesse caso o worker nem monta prompt — a
+    revisao de texto por IA e PULADA, em vez de pagar uma chamada cujo
+    resultado seria inteiramente descartado pelo filtro.
+
+    A precondicao e VERIFICADA (e nao assumida) para que um caminho futuro que
+    chegue aqui com `[]` falhe alto, em vez de reintroduzir em silencio o
+    "vazio = todas" que este item veio fechar. `ValueError` e nao `assert`:
+    `python -O` remove assert, e esta funcao roda em producao.
     """
+    if ativas is not None and not ativas:
+        raise ValueError(
+            "categorias_ativas=[] significa 'nenhuma categoria': a revisao de "
+            "texto por IA nao deve ser montada nesse caso"
+        )
     selecionadas = [
         texto for cat, texto in _CATEGORIAS_QUALIDADE
         if not ativas or cat.value in ativas
     ]
     if not selecionadas:
-        # Desligar TUDO seria um erro de cadastro, nao um pedido legitimo: o
-        # RF-042 fala em ativar/desativar categorias, nao em abolir a revisao
-        # de qualidade. Melhor cair no padrao do que mandar um bloco vazio e
-        # deixar a IA inventar o que fazer.
+        # Lista NAO VAZIA que nao casa com nenhuma categoria conhecida e erro
+        # de cadastro (nome invalido, ou valor gravado antes do validador da
+        # API), nao pedido legitimo — e continua caindo no padrao. E um caso
+        # diferente da lista vazia, que agora e uma escolha explicita e nem
+        # chega ate aqui.
         logger.warning(
-            "Todas as categorias de qualidade estao desativadas para este "
-            "projeto; usando a lista completa. Verifique o cadastro."
+            "Nenhuma das categorias configuradas para este projeto e "
+            "reconhecida (%s); usando a lista completa. Verifique o cadastro.",
+            ativas,
         )
         selecionadas = [texto for _, texto in _CATEGORIAS_QUALIDADE]
 
@@ -3382,6 +3431,14 @@ def processar_scorm_task(self, tarefa_id: int) -> dict:
             revisao.id, escopo["texto"], escopo["telas"], escopo["parecer"],
         )
 
+        # P0.2 (2026-09-01): como terminou CADA escopo pedido. Nasce aqui,
+        # com tudo em "nao pedido", e cada etapa grava o proprio desfecho.
+        # Sem isto, um escopo que falhava por inteiro (analise visual
+        # levantando, parecer estourando) sumia da tela e a revisao ainda
+        # terminava `Concluido` — o usuario pediu tres coisas, recebeu duas
+        # e leu sucesso.
+        escopos_registro = svc_escopos.novo()
+
         # ---------------------------------- 2. Validacao + descompactacao
         formato = _validar_e_extrair_pacote(revisao.caminho_arquivo_temp, pasta_extracao)
         logger.info("Revisao %s: pacote reconhecido como %s.", revisao.id, formato.upper())
@@ -3475,7 +3532,28 @@ def processar_scorm_task(self, tarefa_id: int) -> dict:
                 f"US$ {custo:.4f}" if custo is not None else "sem preco configurado",
             )
 
-        if escopo["texto"]:
+        # P0.1 (2026-09-01): `categorias_ativas == []` e uma ESCOLHA — "nenhuma
+        # categoria de IA neste alvo" —, diferente de ausente ("nao
+        # configurado, use todas"). Resolvido ANTES da etapa de IA porque
+        # decide se ela acontece: com nenhuma categoria ativa, todo apontamento
+        # da IA seria descartado pelo filtro logo abaixo, e pagar a chamada
+        # para jogar fora o resultado inteiro seria gastar por nada.
+        #
+        # `is not None and not ativas` e nao `not ativas`: a distincao entre os
+        # dois e exatamente o defeito que este item fecha.
+        categorias_ativas = criterios.get("categorias_ativas")
+        sem_categoria_de_ia = (
+            categorias_ativas is not None and not categorias_ativas
+        )
+        if sem_categoria_de_ia:
+            logger.info(
+                "Revisao %s: nenhuma categoria de qualidade esta ativa para "
+                "este alvo (categorias_ativas=[]); a revisao de texto por IA "
+                "NAO sera executada e nenhum token sera gasto com ela.",
+                revisao.id,
+            )
+
+        if escopo["texto"] and not sem_categoria_de_ia:
             # A versao do prompt e resolvida AQUI, uma vez, e gravada na revisao
             # antes da primeira chamada. Resolver dentro de `_revisar_fragmentos`
             # deixaria a revisao sem registro caso a IA falhasse — e a pergunta
@@ -3501,6 +3579,13 @@ def processar_scorm_task(self, tarefa_id: int) -> dict:
                     passadas_info, ensure_ascii=False
                 )
                 db.commit()
+            # `parcial` aqui ja embute o teto de lotes e os lotes perdidos
+            # em TODAS as passadas; `perda` traz a causa traduzida.
+            svc_escopos.marcar(
+                escopos_registro, svc_escopos.TEXTO,
+                svc_escopos.PARCIAL if parcial else svc_escopos.CONCLUIDO,
+                perda if parcial else None,
+            )
         else:
             # "Revisar so as telas": nenhuma chamada de texto, nenhum token
             # gasto com texto. As verificacoes de custo zero (paleta,
@@ -3508,10 +3593,29 @@ def processar_scorm_task(self, tarefa_id: int) -> dict:
             # e nao custam nada, entao suprimi-las so tiraria informacao de
             # graca de quem pediu menos.
             apontamentos, parcial, perda, passadas_info = [], False, None, None
-            logger.info(
-                "Revisao %s: revisao de texto NAO pedida; nenhum lote de texto "
-                "sera enviado a IA.", revisao.id,
-            )
+            if escopo["texto"]:
+                # NAO_APLICAVEL e nao FALHOU: nada deu errado — o cadastro
+                # pediu exatamente isto. Chamar de falha marcaria a revisao
+                # de parcial por uma configuracao deliberada.
+                svc_escopos.marcar(
+                    escopos_registro, svc_escopos.TEXTO,
+                    svc_escopos.NAO_APLICAVEL,
+                    "nenhuma categoria de qualidade esta ativa para este "
+                    "projeto, entao nao ha o que a IA reportar",
+                )
+                # Texto FOI pedido; o que nao ha e categoria ativa. Sao coisas
+                # diferentes e a cobertura as declara diferente — "nao pedi"
+                # nunca pode ser lido como "esta desligado", e nenhum dos dois
+                # pode ser lido como "revisamos e nao achamos nada".
+                logger.info(
+                    "Revisao %s: revisao de texto pedida, porem sem categoria "
+                    "ativa; nenhum lote sera enviado a IA.", revisao.id,
+                )
+            else:
+                logger.info(
+                    "Revisao %s: revisao de texto NAO pedida; nenhum lote de "
+                    "texto sera enviado a IA.", revisao.id,
+                )
 
         # Descarta o que veio de categoria desativada (RF-042). O prompt ja
         # pede para nao reportar essas categorias, mas instrucao em prompt e
@@ -3523,8 +3627,13 @@ def processar_scorm_task(self, tarefa_id: int) -> dict:
         # com o enum restrito, a IA nao poderia devolver "Fluidez" e tenderia
         # a REETIQUETAR o achado como "Clareza" para caber no schema, em vez
         # de omiti-lo. Filtrar depois descarta de verdade.
-        ativas = criterios.get("categorias_ativas")
-        if ativas:
+        #
+        # `is not None` e nao truthiness (P0.1): com `[]` o filtro tem de
+        # descartar TUDO, e nao ser pulado. Era esta linha que fazia "nenhuma
+        # categoria" virar "todas as categorias" no fim do caminho — inclusive
+        # para o ORT-1 e o ORT-2 logo abaixo, que respeitam o mesmo filtro.
+        ativas = categorias_ativas
+        if ativas is not None:
             antes = len(apontamentos)
             apontamentos = [a for a in apontamentos if a.get("categoria") in ativas]
             if antes != len(apontamentos):
@@ -3555,7 +3664,7 @@ def processar_scorm_task(self, tarefa_id: int) -> dict:
         if escopo["texto"]:
             try:
                 achados_orto = svc_ortografia.verificar_fragmentos(fragmentos)
-                if ativas:
+                if ativas is not None:
                     achados_orto = [
                         a for a in achados_orto if a.get("categoria") in ativas
                     ]
@@ -3611,7 +3720,7 @@ def processar_scorm_task(self, tarefa_id: int) -> dict:
                         (a.get("trecho_original") or "") for a in apontamentos
                     },
                 )
-                if ativas:
+                if ativas is not None:
                     achados_vocab = [
                         a for a in achados_vocab if a.get("categoria") in ativas
                     ]
@@ -3723,6 +3832,10 @@ def processar_scorm_task(self, tarefa_id: int) -> dict:
                         apontamentos.extend(achados_visuais)
                     parcial = parcial or visual_parcial
             except RevisaoCancelada:
+                svc_escopos.marcar(
+                    escopos_registro, svc_escopos.VISUAL,
+                    svc_escopos.CANCELADO,
+                )
                 raise
             except Exception as e:  # pragma: no cover — extra nao derruba a revisao
                 logger.exception(
@@ -3743,6 +3856,10 @@ def processar_scorm_task(self, tarefa_id: int) -> dict:
                 try:
                     revisao.visual_json = json.dumps(
                         execucao_visual, ensure_ascii=False
+                    )
+                    svc_escopos.marcar(
+                        escopos_registro, svc_escopos.VISUAL,
+                        *_desfecho_visual(execucao_visual),
                     )
                     db.commit()
                 except Exception:  # pragma: no cover
@@ -3777,6 +3894,10 @@ def processar_scorm_task(self, tarefa_id: int) -> dict:
                             provedor_parecer, textos_material, criterios
                         )
                         revisao.parecer_json = json.dumps(parecer, ensure_ascii=False)
+                        svc_escopos.marcar(
+                            escopos_registro, svc_escopos.PARECER,
+                            svc_escopos.CONCLUIDO,
+                        )
                     finally:
                         # Mesma regra do texto e da analise visual (P0.12): o
                         # que foi consumido conta, inclusive quando falha.
@@ -3786,11 +3907,29 @@ def processar_scorm_task(self, tarefa_id: int) -> dict:
                             provedor_parecer.uso,
                         )
             except RevisaoCancelada:
+                svc_escopos.marcar(
+                    escopos_registro, svc_escopos.PARECER,
+                    svc_escopos.CANCELADO,
+                )
                 raise
-            except Exception:  # pragma: no cover — extra nao derruba a revisao
+            except Exception as e:  # pragma: no cover — extra nao derruba a revisao
                 logger.exception(
                     "Revisao %s: falha ao gerar o parecer; o relatorio segue "
                     "com o resultado da revisao de texto.", revisao.id,
+                )
+                # ANTES desta linha o parecer falhava e nao deixava rastro:
+                # `parecer_json` ficava nulo, que e o MESMO valor de "nao foi
+                # pedido". A etapa sumia da tela e a revisao dizia Concluido.
+                #
+                # So o NOME da excecao vai para o motivo — nunca `str(e)`:
+                # mensagem de fornecedor carrega URL, id de requisicao e, em
+                # alguns casos, trecho do proprio material. Este texto e lido
+                # na tela e guardado no banco.
+                svc_escopos.marcar(
+                    escopos_registro, svc_escopos.PARECER,
+                    svc_escopos.FALHOU,
+                    f"a geracao do parecer falhou ({type(e).__name__}) e o "
+                    "relatorio seguiu sem ele",
                 )
 
         # ---------------------------------- 6. Persistencia do relatorio
@@ -3840,7 +3979,34 @@ def processar_scorm_task(self, tarefa_id: int) -> dict:
         )
         # Parcial quando o teto de lotes cortou parte do pacote: o relatorio
         # e valido, mas nao cobre tudo — e o usuario precisa saber disso.
-        final = StatusRevisao.CONCLUIDO_PARCIAL if parcial else StatusRevisao.CONCLUIDO
+        # P0.2: o registro vai para o banco ANTES do status, pela mesma razao
+        # do `prompt_versao` — se a gravacao do status falhar, o desfecho de
+        # cada escopo ja esta salvo e o relatorio ainda explica o que houve.
+        try:
+            revisao.escopos_json = json.dumps(
+                escopos_registro, ensure_ascii=False
+            )
+            db.commit()
+        except Exception:  # pragma: no cover - contabilidade nao derruba
+            logger.exception(
+                "Revisao %s: falha ao gravar o desfecho por escopo.",
+                revisao.id,
+            )
+
+        # Escopo PEDIDO que nao entregou impede o sucesso total. Ate
+        # 2026-09-01 so o texto tinha essa forca (`parcial`): analise visual
+        # e parecer podiam falhar inteiros e a revisao terminava `Concluido`.
+        escopo_falhou = svc_escopos.algum_escopo_falhou(escopos_registro)
+        if escopo_falhou and not parcial:
+            logger.warning(
+                "Revisao %s: concluida como PARCIAL porque um escopo pedido "
+                "nao entregou — %s", revisao.id, escopos_registro,
+            )
+        final = (
+            StatusRevisao.CONCLUIDO_PARCIAL
+            if (parcial or escopo_falhou)
+            else StatusRevisao.CONCLUIDO
+        )
         # M18: a causa dos lotes perdidos vai para `erro` NA MESMA escrita
         # condicional do status. Ate aqui `erro` so era preenchido na Falha;
         # num parcial a causa morria no log do worker, e o quadro de
@@ -4036,6 +4202,11 @@ def aplicar_ajustes_task(self, revisao_id: int, terminal_origem: str | None = No
     pasta = os.path.join(SCORM_TEMP_DIR, f"aplicar_{revisao_id}")
     destino = os.path.join(SCORM_TEMP_DIR, f"revisado_{revisao_id}.zip")
 
+    # M4 (2026-09-01): preenchido SO se esta invocacao reivindicar a execucao.
+    # Mesma variavel e mesmo desenho do P0.5 no `processar` — ver o bloco de
+    # reivindicacao abaixo para o porque de o lease valer TAMBEM aqui.
+    lease: str | None = None
+
     # So os dois terminais de relatorio pronto sao origens legitimas; valor
     # inesperado cai para `Concluido` COM log — e argumento interno nosso,
     # nao configuracao de usuario, entao a assimetria do MOD-1 nao se aplica:
@@ -4078,6 +4249,39 @@ def aplicar_ajustes_task(self, revisao_id: int, terminal_origem: str | None = No
                 "revisao_id": revisao_id,
                 "status": revisao.status.value,
                 "redelivery_ignorado": True,
+            }
+
+        # M4 (2026-09-01): o lease do P0.5 tambem vale aqui, e o motivo e o
+        # mesmo — a pasta de trabalho e FIXA (`aplicar_<id>`). A guarda de
+        # estado do M14 logo acima fecha o redelivery de tarefa JA
+        # CONCLUIDA, e nao fecha o caso em que duas invocacoes estao vivas
+        # ao mesmo tempo: com `acks_late`, uma aplicacao que passe do
+        # `visibility_timeout` e REENTREGUE enquanto a primeira ainda roda, e
+        # as duas encontram a revisao em `GERANDO_PACOTE`, que a guarda
+        # permite de proposito (e por ela que a retomada legitima acontece).
+        #
+        # Dai em diante e o P0.5 letra por letra: as duas chamam
+        # `limpar_pasta` na MESMA pasta, e o `finally` de qualquer uma apaga
+        # o material da outra. Aqui e pior de um jeito e melhor de outro —
+        # nao ha IA paga no caminho, entao ninguem paga dobrado; em
+        # compensacao o que se corrompe e o pacote que o cliente vai baixar,
+        # e `limpar_pacote` ja apagou o .zip anterior.
+        #
+        # Recusar NAO toca em status: a revisao fica em `APLICANDO_AJUSTES`
+        # ou `GERANDO_PACOTE` sob o dono do lease, que e quem vai conclui-la.
+        # Mexer no status aqui seria a regressao que o M17 proibe.
+        lease = svc_execucao.reivindicar(db, revisao_id)
+        if lease is None:
+            logger.warning(
+                "Revisao %s: aplicacao RECUSADA pelo lease — outra execucao "
+                "viva detem a pasta de trabalho. Esta invocacao encerra sem "
+                "tocar no status, na pasta nem no pacote (M4).",
+                revisao_id,
+            )
+            return {
+                "revisao_id": revisao_id,
+                "status": revisao.status.value,
+                "lease_recusado": True,
             }
 
         _atualizar_status(db, revisao, StatusRevisao.APLICANDO_AJUSTES)
@@ -4187,8 +4391,18 @@ def aplicar_ajustes_task(self, revisao_id: int, terminal_origem: str | None = No
         raise
 
     finally:
-        # Conteudo do cliente nao fica residente em disco (RNF-006). O .zip
-        # gerado permanece: e o artefato que o usuario vai baixar.
-        svc_pacote.limpar_pasta(pasta)
-        limpar_detalhe(revisao_id)
+        # TUDO aqui e condicionado ao lease (M4), e a condicao E a correcao:
+        # sem ela, a invocacao recusada logo acima apagaria a pasta de
+        # trabalho e o detalhe de progresso da invocacao que esta
+        # trabalhando. Era exatamente esse `finally` que fazia do defeito
+        # algo pior que "gerar o pacote duas vezes".
+        if lease is not None:
+            # Conteudo do cliente nao fica residente em disco (RNF-006). O
+            # .zip gerado permanece: e o artefato que o usuario vai baixar.
+            svc_pacote.limpar_pasta(pasta)
+            limpar_detalhe(revisao_id)
+            # Devolve a execucao. Condicionada ao token: se o lease ja
+            # venceu e outra execucao o tomou, esta NAO apaga o lease dela.
+            # Nao levanta — o lease expira sozinho.
+            svc_execucao.liberar(db, revisao_id, lease)
         db.close()

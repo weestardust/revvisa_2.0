@@ -624,12 +624,107 @@ def teste_pior_caso_por_revisao() -> None:
     # --- Os fatores viajam junto ------------------------------------------
     # Um numero sozinho nao permite conferir nada, e este e um numero que
     # ninguem verifica de cabeca.
+    # A6 (2026-09-01): os fatores passaram a incluir o MODELO de cada etapa.
+    # Antes eram tres constantes em dolar, e o numero nao mudava quando o
+    # preco ou o modelo mudavam — o freio era cego justamente as duas coisas
+    # que determinam o custo. Agora o preco por unidade e DERIVADO, entao ele
+    # so pode ser conferido junto do modelo de onde saiu.
     checar(set(duas.fatores) == {"usd_por_lote_texto", "usd_por_tela",
-                                 "usd_parecer"},
-           "o resultado carrega os fatores que o produziram, para o numero "
-           "poder ser conferido", str(duas.fatores))
+                                 "usd_parecer", "modelo_texto",
+                                 "modelo_visual"},
+           "o resultado carrega os fatores que o produziram — inclusive o "
+           "MODELO de cada etapa, sem o qual o preco derivado nao e "
+           "conferivel", str(duas.fatores))
     checar("passada" in duas.resumo and "chamadas de texto" in duas.resumo,
            "e o resumo em uma linha diz de onde o valor veio", duas.resumo)
+
+
+    # --- A6 (2026-09-01): o pior caso DEPENDE do preco e do modelo --------
+    #
+    # Ate esta data ele somava tres constantes em DOLAR, medidas contra o
+    # Sonnet 5 a US$ 2/10 — o preco promocional que venceu em 31/08. Trocar a
+    # tabela no `.env` nao mudava o resultado; trocar para o Opus (2,5x)
+    # tambem nao. O freio que existe para impedir que UMA revisao consuma o
+    # mes era cego exatamente as duas coisas que determinam o custo.
+    #
+    # Estas verificacoes so fazem sentido juntas: a primeira prova que o
+    # numero se move, e a segunda, que ele se move na PROPORCAO certa. Sem a
+    # segunda, uma implementacao que somasse um centavo por engano passaria.
+    secao("A6. O pior caso responde ao preco e ao modelo")
+
+    guardados = {k: os.environ.get(k) for k in
+                 ("IA_PRECOS_USD", "IA_TEXTO_MODELO", "IA_VISUAL_MODELO")}
+    try:
+        os.environ["IA_TEXTO_MODELO"] = "claude-sonnet-5"
+        os.environ.pop("IA_VISUAL_MODELO", None)
+
+        def com_preco(entrada: float, saida: float):
+            os.environ["IA_PRECOS_USD"] = json.dumps(
+                {"claude-sonnet-5": {"entrada": entrada, "saida": saida}}
+            )
+            return custos.pior_caso_por_revisao(
+                max_lotes=10, passadas=2, visual_ativa=False,
+                parecer_ativo=False, modelo="claude-sonnet-5",
+            )
+
+        promocional = com_preco(2, 10)     # ate 31/08/2026
+        vigente = com_preco(3, 15)         # a partir de 01/09/2026
+
+        checar(promocional.usd is not None and vigente.usd is not None,
+               "os dois cenarios sao estimaveis", f"{promocional.usd} / {vigente.usd}")
+        checar(vigente.usd > promocional.usd,
+               "o preco NOVO produz um pior caso MAIOR — antes o numero era o "
+               "mesmo nos dois, e o freio nao percebia o reajuste",
+               f"{promocional.usd:.2f} -> {vigente.usd:.2f}")
+        checar(abs(vigente.usd - 1.5 * promocional.usd) < 1e-6,
+               "e na proporcao exata do reajuste (+50%): um numero que so "
+               "'sobe um pouco' esconderia um erro de derivacao",
+               f"{promocional.usd:.4f} * 1,5 = {1.5 * promocional.usd:.4f}, "
+               f"deu {vigente.usd:.4f}")
+
+        # Modelo mais caro, mesma configuracao.
+        os.environ["IA_PRECOS_USD"] = json.dumps({
+            "claude-sonnet-5": {"entrada": 3, "saida": 15},
+            "claude-opus-5": {"entrada": 5, "saida": 25},
+        })
+        opus = custos.pior_caso_por_revisao(
+            max_lotes=10, passadas=2, visual_ativa=False, parecer_ativo=False,
+            modelo="claude-opus-5",
+        )
+        checar(opus.usd > vigente.usd,
+               "trocar para um modelo mais caro sobe o pior caso — antes nao "
+               "mudava nada", f"{vigente.usd:.2f} -> {opus.usd:.2f}")
+        checar(opus.fatores["modelo_texto"] == "claude-opus-5",
+               "e o modelo usado na conta fica registrado nos fatores",
+               str(opus.fatores.get("modelo_texto")))
+
+        # --- Modelo SEM preco: nao estimavel, e nunca zero ---------------
+        # Zero seria a pior resposta possivel: diria "cabe no teto" sobre uma
+        # configuracao que ninguem consegue estimar. E o mesmo raciocinio de
+        # `ia_custo_usd` nulo — "sem preco configurado" nao e "de graca".
+        os.environ["IA_PRECOS_USD"] = "{}"
+        sem_preco = custos.pior_caso_por_revisao(
+            max_lotes=10, passadas=2, visual_ativa=False, parecer_ativo=False,
+            modelo="modelo-que-ninguem-precificou",
+        )
+        checar(sem_preco.usd is None,
+               "modelo sem preco em IA_PRECOS_USD devolve NAO ESTIMAVEL, e "
+               "nao zero — zero diria 'cabe no teto' sobre o que ninguem "
+               "consegue estimar", str(sem_preco.usd))
+        checar("NAO ESTIMAVEL" in sem_preco.resumo,
+               "e o resumo diz isso em vez de imprimir US$ 0,00",
+               sem_preco.resumo[:110])
+
+        os.environ["IA_TETO_USD_ANTHROPIC"] = "0.01"
+        checar(custos.configuracao_absurda("anthropic") is None,
+               "e a checagem de configuracao absurda fica CALADA quando nao "
+               "da para estimar — acusar sem numero seria alarme sem base")
+    finally:
+        for chave, valor in guardados.items():
+            if valor is None:
+                os.environ.pop(chave, None)
+            else:
+                os.environ[chave] = valor
 
     # --- Configuracao absurda ---------------------------------------------
     guardado = os.environ.get("IA_TETO_USD_ANTHROPIC")

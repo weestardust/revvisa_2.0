@@ -26,6 +26,8 @@ Decisoes de seguranca:
       ilimitados.
 """
 
+import logging
+from datetime import datetime, timezone
 import os
 
 import jwt  # PyJWT
@@ -40,6 +42,7 @@ from app.core.rate_limit import permitir as rate_limit_permitir
 from app.core.security import (
     SessaoExpirada,
     criar_access_token,
+    decodificar_token,
     gerar_hash_senha,
     renovar_access_token,
     verificar_senha,
@@ -48,6 +51,8 @@ from app.db.database import get_db
 from app.db.models import AcaoAuditoria, Usuario
 from app.services.auditoria import registrar as registrar_auditoria
 from app.api.routers.admin import SENHA_MINIMA
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/v1/auth", tags=["Autenticacao"])
 
@@ -119,11 +124,27 @@ def login(
     hash_a_verificar = usuario.senha_hash if usuario else _DUMMY_HASH
     senha_ok = verificar_senha(form_data.password, hash_a_verificar)
 
-    if usuario is None or not senha_ok:
-        raise erro_credenciais
-
     # 3) Conta desativada: mesma resposta generica (nao vaza estado da conta).
-    if not usuario.is_active:
+    inativo = usuario is not None and senha_ok and not usuario.is_active
+
+    if usuario is None or not senha_ok or inativo:
+        # EST-2 (2026-09-01): a tentativa FALHA passa a existir na trilha.
+        #
+        # Ate esta data o endpoint levantava 401 e saia — sem auditoria e sem
+        # log. Forca bruta e uso de credencial vazada nao deixavam rastro
+        # nenhum, e o contador do rate limit vive no Redis com TTL de 5
+        # minutos: nao e evidencia. Isso e a premissa do piloto, cujo controle
+        # compensatorio declarado e DETECCAO.
+        #
+        # A RESPOSTA HTTP nao muda em nada: continua a mesma para inexistente,
+        # senha errada e conta inativa. O que muda e o que fica gravado do
+        # lado de dentro. Preservar essa indistinguibilidade e o ponto — o
+        # `motivo` abaixo vai para a trilha, nunca para o corpo da resposta.
+        _registrar_falha_de_login(
+            db, request, email,
+            "usuario inexistente" if usuario is None
+            else ("senha incorreta" if not senha_ok else "conta inativa"),
+        )
         raise erro_credenciais
 
     # 4) Emite o JWT. Payload minimo: apenas o id do usuario em `sub`.
@@ -134,9 +155,57 @@ def login(
     # RNF-012/RF-028: login e evento auditavel, listado no BACKLOG como
     # coberto mas nunca chamado (auditoria tecnica, achado W.5). Falha ao
     # gravar nao derruba o login — mesma garantia de `registrar()`.
-    registrar_auditoria(db, usuario, AcaoAuditoria.LOGIN, recurso=f"usuario:{usuario.id}")
+    registrar_auditoria(db, usuario, AcaoAuditoria.LOGIN,
+                        recurso=f"usuario:{usuario.id}", request=request)
 
     return TokenResponse(access_token=token)
+
+
+def _registrar_falha_de_login(db, request, email: str, motivo: str) -> None:
+    """
+    Grava a tentativa que NAO passou (EST-2).
+
+    `registrar()` exige um `Usuario` para tirar id e e-mail, e aqui pode nao
+    haver nenhum — a tentativa pode ser contra um e-mail que nunca existiu.
+    Por isso a linha e montada direto, com `usuario_id` nulo (a FK e
+    `SET NULL`, entao nulo e um valor legitimo ali) e o e-mail TENTADO no
+    campo de e-mail, que e exatamente o que quem investiga procura.
+
+    O e-mail tentado vai; a **senha nunca**, em campo nenhum, nem truncada,
+    nem em hash. Uma senha errada de hoje costuma ser a senha certa de outro
+    sistema.
+
+    Nunca levanta: um 401 que virasse 500 por causa da trilha trocaria uma
+    recusa correta por um defeito nosso.
+    """
+    from app.db.models import LogAuditoria
+    from app.services.auditoria import origem_da_requisicao
+
+    try:
+        from app.core import log as svc_log
+
+        db.add(LogAuditoria(
+            usuario_id=None,
+            usuario_email=email[:255],
+            acao=AcaoAuditoria.LOGIN_FALHA,
+            recurso="login",
+            detalhe=motivo,
+            origem_ip=origem_da_requisicao(request),
+            requisicao_id=(svc_log.contexto_atual().get("req") or None),
+        ))
+        db.commit()
+    except Exception:  # pragma: no cover - a trilha nao derruba a recusa
+        logger.exception("Falha ao registrar tentativa de login recusada.")
+        try:
+            db.rollback()
+        except Exception:
+            pass
+    # Espelha no log, como `registrar()` faz: quem monitora costuma ver o log
+    # antes do banco, e uma rajada de tentativas tem de aparecer nos dois.
+    logger.warning(
+        "LOGIN RECUSADO email=%s origem=%s motivo=%s",
+        email, origem_da_requisicao(request) or "-", motivo,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -204,6 +273,7 @@ def trocar_senha(
     request: Request,
     usuario: Usuario = Depends(get_current_active_user),
     db: Session = Depends(get_db),
+    token: str = Depends(oauth2_scheme),
 ) -> None:
     """
     Troca a senha de QUEM ESTA LOGADO.
@@ -233,12 +303,21 @@ def trocar_senha(
     3. **recusa trocar por uma senha igual a atual** — o pedido seria aceito e
        nada mudaria, o que da a quem trocou a impressao de ter trocado.
 
-    O token ATUAL continua valendo depois da troca, e isso e deliberado: sem
-    lista de revogacao (o P0.11 registra que nao ha refresh token de verdade),
-    invalidar sessao exigiria estado novo. A consequencia esta declarada aqui —
-    trocar a senha fecha a porta para quem NAO tem sessao, nao derruba as
-    sessoes ja abertas. Quem precisa disso hoje desativa o usuario no Cadastro,
-    que e relido do banco a cada requisicao.
+    **EST-1 (2026-09-01): trocar a senha agora DERRUBA as outras sessoes.**
+    Ate esta data este paragrafo dizia o contrario, e dizia com razao — nao
+    havia onde guardar a revogacao. O efeito pratico era o pior possivel: numa
+    conta comprometida, "troque a senha" e o primeiro conselho que qualquer um
+    da, e ele nao tinha efeito nenhum sobre quem ja estava dentro. A unica
+    alavanca era desativar a conta, que derruba a pessoa junto com o atacante.
+
+    A SESSAO DE QUEM TROCA SOBREVIVE, e isso e desenho e nao acaso: o corte
+    gravado e o `sli` do proprio token (o inicio DESTA sessao), e a comparacao
+    em `dependencies` e estrita. Toda sessao iniciada ANTES desta morre; esta
+    continua. Sem isso, trocar a propria senha deslogaria quem trocou — que
+    parece defeito e ensina a nao usar a funcao.
+
+    O que continua NAO existindo: revogar UM token especifico. A coluna guarda
+    um instante, nao uma lista de tokens (ver a migracao `4e2a71c3f905`).
     """
     if not verificar_senha(dados.senha_atual, usuario.senha_hash):
         # Auditoria ANTES do 401: tentativa de troca com senha errada num
@@ -273,6 +352,27 @@ def trocar_senha(
         )
 
     usuario.senha_hash = gerar_hash_senha(dados.senha_nova)
+
+    # EST-1: o corte e o inicio DESTA sessao, nao "agora". Com "agora" a
+    # propria pessoa seria deslogada no clique seguinte — e a comparacao
+    # estrita em `dependencies` e o que faz esta sessao passar e as outras
+    # nao. Token sem `sli` (anterior a 27/08, todos ja expirados) cai para o
+    # instante atual, que e o comportamento conservador: derruba tudo,
+    # inclusive esta.
+    # O token ja passou por `get_current_active_user`, entao decodificar de
+    # novo aqui nao pode falhar por assinatura nem por expiracao; o `try` e
+    # contra o caso degenerado, e ele cai no ramo conservador.
+    try:
+        payload_token = decodificar_token(token)
+    except Exception:
+        payload_token = {}
+    inicio_desta = payload_token.get("sli")
+    if inicio_desta is None:
+        usuario.sessoes_revogadas_em = datetime.now(timezone.utc)
+    else:
+        usuario.sessoes_revogadas_em = datetime.fromtimestamp(
+            float(inicio_desta), tz=timezone.utc
+        )
     db.commit()
 
     # O detalhe registra o ATO, nunca o valor — mesma regra do endpoint do

@@ -28,12 +28,33 @@ logger = logging.getLogger(__name__)
 RETENCAO_DIAS = 180
 
 
+def origem_da_requisicao(request) -> str | None:
+    """
+    O endereco de quem chamou, ou `None` quando nao da para saber.
+
+    `None` e um resultado legitimo: chamada interna (worker, script) nao tem
+    origem HTTP, e gravar "desconhecido" ali seria transformar ausencia em
+    afirmacao. Nunca levanta — a trilha nao pode derrubar a operacao que ela
+    descreve.
+
+    RESSALVA que precisa acompanhar o campo: atras de proxy sem
+    `--proxy-headers`, `request.client` e o PROXY. O valor gravado passa a ser
+    verdadeiro sobre a rede e inutil sobre o usuario.
+    """
+    try:
+        cliente = getattr(request, "client", None)
+        return getattr(cliente, "host", None) if cliente else None
+    except Exception:  # pragma: no cover - degradacao deliberada
+        return None
+
+
 def registrar(
     db: Session,
     usuario: Usuario,
     acao: AcaoAuditoria,
     recurso: str,
     detalhe: str | None = None,
+    request=None,
 ) -> None:
     """
     Grava um evento auditavel.
@@ -41,7 +62,18 @@ def registrar(
     Args:
         recurso: no formato "tipo:id" (ex.: "revisao:42").
         detalhe: contexto livre (ex.: "status Pendente -> Aceito").
+        request: a requisicao HTTP, quando houver. So dela sai o IP de
+            origem; o id de correlacao vem do contexto de log, que o
+            middleware ja preenche em toda chamada.
+
+    **O detalhe nao carrega conteudo do curso** (P0.4, 2026-09-01). Esta
+    tabela vive 180 dias e a revisao que a originou expira em 24 h em
+    producao: copiar trecho para ca fazia o material sobreviver ao proprio
+    material. E o `logger.info` abaixo espelha o detalhe, entao qualquer texto
+    posto ali sai tambem por um caminho sem retencao nenhuma.
     """
+    from app.core import log as svc_log
+
     try:
         db.add(
             LogAuditoria(
@@ -50,6 +82,8 @@ def registrar(
                 acao=acao,
                 recurso=recurso[:128],
                 detalhe=detalhe,
+                origem_ip=(origem_da_requisicao(request) or None),
+                requisicao_id=(svc_log.contexto_atual().get("req") or None),
             )
         )
         db.commit()
@@ -63,8 +97,9 @@ def registrar(
     # Espelha no log da aplicacao: util em producao para correlacionar com
     # requisicoes HTTP e para nao perder o evento se o banco recusar.
     logger.info(
-        "AUDITORIA usuario=%s(%s) acao=%s recurso=%s %s",
-        usuario.id, usuario.email, acao.value, recurso, detalhe or "",
+        "AUDITORIA usuario=%s(%s) acao=%s recurso=%s origem=%s %s",
+        usuario.id, usuario.email, acao.value, recurso,
+        origem_da_requisicao(request) or "-", detalhe or "",
     )
 
 

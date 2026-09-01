@@ -64,6 +64,7 @@ import os
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.services import escopos as svc_escopos
 from app.services import visual as svc_visual
 from app.db.models import (
     Apontamento,
@@ -284,6 +285,30 @@ def _linha_de_instrucao_de_producao(revisao: RevisaoSCORM) -> str | None:
     )
 
 
+def _sem_categoria_de_ia(revisao: RevisaoSCORM) -> bool:
+    """
+    Esta revisão rodou com `categorias_ativas == []`? (P0.1)
+
+    Lê o `criterios_snapshot` — o que de fato valeu NAQUELA revisão — e não a
+    configuração de hoje: o cadastro é editável, e derivar do estado atual
+    faria o quadro de uma revisão antiga mudar sozinho quando alguém mexesse
+    nas categorias. É a mesma razão de o snapshot existir (RF-041).
+
+    Ausente, ilegível ou sem a chave devolve `False`: o quadro só afirma o que
+    consegue provar, e revisão anterior a esta fatia não tem o que provar.
+    """
+    if not revisao.criterios_snapshot:
+        return False
+    try:
+        dados = json.loads(revisao.criterios_snapshot)
+    except (json.JSONDecodeError, TypeError):
+        return False
+    if not isinstance(dados, dict):
+        return False
+    ativas = dados.get("categorias_ativas")
+    return isinstance(ativas, list) and not ativas
+
+
 def descrever(db: Session, revisao: RevisaoSCORM) -> dict:
     """
     Monta o quadro de cobertura desta revisao, pronto para a tela.
@@ -301,6 +326,16 @@ def descrever(db: Session, revisao: RevisaoSCORM) -> dict:
     """
     nome = (revisao.nome_arquivo_original or "").lower()
     revisado: list[str] = []
+    # As linhas que AFIRMAM ter revisado TEXTO ficam separadas ate o fim
+    # (P0.1, 2026-09-01). Cada ramo de formato as escrevia direto em
+    # `revisado`, incondicionalmente: uma revisao que pediu so as telas,
+    # ou um projeto sem nenhuma categoria ativa, recebia um quadro
+    # dizendo "O texto dos slides." ao lado de ZERO apontamento — que e
+    # exatamente a leitura que este modulo existe para impedir.
+    #
+    # A condicao nao pode morar dentro do ramo: ela depende de algo que
+    # so se sabe fora dele — se a revisao de texto de fato aconteceu.
+    afirmacoes_de_texto: list[str] = []
     nao_revisado: list[str] = []
     onde: str | None = None
 
@@ -315,6 +350,19 @@ def descrever(db: Session, revisao: RevisaoSCORM) -> dict:
             "fragmento foi enviado para revisão linguística, e por isso não há "
             "ajuste para aplicar no arquivo."
         )
+    elif _sem_categoria_de_ia(revisao):
+        # P0.1 (2026-09-01): texto FOI pedido e mesmo assim nenhum fragmento
+        # foi à IA, porque o projeto está cadastrado sem nenhuma categoria
+        # ativa. Sem esta linha, o relatório sai com zero apontamento de texto
+        # e nada distingue "revisamos e está bom" de "não revisamos nada" — a
+        # família de 2026-08-02, num caminho que o cadastro cria em um clique.
+        nao_revisado.append(
+            "O TEXTO do material: a revisão foi pedida, mas este projeto está "
+            "cadastrado com NENHUMA categoria de qualidade ativa, então nenhum "
+            "fragmento foi enviado à IA e nenhum apontamento de texto pode "
+            "existir. Isto não significa que o material está correto. Para "
+            "voltar a revisar, marque as categorias em Cadastro → Critérios."
+        )
 
     por_link = _entrou_por_link(db, revisao)
     visual_encontrado = db.execute(
@@ -327,7 +375,7 @@ def descrever(db: Session, revisao: RevisaoSCORM) -> dict:
     # ---------------------------------------------------------------- DOCX
     if nome.endswith(".docx") and _e_traducao_storyline(db, revisao):
         formato = "Word de exportação para tradução do Storyline"
-        revisado.append(
+        afirmacoes_de_texto.append(
             "O texto da coluna Translation — é a única coluna revisável e a "
             "única que o Storyline lê ao reimportar."
         )
@@ -377,7 +425,7 @@ def descrever(db: Session, revisao: RevisaoSCORM) -> dict:
             )
         else:
             formato = "Documento Word"
-        revisado.append("O texto do corpo do documento.")
+        afirmacoes_de_texto.append("O texto do corpo do documento.")
         nao_revisado.append(
             "Cabeçalho, rodapé, notas de rodapé e comentários: só o corpo "
             "(word/document.xml) é lido."
@@ -387,7 +435,7 @@ def descrever(db: Session, revisao: RevisaoSCORM) -> dict:
     # ---------------------------------------------------------------- PPTX
     elif nome.endswith(".pptx"):
         formato = "Apresentação PowerPoint"
-        revisado.append("O texto dos slides.")
+        afirmacoes_de_texto.append("O texto dos slides.")
         nao_revisado.append(
             "O que está dentro de imagem (texto em print, gráfico ou "
             "diagrama): não é lido, porque não é texto para o arquivo."
@@ -407,7 +455,7 @@ def descrever(db: Session, revisao: RevisaoSCORM) -> dict:
     # ----------------------------------------------------------------- SRT
     elif nome.endswith(".srt"):
         formato = "Legenda .srt"
-        revisado.append("O texto de cada bloco de legenda.")
+        afirmacoes_de_texto.append("O texto de cada bloco de legenda.")
         nao_revisado.append(
             "Os tempos e a numeração: nunca são tocados — mexer neles "
             "dessincronizaria o vídeo dali em diante."
@@ -427,7 +475,7 @@ def descrever(db: Session, revisao: RevisaoSCORM) -> dict:
     # -------------------------------------------------- curso vindo de link
     elif por_link:
         formato = "Curso publicado, baixado por endereço"
-        revisado.append(
+        afirmacoes_de_texto.append(
             "O texto encontrado nos arquivos "
             + ", ".join(EXTENSOES_BAIXADAS)
             + " do endereço informado."
@@ -467,7 +515,7 @@ def descrever(db: Session, revisao: RevisaoSCORM) -> dict:
     # ------------------------------------------------------- SCORM e afins
     else:
         formato = "Pacote do curso"
-        revisado.append("O texto encontrado nos arquivos do pacote.")
+        afirmacoes_de_texto.append("O texto encontrado nos arquivos do pacote.")
         nao_revisado.append(
             "O que está dentro de imagem ou vídeo: não é lido."
         )
@@ -529,6 +577,16 @@ def descrever(db: Session, revisao: RevisaoSCORM) -> dict:
     # casos perdidos mudam entre execucoes identicas). Sem esta linha, o
     # relatorio de uma revisao dupla e indistinguivel do de uma simples.
     #
+    # --- P0.2: escopo PEDIDO que nao entregou -------------------------
+    # As linhas vem do registro por escopo (`escopos_json`), nao do pedido
+    # nem do resultado. Ate 2026-09-01 a analise visual podia falhar por
+    # inteiro e o parecer podia estourar sem deixar rastro nenhum, e o
+    # quadro ficava igual ao de uma revisao que rodou tudo.
+    #
+    # Ficam em `nao_revisado` de proposito: sao ausencias, e ausencia nao
+    # pode aparecer do lado do que foi olhado.
+    nao_revisado.extend(svc_escopos.linhas_para_cobertura(revisao.escopos()))
+
     # Lido do REGISTRO (`passadas_json`), nunca afirmado como constante: se
     # alguem operar com `IA_PASSADAS_TEXTO=1`, esta secao tem de ficar calada
     # em vez de prometer duas. Nulo = revisao anterior a revisao dupla.
@@ -558,6 +616,12 @@ def descrever(db: Session, revisao: RevisaoSCORM) -> dict:
                 f"{passadas.get('lotes') or '?'} lote(s) de texto: esses "
                 f"trechos foram revisados uma vez só, não duas."
             )
+
+    # A juncao, no unico ponto em que a resposta e conhecida. As
+    # afirmacoes de texto vao para o COMECO da lista porque e assim que
+    # cada ramo as escrevia: o texto primeiro, o visual depois.
+    if escopo["texto"] and not _sem_categoria_de_ia(revisao):
+        revisado[:0] = afirmacoes_de_texto
 
     return {
         "formato": formato,

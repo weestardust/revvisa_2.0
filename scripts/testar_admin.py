@@ -759,6 +759,36 @@ def teste_categorias(db, cli, cliente_id: int, projeto_id: int) -> None:
            "categoria fora do enum e recusada (senao a real ficaria desligada em silencio)",
            f"veio {r.status_code}")
 
+    # --- A LISTA VAZIA (P0.1, 2026-09-01) --------------------------------
+    # O titulo desta secao promete "nulo e vazio sao coisas diferentes" desde
+    # o P1.5, e ate esta data nada aqui exercitava o vazio. A API sempre
+    # persistiu `[]` corretamente; quem o perdia era a leitura em
+    # `services/criterios.py` — mas sem esta verificacao a metade da API
+    # tambem podia regredir sem ninguem notar.
+    r = cli.put("/api/v1/admin/criterios", json={
+        "projeto_id": projeto_id, "categorias_ativas": [],
+    })
+    checar(r.status_code == 200 and r.json()["categorias_ativas"] == [],
+           "lista VAZIA e aceita e volta como [] — nao vira null no caminho",
+           r.text[:160])
+
+    vig = cli.get(f"/api/v1/admin/criterios?projeto_id={projeto_id}").json()["vigente"]
+    checar(vig.get("categorias_ativas") == [],
+           "e o criterio COMBINADO tambem devolve [], em vez de herdar",
+           repr(vig.get("categorias_ativas")))
+    checar("categorias_ativas" in vig,
+           "com a chave PRESENTE: ausente seria indistinguivel de "
+           "'nao configurado', que e o oposto do que foi pedido",
+           str(sorted(vig)))
+
+    # Devolve o projeto ao estado anterior: as secoes seguintes contam com
+    # categorias ativas, e deixar tudo desligado aqui mudaria o significado
+    # dos testes de baixo sem que eles soubessem.
+    cli.put("/api/v1/admin/criterios", json={
+        "projeto_id": projeto_id,
+        "categorias_ativas": ["Ortografia", "Gramatica"],
+    })
+
 
 def teste_criterios_desativar(db, cli, cliente_id: int, projeto_id: int) -> None:
     secao("22. Desativar criterio nao apaga o texto")
@@ -1195,10 +1225,35 @@ def teste_config_ia(db, cli, admin, comum) -> None:
     checar("/api/v1/admin/config-ia" in js,
            "a TELA chama o endpoint de configuracao de IA (endpoint sem "
            "chamador nao aparece em assercao de API nenhuma)")
-    checar("desenharConfigIA()" in js and re.search(
-        r"carregarCadastro[\s\S]{0,900}?desenharConfigIA\(\)", js) is not None,
+    # `carregarCadastro` desenha a secao — e a verificacao mudou de forma em
+    # 2026-09-01, junto com o M1.
+    #
+    # Ela era `carregarCadastro[\s\S]{0,900}?desenharConfigIA\(\)`: PROXIMIDADE
+    # NO FONTE. Quando as dez cargas sairam do `await` em fila e viraram um
+    # `Promise.allSettled` sobre uma lista nomeada, a distancia passou de 900
+    # caracteres e a assercao ficou vermelha — sobre um codigo em que
+    # `desenharConfigIA` continua sendo chamada exatamente como antes.
+    #
+    # Distancia entre dois trechos de arquivo nao e o elo que se quer provar,
+    # e uma assercao que quebra em refactor legitimo ensina a desligar
+    # verificacao (a licao da regex de `/api/v1/revisoes` no `testar_e2e`). O
+    # que se exige agora e que a funcao esteja DENTRO do corpo de
+    # `carregarCadastro`, seja qual for a forma de chama-la.
+    #
+    # A prova FORTE nao mora aqui e nao pode morar: e a secao 5b do
+    # `verificar_acessibilidade_navegador`, que abre o painel num navegador de
+    # verdade e confere que a secao foi desenhada. Esta aqui e documental, e
+    # esta escrito para ninguem a confundir com a outra.
+    corpo_cadastro = re.search(
+        r"async function carregarCadastro\(\)[\s\S]*?\n}", js)
+    checar(
+        "desenharConfigIA" in js
+        and corpo_cadastro is not None
+        and "desenharConfigIA" in corpo_cadastro.group(0),
         "e `carregarCadastro` a desenha — funcao definida e nunca chamada e o "
-        "mesmo defeito de outro angulo")
+        "mesmo defeito de outro angulo",
+        "nao encontrada no corpo de carregarCadastro"
+        if corpo_cadastro else "corpo de carregarCadastro nao localizado")
     checar('id="lista-config-ia"' in html,
            "o container existe no HTML (o JS escreve nele por id)")
     checar('id="modelos-com-preco"' in html and 'list="modelos-com-preco"' in js,
@@ -1208,6 +1263,142 @@ def teste_config_ia(db, cli, admin, comum) -> None:
     checar("method: 'PUT'" in js,
            "e a tela SALVA (nao so le) — botao que nao grava e pior que "
            "botao ausente")
+
+
+
+def teste_revogar_sessoes(db, cli, admin, comum, usuario_id: int) -> None:
+    """
+    EST-1 (2026-09-01): a alavanca proporcional contra token vazado.
+
+    A alavanca que ja existia — desativar a conta — funciona e derruba a
+    pessoa junto com o atacante: ela fica sem trabalhar ate alguem reativar.
+    Numa SUSPEITA (notebook perdido, sessao aberta num computador
+    emprestado) o custo de agir era alto demais para o tamanho da suspeita, e
+    o resultado previsivel e ninguem agir. Aqui as sessoes caem, a conta
+    continua ativa, a pessoa entra de novo.
+
+    O que esta secao trava, e por que cada uma:
+
+    - **o endpoint GRAVA o corte e responde 200** — sem gravacao nada
+      acontece na proxima requisicao, e o botao seria enfeite;
+    - **a conta continua ATIVA** — e a diferenca inteira contra desativar;
+    - **redefinir a senha de alguem TAMBEM revoga**, e uma edicao SEM senha
+      NAO revoga — as duas metades: a primeira e o fluxo real de conta
+      comprometida, a segunda impede que trocar o papel de alguem deslogue a
+      pessoa sem motivo;
+    - **a trilha tem acao PROPRIA** (`sessao.revogar`): com `usuario.editar`
+      ela diria so "alguem mexeu neste usuario", e quem investiga precisa de
+      "as sessoes desta pessoa cairam as 14h03";
+    - **usuario comum nao revoga** — seria negacao de servico de um clique;
+    - **a TELA chama o endpoint** — capacidade sem consumidor passa por toda
+      assercao de API, e o `GET /revisoes` ficou dois meses assim.
+    """
+    secao("17. EST-1: derrubar sessoes abertas de um usuario")
+
+    from app.db.models import AcaoAuditoria, LogAuditoria, Usuario
+
+    u = db.get(Usuario, usuario_id)
+    u.sessoes_revogadas_em = None
+    db.commit()
+
+    antes = db.query(LogAuditoria).filter(
+        LogAuditoria.acao == AcaoAuditoria.SESSAO_REVOGAR).count()
+
+    r = cli.post(f"/api/v1/admin/usuarios/{usuario_id}/revogar-sessoes")
+    checar(r.status_code == 200, "POST .../revogar-sessoes responde 200",
+           f"{r.status_code}: {r.text[:160]}")
+
+    db.expire_all()
+    u = db.get(Usuario, usuario_id)
+    checar(u.sessoes_revogadas_em is not None,
+           "e GRAVA o instante do corte — sem gravar, nada acontece na "
+           "proxima requisicao e o botao seria enfeite")
+    checar(u.is_active is True,
+           "e a conta continua ATIVA — e a diferenca inteira contra "
+           "desativar o usuario, que derruba a pessoa junto com o atacante")
+
+    depois = db.query(LogAuditoria).filter(
+        LogAuditoria.acao == AcaoAuditoria.SESSAO_REVOGAR).count()
+    checar(depois == antes + 1,
+           "a revogacao deixa UM registro com acao PROPRIA (sessao.revogar)",
+           f"antes={antes} depois={depois}")
+    log = (db.query(LogAuditoria)
+             .filter(LogAuditoria.acao == AcaoAuditoria.SESSAO_REVOGAR)
+             .order_by(LogAuditoria.id.desc()).first())
+    checar(log is not None and log.recurso == f"usuario:{usuario_id}",
+           "apontando o usuario alvo",
+           f"recurso={getattr(log, 'recurso', None)!r}")
+
+    # Redefinir a senha de terceiro tambem revoga — o fluxo real.
+    u = db.get(Usuario, usuario_id)
+    u.sessoes_revogadas_em = None
+    db.commit()
+    r = cli.patch(f"/api/v1/admin/usuarios/{usuario_id}",
+                  json={"senha": "RedefinidaPeloAdmin!2026"})
+    checar(r.status_code == 200, "o Admin redefine a senha de outra pessoa",
+           f"{r.status_code}: {r.text[:160]}")
+    db.expire_all()
+    u = db.get(Usuario, usuario_id)
+    checar(u.sessoes_revogadas_em is not None,
+           "e a redefinicao TAMBEM revoga as sessoes dela — e o fluxo de "
+           "conta comprometida, e ate 2026-09-01 nao alcancava quem ja "
+           "estava dentro")
+
+    # E a metade oposta: edicao SEM senha nao revoga de carona.
+    u = db.get(Usuario, usuario_id)
+    u.sessoes_revogadas_em = None
+    db.commit()
+    r = cli.patch(f"/api/v1/admin/usuarios/{usuario_id}", json={"role": "DI"})
+    db.expire_all()
+    u = db.get(Usuario, usuario_id)
+    checar(u.sessoes_revogadas_em is None,
+           "e uma edicao SEM senha nao revoga de carona — trocar o papel de "
+           "alguem deslogaria a pessoa sem motivo",
+           f"revogadas_em={u.sessoes_revogadas_em!r} (patch: {r.status_code})")
+
+    # 404 e nao 500, nem 200 mudo dizendo que revogou o que nao existe.
+    r = cli.post("/api/v1/admin/usuarios/999999/revogar-sessoes")
+    checar(r.status_code == 404,
+           "usuario inexistente e 404 — nao 500, nem 200 mudo",
+           f"veio {r.status_code}")
+
+    # Usuario comum nao revoga: seria negacao de servico de um clique.
+    como(comum)
+    try:
+        r = cli.post(f"/api/v1/admin/usuarios/{usuario_id}/revogar-sessoes")
+        checar(r.status_code == 403,
+               "usuario COMUM nao revoga sessao de ninguem (403) — seria uma "
+               "negacao de servico de um clique", f"veio {r.status_code}")
+    finally:
+        como(admin)
+
+    # E a tela chama. Sem isto, o endpoint existiria e ninguem o alcancaria.
+    raiz = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    with open(os.path.join(raiz, "app", "static", "app.js"),
+              encoding="utf-8") as f:
+        js = f.read()
+    checar("revogar-sessoes" in js,
+           "o app.js CHAMA /revogar-sessoes — endpoint sem chamador nao "
+           "aparece em verificacao de API nenhuma")
+    # A asercao ingenua aqui era `"derrubar sess" in js`, e ela passou VERDE
+    # sob mutacao (M31, 2026-09-01): tirar o botao do `append` deixa o objeto
+    # sendo CRIADO, com texto e listener, e nunca chegando ao DOM. O arquivo
+    # continua contendo a string e o usuario nunca ve o botao — que e a forma
+    # exata do "capacidade sem consumidor" que esta secao existe para impedir.
+    # O que se exige agora e o ELO: criado E anexado.
+    criado = re.search(r"btnSessoes\s*=\s*document\.createElement", js)
+    anexado = re.search(r"append\([^)]*btnSessoes", js)
+    checar(
+        criado is not None and anexado is not None,
+        "e o botao e criado E ANEXADO — criar sem anexar deixa a string no "
+        "arquivo e o botao fora da tela, que foi como a mutacao M31 passou "
+        "verde",
+        f"criado={criado is not None} anexado={anexado is not None}",
+    )
+
+    u = db.get(Usuario, usuario_id)
+    u.sessoes_revogadas_em = None
+    db.commit()
 
 
 # ---------------------------------------------------------------------------
@@ -1229,6 +1420,7 @@ def main() -> int:
         teste_senha_e_auditoria(db, cli, usuario_id)
         teste_vinculos(db, cli, admin, usuario_id, projeto_id)
         teste_permissao_usuarios(cli, admin, comum)
+        teste_revogar_sessoes(db, cli, admin, comum, usuario_id)
         teste_regras_niveis(db, cli, cliente_id, projeto_id)
         teste_regras_precedencia_igual_worker(db, cli, projeto_id)
         teste_regras_nao_negociavel(db, cli, cliente_id)

@@ -122,6 +122,23 @@ class AcaoAuditoria(str, enum.Enum):
     """
 
     LOGIN = "login"
+    # EST-2 (2026-09-01). O login que FALHA nao deixava rastro nenhum:
+    # `auth.py` levantava 401 e saia, sem auditoria e sem log. A assimetria
+    # denunciava que a decisao nunca fora tomada — troca de senha com senha
+    # errada JA era auditada desde 27/08.
+    #
+    # Isto e a premissa do piloto, nao um detalhe: o argumento que sustenta o
+    # GO e que "a alavanca existe; falta saber que precisa puxa-la — e isso
+    # que o grupo pequeno compra: deteccao, nao mecanismo". Sem registro de
+    # tentativa, nao ha deteccao. O contador do rate limit vive no Redis com
+    # TTL de 5 minutos e nao e evidencia.
+    LOGIN_FALHA = "login.falha"
+    # Reservado para o EST-1 (revogacao de sessao), ainda NAO implementado.
+    # Entra agora de proposito: alterar este enum vira um CHECK constraint e
+    # RECRIA `logs_auditoria`, e recriar a tabela da trilha duas vezes e
+    # dobrar o risco por nada. Mesma decisao do lote unico do P1.6 — valor de
+    # enum sem uso nao produz comportamento nenhum.
+    SESSAO_REVOGAR = "sessao.revogar"
     UPLOAD = "upload"
     APONTAMENTO_TRIAGEM = "apontamento.triagem"
     # RF-035b: o revisor reescreveu a sugestao da IA. Separado da
@@ -390,6 +407,27 @@ class Usuario(Base):
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
 
     role: Mapped[RoleUsuario] = mapped_column(_role_enum, nullable=False, default=RoleUsuario.DI)
+
+    # EST-1 (2026-09-01): todo token cuja SESSAO comecou antes deste instante
+    # e recusado. Nulo = nunca revogado (a esmagadora maioria), e nulo nao e
+    # "revogado em 1970": e ausencia de revogacao, que e o estado normal.
+    #
+    # Por que a coluna existe. Ate esta data a unica alavanca contra um token
+    # vazado era DESATIVAR a conta — que funciona (o usuario e relido do banco
+    # a cada requisicao) e derruba a pessoa junto com o atacante. Trocar a
+    # senha nao derrubava nada, e o proprio endpoint dizia isso na docstring.
+    # Numa conta comprometida, "troque a senha" e o primeiro conselho que
+    # qualquer um da, e ate aqui ele nao fazia efeito nenhum sobre quem ja
+    # estava dentro.
+    #
+    # O corte e pelo `sli` do token (inicio da SESSAO), nao pelo `iat`
+    # (emissao). Um token renovado tem `iat` novo e `sli` original: cortar
+    # por `iat` deixaria a sessao revogada sobreviver a uma renovacao feita
+    # um segundo depois — que e exatamente o que um atacante com token vivo
+    # faria.
+    sessoes_revogadas_em: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
 
     # --- Relacionamentos -------------------------------------------------
     # Vinculos explicitos usuario<->projeto (objeto de associacao, RF-003).
@@ -1294,6 +1332,19 @@ class RevisaoSCORM(Base):
         base.update({k: bool(v) for k, v in gravado.items() if k in base})
         return base
 
+    def escopos(self) -> dict | None:
+        """
+        Como terminou cada escopo pedido (P0.2), ou `None` se nao houver
+        registro.
+
+        Delega a leitura para `services/escopos.py` — a coluna e o dado bruto,
+        e o vocabulario mora num lugar so. Import local pelo mesmo motivo de
+        `decisao_de_aplicacao`: o servico importa deste modulo.
+        """
+        from app.services import escopos as svc_escopos  # noqa: PLC0415
+
+        return svc_escopos.ler(self.escopos_json)
+
     def visual(self) -> dict | None:
         """
         O que a analise visual DE FATO fez, ou `None` se nao ha registro.
@@ -1428,6 +1479,27 @@ class RevisaoSCORM(Base):
     # NULO = revisao anterior a esta coluna, OU revisao que nao pediu telas.
     # Sem preenchimento retroativo, pela mesma razao do `prompt_versao`.
     visual_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+
+    # --- Como terminou CADA escopo pedido (P0.2, 2026-09-01) -------------
+    # `{"texto": {"estado": ..., "motivo": ...}, "visual": {...},
+    #   "parecer": {...}}` — o vocabulario esta em `services/escopos.py`.
+    #
+    # Por que uma coluna nova, e nao os campos que ja existem: `visual_json`
+    # cobre so as telas, `passadas_json` so o texto, e o PARECER nao tinha
+    # onde deixar registro nenhum — falhar deixava `parecer_json` nulo, que e
+    # o MESMO valor de "nao foi pedido". A etapa sumia da tela sem explicacao,
+    # e a revisao ainda terminava `Concluido`.
+    #
+    # O `visual_json` continua existindo e nao foi absorvido: ele guarda o
+    # DETALHE da execucao visual (quantas telas, quantos lotes, o teto), que a
+    # cobertura ja consome. Este aqui guarda o DESFECHO de cada escopo, que e
+    # o que o status global precisa consultar.
+    #
+    # NULO = revisao anterior a esta coluna. Sem preenchimento retroativo,
+    # pela mesma razao do `prompt_versao` e do `visual_json`: inventar
+    # desfecho para etapa que ninguem observou seria o defeito em outra
+    # direcao.
+    escopos_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 
     # --- Quem esta EXECUTANDO esta revisao agora (P0.5, 2026-08-28) -------
     # A guarda anterior do worker era `if revisao.status in (Concluido,
@@ -1867,6 +1939,26 @@ class LogAuditoria(Base):
     data_evento: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False, index=True
     )
+
+    # --- De onde veio (EST-2, 2026-09-01) --------------------------------
+    # A trilha respondia quem, o que, onde e quando — e nao respondia DE ONDE.
+    # Num sistema exposto na internet cujo controle compensatorio declarado e
+    # "deteccao", isso torna incidente irreconstruivel: sem IP nao ha como
+    # responder "de onde veio", e um token forjado com SECRET_KEY vazado
+    # produz um acesso indistinguivel do legitimo.
+    #
+    # NULAVEIS e sem preenchimento retroativo: nulo = "nao registrado", que e
+    # a verdade para os 201 eventos anteriores. Inventar valor faria a trilha
+    # afirmar origem que ninguem observou.
+    #
+    # ATENCAO OPERACIONAL: atras de proxy sem `--proxy-headers` o valor
+    # gravado e o IP do PROXY, e este campo passa a mentir com aparencia de
+    # precisao. O mesmo defeito ja esta ativo no rate limit do login. Ver o
+    # item 1 da secao 5 do PEDIDO-DE-INFRAESTRUTURA.
+    origem_ip: Mapped[Optional[str]] = mapped_column(String(45), nullable=True)
+    # O mesmo `req=` do log estruturado, para cruzar a trilha com as linhas de
+    # log daquela requisicao sem depender de timestamp.
+    requisicao_id: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
 
     def __repr__(self) -> str:  # pragma: no cover
         return (

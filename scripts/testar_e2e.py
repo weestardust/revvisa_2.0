@@ -502,7 +502,7 @@ def montar():
 
 
 def revisar(cli, projeto_id: int, caminho: str, mime: str,
-            telas: bool = False) -> tuple[int, dict]:
+            telas: bool = False, parecer: bool = False) -> tuple[int, dict]:
     """
     Sobe um arquivo e devolve (revisao_id, corpo da resposta).
 
@@ -510,12 +510,17 @@ def revisar(cli, projeto_id: int, caminho: str, mime: str,
     caminho que precisa de prova e justamente o de quem PEDE telas e nao as
     recebe — ate 2026-08-28 a cobertura declarava a analise so por ela ter
     sido pedida.
+
+    `parecer` existe pela mesma razao, um item depois: ate 2026-09-01 o
+    parecer podia falhar e nao deixar registro NENHUM (`parecer_json` nulo e
+    o mesmo valor de "nao foi pedido"), e a revisao terminava `Concluido`.
     """
     with open(caminho, "rb") as f:
         resposta = cli.post(
             "/api/v1/upload/scorm",
             data={"projeto_id": projeto_id, "revisar_texto": "true",
-                  "revisar_telas": "true" if telas else "false"},
+                  "revisar_telas": "true" if telas else "false",
+                  "revisar_parecer": "true" if parecer else "false"},
             files={"arquivo": (os.path.basename(caminho), f, mime)},
         )
     corpo = resposta.json() if resposta.content else {}
@@ -1895,6 +1900,220 @@ def teste_registro_visual_no_worker(db, cli, projeto) -> None:
 
 
 # ---------------------------------------------------------------------------
+# P0.2 — escopo pedido que FALHOU nao pode terminar como sucesso total
+# ---------------------------------------------------------------------------
+def teste_escopo_que_falhou(db, cli, projeto) -> None:
+    """
+    O produtor: o WORKER grava o desfecho por escopo, e o status o respeita.
+
+    `testar_cobertura` prova o consumidor — dado um registro, o quadro e o
+    veredito dizem a coisa certa. Ele nao pode provar que alguem GRAVA o
+    registro: os dicionarios de la sao escritos a mao pelo proprio teste. Se o
+    worker nunca gravar `escopos_json`, aquelas 27 verificacoes continuam
+    verdes e a revisao volta a dizer "Concluido" para quem pediu tres coisas e
+    recebeu duas. E a licao do FEAT-13 e da §4d do `testar_falhas`.
+
+    O escopo escolhido e o PARECER porque ele era o pior dos dois: falhava e
+    nao deixava rastro nenhum — `parecer_json` continuava nulo, que e
+    exatamente o mesmo valor de "nao foi pedido".
+    """
+    from app.services import andragogia as svc_andragogia
+    from app.services import escopos as svc_escopos
+
+    secao("P0.2. Escopo pedido que falhou nao termina como sucesso total")
+
+    def explodir(*_a, **_k):
+        raise RuntimeError("parecer indisponivel neste teste")
+
+    avaliar_antes = svc_andragogia.avaliar
+    ativo_antes = svc_andragogia.PARECER_ATIVO
+    try:
+        svc_andragogia.avaliar = explodir
+        svc_andragogia.PARECER_ATIVO = True
+
+        # O texto leva o defeito PLANTADO que o dublê reconhece: sem ele a
+        # revisao de texto sai com zero apontamento, e a verificacao de "o
+        # resultado parcial continua valendo" nao observaria nada.
+        caminho = os.path.join(_TMP, "parecer-que-falha.srt")
+        with open(caminho, "wb") as fh:
+            fh.write(
+                ("1\r\n00:00:01,000 --> 00:00:03,000\r\n"
+                 f"Damos {ERRADO} ao modulo seguinte.\r\n").encode("utf-8")
+            )
+        codigo, corpo = revisar(cli, projeto.id, caminho, "text/plain",
+                                parecer=True)
+        if not checar(codigo == 202, "upload com parecer pedido aceito",
+                      f"{codigo}: {corpo}"):
+            return
+
+        rev = db.query(RevisaoSCORM).order_by(RevisaoSCORM.id.desc()).first()
+        db.refresh(rev)
+
+        registro = rev.escopos()
+        if not checar(registro is not None,
+                      "o worker GRAVOU `escopos_json` — sem isso nao ha o que "
+                      "declarar e nada distingue sucesso de falha silenciosa",
+                      f"escopos_json={rev.escopos_json!r}"):
+            return
+
+        checar(registro.get("parecer", {}).get("estado") == svc_escopos.FALHOU,
+               "o parecer ficou registrado como FALHOU",
+               str(registro.get("parecer")))
+        motivo = registro.get("parecer", {}).get("motivo") or ""
+        # O NOME da classe, e nao a mensagem. QUAL classe exatamente nao
+        # importa e nao deve importar: o teste substitui uma dependencia, e a
+        # excecao pode nascer em qualquer ponto do bloco do parecer.
+        checar(re.search(r"falhou \(\w*Error\)", motivo) is not None,
+               "com o NOME da excecao, que basta para triar", motivo)
+        checar("parecer indisponivel neste teste" not in motivo,
+               "e SEM a mensagem do fornecedor — ela carrega URL, id de "
+               "requisicao e as vezes trecho do proprio material, e este "
+               "texto vai para a tela e para o banco", motivo)
+
+        checar(rev.status == StatusRevisao.CONCLUIDO_PARCIAL,
+               "e a revisao terminou PARCIAL, nao 'Concluido': quem pediu "
+               "tres coisas e recebeu duas nao pode ler sucesso total",
+               f"status={rev.status}")
+
+        # --- Resultado parcial continua valendo --------------------------
+        checar(registro.get("texto", {}).get("estado") == svc_escopos.CONCLUIDO,
+               "o TEXTO, que rodou, continua registrado como concluido",
+               str(registro.get("texto")))
+        checar(bool(rev.apontamentos),
+               "e os apontamentos de texto continuam la — falha de um escopo "
+               "nao descarta o que os outros produziram",
+               f"{len(rev.apontamentos)} apontamento(s)")
+
+        r = cli.get(f"/api/v1/revisoes/{rev.id}/status")
+        checar(r.status_code == 200 and r.json().get("terminal") is True,
+               "o /status responde e a revisao e terminal", r.text[:120])
+
+        from app.services import cobertura as mod_cobertura
+        quadro = mod_cobertura.descrever(db, rev)
+        checar(any("Parecer" in x for x in quadro["nao_revisado"]),
+               "e a cobertura DECLARA o parecer que falhou",
+               str(quadro["nao_revisado"]))
+    finally:
+        svc_andragogia.avaliar = avaliar_antes
+        svc_andragogia.PARECER_ATIVO = ativo_antes
+
+
+# ---------------------------------------------------------------------------
+# P0.1 — nenhuma categoria ativa: a IA nao e chamada, e a tela DIZ isso
+# ---------------------------------------------------------------------------
+def teste_sem_categoria_de_ia(db, cli, projeto) -> None:
+    """
+    O elo que so o caminho inteiro prova: `categorias_ativas == []`.
+
+    `testar_regras` prova a RESOLUCAO (a lista vazia sobrevive a precedencia e
+    chega como `[]`) e prova que montar prompt com ela levanta. Nenhum dos dois
+    prova o que o WORKER faz — e era exatamente ali que o contrato quebrava:
+    ele lia `if ativas:` e uma lista vazia virava "todas as categorias".
+
+    Tres coisas sao verificadas aqui, e as tres so existem em conjunto:
+
+      1. NENHUMA chamada de IA acontece. Nao basta filtrar depois: pagar por um
+         lote cujo resultado inteiro sera descartado e gastar por nada, e o
+         contador do dublê e a unica forma de provar que nao houve chamada;
+      2. a revisao termina bem, sem apontamento de texto. Falhar seria errado —
+         o cadastro pediu isso;
+      3. a COBERTURA declara o motivo. Sem esta metade, o relatorio sai com
+         zero apontamento e nada distingue "revisamos e esta bom" de "nao
+         revisamos nada" — a familia de 2026-08-02, num caminho que o Admin
+         cria com um clique.
+    """
+    # `EscopoApontamento` e importado AQUI, e nao usado do escopo do modulo:
+    # ele nao esta no import do topo, e a comprehension abaixo so o consulta
+    # quando ha algum apontamento. No caminho feliz a lista vem vazia, o nome
+    # nunca e resolvido e o `NameError` fica latente — apareceu na primeira
+    # mutacao, como traceback em vez de causa. Mutacao acusada por traceback e
+    # mutacao meio-acusada.
+    from app.db.models import CriterioQualidade, EscopoApontamento
+    from app.services import cobertura as mod_cobertura
+
+    secao("P0.1. Nenhuma categoria ativa: sem chamada de IA, e declarado")
+
+    chamadas: list[int] = []
+
+    class DublaQueConta(ProvedorDubla):
+        def revisar_lote(self, system_prompt, lote, numero_lote):
+            chamadas.append(numero_lote)
+            return super().revisar_lote(system_prompt, lote, numero_lote)
+
+    criar_antes = tasks.criar_provedor
+    criterio = CriterioQualidade(
+        cliente_id=projeto.cliente_id, projeto_id=projeto.id,
+        categorias_ativas=json.dumps([]),
+    )
+    db.add(criterio)
+    db.commit()
+    try:
+        tasks.criar_provedor = lambda *a, **k: DublaQueConta()
+
+        # O texto traz `ideia` com acento abolido pelo Acordo: e um achado do
+        # ORT-1, que roda SEM IA e mesmo assim tem categoria (Ortografia).
+        # Sem ele o filtro final nao teria o que descartar e a verificacao
+        # abaixo ficaria verde sem observar o filtro — foi o que uma mutacao
+        # mostrou: desligar `if ativas is not None` nao acusava nada.
+        caminho = os.path.join(_TMP, "sem-categoria.srt")
+        with open(caminho, "wb") as fh:
+            fh.write(
+                "1\r\n00:00:01,000 --> 00:00:03,000\r\n"
+                "A idéia central do curso.\r\n".encode("utf-8")
+            )
+        codigo, corpo = revisar(cli, projeto.id, caminho, "text/plain")
+        if not checar(codigo == 202, "upload aceito", f"{codigo}: {corpo}"):
+            return
+
+        rev = db.query(RevisaoSCORM).order_by(RevisaoSCORM.id.desc()).first()
+        db.refresh(rev)
+
+        checar(not chamadas,
+               "NENHUM lote foi enviado a IA — sem categoria ativa, todo "
+               "apontamento seria descartado, e pagar por isso e gastar por "
+               "nada", f"lotes enviados: {chamadas}")
+        checar(rev.status in (StatusRevisao.CONCLUIDO,
+                              StatusRevisao.CONCLUIDO_PARCIAL),
+               "a revisao termina bem: o cadastro pediu isto, nao e falha",
+               f"status={rev.status}")
+        de_texto = [a for a in rev.apontamentos
+                    if a.escopo == EscopoApontamento.TEXTO]
+        checar(not de_texto,
+               "e nenhum apontamento de TEXTO foi gravado — nem os das camadas "
+               "DETERMINISTICAS, que rodam sem IA e passam pelo mesmo filtro "
+               "de categoria",
+               f"{len(de_texto)} apontamento(s): "
+               + ", ".join(f"{a.categoria.value}/{a.trecho_original!r}"
+                           for a in de_texto[:3]))
+
+        # O snapshot e a memoria do que valeu: sem ele a cobertura teria de
+        # perguntar ao cadastro de HOJE, que e editavel.
+        snap = json.loads(rev.criterios_snapshot or "{}")
+        checar(snap.get("categorias_ativas") == [],
+               "o snapshot da revisao registrou `categorias_ativas: []`",
+               repr(snap.get("categorias_ativas")))
+
+        quadro = mod_cobertura.descrever(db, rev)
+        linha = [x for x in quadro["nao_revisado"]
+                 if "categoria" in x.lower()]
+        checar(bool(linha),
+               "a cobertura DECLARA que nenhuma categoria estava ativa — "
+               "ausencia de apontamento nao pode ser lida como aprovacao",
+               str(quadro["nao_revisado"]))
+        checar(any("não significa que o material está correto" in x
+                   for x in linha),
+               "e diz, com todas as letras, que isso nao aprova o material",
+               str(linha))
+        checar(not any("texto" in x.lower() for x in quadro["revisado"]),
+               "e o quadro NAO afirma ter revisado o texto",
+               str(quadro["revisado"]))
+    finally:
+        tasks.criar_provedor = criar_antes
+        db.delete(criterio)
+        db.commit()
+
+
+# ---------------------------------------------------------------------------
 # P0.5. Execucao unica da mesma revisao (lease com prazo)
 # ---------------------------------------------------------------------------
 def montar_scorm(caminho: str) -> None:
@@ -2717,6 +2936,88 @@ def teste_aplicacao_unica(db, cli, tarefa_aplicar, usuario) -> None:
         checar(rev.status == StatusRevisao.CONCLUIDO,
                "e o estado reivindicado foi REVERTIDO ao terminal anterior",
                f"status={rev.status.value}")
+
+        from app.services import execucao as svc_execucao
+
+        # 8f. M4 (2026-09-01): o lease do P0.5 cobre a APLICACAO.
+        #
+        # A guarda de redelivery da 8d fecha "tarefa reentregue com revisao
+        # ja terminal". O que ela NAO fecha, e o que esta secao fecha, e
+        # duas invocacoes VIVAS: com `acks_late`, a reentrega chega enquanto
+        # a primeira ainda roda, e as duas encontram `GERANDO_PACOTE`, que a
+        # guarda permite de proposito. Dai a pasta FIXA `aplicar_<id>` fica
+        # com dois donos, e o `finally` de qualquer uma apaga o trabalho da
+        # outra.
+        #
+        # O cenario e montado do jeito mais direto: alguem detem o lease (o
+        # que uma execucao viva teria feito) e a segunda invocacao chega.
+        tasks.aplicar_ajustes_task = tarefa_aplicar
+        db.expire_all()
+        rev = db.get(RevisaoSCORM, rev_id)
+        rev.status = StatusRevisao.GERANDO_PACOTE
+        db.commit()
+
+        # O outro dono. `reivindicar` commita sozinho.
+        token_do_outro = svc_execucao.reivindicar(db, rev_id)
+        checar(token_do_outro is not None,
+               "o arnes conseguiu tomar o lease (senao a secao mediria "
+               "outra coisa)")
+
+        # A pasta de trabalho da execucao VIVA, com material dentro. Se a
+        # invocacao recusada limpar, este arquivo some — e e essa a
+        # diferenca entre "gerou duas vezes" e "corrompeu o pacote do
+        # cliente". Sem o arquivo, a asercao nao distinguiria "nao apagou"
+        # de "nunca existiu".
+        pasta_viva = os.path.join(tasks.SCORM_TEMP_DIR, f"aplicar_{rev_id}")
+        os.makedirs(pasta_viva, exist_ok=True)
+        testemunha = os.path.join(pasta_viva, "trabalho-da-execucao-viva.txt")
+        with open(testemunha, "w", encoding="utf-8") as f:
+            f.write("material da execucao que detem o lease")
+
+        pacote_da_viva = rev.caminho_pacote_revisado
+
+        resultado = tarefa_aplicar._tarefa.apply(args=(rev_id,))
+        corpo = resultado.result
+        checar(isinstance(corpo, dict) and corpo.get("lease_recusado") is True,
+               "a segunda invocacao viva e RECUSADA pelo lease (M4)",
+               f"resultado={corpo!r}")
+        checar(os.path.exists(testemunha),
+               "e ela NAO apagou a pasta de trabalho de quem detem o lease — "
+               "e o `finally` dela que fazia isso",
+               f"sumiu: {testemunha}")
+
+        db.expire_all()
+        rev = db.get(RevisaoSCORM, rev_id)
+        checar(rev.status == StatusRevisao.GERANDO_PACOTE,
+               "nem tocou no status — mexer nele aqui seria a regressao que "
+               "o M17 proibe", f"status={rev.status.value}")
+        checar(rev.caminho_pacote_revisado == pacote_da_viva,
+               "nem no caminho do pacote")
+        checar(rev.processamento_token == token_do_outro,
+               "e nao roubou nem devolveu o lease alheio — liberar sem token "
+               "reabriria a porta para uma terceira execucao",
+               f"token={rev.processamento_token!r}")
+
+        # E o outro lado da moeda: com o lease LIVRE a mesma invocacao
+        # trabalha. Sem esta metade, um `return` incondicional no comeco da
+        # tarefa passaria por todas as asercoes acima.
+        svc_execucao.liberar(db, rev_id, token_do_outro)
+        db.expire_all()
+        rev = db.get(RevisaoSCORM, rev_id)
+        rev.status = StatusRevisao.GERANDO_PACOTE
+        db.commit()
+        resultado = tarefa_aplicar._tarefa.apply(args=(rev_id,))
+        corpo = resultado.result
+        checar(isinstance(corpo, dict) and not corpo.get("lease_recusado"),
+               "com o lease livre a MESMA invocacao trabalha — senao a "
+               "asercao acima estaria satisfeita por um return incondicional",
+               f"resultado={corpo!r}")
+        db.expire_all()
+        rev = db.get(RevisaoSCORM, rev_id)
+        checar(rev.processamento_token is None,
+               "e ela DEVOLVE o lease ao terminar — lease nao devolvido "
+               "prenderia a proxima aplicacao ate o prazo vencer",
+               f"token={rev.processamento_token!r}")
     finally:
         # As secoes seguintes nao herdam nada desta: duble sincrono de volta
         # e estado terminal restaurado mesmo se uma checagem falhou no meio.
@@ -2836,6 +3137,8 @@ def main() -> int:
         teste_parcial_continua_parcial(db, cli, tarefa_aplicar)
         teste_barreira_de_massa(db, cli, projeto, dubla, tarefa_aplicar)
         teste_registro_visual_no_worker(db, cli, projeto)
+        teste_sem_categoria_de_ia(db, cli, projeto)
+        teste_escopo_que_falhou(db, cli, projeto)
         teste_execucao_unica(db, cli, projeto)
         dubla_scorm = ProvedorDubla()
         tasks.criar_provedor = lambda *a, **k: dubla_scorm

@@ -70,6 +70,29 @@ def e_dev() -> bool:
     return ambiente() == "dev"
 
 
+def e_dev_seguro() -> bool:
+    """
+    `e_dev()` para quem NAO pode levantar — diagnostico, readiness, portao.
+
+    `ambiente()` recusa valor desconhecido de proposito (M19): um `APP_ENV=prod`
+    digitado errado tem de aparecer, e nao virar `dev` em silencio. Mas quem
+    consulta isto dentro de um endpoint nao pode receber excecao — a recusa
+    viraria 500 sem causa, que foi o achado do proprio P0.4 no baixador.
+
+    Valor ilegivel devolve `False`, ou seja, "trate como producao": e o lado
+    seguro. O engano de digitacao continua aparecendo — no log daqui e na
+    recusa de boot do M19 —, sem levar junto o endpoint que o explicaria.
+    """
+    try:
+        return e_dev()
+    except Exception as e:
+        logger.warning(
+            "APP_ENV ilegivel (%s); tratando como NAO-dev, que e o lado "
+            "seguro.", e,
+        )
+        return False
+
+
 def _problemas() -> list[str]:
     """
     As checagens de prontidao, cada uma devolvendo frase acionavel.
@@ -212,7 +235,65 @@ def _problemas() -> list[str]:
             f"{type(e).__name__}: {str(e)[:200]}"
         )
 
+    # --- 8. O uvicorn precisa confiar nos cabecalhos do proxy (M3) -------
+    #
+    # Fora de dev o sistema fica atras de um proxy que termina TLS — e a
+    # decisao da secao 6 do plano ("exposto na internet, HTTPS desde o
+    # primeiro dia"). Sem `--proxy-headers`, o uvicorn ve o IP do PROXY em
+    # `request.client`, e tres coisas quebram de uma vez:
+    #
+    #   1. o RATE LIMIT do login colapsa num balde unico para o mundo
+    #      inteiro: dez tentativas erradas de QUALQUER pessoa travam o login
+    #      de TODOS por cinco minutos — negacao de servico trivial;
+    #   2. o `origem_ip` da trilha de auditoria (EST-2) passa a gravar o
+    #      proxy: verdadeiro sobre a rede, inutil sobre o usuario, e com
+    #      aparencia de precisao;
+    #   3. o HSTS nao sai, porque ele e emitido lendo `scope["scheme"]`.
+    #
+    # O pedido de infraestrutura ja pedia o flag — e justificava SO pela
+    # terceira. Um operador que resolvesse "o balanceador ja cuida do HSTS,
+    # pulo esse flag" quebraria as duas primeiras sem nada avisar. Por isso a
+    # checagem esta aqui, e nao so na documentacao.
+    #
+    # Como se detecta: o uvicorn instala o `ProxyHeadersMiddleware` quando
+    # `--proxy-headers` esta ligado. Nao ha como perguntar isso de dentro do
+    # processo de forma confiavel ANTES de a aplicacao servir a primeira
+    # requisicao, entao o que se exige e a DECLARACAO explicita —
+    # `CONFIA_EM_PROXY`. Declarar e barato; descobrir o defeito em producao
+    # nao e.
+    #
+    # Assimetria do MOD-1, pela terceira vez: ausencia RECUSA (fora de dev
+    # sempre ha proxy nesta arquitetura), valor ilegivel RECUSA, e `0` e uma
+    # escolha legitima — ha topologia sem proxy, e quem a tiver diz isso.
+    bruto = os.getenv("CONFIA_EM_PROXY", "").strip().lower()
+    if bruto not in ("1", "true", "sim", "0", "false", "nao", "não"):
+        problemas.append(
+            "CONFIA_EM_PROXY nao esta definida (valor atual: "
+            f"{bruto!r}). Fora de dev o sistema fica atras de um proxy que "
+            "termina TLS, e sem `--proxy-headers` no uvicorn o IP de origem "
+            "vira o do PROXY: o rate limit do login passa a valer para o "
+            "mundo inteiro junto (dez erros de qualquer um travam todos) e a "
+            "trilha de auditoria grava o proxy como origem. Defina "
+            "CONFIA_EM_PROXY=1 e suba o uvicorn com `--proxy-headers "
+            "--forwarded-allow-ips=<IP do proxy>`; se realmente nao houver "
+            "proxy nesta topologia, defina CONFIA_EM_PROXY=0."
+        )
+
     return problemas
+
+
+def confia_em_proxy() -> bool:
+    """
+    A instalacao declarou que esta atras de um proxy confiavel?
+
+    Lida por quem precisa saber se `request.client` vale alguma coisa. Em dev
+    o padrao e `False` (nao ha proxy no `iniciar-api.bat`), e fora de dev a
+    ausencia ja foi recusada no boot pelo `_problemas` acima — entao aqui nao
+    ha caso silencioso a cobrir.
+    """
+    return os.getenv("CONFIA_EM_PROXY", "").strip().lower() in (
+        "1", "true", "sim",
+    )
 
 
 def validar_startup() -> None:

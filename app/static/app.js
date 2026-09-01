@@ -217,23 +217,47 @@ async function iniciarApp() {
    ========================================================================= */
 let clienteSelecionado = null;
 
-/* Mesma disciplina do painel de custo: falha em silêncio. Para quem não é
-   Admin, o 403 É a resposta certa e a seção simplesmente não aparece. */
+/* Quem decide se a pessoa É admin é UMA chamada, e não as dez (M1, 01/09/2026).
+
+   Até esta data as dez cargas ficavam num `try` só, e qualquer uma que
+   rejeitasse — 500 num endpoint, oscilação de rede, erro de DOM numa função
+   nova — fazia o `catch` retornar cedo: `temAcessoCadastro` ficava false e o
+   menu inteiro sumia para um AdminGlobal legítimo, sem mensagem nenhuma. O
+   comentário dizia "para quem não é Admin, o 403 É a resposta certa" — e o
+   código não distinguia 403 de falha.
+
+   Agora são duas perguntas separadas: `/admin/clientes` responde "você é
+   admin?" (403 ⇒ não é, e a seção some, que é o certo); as demais respondem
+   "o que mostrar", e uma que falhe degrada o próprio bloco em vez de a seção. */
 async function carregarCadastro() {
   try {
     await desenharClientes();
-    await carregarPapeis();
-    await desenharUsuarios();
-    await carregarSeletorAlvo();
-    await carregarTiposRegra();
-    await desenharRegras();
-    await desenharCriterios();
-    await desenharGuias();
-    await desenharPaletas();
-    await desenharConfigIA();
   } catch (erro) {
+    /* 403 é a resposta esperada para quem não é Admin. Qualquer outra coisa é
+       falha nossa, e some do mesmo jeito — mas some deixando rastro no
+       console, que é o que faltava para diagnosticar. */
+    if (!/\b403\b/.test(String(erro && erro.message))) {
+      console.error('Cadastro indisponível (não é 403):', erro);
+    }
     return;
   }
+
+  /* `allSettled` e não `all`: uma carga que falha não pode levar as outras
+     nove. O que ela leva é o próprio bloco, e o erro vai para o console em
+     vez de virar uma seção que desaparece. */
+  const cargas = [
+    ['papéis', carregarPapeis], ['usuários', desenharUsuarios],
+    ['alvo do cadastro', carregarSeletorAlvo], ['tipos de regra', carregarTiposRegra],
+    ['regras', desenharRegras], ['critérios', desenharCriterios],
+    ['guias', desenharGuias], ['paletas', desenharPaletas],
+    ['configuração de IA', desenharConfigIA],
+  ];
+  const resultados = await Promise.allSettled(cargas.map(([, fn]) => fn()));
+  resultados.forEach((r, i) => {
+    if (r.status === 'rejected') {
+      console.error(`Cadastro: o bloco "${cargas[i][0]}" não carregou.`, r.reason);
+    }
+  });
   // O menu só existe para quem tem acesso ao Cadastro; para os demais, a
   // tela continua sendo só a de revisão, sem item que leva a um 403.
   temAcessoCadastro = true;
@@ -452,13 +476,20 @@ async function desenharUsuarios() {
 
   usuarios.forEach((u) => {
     const li = document.createElement('li');
-    li.className = 'flex items-center justify-between gap-2 rounded-lg px-2 py-1 hover:bg-slate-50';
+    /* `flex-wrap` aqui e `min-w-0` no nome: o A11Y-1 (o painel de Cadastro
+       rolando de lado a 320 px) e pre-existente, e o botao novo do EST-1 o
+       piorou de 609 para 697 px. As duas classes sao necessarias JUNTAS —
+       item de flex nasce com `min-width:auto` e recusa encolher abaixo do
+       conteudo, entao sem `min-w-0` o navegador nem chega a tentar quebrar.
+       E a licao de 2026-08-05, onde `break-words` sozinho nao resolveu. Isto
+       NAO fecha o A11Y-1: os formularios antigos continuam transbordando. */
+    li.className = 'flex flex-wrap items-center justify-between gap-2 rounded-lg px-2 py-1 hover:bg-slate-50';
 
     const nome = document.createElement('button');
     nome.textContent = u.email;
     nome.className = u.is_active
-      ? 'text-left flex-1 text-slate-900'
-      : 'text-left flex-1 text-slate-500 line-through';
+      ? 'text-left flex-1 min-w-0 break-words text-slate-900'
+      : 'text-left flex-1 min-w-0 break-words text-slate-500 line-through';
     nome.addEventListener('click', () => selecionarUsuario(u));
 
     /* O papel é um <select> e não um botão: trocar papel não é uma ação
@@ -479,7 +510,7 @@ async function desenharUsuarios() {
     }));
 
     const acoes = document.createElement('span');
-    acoes.className = 'flex gap-2 shrink-0';
+    acoes.className = 'flex flex-wrap gap-2 shrink-0';
     const btnSenha = document.createElement('button');
     btnSenha.className = 'text-xs text-marca-700 hover:underline';
     btnSenha.textContent = 'senha';
@@ -506,7 +537,35 @@ async function desenharUsuarios() {
       });
       await desenharUsuarios();
     }));
-    acoes.append(btnSenha, btnEstado);
+    /* EST-1 (2026-09-01): a alavanca proporcional. Desativar a conta derruba
+       o atacante E a pessoa, e ela fica sem trabalhar ate alguem reativar —
+       custo alto demais para uma suspeita, e o resultado previsivel e
+       ninguem agir. Aqui as sessoes caem, a conta continua ativa, a pessoa
+       entra de novo. O botao existe porque endpoint sem chamador nao aparece
+       em asercao de API nenhuma: o `GET /revisoes` ficou dois meses assim. */
+    const btnSessoes = document.createElement('button');
+    btnSessoes.className = 'text-xs text-marca-700 hover:underline';
+    btnSessoes.textContent = 'derrubar sessões';
+    btnSessoes.addEventListener('click', () => {
+      /* Pelo e-mail e nao pelo id: o front nao guarda o proprio id, e
+         `pegarEmail()` e o que o cabecalho ja usa para se rotular. */
+      const meu = pegarEmail() && pegarEmail() === u.email;
+      const aviso = meu
+        ? '\n\nESTA É A SUA CONTA: você também será desconectado e '
+          + 'precisará entrar de novo.'
+        : '';
+      if (!window.confirm(
+        `Derrubar todas as sessões abertas de ${u.email}?\n\n`
+        + 'A conta continua ativa. Quem estiver usando um token dessa conta '
+        + 'perde o acesso na próxima requisição e precisa fazer login.'
+        + aviso)) return;
+      acaoAdmin(async () => {
+        await apiAdmin('/api/v1/admin/usuarios/' + u.id + '/revogar-sessoes',
+                       { method: 'POST' });
+        await desenharUsuarios();
+      });
+    });
+    acoes.append(btnSenha, btnSessoes, btnEstado);
 
     const contagem = document.createElement('span');
     contagem.className = 'text-xs text-slate-500';
@@ -851,6 +910,18 @@ function alvoCriterio() {
   return {};   // casa
 }
 
+/* Desmarcar todas as categorias é uma escolha legítima e cara: significa que a
+   IA não analisa nada neste alvo. A tela precisa dizer isso na hora, e não
+   deixar o Admin descobrir no relatório vazio da próxima revisão — que é a
+   leitura mais perigosa que este sistema pode induzir. */
+function avisarCategoriasVazias() {
+  const aviso = el('aviso-categorias-vazias');
+  if (!aviso) return;
+  const total = document.querySelectorAll('.cat-check').length;
+  const marcadas = document.querySelectorAll('.cat-check:checked').length;
+  mostrar('aviso-categorias-vazias', total > 0 && marcadas === 0);
+}
+
 async function desenharCriterios() {
   const projetoId = el('regras-projeto').value;
   const caminho = projetoId
@@ -861,7 +932,13 @@ async function desenharCriterios() {
   /* Caixas de categoria montadas a partir da lista do SERVIDOR: uma categoria
      nova no enum aparece aqui sozinha, e nenhuma categoria inventada é
      oferecida (o servidor recusaria com 422). */
-  const marcadas = new Set((dados.vigente && dados.vigente.categorias_ativas) || []);
+  /* Ausente = "não configurado, todas valem" — e por isso as caixas nascem
+     TODAS MARCADAS nesse caso (P0.1). Antes elas nasciam todas desmarcadas,
+     e a tela ficava idêntica ao caso oposto: "nenhuma categoria". Desmarcar
+     todas passa a ser um ato explícito, e é o que faz o formulário enviar
+     `[]` — que o servidor grava como "nenhuma categoria de IA". */
+  const vigentes = dados.vigente && dados.vigente.categorias_ativas;
+  const marcadas = new Set(vigentes || dados.categorias_disponiveis);
   el('criterio-categorias').innerHTML = dados.categorias_disponiveis.map((c) => `
     <label class="flex items-center gap-1">
       <input type="checkbox" class="cat-check rounded border-traco" value="${esc(c)}"
@@ -869,13 +946,22 @@ async function desenharCriterios() {
              ${marcadas.has(c) ? 'checked' : ''}>
       ${esc(c)}
     </label>`).join('');
+  document.querySelectorAll('.cat-check').forEach((c) =>
+    c.addEventListener('change', avisarCategoriasVazias));
+  avisarCategoriasVazias();
 
   const vig = dados.vigente;
   el('criterio-vigente').textContent = !projetoId
     ? 'Escolha um projeto acima para ver o critério combinado que vale nele.'
     : (vig && Object.keys(vig).length
         ? `Vale neste projeto — tom: ${vig.tom || '—'} · público: ${vig.publico_alvo || '—'}`
-          + ` · categorias: ${(vig.categorias_ativas || ['todas']).join(', ')}`
+          /* Três estados, não dois: ausente = todas; lista = essas; vazia =
+             NENHUMA. O `||` sozinho lia `[]` como ausente e escrevia "todas"
+             na tela justamente quando nenhuma valia (P0.1). */
+          + ` · categorias: ${
+              !vig.categorias_ativas ? 'todas'
+                : (vig.categorias_ativas.length ? vig.categorias_ativas.join(', ')
+                                                : 'NENHUMA (a IA não analisa este projeto)')}`
         : 'Nenhum critério configurado para este projeto.');
 
   const lista = el('lista-criterios');
@@ -923,7 +1009,13 @@ el('form-criterio').addEventListener('submit', (ev) => {
   if (tom) corpo.tom = tom;
   if (publico) corpo.publico_alvo = publico;
   if (instrucoes) corpo.instrucoes = instrucoes;
-  if (marcadas.length) corpo.categorias_ativas = marcadas;
+  /* SEMPRE enviado, inclusive vazio (P0.1). O `if (marcadas.length)` que
+     estava aqui omitia o campo quando o Admin desmarcava tudo, o servidor
+     recebia `null` ("não configurado") e a revisão voltava a reportar TODAS
+     as categorias — o oposto exato do que ele acabara de pedir. Enviar sempre
+     é seguro porque as caixas agora refletem o estado vigente por inteiro:
+     não há mais o caso "desmarcado porque ninguém configurou". */
+  corpo.categorias_ativas = marcadas;
 
   acaoAdmin(async () => {
     await apiAdmin('/api/v1/admin/criterios', {
@@ -1678,7 +1770,13 @@ async function carregarCapacidades() {
     /* Sem resposta, o padrão fechado acima vale. A entrada por endereço some
        da tela — que é o comportamento certo quando não se sabe. */
   }
-  selecionarAba(tipoEntrada.id);
+  /* Redesenha a aba já escolhida com as capacidades em mãos: é o que faz o
+     campo de endereço aparecer (ou não) e o aviso de formato dizer a verdade.
+     A função chama-se `selecionarTipoEntrada`; até 2026-09-01 esta linha
+     chamava um nome que não existe, e o ReferenceError interrompia
+     `iniciarApp()` inteiro — projetos, custo, cadastro e histórico nunca
+     carregavam, sem erro visível em lugar nenhum. */
+  selecionarTipoEntrada(tipoEntrada.id);
   atualizarAvisoDeFormato();
 }
 

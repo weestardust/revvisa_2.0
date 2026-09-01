@@ -33,6 +33,7 @@ Agendamento sugerido em producao: uma vez por dia (cron/Agendador de Tarefas).
 """
 
 import argparse
+import json
 import os
 import shutil
 import sys
@@ -43,6 +44,11 @@ from sqlalchemy import select
 from app.db.database import SessionLocal
 from app.services import auditoria as svc_auditoria
 from app.db.models import RevisaoSCORM, StatusRevisao
+
+# Os estados em que a revisao ja terminou. Importado do ponto UNICO que
+# define isso (M17): uma segunda lista aqui divergiria no dia em que um
+# estado novo nascesse, e a limpeza voltaria a apagar trabalho em curso.
+from app.services.transicao import ESTADOS_TERMINAIS as _TERMINAIS
 
 HORAS_RETENCAO_FALHA = int(os.getenv("RETENCAO_FALHA_HORAS", "24"))
 SCORM_TEMP_DIR = os.getenv(
@@ -74,6 +80,22 @@ def _como_utc(valor: datetime | None) -> datetime | None:
     return valor if valor.tzinfo else valor.replace(tzinfo=timezone.utc)
 
 
+# P1.4 (2026-09-01): quantas remocoes falharam nesta execucao.
+#
+# Ate aqui um `os.remove` que dava errado imprimia uma linha e a execucao
+# terminava com codigo 0 — do lado de fora, "limpeza rodou" e "limpeza rodou e
+# nao conseguiu apagar nada" eram indistinguiveis. Numa maquina onde a
+# retencao de PRODUCAO e de 24 h, isso significa material de cliente ficando
+# em disco indefinidamente sem ninguem saber.
+_falhas_de_remocao: list[str] = []
+
+# Quantas revisoes expiradas foram ADIADAS por ainda estarem em
+# andamento (M5). Entra no estado da execucao porque, se este numero
+# nunca zerar entre ciclos, alguma revisao ficou presa e a retencao
+# dela nao esta acontecendo — o que e alerta de operacao, nao detalhe.
+_adiadas_por_estado: int = 0
+
+
 def _remover_arquivo(caminho: str, aplicar: bool) -> int:
     """Remove um arquivo. Retorna os bytes liberados (0 se nao existia)."""
     if not caminho or not os.path.isfile(caminho):
@@ -84,6 +106,7 @@ def _remover_arquivo(caminho: str, aplicar: bool) -> int:
             os.remove(caminho)
         except OSError as e:
             print(f"    ! nao foi possivel remover {caminho}: {e}")
+            _falhas_de_remocao.append(f"{caminho}: {e}")
             return 0
     return tamanho
 
@@ -136,6 +159,12 @@ def limpar_falhas(db, aplicar: bool) -> tuple[int, int]:
     return qtd, bytes_liberados
 
 
+def _registrar_adiada() -> None:
+    """Conta uma revisao expirada que ficou para o proximo ciclo (M5)."""
+    global _adiadas_por_estado
+    _adiadas_por_estado += 1
+
+
 def limpar_revisoes_expiradas(db, aplicar: bool) -> tuple[int, int]:
     """Politica 2: revisoes cujo relatorio expirou (RNF-009)."""
     revisoes = db.execute(
@@ -143,9 +172,33 @@ def limpar_revisoes_expiradas(db, aplicar: bool) -> tuple[int, int]:
     ).scalars().all()
 
     qtd = bytes_liberados = 0
+    adiadas = 0
     for rev in revisoes:
         expira = _como_utc(rev.data_expiracao)
         if expira is None or expira > _agora():
+            continue
+        # T.3 / M5 (2026-09-01): revisao em estado NAO-TERMINAL e adiada.
+        #
+        # Esta politica olhava so `data_expiracao` e apagava o .zip, o pacote,
+        # as capturas e a LINHA da revisao. Uma revisao em `Aplicando ajustes`
+        # cuja expiracao acabou de passar era apagada debaixo da tarefa em
+        # andamento — o worker perdia o material no meio da escrita e a
+        # revisao sumia da tela de quem estava esperando.
+        #
+        # Com 30 dias de retencao isso era teorico. Com **24 h em producao** e
+        # triagem no dia seguinte, a janela "o revisor clicou em gerar as
+        # 09:00 e a expiracao era 08:59" deixa de ser exotica.
+        #
+        # A politica 3 (pastas orfas) ja sabia consultar revisao viva desde o
+        # T.1; esta nao usava nada disso. Adiar e a resposta certa: no ciclo
+        # seguinte a revisao ja terminou (o watchdog encerra em 45 min) e ela
+        # e apagada normalmente. Apagar hoje seria trocar "o material fica um
+        # dia a mais" por "o trabalho em curso e destruido".
+        if rev.status not in _TERMINAIS:
+            print(f"    revisao #{rev.id} expirada mas em '{rev.status.value}': "
+                  f"ADIADA para o proximo ciclo")
+            adiadas += 1
+            _registrar_adiada()
             continue
         bytes_liberados += _remover_arquivo(rev.caminho_arquivo_temp, aplicar)
         # Retencao de 30 dias vale para o relatorio E para o pacote gerado a
@@ -269,7 +322,7 @@ def _mb(bytes_: int) -> str:
     return f"{bytes_ / (1024 * 1024):.1f} MB"
 
 
-def main() -> None:
+def main() -> int:
     parser = argparse.ArgumentParser(description="Limpeza de arquivos e relatorios.")
     parser.add_argument(
         "--aplicar", action="store_true",
@@ -291,6 +344,9 @@ def main() -> None:
         print("\n2. Relatorios expirados (RNF-009)")
         q2, b2 = limpar_revisoes_expiradas(db, args.aplicar)
         print(f"   {q2} revisao(oes), {_mb(b2)}")
+        if _adiadas_por_estado:
+            print(f"   {_adiadas_por_estado} expirada(s) ADIADA(S) por ainda "
+                  "estarem em andamento (M5)")
 
         print("\n3. Pastas de extracao orfas")
         q3, b3 = limpar_pastas_orfas(args.aplicar, db)
@@ -319,8 +375,55 @@ def main() -> None:
         if not args.aplicar and (q1 + q2 + q3 + q4):
             print("Rode com --aplicar para executar de verdade.")
         print("=" * 68 + "\n")
+
+        # --- P1.4: a prova de que rodou, e o alarme quando nao deu ------
+        _gravar_estado({
+            "instante": _agora().isoformat(timespec="seconds"),
+            "modo": "aplicar" if args.aplicar else "relatorio",
+            "temporarios_de_falha": q1,
+            "revisoes_expiradas": q2,
+            "pastas_orfas": q3,
+            "registros_de_auditoria": q4,
+            "bytes_liberados": b1 + b2 + b3,
+            "falhas_de_remocao": len(_falhas_de_remocao),
+            "expiradas_adiadas_por_estado": _adiadas_por_estado,
+            "detalhe_das_falhas": _falhas_de_remocao[:20],
+        })
+        if _falhas_de_remocao:
+            print(f"ALERTA: {len(_falhas_de_remocao)} remocao(oes) FALHARAM. "
+                  "Material que deveria ter sido apagado continua em disco.")
+            return 1
+        return 0
     finally:
         db.close()
+
+
+def _gravar_estado(resumo: dict) -> None:
+    """
+    Escreve o resultado da execucao num arquivo, para quem monitora ler.
+
+    Por que existe (P1.4, 2026-09-01): a unica prova de que a limpeza diaria
+    rodou era um `.log` de texto corrido, que so responde a pergunta para
+    quem abre e le. Um arquivo com o INSTANTE e as contagens responde as duas
+    perguntas de operacao — "rodou hoje?" e "apagou o que devia?" — sem
+    ninguem precisar interpretar prosa.
+
+    Nunca levanta: a limpeza nao pode falhar por causa do relatorio dela.
+    O caminho e configuravel porque em producao ele vive junto dos logs, e
+    aqui nao ha `C:\\revvo-dados`.
+    """
+    caminho = os.getenv(
+        "LIMPEZA_ARQUIVO_ESTADO",
+        os.path.join(SCORM_TEMP_DIR, "limpeza-estado.json"),
+    )
+    try:
+        os.makedirs(os.path.dirname(caminho) or ".", exist_ok=True)
+        with open(caminho, "w", encoding="utf-8") as fh:
+            json.dump(resumo, fh, ensure_ascii=False, indent=2)
+        print(f"Estado da execucao gravado em {caminho}")
+    except OSError as e:
+        # Nao e falha da limpeza: e falha do relatorio dela. Avisa e segue.
+        print(f"    ! nao foi possivel gravar o estado da limpeza: {e}")
 
 
 if __name__ == "__main__":

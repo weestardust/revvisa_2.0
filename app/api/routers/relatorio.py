@@ -47,7 +47,7 @@ from app.db.models import (
 )
 from app.services.auditoria import registrar as registrar_auditoria
 from app.services.permissoes import validar_acesso_revisao
-from app.services.planilha import limpar_para_xlsx
+from app.services.planilha import escrever_texto, limpar_para_xlsx
 
 logger = logging.getLogger(__name__)
 
@@ -170,10 +170,18 @@ class ApontamentoUpdate(BaseModel):
 # ---------------------------------------------------------------------------
 def _garantir_nao_expirado(revisao: RevisaoSCORM) -> None:
     """
-    Bloqueia acesso a relatorio expirado (RNF-009: retencao de 30 dias).
+    Bloqueia acesso a relatorio expirado (RNF-009).
 
     410 Gone e semanticamente correto aqui: o recurso existiu e nao existe
     mais — diferente de 404, que diria que nunca existiu.
+
+    O PRAZO nao aparece na mensagem (P0.5, 2026-09-01). Ele e configuravel por
+    ambiente desde 2026-08-16 — 24 h em producao por decisao de produto, 30
+    dias em dev porque as baselines de medicao dependem do material historico
+    —, e a frase dizia "30 dias" fixo. Numero chumbado em texto de usuario
+    vira mentira no dia em que a configuracao muda, e ninguem descobre: nada
+    quebra, so a tela passa a informar errado. Quem precisa do prazo o tem na
+    lista de revisoes, que o deriva de `data_expiracao`.
     """
     if revisao.data_expiracao is None:
         return
@@ -188,7 +196,8 @@ def _garantir_nao_expirado(revisao: RevisaoSCORM) -> None:
     if expira <= datetime.now(timezone.utc):
         raise HTTPException(
             status_code=status.HTTP_410_GONE,
-            detail="Relatorio expirado (retencao de 30 dias).",
+            detail="Relatorio expirado: o prazo de retencao deste relatorio "
+                   "terminou e o material foi removido.",
         )
 
 
@@ -419,21 +428,40 @@ def atualizar_apontamento(
         usuario,
         AcaoAuditoria.APONTAMENTO_TRIAGEM,
         recurso=f"apontamento:{apontamento_id}",
-        detalhe=f"status {anterior} -> {apontamento.status.value}",
+        detalhe=(
+            f"revisao={apontamento.revisao_id} "
+            f"status {anterior} -> {apontamento.status.value}"
+        ),
     )
     if editou:
         # Registro proprio: triar e concordar ou nao; editar e assumir a
-        # AUTORIA do texto que vai para o curso do cliente. A trilha guarda os
-        # dois textos, para a auditoria conseguir responder quem escreveu o que.
+        # AUTORIA do texto que vai para o curso do cliente.
+        #
+        # SEM O TEXTO (P0.4, 2026-09-01). Ate esta data o detalhe carregava
+        # 120 caracteres da sugestao da IA e 120 do que o revisor escreveu —
+        # ou seja, CONTEUDO DO CURSO DO CLIENTE numa tabela que vive 180 dias
+        # (RNF-012), enquanto a revisao que o originou expira em 24 h em
+        # producao. O material sobrevivia ao proprio material. Pior: o
+        # `registrar` espelha o detalhe no log da aplicacao, entao o mesmo
+        # trecho saia por um segundo caminho, sem retencao nenhuma.
+        #
+        # O que fica responde a pergunta da auditoria — quem alterou o que,
+        # quando e em qual apontamento — sem copiar o texto: a identidade do
+        # apontamento e a chave, e o conteudo (`sugestao_original` e
+        # `sugestao`) continua na propria linha do apontamento, que expira
+        # junto com a revisao. Guardar tamanho, e nao hash: hash de frase
+        # curta e reversivel por forca bruta, entao ele seria conteudo
+        # disfarcado de metadado.
         registrar_auditoria(
             db,
             usuario,
             AcaoAuditoria.APONTAMENTO_EDITAR,
             recurso=f"apontamento:{apontamento_id}",
             detalhe=(
-                f"sugestao reescrita pelo revisor; "
-                f"IA: '{(apontamento.sugestao_original or '')[:120]}' -> "
-                f"revisor: '{apontamento.sugestao[:120]}'"
+                f"revisao={apontamento.revisao_id} sugestao reescrita pelo "
+                f"revisor (editado=sim, "
+                f"chars_ia={len(apontamento.sugestao_original or '')}, "
+                f"chars_revisor={len(apontamento.sugestao or '')})"
             ),
         )
 
@@ -729,7 +757,10 @@ def _gerar_xlsx(
             # openpyxl levanta excecao com caractere de controle em vez de
             # substitui-lo. Um `\x0b` num curso derrubaria a exportacao inteira,
             # que e justamente o arquivo que o revisor manda para fora.
-            celula = ws.cell(row=linha, column=coluna, value=limpar_para_xlsx(valor))
+            # `escrever_texto` e nao `ws.cell` direto (A3): string que comeca
+            # com `=` vira celula de FORMULA no openpyxl, e estes valores vem
+            # do curso do cliente, da IA e do revisor.
+            celula = escrever_texto(ws, linha, coluna, valor)
             # Trechos longos precisam quebrar linha para a planilha ser legivel.
             if coluna in (7, 8, 9, 15):
                 celula.alignment = Alignment(wrap_text=True, vertical="top")
@@ -755,9 +786,7 @@ def _gerar_xlsx(
                 aj.data_criacao.strftime("%Y-%m-%d %H:%M") if aj.data_criacao else "",
             ]
             for coluna, valor in enumerate(valores, start=1):
-                celula = wd.cell(
-                    row=linha, column=coluna, value=limpar_para_xlsx(valor)
-                )
+                celula = escrever_texto(wd, linha, coluna, valor)
                 if coluna in (3, 4, 5):
                     celula.alignment = Alignment(wrap_text=True, vertical="top")
 
@@ -793,7 +822,7 @@ def _nome_arquivo_seguro(revisao: RevisaoSCORM) -> str:
             "content": {_MIME_XLSX: {"schema": {"type": "string", "format": "binary"}}},
             "description": "Planilha .xlsx com os apontamentos do relatorio.",
         },
-        410: {"description": "Relatorio expirado (retencao de 30 dias)."},
+        410: {"description": "Relatorio expirado (prazo de retencao)."},
     },
 )
 def exportar_relatorio(

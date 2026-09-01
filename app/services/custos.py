@@ -448,11 +448,47 @@ def registrar_consumo(
 #           real gastou US$ 0,54 em 5 lotes numa passada so
 #   tela:   ~US$ 0,0077 por tela (medido em 2026-08-02, 173 telas)
 #   parecer: ~US$ 0,02 por revisao (uma chamada sobre o material recortado)
-CUSTO_POR_LOTE_TEXTO_USD: float = float(
-    os.getenv("IA_CUSTO_ESTIMADO_LOTE_TEXTO_USD", "0.11")
+#
+# --- A6 (2026-09-01): o perfil e em TOKEN, e o preco vem da tabela ---------
+#
+# Aqueles tres numeros eram DOLARES, medidos contra `claude-sonnet-5` a
+# US$ 2/10 — o preco promocional que venceu em 31/08/2026. A partir de 01/09 o
+# real e US$ 3/15, e a conta acima continuaria devolvendo exatamente o mesmo
+# valor: o freio que existe para impedir que UMA revisao consuma o mes era
+# cego ao preco. Trocar para `claude-opus-5` (2,5x o Sonnet) tambem nao mudava
+# nada. O comentario original nomeava o risco ("quem mudar de modelo saiba que
+# precisa remedi-los") e nada o aplicava.
+#
+# Agora o que e constante e o PERFIL DE TOKEN — que e o que a medicao de fato
+# observou e o que nao muda quando o fornecedor reajusta a tabela —, e o preco
+# sai de `IA_PRECOS_USD` pelo mesmo `calcular_custo` que grava o consumo real
+# de cada revisao. Uma fonte de preco, dois consumidores.
+#
+# Os numeros vem das medicoes registradas, e a conferencia esta escrita para
+# quem for mexer:
+#
+#   texto  10.000 entrada + 10.000 saida  -> a 2/10 da US$ 0,12 por lote
+#          (a serie do MED-8 mediu 50.441 entrada e 51.146 saida em 5 lotes)
+#   tela      600 entrada +    700 saida  -> a 1,5/9 da US$ 0,0072 por tela
+#          (o `IA_VISUAL_LARGURA_MAX` de 1280x720 sao 2 blocos = 516 tokens)
+#   parecer 5.000 entrada +  1.000 saida  -> a 2/10 da US$ 0,02
+#
+# Erram para CIMA de proposito: isto e um teto, e um teto que subestima nao e
+# um teto. Continuam ajustaveis por ambiente para quem medir melhor.
+TOKENS_LOTE_TEXTO_ENTRADA: int = int(
+    os.getenv("IA_TOKENS_ESTIMADOS_LOTE_ENTRADA", "10000")
 )
-CUSTO_POR_TELA_USD: float = float(os.getenv("IA_CUSTO_ESTIMADO_TELA_USD", "0.0077"))
-CUSTO_PARECER_USD: float = float(os.getenv("IA_CUSTO_ESTIMADO_PARECER_USD", "0.02"))
+TOKENS_LOTE_TEXTO_SAIDA: int = int(
+    os.getenv("IA_TOKENS_ESTIMADOS_LOTE_SAIDA", "10000")
+)
+TOKENS_TELA_ENTRADA: int = int(os.getenv("IA_TOKENS_ESTIMADOS_TELA_ENTRADA", "600"))
+TOKENS_TELA_SAIDA: int = int(os.getenv("IA_TOKENS_ESTIMADOS_TELA_SAIDA", "700"))
+TOKENS_PARECER_ENTRADA: int = int(
+    os.getenv("IA_TOKENS_ESTIMADOS_PARECER_ENTRADA", "5000")
+)
+TOKENS_PARECER_SAIDA: int = int(
+    os.getenv("IA_TOKENS_ESTIMADOS_PARECER_SAIDA", "1000")
+)
 
 
 @dataclass
@@ -465,12 +501,21 @@ class PiorCaso:
     telas: int
     chamadas_visual: int
     parecer: bool
-    usd: float
-    fatores: dict[str, float]
+    # `None` = nao da para estimar: o modelo configurado nao tem preco em
+    # `IA_PRECOS_USD` (A6). Zero seria a pior resposta — diria 'cabe no
+    # teto' sobre uma configuracao que ninguem consegue estimar.
+    usd: float | None
+    fatores: dict[str, object]
 
     @property
     def resumo(self) -> str:
         """Uma linha para log e para o painel do operador."""
+        if self.usd is None:
+            return (
+                "pior caso por revisao: NAO ESTIMAVEL — o modelo configurado "
+                f"({self.fatores.get('modelo_texto')!r}) nao tem preco em "
+                "IA_PRECOS_USD"
+            )
         return (
             f"pior caso por revisao: US$ {self.usd:.2f} "
             f"({self.chamadas_texto} chamadas de texto = {self.lotes_texto} "
@@ -490,6 +535,7 @@ def pior_caso_por_revisao(
     telas_por_chamada: int | None = None,
     visual_ativa: bool | None = None,
     parecer_ativo: bool | None = None,
+    modelo: str | None = None,
 ) -> PiorCaso:
     """
     Teto de gasto de UMA revisao, derivado dos limites CONFIGURADOS.
@@ -509,6 +555,7 @@ def pior_caso_por_revisao(
     # Import adiado: `custos` e importado pela API no boot, e `worker.tasks`
     # puxa meio mundo. Adiar mantem a dependencia no sentido certo.
     from app.services import andragogia as svc_andragogia
+    from app.services import config_ia as svc_config_ia
     from app.services import ia as svc_ia
     from app.worker import tasks as _tasks
 
@@ -538,11 +585,33 @@ def pior_caso_por_revisao(
     telas = telas_max if visual else 0
     chamadas_visual = -(-telas // por_chamada) if telas else 0
 
-    usd = (
-        chamadas_texto * CUSTO_POR_LOTE_TEXTO_USD
-        + telas * CUSTO_POR_TELA_USD
-        + (CUSTO_PARECER_USD if parecer else 0.0)
-    )
+    # A6: o preco de CADA etapa sai da tabela, pelo modelo que aquela etapa
+    # de fato usaria. Texto e parecer seguem `TIPO_TEXTO`; as telas tem
+    # configuracao propria (CFG-1) e podem estar noutro fornecedor.
+    modelo_texto = modelo or _modelo_do_tipo(svc_config_ia.TIPO_TEXTO)
+    modelo_visual = _modelo_do_tipo(svc_config_ia.TIPO_VISUAL) if visual else None
+
+    por_lote = calcular_custo(modelo_texto, Uso(
+        entrada=TOKENS_LOTE_TEXTO_ENTRADA, saida=TOKENS_LOTE_TEXTO_SAIDA))
+    por_parecer = calcular_custo(modelo_texto, Uso(
+        entrada=TOKENS_PARECER_ENTRADA, saida=TOKENS_PARECER_SAIDA))
+    por_tela = calcular_custo(modelo_visual, Uso(
+        entrada=TOKENS_TELA_ENTRADA, saida=TOKENS_TELA_SAIDA))
+
+    # Modelo sem preco em `IA_PRECOS_USD` devolve `None`, e o pior caso vira
+    # DESCONHECIDO — nao zero. Zero seria a pior resposta possivel: diria
+    # "cabe no teto" sobre uma configuracao que ninguem consegue estimar. O
+    # M19 ja recusa o boot fora de dev nesse caso; aqui a checagem so cala.
+    if por_lote is None or (visual and por_tela is None) \
+            or (parecer and por_parecer is None):
+        usd = None
+    else:
+        usd = (
+            chamadas_texto * por_lote
+            + telas * (por_tela or 0.0)
+            + ((por_parecer or 0.0) if parecer else 0.0)
+        )
+
     return PiorCaso(
         lotes_texto=lotes,
         passadas=passadas,
@@ -552,11 +621,39 @@ def pior_caso_por_revisao(
         parecer=bool(parecer),
         usd=usd,
         fatores={
-            "usd_por_lote_texto": CUSTO_POR_LOTE_TEXTO_USD,
-            "usd_por_tela": CUSTO_POR_TELA_USD,
-            "usd_parecer": CUSTO_PARECER_USD,
+            "usd_por_lote_texto": por_lote,
+            "usd_por_tela": por_tela,
+            "usd_parecer": por_parecer,
+            "modelo_texto": modelo_texto,
+            "modelo_visual": modelo_visual,
         },
     )
+
+
+def _modelo_do_tipo(tipo: str) -> str | None:
+    """
+    Qual modelo aquele tipo de tarefa usaria HOJE, sem tocar no banco.
+
+    `config_ia.resolver` aceita `db=None` e cai no `.env`, que e o que se quer
+    aqui: este calculo roda no boot (M19) e num painel, e abrir sessao de
+    banco para estimar custo seria pagar caro por um numero aproximado.
+    Nunca levanta — configuracao quebrada vira "nao sei", nao excecao.
+
+    O import e local pela mesma razao do resto deste modulo: `custos` e
+    importado pela API no boot, e `config_ia` puxa os modelos e a camada de
+    IA. Adiar mantem a dependencia no sentido certo.
+    """
+    try:
+        from app.services import config_ia as svc_config_ia
+
+        _provedor, modelo = svc_config_ia.resolver(tipo)
+        return modelo or None
+    except Exception:  # pragma: no cover - degradacao deliberada
+        logger.warning(
+            "Nao foi possivel resolver o modelo de '%s' para estimar o pior "
+            "caso; a estimativa fica indisponivel.", tipo, exc_info=True,
+        )
+        return None
 
 
 def configuracao_absurda(provedor: str = "anthropic") -> str | None:
@@ -580,6 +677,11 @@ def configuracao_absurda(provedor: str = "anthropic") -> str | None:
         # opera.
         return None
     caso = pior_caso_por_revisao()
+    if caso.usd is None:
+        # Sem preco nao ha comparacao possivel, e inventar uma seria pior que
+        # calar. Quem recusa o boot nesse caso e o M19, que confere preco de
+        # modelo por conta propria.
+        return None
     if caso.usd <= teto:
         return None
     return (

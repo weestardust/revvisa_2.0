@@ -58,6 +58,7 @@ import json
 import logging
 import os
 import sys
+import time
 from datetime import datetime, timedelta, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -411,8 +412,59 @@ def teste_login(db, cli, ativo, inativo) -> None:
 
     # Login RECUSADO nao pode virar registro de LOGIN: seria trilha mentirosa.
     checar(len(logs) == 2,
-           "so os logins BEM-SUCEDIDOS entram na trilha (2 sucessos, 3 recusas)",
+           "so os logins BEM-SUCEDIDOS entram como acao LOGIN (2 sucessos)",
            f"{len(logs)} registro(s) para 2 sucessos")
+
+    # --- EST-2: a recusa TAMBEM deixa rastro, com acao PROPRIA -----------
+    #
+    # Ate 2026-09-01 o login que falhava nao deixava rastro nenhum: o endpoint
+    # levantava 401 e saia, sem auditoria e sem log. Forca bruta e uso de
+    # credencial vazada passavam sem registro, e o contador do rate limit vive
+    # no Redis com TTL de 5 minutos — nao e evidencia.
+    #
+    # Isso e a premissa declarada do piloto: o argumento que sustenta o GO e
+    # que "a alavanca existe; falta saber que precisa puxa-la — e isso que o
+    # grupo pequeno compra: deteccao, nao mecanismo". Sem registro de
+    # tentativa, nao ha deteccao.
+    falhas = db.query(LogAuditoria).filter(
+        LogAuditoria.acao == AcaoAuditoria.LOGIN_FALHA
+    ).all()
+    checar(len(falhas) == 3,
+           "as TRES recusas viram registro proprio (login.falha): senha "
+           "errada, e-mail inexistente e conta inativa",
+           f"{len(falhas)} registro(s) para 3 recusas")
+
+    if falhas:
+        emails = {f.usuario_email for f in falhas}
+        checar(EMAIL_INEXISTENTE in emails,
+               "inclusive a tentativa contra e-mail que NAO EXISTE — e "
+               "justamente ela que denuncia varredura de contas", str(emails))
+        checar(all(f.usuario_id is None or f.usuario_id for f in falhas)
+               and any(f.usuario_id is None for f in falhas),
+               "com `usuario_id` nulo quando nao ha usuario (a FK e SET NULL, "
+               "entao nulo e valor legitimo)",
+               str([f.usuario_id for f in falhas]))
+
+        texto = " ".join(
+            f"{f.usuario_email} {f.recurso} {f.detalhe or ''}" for f in falhas
+        )
+        checar(SENHA not in texto and "senha-errada" not in texto,
+               "e a SENHA TENTADA nunca e gravada — errada hoje costuma ser a "
+               "certa de outro sistema", texto[:160])
+
+        motivos = {f.detalhe for f in falhas}
+        checar(len(motivos) == 3,
+               "os tres motivos sao distinguiveis DENTRO da trilha, para quem "
+               "investiga saber o que houve", str(motivos))
+
+    # E a coisa que nao pode mudar: por FORA, as recusas continuam iguais.
+    # Se a distincao vazasse para a resposta, a trilha nova teria comprado
+    # deteccao ao preco de enumeracao de contas.
+    checar(r_senha.status_code == r_email.status_code == r_inativo.status_code,
+           "e as tres recusas continuam com o MESMO status para quem chamou",
+           f"{r_senha.status_code}/{r_email.status_code}/{r_inativo.status_code}")
+    checar(r_senha.text == r_email.text == r_inativo.text,
+           "e o MESMO corpo — o motivo fica so do lado de dentro")
 
 
 def teste_senha_fora_do_log(cli) -> None:
@@ -813,6 +865,130 @@ def teste_troca_de_senha(db, cli, ativo) -> None:
              json={"senha_atual": nova, "senha_nova": SENHA})
 
 
+def teste_sessao_revogavel(db, cli, ativo) -> None:
+    """
+    EST-1 (2026-09-01): derrubar sessao aberta passou a existir.
+
+    Ate esta data a UNICA alavanca contra um token vazado era desativar a
+    conta: funciona (o `Usuario` e relido do banco a cada requisicao) e
+    derruba a pessoa junto com o atacante. Trocar a senha nao derrubava nada
+    — o proprio `POST /auth/senha` declarava isso na docstring desde 27/08.
+    Numa conta comprometida, "troque a senha" e o primeiro conselho que
+    qualquer um da, e ele nao alcancava quem ja estava dentro.
+
+    **O relogio e CONTROLADO aqui, e nao esperado.** A primeira versao desta
+    secao fazia login de verdade e dormia entre um e outro, e era flake por
+    construcao: o `sli` do token e epoch INTEIRO e o corte tem
+    microssegundos, entao o resultado dependia da fracao de segundo em que a
+    execucao caiu. Teste que as vezes passa nao prova nada e ensina a
+    reexecutar ate ficar verde. Os tokens sao emitidos com `inicio_sessao`
+    explicito, que e o parametro que o proprio `criar_access_token` ja
+    aceita.
+
+    A parte de Admin (o endpoint de revogacao, a redefinicao de senha por
+    terceiro e a trilha) fica no `testar_admin`, que tem cliente autenticado
+    como AdminGlobal — aqui `ativo` e um usuario comum, e as rotas de Admin
+    devolveriam 403 medindo permissao em vez de revogacao.
+    """
+    secao("10. EST-1 — derrubar sessao aberta")
+
+    from datetime import datetime, timedelta, timezone
+    from app.db.models import Usuario
+
+    def token_de_sessao(iniciada_em):
+        return security.criar_access_token(ativo.id, inicio_sessao=iniciada_em)
+
+    def entra(token):
+        return cli.get("/api/v1/revisoes",
+                       headers={"Authorization": f"Bearer {token}"}).status_code
+
+    corte = datetime(2026, 9, 1, 12, 0, 0, tzinfo=timezone.utc)
+    antes = token_de_sessao(corte - timedelta(minutes=5))
+    depois = token_de_sessao(corte + timedelta(minutes=5))
+
+    u = db.get(Usuario, ativo.id)
+    u.sessoes_revogadas_em = None
+    db.commit()
+    checar(entra(antes) == 200 and entra(depois) == 200,
+           "sem revogacao, as duas sessoes entram — nulo e AUSENCIA de "
+           "revogacao, nao 'revogado em 1970'")
+
+    u = db.get(Usuario, ativo.id)
+    u.sessoes_revogadas_em = corte
+    db.commit()
+
+    checar(entra(antes) == 401,
+           "a sessao anterior ao corte e recusada com 401",
+           f"veio {entra(antes)}")
+    checar(entra(depois) == 200,
+           "e a POSTERIOR continua entrando — sem esta metade, um `raise` "
+           "incondicional passaria na de cima",
+           f"veio {entra(depois)}")
+
+    # A asercao mais importante: renovar mantem o `sli` e emite `iat` novo.
+    # Um corte por `iat` deixaria o atacante renovar e seguir dentro.
+    r = cli.post("/api/v1/auth/renovar",
+                 headers={"Authorization": f"Bearer {antes}"})
+    checar(r.status_code == 401,
+           "RENOVAR nao ressuscita a sessao revogada — a renovacao mantem o "
+           "`sli` e emite `iat` novo, entao um corte por `iat` deixaria o "
+           "atacante dentro", f"veio {r.status_code}")
+
+    # Token sem `sli` nem `iat`: RECUSADO quando ha revogacao. Nao poder
+    # datar a sessao nao e o mesmo que ela ser posterior ao corte.
+    payload_cru = {"sub": str(ativo.id),
+                   "exp": datetime.now(timezone.utc) + timedelta(minutes=30)}
+    mudo = jwt.encode(payload_cru, security.SECRET_KEY,
+                      algorithm=security.ALGORITHM)
+    checar(entra(mudo) == 401,
+           "token que nao diz quando a sessao comecou e RECUSADO enquanto "
+           "houver revogacao — nao poder datar nao e ser posterior",
+           f"veio {entra(mudo)}")
+    u = db.get(Usuario, ativo.id)
+    u.sessoes_revogadas_em = None
+    db.commit()
+    checar(entra(mudo) == 200,
+           "e volta a ser aceito quando nao ha revogacao — senao a regra "
+           "estaria barrando token legitimo o tempo todo",
+           f"veio {entra(mudo)}")
+
+    # --- A troca da PROPRIA senha derruba as outras e mantem a sua --------
+    u = db.get(Usuario, ativo.id)
+    u.senha_hash = security.gerar_hash_senha(SENHA)
+    u.sessoes_revogadas_em = None
+    db.commit()
+
+    agora = datetime.now(timezone.utc)
+    outra = token_de_sessao(agora - timedelta(hours=2))
+    minha = token_de_sessao(agora)
+
+    outra_senha = "SenhaTrocadaPeloEST1!2026"
+    r = cli.post("/api/v1/auth/senha",
+                 headers={"Authorization": f"Bearer {minha}"},
+                 json={"senha_atual": SENHA, "senha_nova": outra_senha})
+    checar(r.status_code == 204, "a troca da propria senha e aceita",
+           f"veio {r.status_code}: {r.text[:120]}")
+
+    checar(entra(outra) == 401,
+           "e DERRUBA a sessao aberta duas horas antes — ate 2026-09-01 nao "
+           "derrubava nenhuma, e a docstring do endpoint dizia isso",
+           f"veio {entra(outra)}")
+    checar(entra(minha) == 200,
+           "e MANTEM a sessao de quem trocou — derruba-la deslogaria quem "
+           "trocou, o que parece defeito e ensina a nao usar a funcao",
+           f"veio {entra(minha)}")
+
+    u = db.get(Usuario, ativo.id)
+    checar(u.sessoes_revogadas_em is not None,
+           "e a revogacao ficou GRAVADA — sem coluna preenchida o efeito "
+           "morreria no fim da requisicao")
+
+    # Restaura: as secoes seguintes nao herdam senha nem revogacao daqui.
+    u.sessoes_revogadas_em = None
+    u.senha_hash = security.gerar_hash_senha(SENHA)
+    db.commit()
+
+
 def main() -> int:
     print("=" * 70)
     print("PORTAO DE ENTRADA: LOGIN, TOKEN E CABECALHOS — CUSTO ZERO")
@@ -838,6 +1014,7 @@ def main() -> int:
         teste_renovar_rota(cli, ativo)
         teste_cabecalhos(cli, ativo)
         teste_troca_de_senha(db, cli, ativo)
+        teste_sessao_revogavel(db, cli, ativo)
     finally:
         auth_router.rate_limit_permitir = permitir_original
         app.dependency_overrides.clear()

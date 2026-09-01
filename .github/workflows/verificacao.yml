@@ -39,7 +39,14 @@ name: Verificação
 
 on:
   push:
-    branches: [master]
+    # `rc-*` acrescentado em 2026-09-01. Até essa data o gatilho era só
+    # `master`, e os 13 commits do ciclo de release passaram inteiros sem
+    # nenhuma execução remota — a rede de segurança do projeto ficou
+    # desligada justamente no ciclo em que ele mais mudou, e foi assim que
+    # um `ReferenceError` no `app.js` chegou até a véspera do lançamento.
+    # O `workflow_dispatch` abaixo já permitia rodar à mão numa branch; o
+    # que faltava era não depender de alguém lembrar.
+    branches: [master, 'rc-*']
   pull_request:
   workflow_dispatch:      # permite disparar manualmente pela aba Actions
 
@@ -138,7 +145,11 @@ jobs:
       # reconciliador (bool(-1) = True: reivindicacao dupla).
       - name: Postgres de verdade — migracoes e esquema do zero (M3)
         run: |
-          pip install pgserver
+          # Versão FIXA (2026-09-01): é a ferramenta que sobe o Postgres
+          # embutido e decide o veredito deste passo. Sem pino, uma versão
+          # nova quebra a CI num dia em que ninguém mexeu no código — e o
+          # vermelho apareceria como se fosse defeito nosso.
+          pip install pgserver==0.1.4
           python -m scripts.testar_postgres
 
       # M3.2 (2026-08-16): as suites de COMPORTAMENTO (e2e completo e admin)
@@ -148,7 +159,11 @@ jobs:
       # no sqlite e o verde nao provaria nada (mutacao propria acusa).
       - name: Postgres de verdade — e2e e admin no outro motor (M3.2)
         run: |
-          pip install pgserver
+          # Versão FIXA (2026-09-01): é a ferramenta que sobe o Postgres
+          # embutido e decide o veredito deste passo. Sem pino, uma versão
+          # nova quebra a CI num dia em que ninguém mexeu no código — e o
+          # vermelho apareceria como se fosse defeito nosso.
+          pip install pgserver==0.1.4
           python -m scripts.testar_postgres_suite
 
       # O CSS é gerado por script (P0.9 — não usamos a CDN do Tailwind).

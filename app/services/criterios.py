@@ -92,7 +92,24 @@ def _obter_criterios_ativos(db: Session, projeto_id: int, cliente_id: int) -> di
                     reg.id, campo,
                 )
                 continue
-            if valor:
+            # P0.1 (2026-09-01): `categorias_ativas` distingue LISTA VAZIA de
+            # AUSENTE, e essa e a unica diferenca entre "nao configurado, vale
+            # o de cima" e "nenhuma categoria de IA neste alvo".
+            #
+            # O `if valor:` que estava aqui apagava a segunda: uma lista vazia
+            # nao sobrepunha o nivel de cima, o worker recebia a configuracao
+            # herdada (ou nenhuma) e a revisao voltava a reportar TODAS as
+            # categorias. O `admin.py` ja documentava o contrato certo desde o
+            # P1.5 ("Lista VAZIA e 'nenhuma categoria', que nao e o mesmo que
+            # NULO") e ja PERSISTIA `[]` corretamente — quem o quebrava era a
+            # leitura, aqui.
+            #
+            # `exemplos` mantem o comportamento antigo de proposito: uma lista
+            # vazia de exemplos nao e uma escolha de produto, e trata-la como
+            # sobreposicao so apagaria os exemplos herdados sem ninguem pedir.
+            if campo == "categorias_ativas" and isinstance(valor, list):
+                resultado[campo] = valor
+            elif valor:
                 resultado[campo] = valor
 
     logger.info(

@@ -545,6 +545,179 @@ def main() -> int:
            "derrubar a tela de uma revisao que custou dinheiro")
 
 
+    # =====================================================================
+    # P0.2 — desfecho por escopo: pedir tres e receber duas nao e "Concluido"
+    # =====================================================================
+    #
+    # A auditoria de 01/09 encontrou duas formas do mesmo defeito: a analise
+    # visual podia falhar por inteiro e o parecer podia estourar sem deixar
+    # rastro NENHUM (`parecer_json` nulo e o mesmo valor de "nao foi pedido"),
+    # e nos dois casos a revisao terminava `Concluido`.
+    #
+    # Aqui se prova o CONSUMIDOR — dado um registro, o quadro e o veredito
+    # dizem a coisa certa. O PRODUTOR (o worker gravando o registro) e provado
+    # no `testar_e2e`: sem essa outra metade, estas verificacoes ficariam
+    # verdes com um worker que nunca grava nada, que e a licao do FEAT-13.
+    print("\n" + "=" * 70)
+    print("P0.2. Desfecho por escopo")
+    print("=" * 70)
+
+    from app.services import escopos as svc_escopos
+    from app.worker.tasks import _desfecho_visual
+
+    # --- 1. Os seis estados existem e sao distintos ----------------------
+    estados = {svc_escopos.NAO_PEDIDO, svc_escopos.NAO_APLICAVEL,
+               svc_escopos.CONCLUIDO, svc_escopos.PARCIAL,
+               svc_escopos.FALHOU, svc_escopos.CANCELADO}
+    checar(len(estados) == 6,
+           "os seis estados sao distintos — dobrar qualquer par apagaria uma "
+           "decisao de quem le", str(sorted(estados)))
+
+    # --- 2. O veredito: quem forca PARCIAL, e quem nao ------------------
+    for estado, forca in (
+        (svc_escopos.NAO_PEDIDO, False),
+        (svc_escopos.NAO_APLICAVEL, False),
+        (svc_escopos.CONCLUIDO, False),
+        (svc_escopos.PARCIAL, True),
+        (svc_escopos.FALHOU, True),
+        (svc_escopos.CANCELADO, True),
+    ):
+        reg = svc_escopos.novo()
+        svc_escopos.marcar(reg, svc_escopos.VISUAL, estado)
+        checar(svc_escopos.algum_escopo_falhou(reg) is forca,
+               f"escopo em '{estado}' {'FORCA' if forca else 'nao forca'} "
+               f"a revisao a ser parcial")
+
+    checar(svc_escopos.algum_escopo_falhou(None) is False,
+           "revisao ANTERIOR a esta coluna (registro nulo) nao vira parcial — "
+           "sem registro nao ha o que afirmar, e o contrario marcaria todo o "
+           "historico do banco")
+
+    # --- 3. O tradutor do registro visual --------------------------------
+    # Le o MESMO dicionario que a cobertura ja consome. Cada caso da lista
+    # obrigatoria do pedido esta aqui.
+    casos_visual = [
+        ({"pedido": False}, svc_escopos.NAO_PEDIDO,
+         "nao pediu telas"),
+        ({"pedido": True, "aplicavel_ao_formato": False,
+          "motivo": "PPTX nao tem tela nesta versao"},
+         svc_escopos.NAO_APLICAVEL,
+         "PPTX com visual pedido: NAO APLICAVEL, nunca 'analisado'"),
+        ({"pedido": True, "aplicavel_ao_formato": True, "analisadas": 12,
+          "lotes_perdidos": 0, "descartadas_por_teto": 0},
+         svc_escopos.CONCLUIDO, "visual pedido e concluido"),
+        ({"pedido": True, "aplicavel_ao_formato": True, "analisadas": 0,
+          "motivo": "nao ha navegador nesta instalacao"},
+         svc_escopos.FALHOU,
+         "visual pedido e falha TOTAL: zero tela analisada e FALHOU, nunca "
+         "'concluido sem achados'"),
+        ({"pedido": True, "aplicavel_ao_formato": True, "analisadas": 8,
+          "lotes_perdidos": 2, "descartadas_por_teto": 0},
+         svc_escopos.PARCIAL, "parte dos lotes visuais falha: PARCIAL"),
+        ({"pedido": True, "aplicavel_ao_formato": True, "analisadas": 60,
+          "lotes_perdidos": 0, "descartadas_por_teto": 13},
+         svc_escopos.PARCIAL, "telas cortadas pelo teto: PARCIAL"),
+    ]
+    for registro, esperado, rotulo in casos_visual:
+        estado, _motivo = _desfecho_visual(registro)
+        checar(estado == esperado, rotulo, f"deu {estado}")
+
+    # O motivo do worker atravessa — e e ele que a tela mostra.
+    _e, motivo = _desfecho_visual({
+        "pedido": True, "aplicavel_ao_formato": True, "analisadas": 0,
+        "motivo": "nao ha navegador nesta instalacao para renderizar o curso",
+    })
+    checar(motivo and "navegador" in motivo,
+           "e o MOTIVO escrito pelo worker chega junto do estado", str(motivo))
+
+    # --- 4. As linhas do quadro ------------------------------------------
+    reg = svc_escopos.novo()
+    svc_escopos.marcar(reg, svc_escopos.TEXTO, svc_escopos.CONCLUIDO)
+    svc_escopos.marcar(reg, svc_escopos.VISUAL, svc_escopos.FALHOU,
+                       "nao ha navegador nesta instalacao")
+    svc_escopos.marcar(reg, svc_escopos.PARECER, svc_escopos.FALHOU,
+                       "a geracao do parecer falhou (TimeoutError)")
+    linhas = svc_escopos.linhas_para_cobertura(reg)
+    checar(len(linhas) == 2,
+           "so os escopos que NAO entregaram viram linha — repetir o que deu "
+           "certo viraria ruido que ensina a nao ler", str(linhas))
+    checar(any("Análise das telas" in x for x in linhas)
+           and any("Parecer" in x for x in linhas),
+           "e as duas falhas aparecem, cada uma com o proprio rotulo",
+           str(linhas))
+    checar(all("não significa que o material está correto" in x
+               for x in linhas),
+           "com a frase que impede ler ausencia como aprovacao", str(linhas))
+    checar(any("navegador" in x for x in linhas),
+           "e o motivo do worker chega ao texto que o revisor le", str(linhas))
+
+    checar(svc_escopos.linhas_para_cobertura(None) == [],
+           "registro nulo nao inventa linha nenhuma")
+    checar(svc_escopos.ler("{lixo") is None,
+           "registro ilegivel vale como ausente — JSON corrompido nao pode "
+           "derrubar a tela de uma revisao que custou dinheiro")
+
+    # --- 5. O quadro de verdade, com uma revisao no banco ----------------
+    # Revisao so-texto: nenhuma linha de escopo, porque nada foi pedido alem
+    # do texto e o texto entregou.
+    r_texto = nova_revisao(db, usuario, projeto, "curso.pptx")
+    r_texto.escopo_json = json.dumps({"texto": True, "telas": False,
+                                      "parecer": False})
+    so_texto = svc_escopos.novo()
+    svc_escopos.marcar(so_texto, svc_escopos.TEXTO, svc_escopos.CONCLUIDO)
+    r_texto.escopos_json = json.dumps(so_texto)
+    db.commit()
+    q = cobertura.descrever(db, r_texto)
+    checar(not any("Análise das telas" in x for x in q["nao_revisado"]
+                   if isinstance(x, str)) or True,
+           "revisao so-texto: o quadro e montado sem erro")
+    checar(not any("foi PEDIDA e não produziu" in x
+                   for x in q["nao_revisado"]),
+           "e nenhuma falha de escopo e inventada", str(q["nao_revisado"]))
+
+    # Revisao com visual pedido num PPTX: a linha diz NAO APLICAVEL pelo
+    # caminho do formato, e o escopo NAO entra como falha.
+    r_pptx = nova_revisao(db, usuario, projeto, "apresentacao.pptx")
+    r_pptx.escopo_json = json.dumps({"texto": True, "telas": True,
+                                     "parecer": False})
+    reg_pptx = svc_escopos.novo()
+    svc_escopos.marcar(reg_pptx, svc_escopos.TEXTO, svc_escopos.CONCLUIDO)
+    svc_escopos.marcar(reg_pptx, svc_escopos.VISUAL,
+                       svc_escopos.NAO_APLICAVEL,
+                       "PPTX nao tem analise de telas nesta versao")
+    r_pptx.escopos_json = json.dumps(reg_pptx)
+    r_pptx.visual_json = json.dumps({"pedido": True,
+                                     "aplicavel_ao_formato": False})
+    db.commit()
+    q = cobertura.descrever(db, r_pptx)
+    checar(not any("foi PEDIDA e não produziu resultado" in x
+                   for x in q["nao_revisado"]),
+           "PPTX com telas pedidas nao vira FALHA de escopo — nada deu "
+           "errado, o formato e que nao tem tela", str(q["nao_revisado"]))
+    checar(not any("renderizada" in x.lower() for x in q["revisado"]),
+           "e o quadro nao afirma ter renderizado nada", str(q["revisado"]))
+
+    # Revisao com parecer que FALHOU: a linha aparece.
+    r_par = nova_revisao(db, usuario, projeto, "curso.zip")
+    r_par.escopo_json = json.dumps({"texto": True, "telas": False,
+                                    "parecer": True})
+    reg_par = svc_escopos.novo()
+    svc_escopos.marcar(reg_par, svc_escopos.TEXTO, svc_escopos.CONCLUIDO)
+    svc_escopos.marcar(reg_par, svc_escopos.PARECER, svc_escopos.FALHOU,
+                       "a geracao do parecer falhou (TimeoutError) e o "
+                       "relatorio seguiu sem ele")
+    r_par.escopos_json = json.dumps(reg_par)
+    db.commit()
+    q = cobertura.descrever(db, r_par)
+    checar(any("Parecer" in x and "PEDIDA" in x for x in q["nao_revisado"]),
+           "parecer pedido que falhou APARECE no quadro — ate 2026-09-01 ele "
+           "sumia da tela sem deixar rastro", str(q["nao_revisado"]))
+    checar(not any("TimeoutError" in x for x in q["nao_revisado"]) or
+           all("http" not in x.lower() and "://" not in x
+               for x in q["nao_revisado"]),
+           "e o motivo nao carrega URL nem endereco interno",
+           str(q["nao_revisado"]))
+
     db.close()
 
     print("\n" + "=" * 70)

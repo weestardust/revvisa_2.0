@@ -62,6 +62,7 @@ import argparse
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -151,9 +152,12 @@ PASTA_APP = os.path.join(RAIZ, "app")
 # --------------------------------------------------------------------------
 # O PISO. Mexer aqui e decisao, e a data faz parte do valor.
 # --------------------------------------------------------------------------
-PISO_PERCENTUAL = 75.0
-PISO_DEFINIDO_EM = "2026-08-03"
-PISO_ORIGEM = "81,1% medidos em 2026-08-03; ~6 pontos de folga"
+PISO_PERCENTUAL = 80.0
+PISO_DEFINIDO_EM = "2026-09-01"
+PISO_ORIGEM = ("86,9% medidos em 2026-09-01, ja com a lista derivada da CI (M2);"
+               " ~7 pontos de folga. Antes: 75%, de 81,1% medidos em 03/08 —"
+               " o numero subiu porque a lista de scripts parou de divergir,"
+               " nao porque alguem escreveu teste novo para levanta-lo.")
 
 # Pisos por modulo (TST-5). A lista e curta de proposito: entra aqui o modulo em
 # que uma linha nao exercitada custa alguma coisa a alguem — o material do
@@ -173,10 +177,46 @@ PISO_ORIGEM = "81,1% medidos em 2026-08-03; ~6 pontos de folga"
 #       decide se a tela diz "possivelmente travada" a quem esta esperando, e o
 #       teste do watchdog (ROB-4) roda com `segundos_de_silencio` SUBSTITUIDA.
 #       Ou seja, a suite pode ficar verde com este modulo inteiro quebrado.
+#
+# M8 (2026-09-01): os tres viraram nove. O criterio nao mudou — piso onde uma
+# linha nao exercitada custa algo a alguem —, mudou o que se sabe que existe.
+# O total, sozinho, nao protege: ele pode subir enquanto a rede abre justo no
+# modulo que escreve no arquivo do cliente, porque um modulo de 100 linhas
+# some dentro de 11 mil.
+#
+# **Cada piso fica ~6 pontos abaixo do medido**, na mesma folga que o piso
+# global usa desde 2026-08-03. Piso colado no medido fica vermelho no primeiro
+# refactor legitimo, e alarme falso ensina a desligar verificacao.
 PISOS_POR_MODULO = {
-    "app/services/ancoragem.py": 90.0,
-    "app/services/pacote.py": 75.0,
-    "app/core/progresso.py": 85.0,
+    # --- escrevem no arquivo do cliente -----------------------------------
+    "app/services/ancoragem.py": 90.0,        # medido 96,6% (2026-09-01)
+    "app/services/pacote.py": 75.0,           # medido 81,5%
+    # `ooxml.py` e a UNICA operacao que reescreve o XML antes de qualquer
+    # revisao. Ate 2026-09-01 ele nao era nem medido: o `testar_ooxml` estava
+    # na CI e fora da lista desta ferramenta (M2).
+    "app/services/ooxml.py": 90.0,            # medido 100,0%
+    # Quem decide o que pode ser gravado no pacote. O APL-1 nasceu de 52
+    # reescritas editoriais que passavam por barreira nenhuma.
+    "app/services/politica_aplicacao.py": 90.0,   # medido 95,6%
+
+    # --- decidem o que o sistema AFIRMA ter feito -------------------------
+    # Ponto unico de escrita de status (M17). Ramo nao exercitado aqui e
+    # revisao terminal regredindo, ou cancelamento perdido.
+    "app/services/transicao.py": 90.0,        # medido 100,0%
+    # Desfecho por escopo (P0.2): e ele que separa "Concluido" de "Concluido
+    # Parcial". Linha morta aqui volta a dizer que deu tudo certo.
+    "app/services/escopos.py": 80.0,          # medido 87,7%
+    "app/services/cobertura.py": 85.0,        # medido 94,8%
+
+    # --- freios -----------------------------------------------------------
+    # O teto de gasto. Ramo nao exercitado aqui e o freio que nao freia.
+    "app/services/custos.py": 90.0,           # medido 97,5%
+    # O lease do P0.5: sem ele duas revisoes concorrentes apagam a pasta uma
+    # da outra — e o desfecho BOM e so pagar dobrado.
+    "app/services/execucao.py": 80.0,         # medido 88,5%
+
+    # --- sinal de vida ----------------------------------------------------
+    "app/core/progresso.py": 85.0,            # medido 93,4%
 }
 
 # Os mesmos scripts da CI, na mesma ordem. `testar_fluxo` NUNCA entra: cobra da
@@ -204,19 +244,117 @@ PISOS_POR_MODULO = {
 # em silencio. Desta vez o modulo faltante ja tinha cobertura por outro
 # caminho; na proxima pode nao ter, e o piso continuaria verde sobre um modulo
 # que ninguem exercita. So apareceu porque um script novo foi somado.
-SCRIPTS = (
-    "verificar_nomes", "testar_rotas", "testar_banco", "testar_aplicacao",
-    "testar_regras", "testar_guias", "testar_ia", "testar_custos",
-    "testar_edicao", "testar_integridade", "testar_marca", "testar_ortografia",
-    "testar_dicionario", "testar_imagem", "testar_producao", "testar_auth",
-    "testar_admin", "testar_legendas", "testar_visual", "testar_parecer",
-    "testar_falhas", "testar_baixador", "testar_renderizador", "testar_escopo",
-    "testar_cobertura", "testar_e2e", "testar_gabarito",
-    "testar_regressao_linguistica", "testar_experimento_lote",
-    "testar_politica_aplicacao", "testar_limpeza", "testar_log",
-    "testar_ambiente", "testar_operacao", "testar_postgres",
-    "testar_postgres_suite",
-)
+#
+# **M2 (2026-09-01): a lista deixou de ser mantida a mao.** Ate esta data ela
+# era uma tupla escrita aqui, e o comentario acima ("os mesmos scripts da CI")
+# era FALSO pela segunda vez: `testar_marcacao` e `testar_ooxml` estavam na CI
+# e nao aqui. O segundo e o que mais pesa — `ooxml.py` REESCREVE o XML do
+# arquivo do cliente, e o piso de cobertura estava sendo avaliado sem o unico
+# script que o exercita de proposito. A primeira divergencia (2026-08-06) teve
+# efeito pequeno porque o modulo faltante ja era coberto de lado; a previsao
+# escrita ali era *"na proxima pode nao ter"*. Foi o que aconteceu.
+#
+# Agora a lista SAI do YAML da CI. Nao ha lista de scripts neste arquivo — ha
+# lista de EXCLUSOES, cada uma com o motivo ao lado, que e a unica parte que
+# exige julgamento. Acrescentar um passo na CI passa a incluir o script aqui
+# sozinho; tira-lo de la, idem.
+
+CAMINHO_CI = os.path.join(RAIZ, ".github", "workflows", "verificacao.yml")
+
+# O que a CI roda e a cobertura NAO mede. Cada linha tem de trazer o motivo:
+# excluir sem motivo escrito e reconstruir a lista a mao com outro nome.
+EXCLUIDOS_DA_COBERTURA = {
+    # Ele e o proprio medidor: rodar-se como subprocesso e recursao.
+    "medir_cobertura": "e o proprio medidor",
+    # Exige Edge. Passaria por dezenas de linhas de `app/` na maquina de quem
+    # programa e por nenhuma na CI — o piso deixaria de significar a mesma
+    # coisa nos dois lugares. Cobertura de graca so vale se for a mesma para
+    # todos.
+    "verificar_acessibilidade_navegador": "exige Edge; a cobertura ficaria "
+                                          "dependente da maquina",
+    # Na CI ele roda com `--conferir`, que so compara. O medidor chama sem
+    # argumento, e sem argumento ele REESCREVE `app/static/app.css`.
+    "gerar_css": "sem `--conferir` ele reescreve o app.css",
+}
+
+# `testar_fluxo` nao precisa de excecao: ele NUNCA esteve na CI, porque cobra
+# da conta real de IA a cada execucao. Se um dia alguem o acrescentar la, a
+# derivacao o traria para ca — e e por isso que a linha existe neste
+# comentario, para quem for mexer no YAML saber o que esta ligando.
+
+
+def scripts_da_ci(texto_yaml: str | None = None) -> tuple[str, ...]:
+    """
+    Os scripts que a CI roda, na ordem em que ela os roda, menos os excluidos.
+
+    Le `python -m scripts.<nome>` do YAML. Repetido entra uma vez so, na
+    posicao da primeira aparicao.
+
+    **Falha alto quando nao acha nada.** Zero script casado significa que o
+    formato do YAML mudou, e o desfecho tranquilizador — medir zero script e
+    imprimir 0% ou, pior, cair numa lista velha — e exatamente o defeito que
+    esta funcao existe para impedir. E a licao do `testar_rotas`, que na
+    primeira versao varria zero rota e passava com zero verificacoes.
+    """
+    if texto_yaml is None:
+        with open(CAMINHO_CI, encoding="utf-8") as f:
+            texto_yaml = f.read()
+    achados = re.findall(r"python -m scripts\.([a-zA-Z_][a-zA-Z_0-9]*)",
+                         texto_yaml)
+    if not achados:
+        raise RuntimeError(
+            f"nenhum `python -m scripts.<nome>` em {CAMINHO_CI} — o formato do "
+            "YAML mudou, e medir cobertura sobre uma lista vazia diria 0% com "
+            "cara de medicao valida"
+        )
+    ordenados: list[str] = []
+    for nome in achados:
+        if nome not in ordenados and nome not in EXCLUIDOS_DA_COBERTURA:
+            ordenados.append(nome)
+    return tuple(ordenados)
+
+
+def _autoteste_derivacao() -> None:
+    """
+    Antes de derivar de verdade, provar que a derivacao ainda enxerga.
+
+    Mesmo motivo do `_autoteste_saida` e do autoteste do
+    `verificar_html_seguro`: leitor que parou de reconhecer o padrao devolve
+    lista vazia ou lista curta, e os dois desfechos sao silenciosos.
+    """
+    def yml(*linhas: str) -> str:
+        return "\n".join(f"      - run: {l}" for l in linhas)
+
+    casos = [
+        (yml("python -m scripts.testar_ia"), ("testar_ia",)),
+        # ordem preservada, e repetido conta uma vez so
+        (yml("python -m scripts.testar_b",
+             "python -m scripts.testar_a",
+             "python -m scripts.testar_b"), ("testar_b", "testar_a")),
+        # digito no nome — o `testar_e2e` ja escapou de um regex `[a-z_]+`
+        (yml("python -m scripts.testar_e2e"), ("testar_e2e",)),
+        # argumento depois do nome nao vira nome, e excluido nao entra
+        (yml("python -m scripts.gerar_css --conferir",
+             "python -m scripts.testar_log"), ("testar_log",)),
+        (yml("python -m scripts.medir_cobertura"), ()),
+    ]
+    for texto, esperado in casos:
+        obtido = scripts_da_ci(texto)
+        if obtido != esperado:
+            raise SystemExit(
+                f"[FALHA] autoteste da derivacao: {texto!r} devia dar "
+                f"{esperado} e deu {obtido}"
+            )
+    # E o caso que nao pode passar em silencio.
+    try:
+        scripts_da_ci(yml("pytest", "ruff check ."))
+    except RuntimeError:
+        pass
+    else:
+        raise SystemExit(
+            "[FALHA] autoteste da derivacao: YAML sem `python -m scripts.` "
+            "tinha de levantar, e nao levantou"
+        )
 
 # Arquivos de `app/` que nao sao codigo de aplicacao a medir.
 _IGNORAR_ARQUIVO = ("__init__.py",)
@@ -325,6 +463,7 @@ def main(argv=None) -> int:
     # o `verificar_html_seguro` e o `verificar_docs` se autotestam antes de
     # varrer — ferramenta que parou de enxergar o defeito imprime verde.
     _autoteste_saida()
+    _autoteste_derivacao()
     _saida_resiliente(sys.stdout)
     _saida_resiliente(sys.stderr)
 
@@ -338,7 +477,8 @@ def main(argv=None) -> int:
                    help="lista de scripts separada por virgula (para depurar)")
     args = p.parse_args(argv)
 
-    scripts = tuple(s.strip() for s in args.so.split(",")) if args.so else SCRIPTS
+    scripts = (tuple(s.strip() for s in args.so.split(","))
+               if args.so else scripts_da_ci())
 
     print("=" * 74)
     print("COBERTURA DE LINHA DE app/ — CUSTO ZERO")

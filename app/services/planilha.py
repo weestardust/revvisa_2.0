@@ -61,3 +61,42 @@ def limpar_para_xlsx(valor):
     if not isinstance(valor, str):
         return valor
     return valor.translate(_TRADUCAO)
+
+
+def escrever_texto(ws, linha: int, coluna: int, valor):
+    """
+    Escreve uma celula garantindo que texto continue sendo TEXTO (A3).
+
+    O defeito, medido em 2026-09-01 com o `openpyxl` 3.1.5 instalado: uma
+    string que comeca com `=` nao vira texto, vira **celula de formula de
+    verdade**. O XML gravado sai como `<c r="A1"><f>1+1</f><v /></c>`, sem
+    valor em cache — o Excel recalcula ao abrir.
+
+        '=1+1'                    -> data_type = 'f'   (formula)
+        '=HYPERLINK("http://x")'  -> data_type = 'f'   (formula)
+        '+1' / '-1' / '@SUM(1)'   -> data_type = 's'   (texto, ja seguro)
+
+    Tres campos livres alimentam essas celulas e nenhum deles e nosso:
+    `trecho_original` vem do CURSO DO CLIENTE, `sugestao` vem da IA e
+    `observacao_revisor` vem de quem tria. E o XLSX e o artefato que o revisor
+    manda para fora.
+
+    O dano mais provavel nao e seguranca, e CORRUPCAO DE ENTREGA. Um curso de
+    Excel, de estatistica ou de precificacao tem trechos que comecam com `=`;
+    no relatorio eles aparecem como valor calculado ou `#NAME?`, e a coluna que
+    existe para o revisor conferir a correcao passa a mostrar outra coisa que
+    nao o texto do curso. O vetor de seguranca e menor mas real: um
+    `=HYPERLINK(...)` montado com conteudo do arquivo enviado vira link
+    clicavel apontando para fora.
+
+    **O conteudo NAO e sanitizado** — de proposito. O texto tem de continuar
+    sendo exatamente o do cliente, inclusive o `=`. O que muda e o TIPO da
+    celula: `data_type = 's'` depois de atribuir, que e o unico jeito de
+    desfazer a deteccao do openpyxl sem tocar no valor.
+    """
+    celula = ws.cell(row=linha, column=coluna, value=limpar_para_xlsx(valor))
+    # So para string: forcar 's' num numero ou numa data destruiria a
+    # formatacao da planilha, e o problema nunca foi deles.
+    if isinstance(celula.value, str):
+        celula.data_type = "s"
+    return celula

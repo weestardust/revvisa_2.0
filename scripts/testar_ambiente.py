@@ -55,7 +55,7 @@ def checar(condicao: bool, descricao: str, detalhe: str = "") -> bool:
 # restauradas no fim — inclusive quando uma checagem falha no meio.
 _VARIAVEIS = (
     "APP_ENV", "SECRET_KEY", "DATABASE_URL", "CELERY_BROKER_URL",
-    "IA_PRECOS_USD", "RELEASE_ID",
+    "IA_PRECOS_USD", "RELEASE_ID", "CONFIA_EM_PROXY",
 )
 
 
@@ -128,6 +128,56 @@ def teste_validacao_fora_de_dev() -> None:
     checar("IA_PRECOS_USD" in texto,
            "a recusa nomeia o modelo sem preco (o freio do OPS-1 pararia de "
            "contar o gasto)", texto[:300])
+
+    # --- M3 (2026-09-01): a decisao sobre o proxy tem de ser DECLARADA ---
+    #
+    # Sem `--proxy-headers`, `request.client` e o IP do PROXY, e o rate limit
+    # do login colapsa num balde unico para o mundo inteiro: dez tentativas
+    # erradas de qualquer pessoa travam o login de TODOS. O pedido de
+    # infraestrutura ja pedia o flag e justificava SO pelo HSTS — quem
+    # decidisse "o balanceador cuida do HSTS, pulo o flag" quebraria a
+    # protecao contra forca bruta sem nada avisar.
+    #
+    # Nao da para inspecionar o middleware do uvicorn de dentro do processo
+    # antes da primeira requisicao, entao o que se exige e a DECLARACAO.
+    checar("CONFIA_EM_PROXY" in texto,
+           "a recusa cobra a declaracao sobre o proxy — sem ela o rate limit "
+           "do login vale para o mundo inteiro junto", texto[:400])
+    checar("rate limit" in texto.lower() or "forca bruta" in texto.lower()
+           or "mundo inteiro" in texto.lower(),
+           "e a mensagem diz a CONSEQUENCIA, nao so o nome da variavel",
+           texto[:400])
+
+    # Declarar `0` e resposta legitima: ha topologia sem proxy. O que o boot
+    # recusa e o SILENCIO, nao a escolha.
+    _definir(CONFIA_EM_PROXY="0")
+    try:
+        amb.validar_startup()
+        texto_zero = ""
+    except RuntimeError as e:
+        texto_zero = str(e)
+    checar("CONFIA_EM_PROXY" not in texto_zero,
+           "declarar CONFIA_EM_PROXY=0 satisfaz a checagem — o boot recusa o "
+           "silencio, nao a escolha", texto_zero[:300])
+
+    # E valor ilegivel RECUSA, em vez de virar `0` por silencio: a assimetria
+    # do MOD-1 pela terceira vez neste modulo.
+    _definir(CONFIA_EM_PROXY="talvez")
+    try:
+        amb.validar_startup()
+        texto_lixo = ""
+    except RuntimeError as e:
+        texto_lixo = str(e)
+    checar("CONFIA_EM_PROXY" in texto_lixo,
+           "e valor ilegivel RECUSA, em vez de cair em 0 por silencio",
+           texto_lixo[:300])
+
+    checar(amb.confia_em_proxy() is False,
+           "e o leitor devolve False para valor ilegivel (lado seguro)")
+    _definir(CONFIA_EM_PROXY="1")
+    checar(amb.confia_em_proxy() is True,
+           "e True quando declarado")
+    _definir(CONFIA_EM_PROXY="0")
     checar(texto.count("\n- ") >= 4,
            "a lista vem INTEIRA — quem configura um servidor conserta tudo "
            "de uma vez, nao um item por tentativa de boot",
@@ -430,6 +480,141 @@ def teste_readiness() -> None:
         prontidao._cache = guardado_cache
 
 
+def teste_versao_do_esquema() -> None:
+    """
+    P0.3 (2026-09-01): o banco esta na migracao que este codigo espera?
+
+    O achado que originou isto: na maquina de desenvolvimento o codigo estava
+    em `a71f4d2c9e83` e o banco em `2f9513b8ad2c` — faltavam quatro colunas,
+    tres delas do proprio ciclo de release. Nada quebrava no boot; quebraria
+    no meio de uma revisao ja paga, com `no such column` e sem nada dizendo
+    que a causa era o esquema.
+
+    Aqui os cinco estados sao exercitados com a leitura do banco SUBSTITUIDA
+    — nenhum banco real e tocado, e nenhuma migracao roda. O que se testa e a
+    DECISAO: dado (cabeca do codigo, versao do banco), qual estado sai, e o
+    readiness bloqueia ou nao.
+    """
+    print("\n7. Versao do esquema conferida sem migrar (P0.3)")
+
+    from fastapi.testclient import TestClient
+
+    from app.core import esquema as svc_esquema
+    from app.core import progresso as prog
+    from app.core import prontidao
+    from app.main import app
+
+    cabeca = svc_esquema.cabeca_do_codigo()
+    if not checar(bool(cabeca),
+                  "a cabeca do codigo e lida da pasta de migracoes, sem rodar "
+                  "o comando `alembic`", repr(cabeca)):
+        return
+
+    guardado = svc_esquema.versao_do_banco
+    guardado_cliente = prog._cliente
+    guardado_cache = prontidao._cache
+    try:
+        # --- Os cinco estados -------------------------------------------
+        casos = [
+            ((cabeca, None), svc_esquema.OK, "banco na versao correta"),
+            (("2f9513b8ad2c", None), svc_esquema.ATRASADO,
+             "banco ATRASADO (versao real que a auditoria encontrou)"),
+            (("nao_existe_nesta_cadeia", None), svc_esquema.ADIANTADO,
+             "banco A FRENTE: a acao certa e subir o codigo, nao reverter"),
+            ((None, None), svc_esquema.SEM_VERSAO,
+             "sem tabela `alembic_version`"),
+            ((None, "OperationalError: banco fora"), svc_esquema.INDISPONIVEL,
+             "banco indisponivel — 'nao consegui perguntar' nao e 'esta ok'"),
+        ]
+        for retorno, esperado, rotulo in casos:
+            svc_esquema.versao_do_banco = lambda r=retorno: r
+            quadro = svc_esquema.avaliar()
+            checar(quadro["estado"] == esperado, f"{rotulo} -> {esperado}",
+                   f"deu {quadro['estado']}: {quadro['mensagem'][:90]}")
+            checar(bool(quadro["mensagem"]),
+                   f"  e vem com mensagem para quem opera ({esperado})")
+
+        # A mensagem e para o operador e nao pode vazar conexao/credencial.
+        svc_esquema.versao_do_banco = lambda: ("2f9513b8ad2c", None)
+        msg = svc_esquema.avaliar()["mensagem"]
+        checar("upgrade head" in msg,
+               "a mensagem do atrasado diz O QUE FAZER, e nao so que esta errado")
+        checar(not any(m in msg.lower()
+                       for m in ("sqlite:///", "postgresql", "://", "senha",
+                                 "password")),
+               "e nao carrega string de conexao nem credencial", msg[:120])
+
+        # --- O readiness reflete cada caso ------------------------------
+        falso = _RedisDeProntidao()
+        prog._cliente = falso
+        prog.bater_worker()
+
+        for retorno, esperado_estado, bloqueia in (
+            ((cabeca, None), svc_esquema.OK, False),
+            (("2f9513b8ad2c", None), svc_esquema.ATRASADO, True),
+            (("nao_existe_nesta_cadeia", None), svc_esquema.ADIANTADO, True),
+            ((None, None), svc_esquema.SEM_VERSAO, True),
+            ((None, "OperationalError: banco fora"), svc_esquema.INDISPONIVEL,
+             True),
+        ):
+            svc_esquema.versao_do_banco = lambda r=retorno: r
+
+            # Fora de dev: esquema fora de lugar TIRA a instancia de servico.
+            _definir(APP_ENV="producao")
+            prontidao._cache = None
+            r = TestClient(app).get("/ready")
+            esperado_http = 503 if bloqueia else 200
+            checar(r.status_code == esperado_http,
+                   f"[producao] esquema {esperado_state_nome(esperado_estado)} "
+                   f"-> /ready {esperado_http}",
+                   f"veio {r.status_code}: {r.text[:120]}")
+            checar(esperado_estado in r.json().get("esquema", ""),
+                   f"  e o corpo diz QUAL e o estado ({esperado_estado})",
+                   str(r.json().get("esquema"))[:110])
+
+            # Em dev NAO bloqueia — a suite cria banco por `create_all`, que
+            # nao carimba `alembic_version`, e bloquear ali tornaria o proprio
+            # teste do readiness inutil. O estado continua no corpo.
+            _definir(APP_ENV="dev")
+            prontidao._cache = None
+            r = TestClient(app).get("/ready")
+            checar(r.status_code == 200,
+                   f"[dev] esquema {esperado_estado} NAO bloqueia o /ready",
+                   f"veio {r.status_code}")
+            checar(esperado_estado in r.json().get("esquema", ""),
+                   "  mas o estado continua visivel no corpo",
+                   str(r.json().get("esquema"))[:110])
+
+        # --- A trava que importa: nada aqui migra ------------------------
+        # `avaliar()` so pode LER. Se um dia alguem acrescentar um `upgrade`
+        # neste caminho, a conexao passaria a executar DDL — e este teste
+        # ficaria verde do mesmo jeito. A prova possivel sem banco real e a
+        # estrutural: o modulo nao importa `alembic.command`, que e por onde
+        # `upgrade`/`stamp`/`downgrade` entram.
+        import ast
+        import inspect
+        fonte = inspect.getsource(svc_esquema)
+        nomes = set()
+        for no in ast.walk(ast.parse(fonte)):
+            if isinstance(no, ast.Import):
+                nomes.update(a.name for a in no.names)
+            elif isinstance(no, ast.ImportFrom) and no.module:
+                nomes.add(no.module)
+        checar("alembic.command" not in nomes,
+               "o modulo NAO importa `alembic.command` — nao ha como migrar "
+               "por aqui, nem por engano", str(sorted(n for n in nomes
+                                                      if "alembic" in n)))
+    finally:
+        svc_esquema.versao_do_banco = guardado
+        prog._cliente = guardado_cliente
+        prontidao._cache = guardado_cache
+
+
+def esperado_state_nome(estado: str) -> str:
+    """So para a descricao ficar legivel na saida."""
+    return estado.upper()
+
+
 def main() -> int:
     print("=" * 70)
     print("AMBIENTE EXPLICITO E VALIDACAO DE STARTUP (M19)")
@@ -447,6 +632,7 @@ def main() -> int:
         teste_middleware_de_requisicao()
         teste_docs_por_ambiente()
         teste_readiness()
+        teste_versao_do_esquema()
     finally:
         _definir(**guardadas)
 

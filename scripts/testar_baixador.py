@@ -25,6 +25,7 @@ mantem a verificacao valida numa CI sem saida para a internet.
 
 import os
 import sys
+import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -58,6 +59,148 @@ def checar(condicao: bool, descricao: str, detalhe: str = "") -> bool:
 # ---------------------------------------------------------------------------
 # P0.4 — a entrada por endereco nasce DESLIGADA fora de dev (2026-08-28)
 # ---------------------------------------------------------------------------
+def teste_tetos_de_download() -> None:
+    """
+    P1.2 (2026-09-01): a resposta deixa de entrar inteira na memoria.
+
+    O laco lia `resposta.content` — a resposta INTEIRA materializada antes de
+    qualquer conta —, e o teto agregado so era conferido no topo da volta
+    seguinte. Um servidor hostil (ou um curso mal publicado) respondendo
+    gigabytes derrubava o processo da API, que e onde este download roda.
+
+    Tudo aqui e SEM REDE: `httpx.MockTransport` responde no lugar do socket, e
+    a resolucao de endereco e substituida — as defesas de SSRF tem teste
+    proprio nas secoes acima e nao sao o assunto desta.
+    """
+    print("\nP1.2. Tetos de download: bytes, tempo e saltos")
+
+    import httpx
+
+    from app.services import baixador as bx
+
+    conferir_antes = bx._conferir_endereco
+    max_resp_antes = bx.MAX_BYTES_POR_RESPOSTA
+    max_total_antes = bx.MAX_BYTES
+    tempo_antes = bx.MAX_SEGUNDOS_TOTAL
+    cliente_real = httpx.Client
+
+    # O corpo tem 1 MiB e e servido em pedacos: se o codigo lesse tudo de uma
+    # vez, o teto de 4 KiB abaixo nunca seria observado.
+    corpo_grande = b"<html><body>" + (b"a" * (1024 * 1024)) + b"</body></html>"
+    pedidos: list[str] = []
+
+    def responder(pedido: httpx.Request) -> httpx.Response:
+        pedidos.append(str(pedido.url))
+        return httpx.Response(200, content=corpo_grande,
+                              headers={"content-type": "text/html"})
+
+    def cliente_de_mentira(*a, **k):
+        k.pop("transport", None)
+        return cliente_real(*a, transport=httpx.MockTransport(responder), **k)
+
+    try:
+        bx._conferir_endereco = lambda url: None
+        httpx.Client = cliente_de_mentira
+
+        # --- Teto POR RESPOSTA ------------------------------------------
+        bx.MAX_BYTES_POR_RESPOSTA = 4096
+        bx.MAX_BYTES = 100 * 1024 * 1024   # folgado: quem barra e o de cima
+        destino = os.path.join(tempfile.mkdtemp(prefix="p12_"), "curso.zip")
+        try:
+            bx.baixar_curso("https://exemplo.com/curso/", destino)
+            recusou = False
+            erro = ""
+        except bx.ErroDownload as e:
+            recusou, erro = True, str(e)
+        checar(recusou,
+               "resposta maior que o teto POR RESPOSTA e recusada — antes ela "
+               "entrava inteira na memoria da API", erro or "nao recusou")
+        checar("grande demais" in erro.lower(),
+               "e a mensagem diz o motivo, em portugues", erro)
+        checar(not os.path.exists(destino),
+               "e o arquivo parcial NAO fica no disco", destino)
+
+        # --- Teto AGREGADO, aplicado DURANTE a leitura -------------------
+        # Sem o corte por bloco, o agregado so seria visto na volta seguinte
+        # do laco — depois de a resposta inteira ja ter sido materializada.
+        bx.MAX_BYTES_POR_RESPOSTA = 100 * 1024 * 1024
+        bx.MAX_BYTES = 4096
+        destino = os.path.join(tempfile.mkdtemp(prefix="p12_"), "curso.zip")
+        try:
+            bx.baixar_curso("https://exemplo.com/curso/", destino)
+            recusou_total = False
+        except bx.ErroDownload:
+            recusou_total = True
+        checar(recusou_total,
+               "e o teto AGREGADO tambem corta durante a leitura, nao depois")
+
+        # --- Sem `Content-Length`, a decisao continua sendo por bytes ----
+        #
+        # Quem responde controla o cabecalho; quem decide sao os bytes
+        # contados. A resposta abaixo vem em fluxo e nao declara tamanho.
+        #
+        # O QUE ESTA SECAO NAO PROVA, e a distincao custou uma mutacao verde:
+        # trocar `iter_bytes(...)` por `[resposta.content]` continua sendo
+        # RECUSADO por este teto — a soma estoura de qualquer jeito. Ou seja,
+        # o que esta verificado e que o teto **corta**, nao que a memoria seja
+        # limitada. Bounding de memoria de verdade exige `cliente.stream()`,
+        # que ainda nao existe aqui e esta registrado como pendencia; com
+        # `cliente.get()` o corpo ja chegou inteiro antes de qualquer laco.
+        # Deixar a afirmacao mais forte aqui seria teatro.
+        def responder_em_fluxo(pedido: httpx.Request) -> httpx.Response:
+            def fluxo():
+                for _ in range(64):
+                    yield b"x" * 4096
+            return httpx.Response(200, content=fluxo(),
+                                  headers={"content-type": "text/html"})
+
+        httpx.Client = lambda *a, **k: cliente_real(
+            *a, transport=httpx.MockTransport(responder_em_fluxo),
+            **{x: y for x, y in k.items() if x != "transport"})
+        bx.MAX_BYTES_POR_RESPOSTA = 8192
+        bx.MAX_BYTES = 100 * 1024 * 1024
+        destino = os.path.join(tempfile.mkdtemp(prefix="p12_"), "curso.zip")
+        try:
+            bx.baixar_curso("https://exemplo.com/curso/", destino)
+            recusou_sem_cl = False
+        except bx.ErroDownload:
+            recusou_sem_cl = True
+        checar(recusou_sem_cl,
+               "resposta SEM Content-Length e barrada do mesmo jeito — a "
+               "decisao e por byte contado, nunca por cabecalho")
+
+        # --- Orcamento de TEMPO da operacao inteira ----------------------
+        # `TIMEOUT` e por requisicao; 300 requisicoes dentro dele somam horas.
+        bx.MAX_SEGUNDOS_TOTAL = -1.0    # ja estourado na primeira volta
+        bx.MAX_BYTES_POR_RESPOSTA = 100 * 1024 * 1024
+        httpx.Client = cliente_de_mentira
+        destino = os.path.join(tempfile.mkdtemp(prefix="p12_"), "curso.zip")
+        try:
+            bx.baixar_curso("https://exemplo.com/curso/", destino)
+            estourou = False
+        except bx.ErroDownload as e:
+            # Sem nenhum arquivo baixado o baixador recusa, e esta e a
+            # resposta certa: pacote vazio nao e curso.
+            estourou = "nada" in str(e).lower() or "utilizavel" in str(e).lower()
+        checar(estourou,
+               "o orcamento de TEMPO da operacao inteira corta o laco — sem "
+               "ele, 300 requisicoes dentro do timeout somam horas num "
+               "endpoint sincrono")
+
+        # --- Os limites sao constantes nomeadas, nao literais ------------
+        checar(isinstance(bx.MAX_REDIRECIONAMENTOS, int)
+               and bx.MAX_REDIRECIONAMENTOS > 0,
+               "o limite de saltos e constante nomeada — limite de seguranca "
+               "que so existe como literal no meio do laco nao aparece para "
+               "quem procura por eles", str(bx.MAX_REDIRECIONAMENTOS))
+    finally:
+        bx._conferir_endereco = conferir_antes
+        bx.MAX_BYTES_POR_RESPOSTA = max_resp_antes
+        bx.MAX_BYTES = max_total_antes
+        bx.MAX_SEGUNDOS_TOTAL = tempo_antes
+        httpx.Client = cliente_real
+
+
 def teste_entrada_desligada() -> None:
     """
     A funcionalidade de maior risco do sistema passa a nascer fechada.
@@ -79,7 +222,12 @@ def teste_entrada_desligada() -> None:
 
     from fastapi.testclient import TestClient
 
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    from sqlalchemy.pool import StaticPool
+
     from app.api.dependencies import get_current_active_user
+    from app.db.database import Base, get_db
     from app.main import app
     from app.services import baixador as bx
 
@@ -91,7 +239,31 @@ def teste_entrada_desligada() -> None:
         email = "revisor@revvo.com.br"
         is_active = True
 
+    # Banco EM MEMORIA, e nao o `DATABASE_URL` do ambiente (2026-09-01).
+    #
+    # Ate esta data so `get_current_active_user` era substituido, e o `get_db`
+    # continuava sendo o real: a verificacao "ligada, o endpoint volta a
+    # atender" chega em `validar_acesso_projeto` e abre o banco de quem roda.
+    # Na maquina de quem programa isso passa — LENDO O BANCO COM DADO DE
+    # CLIENTE — e num checkout limpo (a CI) explode com
+    # `no such table: projetos_cursos`, derrubando o passo e deixando os ~11
+    # passos seguintes CINZA. E a armadilha do `testar_parecer` pela quarta
+    # vez: teste que afirma o estado do ambiente de quem roda fica verde num
+    # lugar e vermelho no outro.
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False},
+                           poolclass=StaticPool)
+    Base.metadata.create_all(engine)
+    Sessao = sessionmaker(bind=engine)
+
+    def _banco_de_teste():
+        db = Sessao()
+        try:
+            yield db
+        finally:
+            db.close()
+
     app.dependency_overrides[get_current_active_user] = lambda: UsuarioFalso()
+    app.dependency_overrides[get_db] = _banco_de_teste
     cliente = TestClient(app)
     try:
         # --- A regra do dial -------------------------------------------
@@ -371,6 +543,7 @@ def main() -> int:
                f"devolve vazio (nao quebra) quando {descricao}")
 
     teste_entrada_desligada()
+    teste_tetos_de_download()
 
     print("\n" + "=" * 70)
     if _falhas:

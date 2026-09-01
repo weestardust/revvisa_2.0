@@ -364,10 +364,74 @@ def main() -> int:
     checar(bloco.rstrip().endswith("."),
            "o bloco filtrado ainda fecha com ponto final", repr(bloco[-40:]))
 
-    # Desligar tudo e erro de cadastro, nao pedido legitimo: cai no padrao.
+    # Lista NAO VAZIA sem nenhum nome reconhecido e erro de CADASTRO (nome
+    # digitado errado, ou valor gravado antes de o validador da API existir):
+    # continua caindo no padrao. E um caso diferente da lista vazia logo
+    # abaixo, que e uma ESCOLHA.
     prompt_nenhuma = _montar_system_prompt([], {"categorias_ativas": ["Inexistente"]})
     checar("Clareza:" in prompt_nenhuma,
            "lista sem nenhuma categoria valida cai no padrao (todas)")
+
+    # --- 9b. Os TRES estados de `categorias_ativas` (P0.1, 2026-09-01) ----
+    #
+    # O contrato: None/ausente = herda; lista = exatamente essas; [] = NENHUMA.
+    # Ate esta data o terceiro estado nao existia na pratica — a leitura em
+    # `criterios.py` descartava a lista vazia, o worker a lia como "todas" e a
+    # revisao voltava a reportar tudo. O cadastro dizia uma coisa e o sistema
+    # fazia o contrario, sem erro em lugar nenhum.
+    #
+    # Aqui o caminho e percorrido de ponta a ponta: linha no BANCO ->
+    # `_obter_criterios_ativos` -> prompt. O elo do WORKER (nao chamar a IA e
+    # filtrar tudo) esta em `testar_e2e`, porque so la existe pipeline.
+    print("\n9b. Categorias: os tres estados de `categorias_ativas` (P0.1)")
+
+    # Cliente proprio, para nao interferir nos criterios da secao 8. As FKs
+    # sao reais (BD-1), entao cliente e projetos precisam existir.
+    db.add(Cliente(id=7, nome="Cliente das categorias"))
+    db.flush()
+    db.add(ProjetoCurso(id=70, cliente_id=7, nome="Curso sem categoria"))
+    db.add(ProjetoCurso(id=71, cliente_id=7, nome="Curso que herda"))
+    db.flush()
+
+    # O cliente define duas; o projeto 70 desliga TODAS.
+    db.add(CriterioQualidade(
+        cliente_id=7, projeto_id=None,
+        categorias_ativas=json.dumps(["Clareza", "Tom"]),
+    ))
+    db.add(CriterioQualidade(
+        cliente_id=7, projeto_id=70, categorias_ativas=json.dumps([]),
+    ))
+    # Projeto 71 nao fala de categoria nenhuma: tem de HERDAR as duas.
+    db.add(CriterioQualidade(cliente_id=7, projeto_id=71, tom="direto"))
+    db.commit()
+
+    c70 = _obter_criterios_ativos(db, projeto_id=70, cliente_id=7)
+    c71 = _obter_criterios_ativos(db, projeto_id=71, cliente_id=7)
+
+    checar(c70.get("categorias_ativas") == [],
+           "lista VAZIA sobrepoe o nivel de cima e chega como [] ao worker",
+           repr(c70.get("categorias_ativas")))
+    checar("categorias_ativas" in c70,
+           "e a chave EXISTE — some-la seria indistinguivel de nao configurado")
+    checar(c71.get("categorias_ativas") == ["Clareza", "Tom"],
+           "campo ausente no projeto continua HERDANDO do cliente",
+           repr(c71.get("categorias_ativas")))
+
+    # O prompt: montar com [] e erro de programacao, e falha ALTO. Se um
+    # caminho futuro chegar aqui com lista vazia, tem de quebrar — e nao
+    # reintroduzir em silencio o "vazio = todas" que este item fechou.
+    try:
+        _montar_system_prompt([], {"categorias_ativas": []})
+        levantou = False
+    except ValueError:
+        levantou = True
+    checar(levantou,
+           "montar prompt com [] levanta ValueError em vez de listar todas")
+
+    # E a lista com nomes validos continua filtrando, nao desligando.
+    prompt_uma = _montar_system_prompt([], {"categorias_ativas": ["Clareza"]})
+    checar("Clareza:" in prompt_uma and "Fluidez:" not in prompt_uma,
+           "lista com um nome valido continua filtrando o bloco 2")
 
     # --- 10. Criterios entram no prompt sem quebrar quem nao usa ----------
     print("\n10. Bloco de criterios no prompt")

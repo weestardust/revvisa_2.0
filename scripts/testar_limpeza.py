@@ -254,6 +254,52 @@ checar("...e o zip dela fica", os.path.exists(zip_sem_prazo))
 
 
 # --------------------------------------------------------------------------
+# 4b. T.3 / M5 — expirada mas EM VOO nao e apagada
+# --------------------------------------------------------------------------
+# A politica 2 olhava so `data_expiracao`. Uma revisao em `Aplicando ajustes`
+# cuja expiracao acabou de passar era apagada DEBAIXO da tarefa em andamento:
+# o worker perdia o material no meio da escrita e a revisao sumia da tela de
+# quem estava esperando.
+#
+# Com 30 dias de retencao isso era teorico. Com **24 h em producao** e triagem
+# no dia seguinte, a janela "o revisor clicou em gerar as 09:00 e a expiracao
+# era 08:59" deixa de ser exotica. O achado T.3 estava aberto desde julho.
+bloco("4b. Expirada e EM ANDAMENTO fica para o proximo ciclo (T.3/M5)")
+
+_zip_em_voo = _arquivo("em_voo.zip")
+db.add(RevisaoSCORM(id=6, usuario_id=1, projeto_id=1,
+                    nome_arquivo_original="em_voo.zip",
+                    caminho_arquivo_temp=_zip_em_voo,
+                    status=StatusRevisao.APLICANDO_AJUSTES,
+                    data_criacao=agora - timedelta(days=40),
+                    data_expiracao=agora - timedelta(days=1)))
+db.commit()
+
+_antes_adiadas = limpeza._adiadas_por_estado
+_qtd_voo, _ = limpeza.limpar_revisoes_expiradas(db, aplicar=True)
+checar("revisao expirada em 'Aplicando ajustes' NAO e apagada — apagar hoje "
+       "trocaria 'o material fica um dia a mais' por 'o trabalho em curso e "
+       "destruido'",
+       db.get(RevisaoSCORM, 6) is not None)
+checar("...e o zip dela continua em disco, que e o que o worker esta lendo",
+       os.path.exists(_zip_em_voo))
+checar("...e ela nao entra na contagem de apagadas", _qtd_voo == 0)
+checar("mas o adiamento e CONTADO, e vai para o estado da execucao: se este "
+       "numero nunca zerar, alguma revisao ficou presa",
+       limpeza._adiadas_por_estado == _antes_adiadas + 1)
+
+# E quando ela termina, o ciclo seguinte a apaga normalmente. Sem esta
+# metade, "adiar" poderia virar "nunca apagar" e a retencao morreria em
+# silencio — que e o defeito oposto e igualmente caro.
+db.get(RevisaoSCORM, 6).status = StatusRevisao.CONCLUIDO
+db.commit()
+_qtd_depois, _ = limpeza.limpar_revisoes_expiradas(db, aplicar=True)
+checar("terminada a tarefa, o ciclo SEGUINTE a apaga normalmente — adiar nao "
+       "pode virar 'nunca apagar'", db.get(RevisaoSCORM, 6) is None)
+checar("...e o zip sai junto", not os.path.exists(_zip_em_voo))
+
+
+# --------------------------------------------------------------------------
 # 5. O que a limpeza NUNCA deve tocar
 # --------------------------------------------------------------------------
 bloco("5. Fora do alcance da limpeza")

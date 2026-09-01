@@ -66,7 +66,8 @@ def teste_agendamento() -> None:
     from scripts import agendar
 
     lista = agendar.comandos()
-    checar(len(lista) == 2, "duas tarefas: backup e limpeza")
+    checar(len(lista) == 3,
+           "tres tarefas: backup, limpeza e reconciliacao (M6)")
 
     por_nome = {cmd[cmd.index("/TN") + 1]: cmd for cmd in lista}
     backup = next((c for n, c in por_nome.items() if "backup" in n.lower()), None)
@@ -74,10 +75,15 @@ def teste_agendamento() -> None:
     checar(backup is not None and limpeza is not None,
            "uma tarefa de backup e uma de limpeza, com nome que diz o que sao")
 
+    # `/F` vale para as tres; DAILY nao — a reconciliacao do M6 e periodica,
+    # e exigir DAILY dela seria exigir o defeito (chegar depois do watchdog).
     for cmd in lista:
-        checar("/F" in cmd and "DAILY" in cmd,
-               f"{cmd[cmd.index('/TN') + 1]}: diaria e idempotente (/F — "
-               "rodar o agendador duas vezes nao duplica tarefa)")
+        checar("/F" in cmd,
+               f"{cmd[cmd.index('/TN') + 1]}: idempotente (/F — rodar o "
+               "agendador duas vezes nao duplica tarefa)")
+    for cmd in (backup, limpeza):
+        checar("DAILY" in cmd,
+               f"{cmd[cmd.index('/TN') + 1]}: diaria")
 
     # A TRAVA DO M12: a limpeza agendada NAO apaga por padrao.
     alvo_limpeza = limpeza[limpeza.index("/TR") + 1]
@@ -102,10 +108,97 @@ def teste_agendamento() -> None:
 
     # O backup roda ANTES da limpeza: se a limpeza apagar errado um dia, a
     # copia daquele dia ja existe.
-    hora = {c[c.index("/TN") + 1]: c[c.index("/ST") + 1] for c in lista}
+    hora = {c[c.index("/TN") + 1]: c[c.index("/ST") + 1]
+            for c in lista if "/ST" in c}
     horas = sorted(hora.items(), key=lambda kv: kv[1])
     checar("backup" in horas[0][0].lower(),
            "o backup roda ANTES da limpeza", f"{hora!r}")
+
+
+def teste_reconciliacao_agendada() -> None:
+    """
+    M6 (2026-09-01): o reconciliador do M15 passa a ter gatilho proprio.
+
+    Ate esta data `scripts/reconciliar.py` so era acionado pela rota
+    `/status` — ou seja, por alguem com a tela aberta. Quem fecha a aba e
+    justamente o caso que precisa dele: a revisao `Pendente` orfa fica parada
+    ate o watchdog de 45 min mandar enviar o arquivo de novo, e o reenvio
+    custa uma revisao paga inteira.
+
+    O que esta secao trava e a CONSTRUCAO da tarefa, como a secao 1 faz com a
+    limpeza — nada e criado no Agendador de verdade.
+    """
+    print("\n1b. A reconciliacao entrou no Agendador (M6)")
+    from scripts import agendar
+
+    lista = agendar.comandos()
+    rec = next((c for c in lista
+                if "reconcil" in c[c.index("/TN") + 1].lower()), None)
+    checar(rec is not None,
+           "existe uma tarefa de reconciliacao, com nome que diz o que e",
+           f"nomes={[c[c.index('/TN') + 1] for c in lista]!r}")
+    if rec is None:
+        return
+
+    # NAO e diaria: recuperar de madrugada uma revisao enviada as 10h nao
+    # recupera nada — o usuario ja recebeu a falha e ja reenviou. Esta
+    # asercao e o que separa "agendado" de "agendado a tempo".
+    checar("MINUTE" in rec and "DAILY" not in rec,
+           "ela e PERIODICA e nao diaria — diaria chegaria depois do watchdog "
+           "de 45 min, que e quando a revisao ja morreu",
+           f"agenda={rec!r}")
+    if "/MO" in rec:
+        minutos = int(rec[rec.index("/MO") + 1])
+        checar(0 < minutos < 45,
+               f"o intervalo ({minutos} min) cabe dentro do watchdog de 45 "
+               "min — senao a tarefa chegaria sempre atrasada",
+               "o watchdog esta em REVISAO_MINUTOS_ABANDONO")
+
+    # A trava do M12 estendida: nasce sem --aplicar.
+    alvo = rec[rec.index("/TR") + 1]
+    checar("--aplicar" not in alvo,
+           "ela nasce em MODO RELATORIO (sem --aplicar), como a limpeza",
+           f"/TR={alvo!r}")
+
+    # E os dois interruptores sao INDEPENDENTES: ligar um nao pode ligar o
+    # outro. Sao decisoes diferentes — apagar material de cliente nao tem
+    # nada a ver com re-enfileirar tarefa.
+    so_limpeza = agendar.comandos(limpeza_aplicar=True)
+    rec_sl = next(c for c in so_limpeza
+                  if "reconcil" in c[c.index("/TN") + 1].lower())
+    checar("--aplicar" not in rec_sl[rec_sl.index("/TR") + 1],
+           "--limpeza-aplicar NAO liga a reconciliacao de carona",
+           f"/TR={rec_sl[rec_sl.index('/TR') + 1]!r}")
+
+    so_rec = agendar.comandos(reconciliar_aplicar=True)
+    lim_sr = next(c for c in so_rec
+                  if "limpeza" in c[c.index("/TN") + 1].lower())
+    checar("--aplicar" not in lim_sr[lim_sr.index("/TR") + 1],
+           "e --reconciliar-aplicar NAO liga a limpeza destrutiva de carona — "
+           "o sentido que APAGA material de cliente",
+           f"/TR={lim_sr[lim_sr.index('/TR') + 1]!r}")
+    rec_sr = next(c for c in so_rec
+                  if "reconcil" in c[c.index("/TN") + 1].lower())
+    checar("--aplicar" in rec_sr[rec_sr.index("/TR") + 1],
+           "e a troca explicita (--reconciliar-aplicar) funciona")
+
+    # O .bat existe e nao fixa --aplicar. Sem esta asercao, a tarefa poderia
+    # nascer "em relatorio" apontando para um .bat que apaga por dentro — o
+    # mesmo angulo que a mutacao do M12 cobre para a limpeza.
+    bat = os.path.join(RAIZ, "reconciliar-periodico.bat")
+    checar(os.path.exists(bat), "o `reconciliar-periodico.bat` existe", bat)
+    if os.path.exists(bat):
+        with open(bat, encoding="utf-8", errors="replace") as f:
+            conteudo = f.read()
+        linhas_uteis = [l for l in conteudo.splitlines()
+                        if l.strip() and not l.strip().lower().startswith("rem")]
+        checar(not any("--aplicar" in l for l in linhas_uteis),
+               "e ele NUNCA fixa --aplicar por dentro — o modo vem do "
+               "Agendador, nao do .bat",
+               f"{[l for l in linhas_uteis if '--aplicar' in l]!r}")
+        checar(any("%*" in l for l in linhas_uteis),
+               "e repassa os argumentos (%*), senao o --aplicar da tarefa "
+               "seria descartado em silencio e o modo ligado nao ligaria nada")
 
 
 def teste_alvos_bat() -> None:
@@ -457,6 +550,7 @@ def main() -> int:
     print("=" * 70)
 
     teste_agendamento()
+    teste_reconciliacao_agendada()
     teste_alvos_bat()
     teste_copia_externa()
     teste_modo_lido_nao_afirmado()

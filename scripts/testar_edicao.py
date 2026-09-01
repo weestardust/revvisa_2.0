@@ -232,8 +232,42 @@ def teste_auditoria(db) -> None:
     edicoes = [a for a in db.query(LogAuditoria).all()
                if a.acao == AcaoAuditoria.APONTAMENTO_EDITAR]
     detalhe = edicoes[0].detalhe or ""
-    checar("IA:" in detalhe and "revisor:" in detalhe,
-           "o registro guarda o texto da IA E o texto do revisor", detalhe[:140])
+
+    # --- P0.4 (2026-09-01): a trilha aponta, nao COPIA -------------------
+    #
+    # Ate esta data o detalhe carregava 120 caracteres da sugestao da IA e 120
+    # do que o revisor escreveu — conteudo do curso do cliente numa tabela que
+    # vive 180 dias (RNF-012), enquanto a revisao que o originou expira em
+    # 24 h em producao. O material sobrevivia ao proprio material, e o
+    # `registrar` ainda espelhava o detalhe no log da aplicacao, que nao tem
+    # retencao nenhuma.
+    #
+    # Esta verificacao AFIRMAVA aquele comportamento. Ela nao foi apagada:
+    # foi invertida, e continua no mesmo lugar, para quem procurar o assunto
+    # achar a decisao junto com o motivo.
+    for proibido in ("Bem-vindo ao curso", "Boas-vindas ao curso",
+                     "IA:", "revisor:"):
+        checar(proibido not in detalhe,
+               f"a trilha NAO copia o texto ({proibido!r} fora do registro)",
+               detalhe[:160])
+
+    # E continua respondendo a pergunta da auditoria: quem alterou o que,
+    # quando e em qual apontamento. O "o que" e a IDENTIDADE do apontamento —
+    # o conteudo mora na linha dele, que expira junto com a revisao.
+    checar(edicoes[0].recurso.startswith("apontamento:"),
+           "mas o recurso identifica QUAL apontamento foi editado",
+           edicoes[0].recurso)
+    checar("revisao=" in detalhe,
+           "e o detalhe carrega a revisao, para correlacionar sem join",
+           detalhe[:160])
+    checar("editado=sim" in detalhe,
+           "com o indicador de edicao explicito", detalhe[:160])
+    checar("chars_ia=" in detalhe and "chars_revisor=" in detalhe,
+           "e TAMANHO em vez de hash: hash de frase curta e reversivel por "
+           "forca bruta, entao seria conteudo disfarcado de metadado",
+           detalhe[:160])
+    checar(bool(edicoes[0].usuario_email) and edicoes[0].data_evento is not None,
+           "quem e quando continuam registrados")
 
 
 def main() -> int:

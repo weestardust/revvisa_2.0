@@ -755,7 +755,16 @@ def editar_usuario(
         usuario.is_active = dados.is_active
     if dados.senha is not None:
         usuario.senha_hash = gerar_hash_senha(dados.senha)
-        mudancas.append("senha redefinida")
+        # EST-1 (2026-09-01): redefinir a senha de alguem derruba as sessoes
+        # DESSA pessoa. Este e o fluxo de conta comprometida — o admin troca
+        # a senha justamente porque a antiga vazou —, e ate esta data a troca
+        # nao alcancava quem ja estava dentro com token valido.
+        #
+        # Aqui o corte e "agora" e nao um `sli`, ao contrario do
+        # `POST /auth/senha`: quem revoga e OUTRA pessoa, entao nao ha sessao
+        # a preservar. Todas caem, inclusive uma iniciada neste segundo.
+        usuario.sessoes_revogadas_em = datetime.now(timezone.utc)
+        mudancas.append("senha redefinida (sessoes revogadas)")
 
     if mudancas:
         db.commit()
@@ -766,6 +775,54 @@ def editar_usuario(
     else:
         db.rollback()
 
+    return _usuario_saida(db, usuario)
+
+
+@router.post("/usuarios/{usuario_id}/revogar-sessoes",
+             response_model=UsuarioSaida)
+def revogar_sessoes(
+    usuario_id: int,
+    db: Session = Depends(get_db),
+    admin: Usuario = Depends(get_current_admin),
+) -> UsuarioSaida:
+    """
+    Derruba TODAS as sessoes abertas de um usuario (EST-1, 2026-09-01).
+
+    Por que existe. O veredito do release de 31/08 dizia que a alavanca
+    contra um token vazado existia — desativar a conta tem efeito imediato,
+    porque o `Usuario` e relido do banco a cada requisicao — e que faltava
+    saber que era preciso puxa-la. O problema daquela alavanca e ser a UNICA:
+    ela derruba o atacante e a pessoa junto, e a pessoa fica sem trabalhar
+    ate alguem reativar a conta. Numa suspeita (notebook perdido, sessao
+    aberta num computador emprestado) o custo de agir era alto demais para o
+    tamanho da suspeita, e o resultado previsivel e ninguem agir.
+
+    Isto e a alavanca proporcional: as sessoes caem, a conta continua ativa,
+    a pessoa faz login de novo e segue. Custo de agir quase zero — que e a
+    condicao para alguem agir na duvida em vez de esperar a certeza.
+
+    **Nao ha como revogar UM token especifico**, e continua nao havendo: a
+    coluna guarda um instante, nao uma lista de tokens. Quem precisa disso
+    precisa de `jti` e de um lugar para a lista viver, com prazo de limpeza
+    proprio — desproporcional para o caso que existe.
+
+    **O admin pode revogar as proprias sessoes**, e isto e permitido de
+    proposito: e o caso "acho que deixei minha sessao aberta em outro lugar".
+    O efeito colateral esta declarado na resposta da tela — ele tambem cai, e
+    precisa entrar de novo. Impedir seria proteger o admin do proprio pedido.
+    """
+    usuario = db.get(Usuario, usuario_id)
+    if usuario is None:
+        raise HTTPException(status_code=404, detail="Usuario nao encontrado.")
+
+    usuario.sessoes_revogadas_em = datetime.now(timezone.utc)
+    db.commit()
+    registrar_auditoria(
+        db, admin, AcaoAuditoria.SESSAO_REVOGAR, f"usuario:{usuario.id}",
+        detalhe=(f"sessoes revogadas ({usuario.email})"
+                 + ("; INCLUSIVE a do proprio admin"
+                    if usuario.id == admin.id else "")),
+    )
     return _usuario_saida(db, usuario)
 
 

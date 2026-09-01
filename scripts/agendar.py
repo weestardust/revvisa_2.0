@@ -50,28 +50,56 @@ RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MODO_APAGA = "apaga"
 MODO_RELATORIO = "relatorio"
 
-# (nome da tarefa, .bat alvo, horario, argumentos extras)
+# (nome da tarefa, .bat alvo, horario)
 _BACKUP = ("Revvo - backup diario", "backup-diario.bat", "03:00")
 _LIMPEZA = ("Revvo - limpeza diaria", "limpeza-diaria.bat", "03:30")
 
+# M6 (2026-09-01): o reconciliador do M15 existia e nao era chamado por
+# ninguem. `scripts/reconciliar.py` foi escrito em 15/08 para re-enfileirar a
+# revisao `Pendente` orfa — a que o processo web comitou e nao conseguiu
+# enfileirar — e o unico gatilho dele era a rota `/status`, ou seja, alguem
+# com a tela aberta. Quem fecha a aba e o caso que mais precisa: a revisao
+# fica parada ate o watchdog de 45 min declarar abandono e mandar enviar o
+# arquivo de novo, que custa uma revisao paga inteira.
+#
+# NAO e diaria, e o motivo e o desfecho: as outras duas sao higiene noturna e
+# esta e recuperacao. Recuperar de madrugada uma revisao enviada as 10h nao
+# recupera nada — o usuario ja recebeu a falha e ja reenviou. De 15 em 15
+# minutos o pior caso vira 15 min de espera a mais, dentro do watchdog.
+_RECONCILIAR = ("Revvo - reconciliar revisoes", "reconciliar-periodico.bat",
+                None)
+_RECONCILIAR_MINUTOS = 15
 
-def comandos(limpeza_aplicar: bool = False) -> list[list[str]]:
+
+def comandos(limpeza_aplicar: bool = False,
+             reconciliar_aplicar: bool = False) -> list[list[str]]:
     """
-    Os dois `schtasks /Create`, como listas de argumentos.
+    Os tres `schtasks /Create`, como listas de argumentos.
 
     Separado do `main` para ser testavel sem tocar o Agendador de verdade —
-    o que o teste trava e a CONSTRUCAO: limpeza sem `--aplicar` por padrao
-    (a trava do M12), `/F` para idempotencia, `/SC DAILY` nos dois.
+    o que o teste trava e a CONSTRUCAO: limpeza e reconciliacao sem
+    `--aplicar` por padrao (a trava do M12, estendida ao M6), `/F` para
+    idempotencia, e a periodicidade certa de cada uma.
+
+    **Os dois interruptores sao independentes de proposito.** Um so ligaria
+    junto duas decisoes que nao tem nada a ver uma com a outra: apagar
+    material de cliente e re-enfileirar tarefa. Quem decide uma nao decidiu a
+    outra.
     """
     resultado = []
-    for nome, bat, horario in (_BACKUP, _LIMPEZA):
+    for nome, bat, horario in (_BACKUP, _LIMPEZA, _RECONCILIAR):
         alvo = os.path.join(RAIZ, bat)
-        if bat == _LIMPEZA[1] and limpeza_aplicar:
+        ligar = ((bat == _LIMPEZA[1] and limpeza_aplicar)
+                 or (bat == _RECONCILIAR[1] and reconciliar_aplicar))
+        if ligar:
             alvo = f'"{alvo}" --aplicar'
+        if horario is None:                      # periodica, nao diaria
+            agenda = ["/SC", "MINUTE", "/MO", str(_RECONCILIAR_MINUTOS)]
+        else:
+            agenda = ["/SC", "DAILY", "/ST", horario]
         resultado.append([
             "schtasks", "/Create", "/F",
-            "/SC", "DAILY",
-            "/ST", horario,
+            *agenda,
             "/TN", nome,
             "/TR", alvo,
         ])
@@ -81,7 +109,7 @@ def comandos(limpeza_aplicar: bool = False) -> list[list[str]]:
 def estado_atual() -> dict[str, str]:
     """O que o Agendador diz de cada tarefa (ou por que nao disse)."""
     estados: dict[str, str] = {}
-    for nome, _bat, _hora in (_BACKUP, _LIMPEZA):
+    for nome, _bat, _hora in (_BACKUP, _LIMPEZA, _RECONCILIAR):
         try:
             saida = subprocess.run(
                 ["schtasks", "/Query", "/TN", nome, "/FO", "LIST"],
@@ -179,23 +207,39 @@ def main(argv=None) -> int:
     p.add_argument("--limpeza-aplicar", action="store_true",
                    help="a tarefa de limpeza passa a APAGAR (decisao do "
                         "responsavel, depois da semana em modo relatorio)")
+    p.add_argument("--reconciliar-aplicar", action="store_true",
+                   help="a tarefa de reconciliacao passa a RE-ENFILEIRAR a "
+                        "revisao Pendente orfa (decisao do responsavel)")
     args = p.parse_args(argv)
 
     print("=" * 70)
-    print("AGENDAMENTO DIARIO — BACKUP E LIMPEZA (M12 + M8 parcial)")
+    print("AGENDAMENTO — BACKUP, LIMPEZA E RECONCILIACAO (M12 + M8 + M6)")
     print("=" * 70)
 
-    if args.limpeza_aplicar and not args.aplicar:
-        print("\n  --limpeza-aplicar so faz sentido com --aplicar.")
-        return 1
+    for flag, nome in ((args.limpeza_aplicar, "--limpeza-aplicar"),
+                       (args.reconciliar_aplicar, "--reconciliar-aplicar")):
+        if flag and not args.aplicar:
+            print(f"\n  {nome} so faz sentido com --aplicar.")
+            return 1
 
     print("\n  estado atual no Agendador:")
     for nome, estado in estado_atual().items():
         print(f"    {nome}: {estado}")
 
-    lista = comandos(limpeza_aplicar=args.limpeza_aplicar)
+    lista = comandos(limpeza_aplicar=args.limpeza_aplicar,
+                     reconciliar_aplicar=args.reconciliar_aplicar)
     modo = "APAGAR (--aplicar)" if args.limpeza_aplicar else "RELATORIO"
     print(f"\n  limpeza em modo: {modo}")
+    modo_rec = ("RE-ENFILEIRAR (--aplicar)" if args.reconciliar_aplicar
+                else "RELATORIO")
+    print(f"  reconciliacao em modo: {modo_rec}")
+    if not args.reconciliar_aplicar:
+        # Dito aqui e nao so no .bat: em relatorio esta tarefa NAO recupera
+        # nada, e o preco de nao recuperar e uma revisao paga de novo. E o
+        # oposto da limpeza, cujo modo relatorio nao custa nada.
+        print("       (em relatorio ela LISTA a revisao orfa e nao a "
+              "re-enfileira —")
+        print("        a orfa segue morrendo no watchdog de 45 min)")
     for cmd in lista:
         print(f"    {' '.join(cmd)}")
 
