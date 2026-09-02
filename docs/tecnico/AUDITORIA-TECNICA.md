@@ -890,13 +890,26 @@ no mesmo dia.
 
 - **I.2** (*segredos sem cofre*). O SEG-5 rotacionou tudo em 04/08 e a §15
   registrou o item como fechado. Ele **voltou** — não por regressão de código, e
-  sim porque o **procedimento de backup copia o `.env` inteiro**: hoje há **6
-  cópias em `backups/`** com `SECRET_KEY`, Anthropic e Gemini **vigentes**. É o
-  achado **A1** da auditoria nova, e o mais grave dos oito em aberto.
+  sim porque há **6 cópias em `backups/`** — feitas **à mão, antes de editar o
+  arquivo** — com `SECRET_KEY`, Anthropic e Gemini. É o achado **A1** da auditoria
+  nova, e o mais grave dos oito em aberto.
 
-  **A lição é a mesma da §15, agora com prova de repetição:** proteger o `.env` de
-  um erro de edição **cria** uma segunda cópia do segredo em texto puro. Rotacionar
-  sem mudar o procedimento faz o problema voltar no backup seguinte.
+  **CORREÇÃO de 2026-09-02, ao conferir com o responsável:** a primeira versão
+  deste parágrafo dizia que *"o procedimento de backup copia o `.env` inteiro"*.
+  **É falso.** `scripts/backup.py` **lê** o `.env` (para achar
+  `BACKUP_DIR_EXTERNO` e `DATABASE_URL`) e copia **só o banco** — conferido no
+  código e no destino externo, que não tem nenhum arquivo com `env` no nome. As
+  cópias são manuais, exatamente como o inventário de 14/08 já havia registrado:
+  *"criado por mim ao fazer cópia antes de editar o arquivo"*.
+
+  A diferença muda a correção, e é por isso que vale o registro: **não há
+  procedimento automático para consertar.** O que muda é a disciplina de quem
+  edita — cópia de segurança do `.env` não pode ficar dentro do repositório, e o
+  `.gitignore` protege contra o `git push`, não contra o disco.
+
+  **A lição da §15 continua valendo:** proteger o `.env` de um erro de edição
+  **cria** uma segunda cópia do segredo em texto puro. Rotacionar sem mudar o
+  hábito faz o problema voltar na próxima edição.
 
 **Continua parcial:**
 

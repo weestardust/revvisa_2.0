@@ -220,14 +220,33 @@ decisão que não é minha de tomar.
 | 4 | **`CONFIA_EM_PROXY` no `.env` do servidor** | Sem ela o boot **recusa** fora de dev — de propósito, mas quem não souber vai achar que quebrou |
 | 5 | **`rc-31-08` → `master`** | O deploy sai de `master`, e `master` não tem uma linha de nenhum destes ciclos |
 
-**Achado de prazo, medido em 01/09 e não em 30/08:** a limpeza agendada está em
-**modo apaga**, rodando às 03:30. Há **9 revisões já expiradas**, três com dado
-real — **#37 (206 apontamentos), #39 (40) e #40 (105)**. E uma **correção ao
-alarme anterior**: as baselines nomeadas (#33, #43, #45, #49, #52–#54) têm
-`data_expiracao` **nula** — a limpeza por prazo **não as alcança**. O alarme
-estava errado para o lado tranquilizador quanto ao conjunto, e certo quanto ao
-mecanismo. As três saídas continuam: exportar, isentar, ou aceitar a perda por
-escrito.
+**Achado de prazo — e ele mudou duas vezes ao ser conferido.** Vale registrar as
+três versões, porque a diferença entre elas é toda de método:
+
+1. **Alarme original (27/08):** *"as baselines expiram entre 30/08 e 11/09"*.
+2. **Auditoria de 01/09:** a limpeza agendada está em **modo apaga** e há **9
+   revisões já expiradas**, três com dado real — #37 (206 apontamentos), #40
+   (105), #39 (40). **E as baselines nomeadas estão protegidas:** #33, #43, #45,
+   #49, #50–#54 têm `data_expiracao` **nula**, e a limpeza por prazo não as
+   alcança. O alarme original estava errado para o lado tranquilizador quanto ao
+   **conjunto**, e certo quanto ao **mecanismo**.
+3. **Conferência de 02/09, pedida pelo responsável:** o mecanismo **não está
+   funcionando**. O Agendador diz que backup e limpeza rodaram *hoje, 09:07:06*
+   — os dois no mesmo segundo, o que tem cara de execução atrasada no boot —, e
+   **nenhum dos dois escreveu no log desde 27/08 03:00/03:30**. A prova
+   independente são as próprias 9 revisões: venceram entre 30/08 e 01/09 e
+   **continuam no banco**. Uma limpeza que funcionasse as teria apagado em
+   qualquer das três janelas que já passaram.
+
+**Consequência, e ela é pior do que "a limpeza vai apagar":** a última cópia
+automática do banco é de **27/08**. O desenho do M12 põe o backup às 03:00
+justamente para existir antes da limpeza das 03:30 — e hoje **nenhum dos dois
+roda**. Enquanto ficar assim, não há perda; no dia em que a limpeza voltar
+sozinha, a rede que existia para amparar a perda não estará lá.
+
+As três saídas para as 9 continuam (exportar, isentar zerando
+`data_expiracao`, ou aceitar por escrito), e antes delas vem uma quarta que não
+existia no enunciado: **descobrir por que as duas tarefas param de rodar**.
 
 ---
 

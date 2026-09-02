@@ -387,7 +387,9 @@ Nasce [AUDITORIA-01-09.md](../tecnico/AUDITORIA-01-09.md), com os 34 achados e o
 estado de cada um **depois** das três rodadas — e a §16 da `AUDITORIA-TECNICA`
 registra o que ele move nos achados antigos: **T.3 fechou** (a limpeza deixou de
 apagar revisão em voo) e **I.2 voltou**, não por regressão de código, mas porque
-o procedimento de backup copia o `.env` inteiro.
+há 6 cópias de `.env` feitas à mão antes de editá-lo.
+(A afirmação de que *"o procedimento de backup copia o `.env`"* foi **corrigida em 02/09**: o
+`backup.py` copia só o banco — ver a §16 da `AUDITORIA-TECNICA`.)
 
 **A regra que fica: auditoria sem arquivo não é auditoria, é conversa.**
 

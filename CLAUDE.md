@@ -161,7 +161,8 @@ deixado para ele):**
   [AUDITORIA-01-09.md](docs/tecnico/AUDITORIA-01-09.md) com os 34 achados e o
   estado de cada um; a §16 da AUDITORIA-TECNICA registra o que ele move nos
   achados velhos (**T.3 fechou**; **I.2 VOLTOU** pelo procedimento de backup,
-  que copia o `.env` inteiro).
+  de copia MANUAL antes de editar — a afirmacao de que o
+  `backup.py` copiava o `.env` era FALSA e foi corrigida em 02/09).
 
 **Quatro licoes de metodo:** (1) **o teste do botao do EST-1 era teatro** —
 `"derrubar sess" in js` passa VERDE com o botao criado e nunca anexado ao DOM,
