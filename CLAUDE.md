@@ -150,6 +150,19 @@ deixado para ele):**
   limpo continua pendente, e o motivo esta no arquivo: `freeze` novo mudaria
   varias versoes e invalidaria a serie de baselines de medicao.
 
+- **TST-6 — as acoes da CI declaravam Node 20**, que a GitHub esta
+  aposentando. Estava adiado DE PROPOSITO ate a semana da estreia (a CI e o
+  instrumento em que se confia quando tudo o mais muda); a estreia passou e o
+  adiamento venceu. `checkout` e `setup-python` em **v7**.
+- **A auditoria nao existia em disco.** Ela foi entregue na conversa, e a v4.8
+  chegou a citar *"a §23 do relatorio de auditoria de 01/09"* — documento que
+  nunca existiu. Referencia a documento inexistente nao quebra nada: o texto
+  continua legivel e so quem procura descobre. Nasce
+  [AUDITORIA-01-09.md](docs/tecnico/AUDITORIA-01-09.md) com os 34 achados e o
+  estado de cada um; a §16 da AUDITORIA-TECNICA registra o que ele move nos
+  achados velhos (**T.3 fechou**; **I.2 VOLTOU** pelo procedimento de backup,
+  que copia o `.env` inteiro).
+
 **Quatro licoes de metodo:** (1) **o teste do botao do EST-1 era teatro** —
 `"derrubar sess" in js` passa VERDE com o botao criado e nunca anexado ao DOM,
 que e a forma exata do "capacidade sem consumidor" que ele existia para

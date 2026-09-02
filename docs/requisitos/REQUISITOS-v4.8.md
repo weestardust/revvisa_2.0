@@ -363,6 +363,36 @@ arquivo.**
 
 ---
 
+### TST-6 — as ações da CI em Node 20
+
+`actions/checkout@v4` e `actions/setup-python@v5` declaram **Node 20**, que a
+GitHub está aposentando. Estava adiado **de propósito** desde 27/08, e o motivo
+era bom: a CI é o instrumento em que se confia na semana em que tudo o mais está
+mudando. O risco de adiar estava declarado — *quando o Node 20 sair, a CI fica
+vermelha sozinha, sem ninguém ter mexido em nada*. A estreia passou; o adiamento
+venceu. Ambas em **v7**, com a CI verde depois.
+
+### O relatório da auditoria não existia
+
+A auditoria foi entregue **na conversa**, porque o pedido era não tocar em nada.
+Depois as rodadas citaram-na: a v4.8 chegou a apontar *"a §23 do relatório de
+auditoria de 01/09"* — **um documento que nunca existiu**.
+
+Referência a documento inexistente não quebra em lugar nenhum: o texto continua
+legível, o `verificar_docs` não a alcança (é prosa, não link), e só quem vai
+procurar descobre. É a mesma família do link quebrado em markdown, num formato
+que o lint não cobre.
+
+Nasce [AUDITORIA-01-09.md](../tecnico/AUDITORIA-01-09.md), com os 34 achados e o
+estado de cada um **depois** das três rodadas — e a §16 da `AUDITORIA-TECNICA`
+registra o que ele move nos achados antigos: **T.3 fechou** (a limpeza deixou de
+apagar revisão em voo) e **I.2 voltou**, não por regressão de código, mas porque
+o procedimento de backup copia o `.env` inteiro.
+
+**A regra que fica: auditoria sem arquivo não é auditoria, é conversa.**
+
+---
+
 ## 4. Cinco lições de método
 
 1. **O teste do botão do EST-1 era teatro.** A asserção era `"derrubar sess" in

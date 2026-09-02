@@ -867,3 +867,47 @@ que apareceu um Alto novo (N.5) que também está fechado.
 ~30 dias (até ~2026-09-03). O conteúdo de credencial que está lá **já é inútil** —
 tudo foi rotacionado. O que permanece é **dado de cliente** (banco antigo com 30
 revisões, ZIP de 43 MB): é confidencialidade, não acesso.
+
+## 16. Rodada de 2026-09-01 — auditoria nova, e o que dela alcança este arquivo
+
+A auditoria de 2026-09-01 e as três rodadas de correção que saíram dela estão em
+**[AUDITORIA-01-09.md](AUDITORIA-01-09.md)** (34 achados, 26 fechados). Esta
+seção registra só o que ela move **nos achados deste arquivo** — e não recalcula
+a nota, pela mesma razão da §15: quem implementou não se auto-avalia, menos ainda
+no mesmo dia.
+
+**Fecharam:**
+
+- **T.3** (*a limpeza não checa revisão em voo*) — o **M5** fez a expirada em
+  estado não-terminal ser **adiada** e contada no arquivo de estado; o ciclo
+  seguinte a apaga. Com retenção de 24 h em produção a probabilidade era o que a
+  própria nota do achado apontava.
+- **A.3** já constava fechado (SEG-3); o **EST-2** o estende — login que **falha**
+  passou a deixar rastro, com IP e id de requisição, e a resposta HTTP continua
+  idêntica nas três recusas.
+
+**Continua aberto, e voltou por outro caminho:**
+
+- **I.2** (*segredos sem cofre*). O SEG-5 rotacionou tudo em 04/08 e a §15
+  registrou o item como fechado. Ele **voltou** — não por regressão de código, e
+  sim porque o **procedimento de backup copia o `.env` inteiro**: hoje há **6
+  cópias em `backups/`** com `SECRET_KEY`, Anthropic e Gemini **vigentes**. É o
+  achado **A1** da auditoria nova, e o mais grave dos oito em aberto.
+
+  **A lição é a mesma da §15, agora com prova de repetição:** proteger o `.env` de
+  um erro de edição **cria** uma segunda cópia do segredo em texto puro. Rotacionar
+  sem mudar o procedimento faz o problema voltar no backup seguinte.
+
+**Continua parcial:**
+
+- **T.2** (*CI*). Segue verificando o que é de custo zero, e agora com a lista de
+  scripts da cobertura **derivada do próprio YAML** (M2) em vez de mantida à mão —
+  antes ela divergia em silêncio, e divergiu duas vezes. Um verde na CI continua
+  significando *"não quebrei o que dá para verificar de graça"*.
+
+**Achado novo que este arquivo deveria ter tido e não teve:** a auditoria de
+01/09 foi entregue **na conversa**, não em disco, e um documento vivo chegou a
+citar uma seção dela. Referência a documento inexistente não quebra nada — o
+texto continua legível, e só quem vai procurar descobre. Corrigido criando o
+arquivo; a regra que fica é que **auditoria sem arquivo não é auditoria, é
+conversa**.

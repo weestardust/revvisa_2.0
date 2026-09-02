@@ -37,6 +37,7 @@ primeiro; os preços conferidos na fonte e o modelo de cobrança, no segundo.
 | Documento | Para quê |
 |---|---|
 | [PLANO-EVOLUCAO.md](tecnico/PLANO-EVOLUCAO.md) | **Plano de ataque vigente.** Itens por dimensão da auditoria, com critério de aceite. Item sem critério de aceite não entra |
+| [AUDITORIA-01-09.md](tecnico/AUDITORIA-01-09.md) | **A auditoria de 01/09 e o que aconteceu com cada achado** depois das três rodadas de correção: 34 achados, 26 fechados, 8 abertos — e **5 dos 8 dependem do responsável**. Traz também as nove mutações que passaram verdes, que é a parte que se aproveita na próxima rodada. |
 | [AUDITORIA-TECNICA.md](tecnico/AUDITORIA-TECNICA.md) | Achados de segurança e qualidade, por severidade, com o método de medição e a declaração de conflito de interesse |
 | [PLANO-DE-PRODUCAO.md](tecnico/PLANO-DE-PRODUCAO.md) | **O que falta para sair da máquina do responsável.** Homologação e produção em etapas, com o que é bloqueador e o que é desejável |
 | [RELATORIO-RELEASE-CANDIDATE-31-08.md](tecnico/RELATORIO-RELEASE-CANDIDATE-31-08.md) | **A entrega do ciclo de release candidate (2026-08-28).** Veredito, o que mudou por P0/P1, testes executados e os NAO executados com motivo, migracoes, riscos abertos, rollback e o roteiro de smoke test. E o documento que vai para a auditoria independente |

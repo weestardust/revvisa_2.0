@@ -873,5 +873,6 @@ novamente" que o P0.7 acabou de consertar.
 foi **não fechar mais a porta**: nenhuma mudança de 01/09 descarta informação
 que a funcionalidade futura precisaria. A proposta de persistência
 (`fragmentos_revisao`, com a consequência de privacidade que ela traz — uma
-segunda cópia do texto do cliente no banco, e portanto no backup) está na §23 do
-relatório de auditoria de 01/09.
+segunda cópia do texto do cliente no banco, e portanto no backup) está na §7 do
+[relatório de auditoria de 01/09](AUDITORIA-01-09.md) — que, até esse
+arquivo existir, era uma referência a documento inexistente.
