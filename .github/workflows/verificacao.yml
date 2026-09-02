@@ -55,10 +55,16 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - uses: actions/checkout@v4
+      # TST-6 (2026-09-01): v4 -> v7. As duas acoes declaravam Node 20, que a
+      # GitHub esta aposentando; os majores atuais rodam em node24. Estava
+      # adiado DE PROPOSITO ate a semana da estreia — a CI e o instrumento em
+      # que se confia quando tudo o mais esta mudando, e o risco de adiar
+      # estava declarado: quando o Node 20 sair, a CI fica vermelha sozinha,
+      # sem ninguem ter mexido em nada. A estreia passou; o adiamento venceu.
+      - uses: actions/checkout@v7
 
       - name: Preparar Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: '3.12'   # mesma versão do ambiente local
           cache: pip
