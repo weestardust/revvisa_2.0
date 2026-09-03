@@ -266,8 +266,26 @@ def ler_energia(nome: str) -> bool | None:
         return None
 
 
+# O Agendador nao devolve data vazia para tarefa que nunca rodou: devolve esta
+# SENTINELA. Sem trata-la, uma tarefa recem-criada e lida como "nao roda ha
+# 9.774 dias" e o diagnostico sugere que a maquina passou 27 anos desligada —
+# alarme falso no primeiro minuto de vida da tarefa, que e exatamente quando
+# alguem esta olhando. Encontrado ao criar a tarefa do M6 em 2026-09-03.
+SENTINELA_NUNCA_EXECUTADA = "1999-11-30T00:00:00"
+
+CODIGO_NUNCA_EXECUTADA = 0x41303
+
+
 def horas_desde(quando_iso: str) -> float | None:
-    """Horas desde a execucao, ou `None` se a data nao for legivel."""
+    """
+    Horas desde a execucao, ou `None` se a data nao for legivel OU sentinela.
+
+    A sentinela devolve `None` (e nao um numero enorme) porque "nunca rodou"
+    nao e um atraso: e a ausencia de historico, e quem consome precisa poder
+    distinguir os dois.
+    """
+    if quando_iso.strip() == SENTINELA_NUNCA_EXECUTADA:
+        return None
     try:
         return (datetime.datetime.now()
                 - datetime.datetime.fromisoformat(quando_iso)).total_seconds() / 3600

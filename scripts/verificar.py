@@ -572,7 +572,8 @@ def verificar_ci_no_remoto() -> bool:
     return False
 
 
-def _relatar_execucao(nome, codigos, ler, horas, max_horas, energia=None) -> bool:
+def _relatar_execucao(nome, codigos, ler, horas, max_horas, energia=None,
+                      nunca=None) -> bool:
     """
     A tarefa nao so existe: ela RODOU? Devolve False so no defeito de verdade.
 
@@ -612,21 +613,21 @@ def _relatar_execucao(nome, codigos, ler, horas, max_horas, energia=None) -> boo
         print("              ajuste de energia junto com a tarefa")
         return False
 
-    if not quando:
+    idade = horas(quando) if quando else None
+
+    # "Nunca executada" nao e atraso, e ausencia de historico — e o Agendador
+    # a expressa por uma data sentinela, nao por campo vazio. Sem este ramo, a
+    # tarefa recem-criada aparece com um atraso de milhares de dias.
+    if not quando or codigo == nunca or idade is None:
         print(f"           ultima execucao: {frase}")
         return True
-
-    idade = horas(quando)
-    if idade is not None and idade > max_horas:
+    if idade > max_horas:
         print(f"{AVISO}   ultima execucao ha {idade / 24:.1f} dias ({quando})")
         print(f"           esperado ao menos uma a cada {max_horas}h — a")
         print("           maquina pode ter ficado desligada")
         return True
 
-    if idade is None:
-        print(f"           ultima execucao: {quando} ({frase})")
-    else:
-        print(f"           ultima execucao ha {idade:.0f}h: {frase}")
+    print(f"           ultima execucao ha {idade:.0f}h: {frase}")
     return True
 
 
@@ -648,6 +649,7 @@ def verificar_tarefas_agendadas() -> bool:
     try:
         from scripts.agendar import (
             CODIGOS_TAREFA,
+            CODIGO_NUNCA_EXECUTADA,
             MODO_APAGA,
             MODO_RELATORIO,
             _MAX_HORAS_SEM_RODAR,
@@ -673,7 +675,8 @@ def verificar_tarefas_agendadas() -> bool:
             # que ninguem lia.
             if not _relatar_execucao(nome, CODIGOS_TAREFA, ler_execucao,
                                      horas_desde, _MAX_HORAS_SEM_RODAR,
-                                     ler_energia):
+                                     ler_energia,
+                                     CODIGO_NUNCA_EXECUTADA):
                 tudo_ok = False
         elif estado.startswith("sem como consultar"):
             print(f"{AVISO} {nome}: {estado} (fora do Windows?)")

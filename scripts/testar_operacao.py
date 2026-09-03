@@ -202,6 +202,19 @@ def teste_execucao_lida_nao_suposta() -> None:
         checar(entrada is not None and entrada[0] is True,
                f"{rotulo} (0x{codigo:X}) NAO e tratado como defeito")
 
+    # A SENTINELA. O Agendador nao devolve campo vazio para tarefa que nunca
+    # rodou — devolve `1999-11-30T00:00:00`. Sem trata-la, a tarefa criada no
+    # minuto anterior e relatada como "sem rodar ha 9.774 dias, a maquina pode
+    # ter ficado desligada". Achado ao criar a tarefa do M6, e nao por leitura:
+    # nenhuma das tarefas existentes tinha historico vazio para revelar isto.
+    checar(agendar.horas_desde(agendar.SENTINELA_NUNCA_EXECUTADA) is None,
+           "a data sentinela do Windows NAO vira atraso de milhares de dias")
+    checar(agendar.CODIGO_NUNCA_EXECUTADA == 0x41303,
+           "o codigo de `nunca executada` e o do Agendador (0x41303)")
+    recente = agendar.horas_desde("2026-09-03T00:00:00")
+    checar(recente is not None and recente >= 0,
+           "e uma data de verdade continua produzindo idade em horas")
+
     energia = " ".join(agendar.estado_de_energia("Revvo - backup diario"))
     for prop in ("DisallowStartIfOnBatteries", "StopIfGoingOnBatteries",
                  "StartWhenAvailable"):
