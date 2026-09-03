@@ -159,6 +159,82 @@ def teste_energia_da_tarefa() -> None:
            "o `main` CHAMA o ajuste depois de criar a tarefa")
 
 
+def teste_execucao_lida_nao_suposta() -> None:
+    """
+    A §11 pergunta se a tarefa ROD OU, e le a resposta em campo nao traduzido.
+
+    Fecha a lacuna que deixou o defeito de 2026-09-03 passar: a verificacao
+    olhava a existencia da tarefa e parava ali.
+    """
+    print("\n3. A execucao da tarefa e LIDA, nao suposta (2026-09-03)")
+    from scripts import agendar
+
+    cmd = agendar.execucao_recente("Revvo - backup diario")
+    junto = " ".join(cmd)
+
+    # A escolha da ferramenta E o conteudo desta verificacao. O `/FO LIST /V`
+    # do schtasks traz os mesmos dados com o rotulo TRADUZIDO ("Ultimo
+    # resultado"), e casar rotulo traduzido e a armadilha que o B2 ja custou.
+    checar("Get-ScheduledTaskInfo" in junto,
+           "le por `Get-ScheduledTaskInfo` (nome de propriedade fixo em ingles)")
+    checar("/FO" not in junto.upper() and "schtasks" not in junto.lower(),
+           "NAO cai no `schtasks /FO LIST`, cujo rotulo e traduzido (licao do B2)")
+    checar("LastTaskResult" in junto and "LastRunTime" in junto,
+           "pede o resultado E o instante da ultima execucao")
+
+    # As duas representacoes do MESMO codigo. O `schtasks` devolve int32 com
+    # sinal e o `Get-ScheduledTaskInfo` uint32; sem normalizar, metade das
+    # leituras nao acha a entrada no catalogo — e a que se perderia e
+    # justamente a da recusa por energia.
+    com_sinal, sem_sinal = -2147020576, 0x800710E0
+    checar(agendar.normalizar_codigo(com_sinal)
+           == agendar.normalizar_codigo(sem_sinal) == sem_sinal,
+           "as duas representacoes de 0x800710E0 normalizam para a mesma")
+
+    catalogado = agendar.CODIGOS_TAREFA.get(
+        agendar.normalizar_codigo(com_sinal))
+    checar(catalogado is not None and catalogado[0] is False,
+           "a recusa por energia esta catalogada COMO DEFEITO, nao como estado ok")
+
+    for codigo, rotulo in ((0x0, "sucesso"), (0x41301, "em execucao"),
+                           (0x41303, "nunca executada")):
+        entrada = agendar.CODIGOS_TAREFA.get(codigo)
+        checar(entrada is not None and entrada[0] is True,
+               f"{rotulo} (0x{codigo:X}) NAO e tratado como defeito")
+
+    energia = " ".join(agendar.estado_de_energia("Revvo - backup diario"))
+    for prop in ("DisallowStartIfOnBatteries", "StopIfGoingOnBatteries",
+                 "StartWhenAvailable"):
+        checar(prop in energia, f"a leitura de energia inclui {prop}")
+
+    # O elo, de novo — e aqui ele vale duas vezes: sem a chamada, a §11 volta
+    # a conferir so a existencia, que e exatamente o defeito que isto fecha.
+    fonte_v = open(os.path.join(RAIZ, "scripts", "verificar.py"),
+                   encoding="utf-8").read()
+    secao = fonte_v[fonte_v.index("def verificar_tarefas_agendadas"):]
+    checar("_relatar_execucao(" in secao,
+           "a §11 do `verificar.py` CHAMA a leitura da execucao")
+
+    # A primeira versao desta verificacao era `"ler_energia" in secao`, e uma
+    # mutacao a passou VERDE: o nome sobrevive na linha do IMPORT mesmo quando
+    # o argumento deixa de ser passado. E a quarta vez que grep de fonte falha
+    # neste projeto pelo mesmo motivo. Agora o alvo sao os ARGUMENTOS da
+    # chamada, recortados por parenteses balanceados.
+    inicio = secao.index("_relatar_execucao(") + len("_relatar_execucao(")
+    profundidade, fim = 1, inicio
+    while profundidade and fim < len(secao):
+        if secao[fim] == "(":
+            profundidade += 1
+        elif secao[fim] == ")":
+            profundidade -= 1
+        fim += 1
+    argumentos = secao[inicio:fim - 1]
+    checar("ler_energia" in argumentos,
+           "e passa o leitor de energia NOS ARGUMENTOS, para nao acusar "
+           "defeito ja corrigido",
+           f"argumentos={argumentos.split()!r}")
+
+
 def teste_reconciliacao_agendada() -> None:
     """
     M6 (2026-09-01): o reconciliador do M15 passa a ter gatilho proprio.
@@ -595,6 +671,7 @@ def main() -> int:
 
     teste_agendamento()
     teste_energia_da_tarefa()
+    teste_execucao_lida_nao_suposta()
     teste_reconciliacao_agendada()
     teste_alvos_bat()
     teste_copia_externa()

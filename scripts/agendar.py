@@ -36,6 +36,7 @@ nao duplica nada.
 """
 
 import argparse
+import datetime
 import os
 import re
 import subprocess
@@ -140,6 +141,138 @@ def ajuste_de_energia(nome: str) -> list[str]:
         "Set-ScheduledTask -InputObject $t | Out-Null"
     )
     return ["powershell", "-NonInteractive", "-Command", script]
+
+
+# Os codigos do Agendador que merecem frase em vez de numero. Os quatro
+# primeiros sao estados normais e NAO sao defeito; o quinto e o de 2026-09-03.
+#
+# **As chaves sao UNSIGNED, e isso nao e detalhe de estilo.** As duas
+# ferramentas devolvem o MESMO valor de bits em representacoes diferentes: o
+# `schtasks` imprime `-2147020576` (int32 com sinal) e o
+# `Get-ScheduledTaskInfo` devolve `2147946720` (uint32) — os dois sao
+# `0x800710E0`. Um dicionario com a chave de uma das duas formas nao acha a
+# outra, e o efeito seria o pior possivel aqui: o codigo de RECUSA cairia no
+# ramo "desconhecido" e a §11 imprimiria um numero cru justamente no caso que
+# ela existe para explicar. Achado ao testar contra a tarefa real, nao por
+# leitura.
+CODIGOS_TAREFA: dict[int, tuple[bool, str]] = {
+    0x0: (True, "concluida sem erro"),
+    0x41300: (True, "pronta, ainda nao executada neste ciclo"),
+    0x41301: (True, "em execucao agora"),
+    0x41303: (True, "nunca executada"),
+    0x800710E0: (False, (
+        "RECUSADA pelo Windows. Em maquina de bateria isto e quase sempre a "
+        "condicao de energia: a tarefa nao roda fora da tomada"
+    )),
+    0x8004131F: (False, (
+        "outra instancia da mesma tarefa ja estava em execucao"
+    )),
+}
+
+_MAX_HORAS_SEM_RODAR = 48
+
+
+def normalizar_codigo(codigo: int) -> int:
+    """
+    A mesma saida do Agendador em uma so representacao (uint32).
+
+    `schtasks` devolve int32 com sinal e `Get-ScheduledTaskInfo` devolve
+    uint32; sem esta normalizacao o mesmo defeito tem duas chaves e o
+    `CODIGOS_TAREFA` erra em uma delas.
+    """
+    return codigo & 0xFFFFFFFF
+
+
+def execucao_recente(nome: str) -> list[str]:
+    """
+    O comando que pergunta QUANDO a tarefa rodou e COM QUE resultado.
+
+    Existe porque a §11 do `verificar.py` conferia a EXISTENCIA da tarefa, e
+    existencia nao e execucao. Em 2026-09-03 as duas tarefas apareciam como
+    presentes e "Pronto" enquanto o backup rodava quatro vezes em dezoito dias
+    — o Agendador vinha recusando as demais por condicao de energia, e nada na
+    verificacao olhava para o resultado.
+
+    **Sai por `Get-ScheduledTaskInfo`, e nao por `schtasks /FO LIST /V`, de
+    proposito.** O `/FO LIST` e TRADUZIDO — nesta maquina imprime "Ultimo
+    resultado" —, e casar rotulo traduzido e a armadilha que o B2 ja custou uma
+    vez. Os nomes de propriedade do PowerShell sao fixos em ingles.
+
+    A data sai formatada pelo proprio PowerShell em ISO, em vez do
+    `/Date(...)/` que o `ConvertTo-Json` produz no PS 5.1: menos uma conversao
+    para errar. `LastRunTime` nulo vira string vazia, que o leitor distingue.
+    """
+    script = (
+        f"$i = Get-ScheduledTaskInfo -TaskName '{nome}' -ErrorAction Stop; "
+        "$d = if ($i.LastRunTime) "
+        "{ $i.LastRunTime.ToString('yyyy-MM-ddTHH:mm:ss') } else { '' }; "
+        "Write-Output \"$d|$($i.LastTaskResult)\""
+    )
+    return ["powershell", "-NonInteractive", "-Command", script]
+
+
+def ler_execucao(nome: str) -> tuple[str, int] | None:
+    """
+    Executa `execucao_recente` e devolve `(quando_iso, codigo)`, ou `None`.
+
+    `None` significa "nao deu para perguntar" — fora do Windows, sem
+    PowerShell, tarefa inexistente. Nao poder ler nao e o mesmo que estar
+    quebrada, e dobrar um no outro e o defeito do B2.
+    """
+    try:
+        saida = subprocess.run(execucao_recente(nome), capture_output=True,
+                               text=True, timeout=60)
+        if saida.returncode != 0:
+            return None
+        bruto = (saida.stdout or "").strip()
+        quando, _, codigo = bruto.partition("|")
+        return quando.strip(), normalizar_codigo(int(codigo.strip()))
+    except Exception:
+        return None
+
+
+def estado_de_energia(nome: str) -> list[str]:
+    """O comando que LE as tres propriedades que o `ajuste_de_energia` grava."""
+    script = (
+        f"$t = Get-ScheduledTask -TaskName '{nome}' -ErrorAction Stop; "
+        "Write-Output \"$($t.Settings.DisallowStartIfOnBatteries)|"
+        "$($t.Settings.StopIfGoingOnBatteries)|"
+        "$($t.Settings.StartWhenAvailable)\""
+    )
+    return ["powershell", "-NonInteractive", "-Command", script]
+
+
+def ler_energia(nome: str) -> bool | None:
+    """
+    A tarefa esta configurada para rodar na bateria? `None` = nao deu para ler.
+
+    Existe para separar dois estados que o codigo da ultima execucao nao
+    separa: "esta recusando AGORA" e "recusou no passado e ja foi
+    consertada". Sem esta leitura, a §11 continuaria vermelha entre o conserto
+    e a proxima execucao agendada — alarme sobre defeito ja resolvido, que e a
+    forma mais rapida de ensinar alguem a ignorar a verificacao.
+    """
+    try:
+        saida = subprocess.run(estado_de_energia(nome), capture_output=True,
+                               text=True, timeout=60)
+        if saida.returncode != 0:
+            return None
+        partes = [p.strip().lower() for p in (saida.stdout or "").strip().split("|")]
+        if len(partes) != 3:
+            return None
+        proibe, interrompe, recupera = partes
+        return proibe == "false" and interrompe == "false" and recupera == "true"
+    except Exception:
+        return None
+
+
+def horas_desde(quando_iso: str) -> float | None:
+    """Horas desde a execucao, ou `None` se a data nao for legivel."""
+    try:
+        return (datetime.datetime.now()
+                - datetime.datetime.fromisoformat(quando_iso)).total_seconds() / 3600
+    except Exception:
+        return None
 
 
 def estado_atual() -> dict[str, str]:

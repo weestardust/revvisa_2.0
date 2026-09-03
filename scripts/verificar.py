@@ -572,6 +572,64 @@ def verificar_ci_no_remoto() -> bool:
     return False
 
 
+def _relatar_execucao(nome, codigos, ler, horas, max_horas, energia=None) -> bool:
+    """
+    A tarefa nao so existe: ela RODOU? Devolve False so no defeito de verdade.
+
+    A severidade e deliberadamente assimetrica, pela regra que este projeto
+    aprendeu com o §12 dos espelhos do git — alarme falso ensina a ignorar a
+    verificacao:
+
+    - **codigo de erro e VERMELHO.** E defeito concreto e acionavel: a tarefa
+      tentou rodar e o Windows recusou.
+    - **atraso sem erro e AVISO.** Maquina desligada uma semana de ferias
+      produz exatamente esta leitura, e nao e defeito.
+    - **nao conseguir ler e AVISO**, nunca vermelho — nao poder perguntar e
+      diferente de estar quebrado, que e a licao do B2.
+    """
+    leitura = ler(nome)
+    if leitura is None:
+        print(f"{AVISO}   ultima execucao: nao foi possivel ler")
+        return True
+
+    quando, codigo = leitura
+    conhecido, frase = codigos.get(codigo, (False, None))
+    if frase is None:
+        frase = f"codigo 0x{codigo:08X} nao catalogado"
+
+    if not conhecido:
+        # O codigo conta o PASSADO. Antes de acusar, pergunte se a causa ainda
+        # esta la — senao a secao fica vermelha entre o conserto e a proxima
+        # execucao agendada, acusando defeito que ja nao existe.
+        if energia is not None and energia(nome) is True:
+            print(f"{AVISO}   ultima execucao {quando or 'desconhecida'}: {frase}")
+            print("           a configuracao de energia JA foi corrigida —")
+            print("           isto e o registro da falha anterior, e some na")
+            print("           proxima execucao bem-sucedida")
+            return True
+        print(f"{VERMELHO}   ultima execucao {quando or 'desconhecida'}: {frase}")
+        print("           -> `python -m scripts.agendar --aplicar` reaplica o")
+        print("              ajuste de energia junto com a tarefa")
+        return False
+
+    if not quando:
+        print(f"           ultima execucao: {frase}")
+        return True
+
+    idade = horas(quando)
+    if idade is not None and idade > max_horas:
+        print(f"{AVISO}   ultima execucao ha {idade / 24:.1f} dias ({quando})")
+        print(f"           esperado ao menos uma a cada {max_horas}h — a")
+        print("           maquina pode ter ficado desligada")
+        return True
+
+    if idade is None:
+        print(f"           ultima execucao: {quando} ({frase})")
+    else:
+        print(f"           ultima execucao ha {idade:.0f}h: {frase}")
+    return True
+
+
 def verificar_tarefas_agendadas() -> bool:
     """
     As tarefas diarias do M12/M8 existem no Agendador? (2026-08-16)
@@ -589,9 +647,14 @@ def verificar_tarefas_agendadas() -> bool:
     print("\n11. TAREFAS AGENDADAS (M12 retencao + M8 backup)")
     try:
         from scripts.agendar import (
+            CODIGOS_TAREFA,
             MODO_APAGA,
             MODO_RELATORIO,
+            _MAX_HORAS_SEM_RODAR,
             estado_atual,
+            horas_desde,
+            ler_energia,
+            ler_execucao,
             modo_da_limpeza,
         )
     except Exception as e:  # pragma: no cover - import quebrado e falha real
@@ -603,6 +666,15 @@ def verificar_tarefas_agendadas() -> bool:
     for nome, estado in estados.items():
         if estado == "criada":
             print(f"{VERDE} {nome}: agendada")
+            # Existir nao e rodar (2026-09-03). Ate esta data a secao parava na
+            # linha acima, e as duas tarefas estavam presentes e "Pronto"
+            # enquanto o backup rodava quatro vezes em dezoito dias: o Windows
+            # vinha RECUSANDO as demais por condicao de energia, com um codigo
+            # que ninguem lia.
+            if not _relatar_execucao(nome, CODIGOS_TAREFA, ler_execucao,
+                                     horas_desde, _MAX_HORAS_SEM_RODAR,
+                                     ler_energia):
+                tudo_ok = False
         elif estado.startswith("sem como consultar"):
             print(f"{AVISO} {nome}: {estado} (fora do Windows?)")
         else:
