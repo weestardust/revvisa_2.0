@@ -115,6 +115,50 @@ def teste_agendamento() -> None:
            "o backup roda ANTES da limpeza", f"{hora!r}")
 
 
+def teste_energia_da_tarefa() -> None:
+    """
+    A tarefa criada tem de RODAR, e criar nao basta para isso.
+
+    Nasceu de defeito real medido em 2026-09-03: o backup havia rodado quatro
+    vezes em dezoito dias — 16/08, 21/08, 27/08 e 02/09 — porque `schtasks
+    /Create` deixa `DisallowStartIfOnBatteries` ligado por padrao e esta e
+    uma maquina de bateria. O Agendador relatava a tarefa como "Pronto" com
+    ultimo resultado `0x800710E0`, uma frase generica sobre o operador ter
+    recusado a solicitacao. **A verificacao antiga olhava a EXISTENCIA da
+    tarefa, e existencia nao e execucao.**
+    """
+    print("\n2. A tarefa criada roda mesmo na bateria (2026-09-03)")
+    from scripts import agendar
+
+    cmd = agendar.ajuste_de_energia("Revvo - backup diario")
+    junto = " ".join(cmd)
+
+    checar("powershell" in cmd[0].lower(),
+           "o ajuste sai por PowerShell (o `schtasks` nao tem flag de energia)")
+    checar("Revvo - backup diario" in junto,
+           "o comando nomeia a tarefa que vai ajustar")
+
+    # As tres propriedades, com o VALOR exigido. Conferir so o nome deixaria
+    # passar o ajuste que liga de novo o que devia desligar.
+    for prop, valor in (("DisallowStartIfOnBatteries", "$false"),
+                        ("StopIfGoingOnBatteries", "$false"),
+                        ("StartWhenAvailable", "$true")):
+        checar(f"{prop} = {valor}" in junto,
+               f"{prop} recebe {valor}")
+
+    checar("Set-ScheduledTask" in junto,
+           "o ajuste e GRAVADO (sem isto muda o objeto em memoria e nada mais)")
+
+    # O elo. Sem esta verificacao a funcao existiria correta e nunca seria
+    # chamada — que e a forma exata do `progresso.tocar()` do FEAT-13 e do
+    # `GET /revisoes` que a tela nunca chamava. Aqui doi mais: a tarefa fica
+    # criada, o script imprime [OK], e a execucao continua recusada.
+    fonte = open(agendar.__file__, encoding="utf-8").read()
+    corpo_main = fonte[fonte.index("def main("):]
+    checar("ajuste_de_energia(" in corpo_main,
+           "o `main` CHAMA o ajuste depois de criar a tarefa")
+
+
 def teste_reconciliacao_agendada() -> None:
     """
     M6 (2026-09-01): o reconciliador do M15 passa a ter gatilho proprio.
@@ -550,6 +594,7 @@ def main() -> int:
     print("=" * 70)
 
     teste_agendamento()
+    teste_energia_da_tarefa()
     teste_reconciliacao_agendada()
     teste_alvos_bat()
     teste_copia_externa()

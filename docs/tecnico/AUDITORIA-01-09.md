@@ -235,18 +235,45 @@ três versões, porque a diferença entre elas é toda de método:
    — os dois no mesmo segundo, o que tem cara de execução atrasada no boot —, e
    **nenhum dos dois escreveu no log desde 27/08 03:00/03:30**. A prova
    independente são as próprias 9 revisões: venceram entre 30/08 e 01/09 e
-   **continuam no banco**. Uma limpeza que funcionasse as teria apagado em
-   qualquer das três janelas que já passaram.
+   **continuam no banco**.
+4. **Diagnóstico de 03/09 — e ele corrige a versão 3 em dois fatos.** A quarta
+   saída ("descobrir por que as tarefas param") foi executada, e o que se achou
+   não é uma causa, são **duas**, em camadas diferentes:
 
-**Consequência, e ela é pior do que "a limpeza vai apagar":** a última cópia
-automática do banco é de **27/08**. O desenho do M12 põe o backup às 03:00
-justamente para existir antes da limpeza das 03:30 — e hoje **nenhum dos dois
-roda**. Enquanto ficar assim, não há perda; no dia em que a limpeza voltar
-sozinha, a rede que existia para amparar a perda não estará lá.
+   - **O backup ESTÁ rodando, e a versão 3 errou ao dizer que não.** Há cópia
+     externa verificada de **02/09** em `D:\backups-revvo`
+     (`scorm_review.db.auto-20260902-133300`), e o `backup.log` registra
+     execuções em 16/08, 21/08, 27/08 e **02/09**. A afirmação *"a última cópia
+     automática é de 27/08"* era **falsa**, e falsa para o lado alarmante.
+   - **Mas a periodicidade é a doença, não a saúde:** quatro execuções em
+     dezoito dias, duas delas fora do horário (06:00 e 13:33). A causa está no
+     Agendador: `schtasks /Create` não tem flag de energia, então as tarefas
+     nasceram com `DisallowStartIfOnBatteries` e `StopIfGoingOnBatteries`
+     **ligados**. Esta é máquina de bateria — às 03:00 o Windows **recusa** a
+     tarefa, com o código `0x800710E0` (*"o operador ou administrador recusou a
+     solicitação"*), que não menciona bateria e por isso não leva ninguém a
+     procurar ali. Sem `StartWhenAvailable`, a execução perdida também não é
+     recuperada depois. **Corrigido em 03/09** nas duas tarefas existentes e no
+     `scripts/agendar.py`, para que as próximas nasçam certas; duas mutações
+     acusadas, incluindo o elo (`main` chamar o ajuste).
+   - **A limpeza é outro defeito, e é mais sério:** ela roda e **quebra**, com
+     `sqlite3.OperationalError: no such column: revisoes_scorm.visual_json`. A
+     coluna vem de `ce26106a03a9`, uma das seis migrações pendentes. É o cenário
+     que a §5b previu por escrito — *"quebraria no meio de uma revisão já paga,
+     com `no such column`"* — acontecendo de verdade, num script agendado.
+   - **Achado de lado:** a terceira tarefa, a do reconciliador (M6, de 15 em 15
+     min), **nunca foi criada** nesta máquina. Existem duas das três.
 
-As três saídas para as 9 continuam (exportar, isentar zerando
-`data_expiracao`, ou aceitar por escrito), e antes delas vem uma quarta que não
-existia no enunciado: **descobrir por que as duas tarefas param de rodar**.
+**A consequência que muda a ordem de trabalho.** As 9 revisões expiradas não
+sobreviveram por proteção: sobreviveram porque a limpeza está quebrada. **No dia
+em que o banco for migrado, a limpeza volta a funcionar e as apaga na primeira
+execução** — inclusive #37 (206 apontamentos), #40 (105) e #39 (40). Portanto a
+decisão sobre elas (exportar, isentar zerando `data_expiracao`, ou aceitar por
+escrito) **precisa ser tomada antes do `alembic upgrade head`**, e não depois.
+
+A lição de método: **tarefa agendada não é tarefa executada.** O `verificar.py`
+§11 relatava as duas como presentes e prontas, e elas estavam — o que não
+acontecia era a execução, e a verificação não olhava para lá.
 
 ---
 

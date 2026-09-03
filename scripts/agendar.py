@@ -106,6 +106,42 @@ def comandos(limpeza_aplicar: bool = False,
     return resultado
 
 
+def ajuste_de_energia(nome: str) -> list[str]:
+    """
+    O comando que desfaz os padroes de ENERGIA do Agendador, para uma tarefa.
+
+    `schtasks /Create` nao tem flag para condicao de energia, entao a tarefa
+    nasce com os padroes do Windows: `DisallowStartIfOnBatteries` e
+    `StopIfGoingOnBatteries` LIGADOS. Num desktop isso nunca aparece; num
+    laptop significa que a tarefa das 03:00 e RECUSADA toda vez que a maquina
+    estiver na bateria — e o codigo devolvido e `0x800710E0` ("o operador ou
+    administrador recusou a solicitacao"), que nao menciona bateria em lugar
+    nenhum e por isso nao leva ninguem a procurar ali.
+
+    Medido nesta maquina em 2026-09-03: o backup rodou em 16/08, 21/08, 27/08
+    e 02/09 — quatro execucoes em dezoito dias, exatamente as vezes em que a
+    maquina estava na tomada, e duas delas fora do horario (06:00 e 13:33)
+    porque foram execucoes atrasadas no boot. O `verificar.py` §11 relatava a
+    tarefa como presente e pronta, e ela estava: o que nao acontecia era a
+    EXECUCAO. Tarefa agendada nao e tarefa executada.
+
+    `StartWhenAvailable` fecha a outra metade: sem ele a execucao perdida nao
+    e recuperada quando a maquina volta, e um dia sem backup vira um buraco
+    permanente na serie em vez de um atraso.
+
+    Devolve o comando em vez de executa-lo, pela mesma razao de `comandos()`:
+    da para travar a CONSTRUCAO em teste sem tocar o Agendador de verdade.
+    """
+    script = (
+        f"$t = Get-ScheduledTask -TaskName '{nome}'; "
+        "$t.Settings.DisallowStartIfOnBatteries = $false; "
+        "$t.Settings.StopIfGoingOnBatteries = $false; "
+        "$t.Settings.StartWhenAvailable = $true; "
+        "Set-ScheduledTask -InputObject $t | Out-Null"
+    )
+    return ["powershell", "-NonInteractive", "-Command", script]
+
+
 def estado_atual() -> dict[str, str]:
     """O que o Agendador diz de cada tarefa (ou por que nao disse)."""
     estados: dict[str, str] = {}
@@ -254,6 +290,19 @@ def main(argv=None) -> int:
         nome = cmd[cmd.index("/TN") + 1]
         if saida.returncode == 0:
             print(f"\n  [OK] {nome}")
+            # Criar nao basta: sem este ajuste a tarefa nasce recusando rodar
+            # na bateria, que num laptop e a maior parte das madrugadas.
+            energia = subprocess.run(ajuste_de_energia(nome),
+                                     capture_output=True, text=True,
+                                     timeout=60)
+            if energia.returncode == 0:
+                print("       energia: roda na bateria e recupera execucao "
+                      "perdida")
+            else:
+                falhas += 1
+                motivo = (energia.stderr or energia.stdout).strip()[:200]
+                print(f"       [FALHA] ajuste de energia: {motivo}")
+                print("       (a tarefa existe, mas sera RECUSADA na bateria)")
         else:
             falhas += 1
             print(f"\n  [FALHA] {nome}: {(saida.stderr or saida.stdout).strip()[:200]}")

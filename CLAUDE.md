@@ -188,6 +188,29 @@ Continuam na fila: **EST-3** (streaming de verdade no baixador + DNS
 rebinding), **EST-4** (o corpus da extracao segue descartado) e **B1**
 (passlib/bcrypt, que exige mexer em dependencia).
 
+**03/09 — o agendamento tinha DUAS causas, e uma afirmacao minha de 02/09 era
+falsa.** O backup **esta** rodando: ha copia externa verificada de 02/09 em
+`D:\backups-revvo`, e o log registra 16/08, 21/08, 27/08 e 02/09 — a frase
+*"a ultima copia automatica e de 27/08"* era falsa, e falsa para o lado
+alarmante. O que e doente e a PERIODICIDADE: quatro execucoes em dezoito dias,
+duas fora do horario. Causa: `schtasks /Create` nao tem flag de energia, entao
+as tarefas nasceram com `DisallowStartIfOnBatteries` ligado — nesta maquina de
+bateria o Windows RECUSA a tarefa das 03:00, devolvendo `0x800710E0` (*"o
+operador ou administrador recusou a solicitacao"*), frase que nao menciona
+bateria e por isso nao leva ninguem a procurar ali. Corrigido nas duas tarefas
+e no `scripts/agendar.py` (mais `StartWhenAvailable`, senao a execucao perdida
+nunca e recuperada); 2 mutacoes, 2 acusadas, uma delas o ELO — sem ela a funcao
+existiria correta e o `main` nunca a chamaria. **A limpeza e outro defeito e e
+pior:** ela roda e QUEBRA com `no such column: revisoes_scorm.visual_json`
+(coluna de `ce26106a03a9`, uma das seis migracoes pendentes) — o cenario que a
+§5b previu por escrito, acontecendo num script agendado. **E isso muda a ordem
+de trabalho:** as 9 revisoes expiradas nao sobreviveram por protecao, e sim
+porque a limpeza esta quebrada; migrar o banco a destrava e ela as apaga na
+primeira execucao, entao a decisao sobre elas vem ANTES do `upgrade head`.
+Achado de lado: a tarefa do reconciliador (M6) **nunca foi criada** aqui —
+existem duas das tres. A licao: **tarefa agendada nao e tarefa executada**, e a
+§11 do `verificar.py` conferia a existencia, que nao e a mesma pergunta.
+
 Numeros: `testar_auth` 111 -> **128**, `testar_admin` 212 -> **227**,
 `testar_e2e` 233 -> **259**, `testar_ambiente` 35 -> **75**, `testar_baixador`
 37 -> **66**, `testar_cobertura` 58 -> **85**, `testar_custos` 72 -> **80**,
