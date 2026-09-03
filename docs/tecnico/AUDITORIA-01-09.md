@@ -27,13 +27,14 @@ provedores falsos.
 | **Bloqueadores de uso (C)** | 1 | 1 | 0 |
 | **P0 — corrompe ou mente sobre o resultado** | 5 | 5 | 0 |
 | **P1 — limite ausente ou tardio** | 4 | 4 | 0 |
-| **A — achados de comportamento** | 6 | 5 | **1** |
+| **A — achados de comportamento** | 6 | 6 | 0 |
 | **M — manutenção e operação** | 9 | 8 | **1** |
 | **EST — estruturais** | 4 | 3 | **1** |
 | **Do responsável** (decisão, credencial, infra) | 5 | 0 | **5** |
-| **Total** | **34** | **26** | **8** |
+| **Total** | **34** | **27** | **7** |
 
-Dos 8 abertos, **5 são do responsável** e 3 são técnicos com motivo escrito.
+Dos 7 abertos, **5 são do responsável** e 2 são técnicos com motivo escrito
+(M9 e EST-4). O A5 fechou em 03/09 — ver abaixo.
 
 ---
 
@@ -110,7 +111,7 @@ omitido. Fechado em seguida.
 |---|---|---|
 | **A1** | 6 cópias de `.env` em `backups/` com `SECRET_KEY`, Anthropic e Gemini **vigentes** | ⛔ **do responsável** |
 | **A3** | `=` no começo de uma sugestão virava **fórmula** no XLSX | ✅ célula forçada a texto |
-| **A5** | `RESUMO-E-CUSTOS` dizia "gasta uma vez por revisão" depois da revisão dupla | ✅ `.md` e `.html`; **o `.pdf` não foi regerado** |
+| **A5** | `RESUMO-E-CUSTOS` dizia "gasta uma vez por revisão" depois da revisão dupla | ✅ **fechado em 03/09** — `.md`, `.html` e o `.pdf` regerado e conferido |
 | **A6** | O teto de gasto era **cego a preço e a modelo** | ✅ perfil em token, preço da tabela |
 | **A10** | O reconciliador do M15 sem gatilho próprio | ✅ virou o M6 |
 | **A11Y-1** | O painel de Cadastro rolava de lado a 320 px (448 px medidos) | ✅ fechado e **travado por asserção** |
@@ -141,7 +142,7 @@ procedimento — só rotacionar faz o problema voltar no backup seguinte.
 | **M3** | `CONFIA_EM_PROXY` não era condição de boot fora de dev | ✅ (a variável no servidor é do responsável) |
 | **M4** | O lease do P0.5 não cobria a **aplicação** | ✅ |
 | **M5** | A limpeza apagava revisão em voo | ✅ adia e conta |
-| **M6** | O reconciliador sem gatilho | ✅ agendado de 15 em 15 min, em modo relatório |
+| **M6** | O reconciliador sem gatilho | ✅ de 15 em 15 min — **a tarefa só foi criada nesta máquina em 03/09**, em modo real por decisão do responsável |
 | **M8** | 3 pisos de cobertura por módulo para 10; global 75% → 80% | ✅ |
 | **M9** | `requirements.lock` sem `psycopg` | 🟡 **parcial** — perigo fechado, regeneração pendente |
 | **TST-6** | Ações da CI em Node 20, que a GitHub está aposentando | ✅ subidas para v7 |

@@ -207,8 +207,19 @@ pior:** ela roda e QUEBRA com `no such column: revisoes_scorm.visual_json`
 de trabalho:** as 9 revisoes expiradas nao sobreviveram por protecao, e sim
 porque a limpeza esta quebrada; migrar o banco a destrava e ela as apaga na
 primeira execucao, entao a decisao sobre elas vem ANTES do `upgrade head`.
-Achado de lado: a tarefa do reconciliador (M6) **nunca foi criada** aqui —
-existem duas das tres. A licao: **tarefa agendada nao e tarefa executada**, e a
+A tarefa do reconciliador (M6) **nunca havia sido criada** aqui — existiam
+duas das tres; criada em 03/09 em modo REAL, com `--limpeza-aplicar` junto
+porque `schtasks /F` recria as tres e `--aplicar` sozinho devolveria a
+limpeza ao modo relatorio, desligando em silencio o modo apaga autorizado
+em 16/08. **E o A5 fechou junto:** o `RESUMO-E-CUSTOS.pdf` — o material que
+SAI da casa — estava de 05/08 e dizia *"o passo 4 gasta uma vez por
+revisao"*, metade do custo real desde a revisao dupla de 28/08; regerado e
+conferido por extracao de texto, com o contraste provado (o antigo nao tem
+`3/15`, `dupla` nem `duas passadas`; o novo tem os tres). **E os "dois PDFs
+sujos" que apareciam no `git status` desde 28/08 tem explicacao:** regerar
+o `COMPARATIVO` e o `PEDIDO-INFRA-KINDER` produz bytes diferentes com TEXTO
+IDENTICO (mesmo sha do texto extraido) — e churn de timestamp interno, nao
+conteudo, e por isso os dois foram RESTAURADOS em vez de commitados. A licao: **tarefa agendada nao e tarefa executada**, e a
 §11 do `verificar.py` conferia a existencia, que nao e a mesma pergunta.
 
 Numeros: `testar_auth` 111 -> **128**, `testar_admin` 212 -> **227**,
