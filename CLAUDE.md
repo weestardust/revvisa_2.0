@@ -29,6 +29,88 @@ link chegou a ser escrita**.
 
 Decisões e medições de cada fase em `docs/requisitos/REQUISITOS-v2.0.md`.
 
+## O servidor existe, o acesso funciona — e o que esta no ar e o `master` (✅ 2026-09-04)
+
+O Kinder liberou SSH e a senha do sistema, e a rodada foi **conferir entrando**
+em vez de ler a mensagem. **Zero IA paga, zero segredo lido, zero escrita na
+VM** (so os arquivos deste registro). Decisoes na
+[v4.9](docs/requisitos/REQUISITOS-v4.9.md); o runbook, a ordem de subir e a
+matriz de acesso em
+[ESTADO-DO-SERVIDOR-04-09.md](docs/tecnico/ESTADO-DO-SERVIDOR-04-09.md).
+
+**Funciona, as duas metades.** Entrei na VM pelo tunel IAP como `igor`
+(`google-sudoers`), com `revvo-api` e `revvo-worker` `active`; Caddy termina TLS
+e o uvicorn sobe com `--proxy-headers --forwarded-allow-ips=127.0.0.1`, entao o
+rate limit do login ve o IP real. `/health` 200 e `/ready` verde nas tres
+dependencias; `/docs` e `/openapi.json` dao 404 (`APP_ENV=homolog`, M19 ativo).
+As contas confirmam a explicacao dele: `igor@revvo.com.br` **inativa**,
+`igor.magalhaes@revvo.com.br` **ativa e AdminGlobal**, 11 respostas 401 e
+**nenhuma 429** no log. A senha veio em separado e **nao foi testada** — as
+tentativas de adivinhacao gastariam o orcamento de rate limit dele.
+
+**Duas correcoes nas instrucoes dele:** `~/.ssh/id_ed25519` **nao existe** aqui
+(a chave registrada e a `~/.ssh/gcp_ed25519`, conferida contra o metadata), e a
+chave esta no metadata do **PROJETO**, nao da instancia — um grau mais largo que
+o descrito, porque vale para toda VM daquele projeto, inclusive as futuras.
+
+**O achado que muda a leitura do resto: o que esta no ar e `master` @ `e265bd1`,
+28 commits atras do `rc-31-08`.** Provado por tres caminhos — sha256 do `app.js`
+e do `index.html` **servidos** batendo byte a byte com `master`, `git rev-parse
+HEAD` na VM, e o head do banco igual ao head do codigo no ar (`2f9513b8ad2c`).
+**A pista veio por AUSENCIA:** o `/ready` respondeu sem o campo `esquema`, e o
+`prontidao.py` do `rc-31-08` poe esse campo no corpo sempre — num sistema que
+declara o que verificou, o campo que nao veio identifica a versao, e foi mais
+rapido que perguntar. Consequencias: **o `alembic upgrade head` que ele
+prescreveu e no-op** (banco e codigo no mesmo head, e as seis migracoes so ficam
+pendentes quando o deploy virar `rc-31-08` — a branch ja esta fetchada na VM);
+**nao esta no ar** nada do release candidate nem da auditoria de 01/09 (P0.5,
+P0.1, P0.2, P0.4, A6, A3, EST-1, EST-2, P1.3, M5, M1, M3); e **a revisao dupla
+ESTA no ar**, porque `2f9513b8ad2c` e a migracao `passadas_json` e
+`IA_PASSADAS_TEXTO` ausente = 2 pela assimetria do MOD-1 — o sistema publicado
+ja cobra o dobro por revisao.
+
+**E o deploy do `rc-31-08` NAO SOBE como o `.env` esta.** O M3 fez
+`CONFIA_EM_PROXY` condicao de boot fora de dev (ausencia recusa,
+`app/core/ambiente.py:268`) e ela nao esta definida. Trocar a branch e
+reiniciar derruba o que hoje funciona, e a recusa esta correta. Segunda vez que
+uma guarda escrita para proteger producao viraria a interrupcao da estreia se
+ninguem a lesse antes — a primeira foi a §5b prevendo a limpeza quebrando por
+migracao pendente, que aconteceu em 03/09.
+
+**Dois achados fora da mensagem dele:** **nada esta agendado na VM** (nenhum
+timer nem cron para limpeza, backup ou reconciliador — so o `dpkg-db-backup` do
+Debian), e com `RETENCAO_RELATORIO_HORAS=24` quem cumpre a retencao e o
+`limpeza.py`, que nao roda: a promessa de 24 h esta **escrita e nao executada**
+(latente em 04/09, porque `uploads` esta vazio). E o **`IA_PRECOS_USD` do
+servidor ainda esta em 2/10** — 33% abaixo do real desde 01/09, composto com a
+revisao dupla. Duas coisas nasceram **certas** lá e vale registrar: a
+persistencia do Redis esta ligada (`aof_enabled:1`) e o IP externo e
+**reservado**, entao reboot nao troca a URL nem o certificado.
+
+**O banco divergiu da decisao da §6:** e **PostgreSQL 16 na propria VM**, nao
+Cloud SQL. Ninguem errou — foi escolha de provisionamento que ninguem
+registrou. O que ela troca e o backup: **nao existe nenhum** (`/var/backups` tem
+so o `alternatives.tar` do Debian, sem dump e sem tarefa que produza um).
+
+**A matriz de acesso, medida por `testIamPermissions` e nao suposta: soberano
+dentro da VM, somente leitura no GCP.** De vinte permissoes testadas, **uma**
+concedida (`compute.instances.get`). Tudo que o proximo passo exige acontece
+dentro da VM com `sudo`; o que exige o Kinder e chave no metadata, snapshot de
+disco, firewall, **ler a politica de IAM** (ou seja, nao da para auditar quem
+tem acesso), habilitar API e o faturamento (conta pessoal dele). No GitHub:
+`push` sim, `admin` nao. E **o projeto nao pertence a organizacao nenhuma**
+(`parent` vazio), o que confirma o diagnostico dele sobre o OS Login palavra por
+palavra.
+
+**A inversao que responde "dependemos dele?":** o acesso do responsavel e
+revogavel pelo Kinder em **tres** pontos (metadata, firewall, IAM) e ele nao
+pode restaurar nenhum; o acesso do Kinder **nao** e revogavel pelo responsavel —
+`felipekinder` esta em `google-sudoers` e o `google-guest-agent` (`active`,
+`enabled`) **reescreve** o `authorized_keys` a partir do metadata, onde a conta
+nao escreve. Os dois tem root na maquina que vai guardar material de cliente e
+so um pode desligar o outro. **"Acesso liberado" nao e "acesso soberano"**, e a
+saida e a que ele mesmo ofereceu: mover o projeto para a organizacao da Revvo.
+
 ## A auditoria de 01/09 e as duas rodadas que sairam dela (✅ 2026-09-01)
 
 Auditoria completa pedida pelo responsavel **sem tocar em nada** (`git status`
@@ -184,6 +266,12 @@ migracoes pendentes** no banco real — as tres do release de 31/08 mais as
 tres deste ciclo (`7c4e1b98d5a2`, `3b9f0c15ae47`, `4e2a71c3f905`);
 procedimento na §5b do `PEDIDO-DE-INFRAESTRUTURA`;
 `CONFIA_EM_PROXY` no `.env` do servidor; e levar `rc-31-08` para `master`.
+**Atualizacao de 04/09, medida no servidor** (ver a secao do topo): as seis
+migracoes **nao** estao pendentes na VM — banco e codigo estao os dois em
+`2f9513b8ad2c`, porque **o que esta publicado e o `master`**; elas passam a ser
+pendentes no momento do deploy do `rc-31-08`. O `CONFIA_EM_PROXY` continua
+ausente no `.env` do servidor, e agora com consequencia dura: **o boot do
+`rc-31-08` sera RECUSADO** enquanto ela nao for definida.
 Continuam na fila: **EST-3** (streaming de verdade no baixador + DNS
 rebinding), **EST-4** (o corpus da extracao segue descartado) e **B1**
 (passlib/bcrypt, que exige mexer em dependencia).
@@ -3120,7 +3208,13 @@ documento dizendo para que serve e para quem.
   igual na raiz); **não foram consolidados num só de propósito** — o valor deles é serem
   imutáveis e datados, e juntar tudo daria 3.000 linhas sem a cronologia, que é a parte
   útil quando alguém pergunta "por que isso é assim?".
-  A **v4.8 é a vigente** (2026-09-01): a auditoria completa de 01/09 e as duas
+  A **v4.9 é a vigente** (2026-09-04): o acesso ao servidor conferido entrando —
+  funciona, e **o que está no ar é o `master`**, 28 commits atrás do
+  `rc-31-08`; o `upgrade head` prescrito é no-op, o deploy do `rc-31-08` é
+  recusado no boot sem `CONFIA_EM_PROXY`, não há backup do banco nem nada
+  agendado na VM, e a matriz de acesso medida é soberana dentro da VM e somente
+  leitura no GCP.
+  A v4.8 (2026-09-01): a auditoria completa de 01/09 e as duas
   rodadas de correção que saíram dela — quatro P0, o teto de gasto que era cego
   a preço e a modelo, a lista de cobertura divergindo da CI pela segunda vez, o
   lease estendido à aplicação, o reconciliador agendado e o **EST-1** (sessão

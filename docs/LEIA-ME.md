@@ -37,6 +37,7 @@ primeiro; os preços conferidos na fonte e o modelo de cobrança, no segundo.
 | Documento | Para quê |
 |---|---|
 | [PLANO-EVOLUCAO.md](tecnico/PLANO-EVOLUCAO.md) | **Plano de ataque vigente.** Itens por dimensão da auditoria, com critério de aceite. Item sem critério de aceite não entra |
+| [ESTADO-DO-SERVIDOR-04-09.md](tecnico/ESTADO-DO-SERVIDOR-04-09.md) | **O servidor, medido de dentro em 2026-09-04.** Como entrar (a chave certa é a `gcp_ed25519`), o que está publicado (**`master`, 28 commits atrás do `rc-31-08`**), a **ordem** de subir o `rc-31-08` sem derrubar o serviço — `CONFIA_EM_PROXY` primeiro, senão o M3 recusa o boot — e a **matriz de acesso medida**: soberano dentro da VM, somente leitura no GCP. Traz os quatro riscos abertos, com a falta de backup do banco em primeiro lugar |
 | [AUDITORIA-01-09.md](tecnico/AUDITORIA-01-09.md) | **A auditoria de 01/09 e o que aconteceu com cada achado** depois das três rodadas de correção: 34 achados, 26 fechados, 8 abertos — e **5 dos 8 dependem do responsável**. Traz também as nove mutações que passaram verdes, que é a parte que se aproveita na próxima rodada. |
 | [AUDITORIA-TECNICA.md](tecnico/AUDITORIA-TECNICA.md) | Achados de segurança e qualidade, por severidade, com o método de medição e a declaração de conflito de interesse |
 | [PLANO-DE-PRODUCAO.md](tecnico/PLANO-DE-PRODUCAO.md) | **O que falta para sair da máquina do responsável.** Homologação e produção em etapas, com o que é bloqueador e o que é desejável |
