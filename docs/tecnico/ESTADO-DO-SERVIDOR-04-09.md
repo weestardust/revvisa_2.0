@@ -91,6 +91,62 @@ retenção de 24 h; sem ela a promessa está escrita e não executada. Vale a re
 do M12: **nasce em modo relatório**, e o modo que apaga é decisão explícita
 depois de ler o relatório.
 
+## 3b. O lançamento de 09/09 e o que falta (definido em 2026-09-04)
+
+A data foi movida para **quarta, 2026-09-09, de manhã**. De 04/09 (sexta)
+sobram sexta, segunda e terça — e o pedido ao Kinder da §4 foi enviado nesse
+dia, sem resposta ainda.
+
+**O acesso deixou de ser bloqueio.** Verificado em 2026-09-04, ponta a ponta:
+`git push` alimenta os dois espelhos, **a VM busca o código sozinha** (ela
+buscou o commit `9dffe10` ao vivo, com a chave `/opt/revvo/.ssh/id_ed25519`),
+o `sudo` é irrestrito, o PyPI responde para dependência nova, e a tela servida
+chama `/api/v1/admin/usuarios|clientes|projetos` com a conta AdminGlobal — ou
+seja, **criar login, cliente e projeto não depende de ninguém**.
+
+O que falta não é acesso; é a lista abaixo, conferida contra a §3 do
+[piloto](../produto/PILOTO-CONTROLADO-31-08.md).
+
+| §3 do piloto | Passo | Estado em 2026-09-04 |
+|---|---|---|
+| 1 | HTTPS ligado | ✅ Caddy, HSTS emitido |
+| 2 | Postgres e Redis persistente | ✅ PG16 na VM, `aof_enabled:1` |
+| 3 | `alembic upgrade head` uma vez | ⬜ vem com o deploy do `rc-31-08` |
+| 4 | Variáveis da §4 do pedido de infraestrutura | 🟡 `APP_ENV` e retenção ok; **`CONFIA_EM_PROXY` ausente** (recusa o boot), `IA_PRECOS_USD` em 2/10, `BACKUP_DIR_EXTERNO` ausente |
+| 5 | Primeiro admin sem o semeador | ✅ `igor.magalhaes@revvo.com.br`, AdminGlobal, `igor@revvo.com.br` inativa |
+| 6 | Cliente e projeto reais **antes** da 1ª revisão | ⬜ é a lição do Santander |
+| 7 | `/api/v1/capacidades` com entrada por URL **desligada** | ⬜ **não verificado** — exige sessão logada, e a senha não está nesta sessão |
+| 8 | Pior caso por revisão no painel de custos | ⬜ depende de corrigir o preço primeiro |
+
+**Ordem acordada com o responsável em 2026-09-04:**
+
+*Sexta (04/09), ~1 h:* (1) `pg_dump` e **baixar o dump para fora da VM**;
+(2) `CONFIA_EM_PROXY=1` → deploy do `rc-31-08` → `alembic upgrade head` →
+restart → conferir que o `/ready` passou a trazer `esquema: ok`;
+(3) `IA_PRECOS_USD` para 3/15 e conferir o pior caso no painel;
+(4) agendar limpeza (modo relatório), backup e reconciliador.
+
+*Segunda (07/09):* (5) cadastrar cliente e projeto reais; (6) **uma revisão
+real e paga na VM**, do upload ao download do pacote, conferida à mão;
+(7) o passo 7 da tabela.
+
+*Terça (08/09):* (8) criar as contas nomeadas, uma a uma; (9) seguir a §5 do
+piloto (o que olhar todo dia da primeira semana).
+
+**O item que exige autorização e não pode ser antecipado:** a revisão paga do
+passo 6. Os 18 commits do `rc-31-08` que tocam código **nunca rodaram com IA
+real** — inclusive a fusão de runs do `ooxml.py`, que reescreve o arquivo do
+cliente, e o lease do P0.5. Custo estimado ~US$ 1 a 2 numa revisão de texto
+dupla. Sem ela, 09/09 é a estreia **e** o primeiro teste ao mesmo tempo.
+
+**Não estará pronto, e é decisão do responsável:** não existe guia do revisor,
+e não existe "trocar a própria senha" — a redefinição é só pelo Admin.
+
+**Cuidado que não é do servidor:** não migrar o banco **local** de
+desenvolvimento antes de decidir sobre as 9 revisões expiradas. A limpeza de lá
+está quebrada por migração pendente desde 03/09, e é só isso que está
+preservando as baselines de medição.
+
 ## 4. Matriz de acesso (medida via `testIamPermissions`)
 
 **Dentro da VM: soberano.** `sudo` sem senha. Tudo da §3 acontece aqui, sem

@@ -102,6 +102,30 @@ tem acesso), habilitar API e o faturamento (conta pessoal dele). No GitHub:
 (`parent` vazio), o que confirma o diagnostico dele sobre o OS Login palavra por
 palavra.
 
+**O acesso NAO e bloqueio para produzir, e isso foi testado ponta a ponta** (a
+pergunta do responsavel: *"consigo construir ou atualizar o projeto e ja vai pro
+ar? Criar logins?"*). Sim, sozinho: o `git push` alimenta os dois espelhos, **a
+VM busca o codigo por conta propria** (ela buscou o commit `9dffe10` ao vivo,
+com a chave `/opt/revvo/.ssh/id_ed25519` — o home do `revvo` e `/opt/revvo`, nao
+`/home/revvo`), o `sudo` e irrestrito, o PyPI responde para dependencia nova, e
+a tela servida chama `/api/v1/admin/usuarios|clientes|projetos` com a conta
+AdminGlobal. **Nao existe script de deploy** — o ciclo e manual e esta no
+runbook. O que falta nao e acesso: e que **no ar esta o codigo velho**, nao ha
+backup em nenhuma camada (nem Cloud SQL, nem agenda de snapshot, nem snapshot
+criado) e **nunca rodou uma revisao real naquela maquina**.
+
+**Data de lancamento movida para quarta, 09/09 de manha** (decisao do
+responsavel em 04/09). A ordem acordada, o estado de cada passo da §3 do piloto
+e o item que exigia autorizacao em 04/09 (a **revisao paga na VM** — os 18 commits
+que tocam codigo nunca viram IA real, inclusive a fusao de runs que reescreve o
+arquivo do cliente) estao na §3b do
+[ESTADO-DO-SERVIDOR-04-09.md](docs/tecnico/ESTADO-DO-SERVIDOR-04-09.md).
+**O pedido ao Kinder foi enviado em 04/09** (backup/snapshot, `roles/owner` ou
+`instanceAdmin`+`securityReviewer`, a migracao para a organizacao, e dois
+combinados operacionais); sem resposta ainda. **O deploy do `rc-31-08` NAO foi
+feito nesta sessao, de proposito:** e mudanca em producao e o responsavel saiu
+para outra sessao.
+
 **A inversao que responde "dependemos dele?":** o acesso do responsavel e
 revogavel pelo Kinder em **tres** pontos (metadata, firewall, IAM) e ele nao
 pode restaurar nenhum; o acesso do Kinder **nao** e revogavel pelo responsavel —
