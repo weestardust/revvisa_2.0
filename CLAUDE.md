@@ -29,7 +29,48 @@ link chegou a ser escrita**.
 
 Decisões e medições de cada fase em `docs/requisitos/REQUISITOS-v2.0.md`.
 
-## O servidor existe, o acesso funciona — e o que esta no ar e o `master` (✅ 2026-09-04)
+## O `rc-31-08` subiu, e o `/ready` provou (✅ 2026-09-06)
+
+Deploy feito em **domingo, 06/09**, tres dias antes do lancamento de 09/09. A
+ordem seguida e o resultado de cada passo estao no
+[PLANO-LANCAMENTO-09-09.md](docs/tecnico/PLANO-LANCAMENTO-09-09.md).
+
+**O momento foi escolhido por medicao, nao por pressa:** o banco tinha **0
+revisoes, 0 apontamentos e 2 usuarios**, entao o raio de dano era nulo — e esse
+numero so cresce. Antes de tocar em qualquer coisa saiu um `pg_dump`
+**conferido** (15 tabelas, `alembic_version=2f9513b8ad2c` gravada dentro) em
+**tres lugares**: VM, `backups/` e `D:\backups-revvo`. O rollback do banco e
+esse dump, nao o `alembic downgrade` — as seis migracoes tem `downgrade`
+escrito, mas so tres foram exercitadas contra PostgreSQL real.
+
+**Dois pre-voos evitaram surpresa:** o `requirements.txt` **nao mudou** entre as
+duas branches (so o `.lock` ganhou as linhas do `psycopg`), entao nao havia
+`pip install` no caminho; e a validacao do M19 foi rodada **A SECO** depois do
+`checkout` e antes do `restart` — ela respondeu "o boot seria aceito", o que
+converteu a duvida cara (descobrir com o servico fora do ar) em uma checagem de
+segundos. As duas recusas de boot que dependiam de configuracao estavam
+cobertas: `configuracoes_ia` aponta `claude-sonnet-5` nos tres tipos, e o modelo
+**tem** preco.
+
+**O que mudou no `.env` da VM:** `CONFIA_EM_PROXY=1` (o M3 recusaria o boot sem
+ela) e `IA_PRECOS_USD` com o sonnet em **3/15**, corrigindo os 33% a menos que o
+teto do OPS-1 vinha contando desde 01/09. Cache derivado em 0,3 / 3,75.
+
+**A prova de que a versao trocou e o campo que ANTES faltava:** o `/ready`
+passou a responder `{"pronto":true,"banco":"ok","redis":"ok","worker":"ok",
+"esquema":"ok"}`. A ausencia do `esquema` identificou o `master` em 04/09; a
+presenca dele com `ok` prova as duas metades de uma vez — codigo do `rc-31-08` e
+banco na migracao dele. O sha256 do `app.js` **servido** passou a bater com
+`rc-31-08` e deixou de bater com `master`.
+
+**Fica pendente e depende do responsavel:** a Fase 2 (smoke test do §13 —
+`/api/v1/capacidades` com `entrada_url` desligada, login, e o `.srt` de duas
+linhas que e a **primeira chamada paga** e custa centavos), a Fase 3 (revisao
+real de curso, ~US$ 1 a 2, com conferencia a mao do arquivo entregue) e a
+Fase 4 (agendamentos, contas nomeadas). **O `master` continua sem uma linha
+deste ciclo** — levar um ao outro segue em aberto.
+
+## O servidor existe, o acesso funciona — e ate 06/09 o que estava no ar era o `master` (✅ 2026-09-04)
 
 O Kinder liberou SSH e a senha do sistema, e a rodada foi **conferir entrando**
 em vez de ler a mensagem. **Zero IA paga, zero segredo lido, zero escrita na

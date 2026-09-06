@@ -1,0 +1,113 @@
+# Plano de lançamento — quarta, 2026-09-09 de manhã
+
+> **Estado em 2026-09-06 (domingo): Fases 0 e 1 CONCLUÍDAS — o `rc-31-08` está
+> no ar.** Provado por três caminhos: o `/ready` passou a responder
+> `{"pronto":true,"banco":"ok","redis":"ok","worker":"ok","esquema":"ok"}` (o
+> campo `esquema` só existe no `rc-31-08`, e `ok` prova que o banco está na
+> migração do código), o sha256 do `app.js` **servido** passou a bater com
+> `rc-31-08`, e o boot foi aceito pelo M19. Restam as Fases 2, 3 e 4, todas
+> dependentes do responsável. **Faltam 3 dias.**
+>
+> Registro do que foi feito: dump conferido em três lugares (VM, `backups/`,
+> `D:\backups-revvo`) com `alembic_version=2f9513b8ad2c` dentro; raio de dano
+> medido antes de subir (**0 revisões, 0 apontamentos, 2 usuários**);
+> `CONFIA_EM_PROXY=1` e `IA_PRECOS_USD` em 3/15 no `.env`; `checkout` para
+> `147f53d`; **validação a seco aprovada antes do restart**; `alembic upgrade
+> head` e `restart` executados pelo responsável (o passo bloqueado para
+> automação, por ser migração em produção).
+
+Plano de execução escrito em 2026-09-04. O estado medido do servidor e a matriz
+de acesso estão no [ESTADO-DO-SERVIDOR-04-09.md](ESTADO-DO-SERVIDOR-04-09.md);
+o smoke test e o rollback vêm da §13 e da §12 do
+[relatório do release candidate](RELATORIO-RELEASE-CANDIDATE-31-08.md); quem
+entra e o que olhar todo dia, da §4 e §5 do
+[piloto](../produto/PILOTO-CONTROLADO-31-08.md).
+
+## O princípio
+
+**Falhar cedo e barato, e deixar o irreversível para depois de existir volta.**
+Daí a ordem: reversibilidade primeiro, deploy depois, prova por centavos antes
+da prova cara, e pessoas por último.
+
+Duas coisas tornam este deploy mais barato do que parece, e as duas foram
+medidas em 2026-09-04:
+
+- **O raio de dano é quase nulo agora.** A VM não tem revisão nenhuma e
+  `uploads` está vazio: ninguém perde trabalho se algo der errado hoje. Esse
+  número só cresce, então **hoje é o dia mais barato para subir**.
+- **`requirements.txt` não mudou** entre `master` e `rc-31-08` (só o
+  `.lock` ganhou as duas linhas do `psycopg`), então **não há `pip install` no
+  caminho** — uma classe inteira de falha de deploy não se aplica.
+
+## Fase 0 — comprar a reversibilidade
+
+| | Passo | Por quê |
+|---|---|---|
+| 0.1 | `pg_dump` do banco na VM | é o rollback de verdade |
+| 0.2 | **Baixar o dump para fora da VM** | dump que só existe no disco que pode morrer não é backup |
+| 0.3 | Guardar a **lista** de variáveis do `.env`, não os valores | copiar o `.env` cria mais uma cópia de segredo em texto puro — a família do I.2 e das 6 cópias ainda abertas em `backups/` |
+
+**Rollback, para não ser inventado na hora:** o código volta com
+`git checkout master` + `restart` (segundos, e `master` não recebeu uma linha
+deste ciclo). O banco é o caminho menos testado — as seis migrações **têm**
+`downgrade` escrito, e só três foram exercitadas contra PostgreSQL real —, então
+**quem desfaz o banco é o dump da Fase 0**, não o `alembic downgrade`.
+
+## Fase 1 — subir o `rc-31-08`
+
+| | Passo | Armadilha |
+|---|---|---|
+| 1.1 | `CONFIA_EM_PROXY=1` no `.env` | **antes** do restart: o M3 fez dela condição de boot fora de dev, e a ausência **recusa subir** |
+| 1.2 | `IA_PRECOS_USD` para 3/15 | o preço promocional venceu em 31/08; e o passo 1.4 valida contra este número |
+| 1.3 | `git checkout rc-31-08` | não afeta o processo em execução (o Python já carregou os módulos), **mas troca os estáticos servidos** — mantenha a janela curta |
+| 1.4 | **Validar a seco:** `ambiente.validar_startup()` sem reiniciar | o M19 recusa o boot por **modelo sem preço** e por **pior caso por revisão acima do teto** — descobrir isso com o serviço no ar é caro |
+| 1.5 | `alembic upgrade head` | uma vez só, sem tráfego |
+| 1.6 | `systemctl restart revvo-api revvo-worker` | |
+| 1.7 | `/ready` tem de passar a trazer **`esquema: ok`** | é a prova de que o banco está na migração do código |
+
+Se a API não voltar: `journalctl -u revvo-api -n 50` traz a lista **inteira** de
+problemas de uma vez — o M19 recusa com todos juntos, não um por vez.
+
+## Fase 2 — provar o encaixe por centavos (§13 do relatório)
+
+| | Passo | Quem |
+|---|---|---|
+| 2.1 | `/health`, `/ready` | automático |
+| 2.2 | **`/api/v1/capacidades` com `entrada_url` desligada** | exige sessão logada. **Se vier ligada, PARE** |
+| 2.3 | Login | responsável (a senha não está na sessão de trabalho) |
+| 2.4 | **`.srt` de duas linhas com um erro plantado** | responsável — **primeira chamada paga**, custa centavos e atravessa fila, worker e IA |
+| 2.5 | Aceitar o apontamento, gerar o pacote, **abrir o `.srt` baixado**: texto corrigido e **tempos idênticos** | responsável |
+
+O 2.4 é o momento em que os **18 commits do `rc-31-08` que tocam código veem IA
+real pela primeira vez**.
+
+## Fase 3 — provar no material real (autorização explícita)
+
+| | Passo |
+|---|---|
+| 3.1 | **Cadastrar cliente e projeto reais ANTES** — senão a revisão cai no "Cliente Demonstração", que foi o erro do Santander |
+| 3.2 | Uma revisão de curso de verdade (~US$ 1 a 2 em texto dupla) |
+| 3.3 | **Conferir à mão o arquivo entregue** — é a única forma de exercitar a fusão de runs do `ooxml.py`, que reescreve o arquivo do cliente |
+| 3.4 | Painel de custos: conferir o **pior caso por revisão** contra o teto |
+
+## Fase 4 — abrir
+
+| | Passo |
+|---|---|
+| 4.1 | Agendar limpeza (**modo relatório**), backup e reconciliador |
+| 4.2 | Contas nomeadas, uma a uma — sem conta compartilhada, que destrói a trilha |
+| 4.3 | Responsável nas primeiras revisões; revisores depois, **um por vez** (§4 do piloto) |
+| 4.4 | §5 do piloto: o que olhar todo dia da primeira semana |
+
+## O que NÃO fazer antes de quarta
+
+A11Y-1, EST-3, regenerar o `requirements.lock`, B1/passlib — nenhum muda o
+lançamento e cada um é uma chance de quebrar o que está verde. E **não migrar o
+banco local de desenvolvimento**: a limpeza de lá está quebrada por migração
+pendente desde 03/09, e é só isso que preserva as baselines de medição.
+
+## O que não estará pronto, e é decisão do responsável
+
+Não existe guia do revisor. Não existe "trocar a própria senha" — a redefinição
+é só pelo Admin. E o snapshot de disco depende do Kinder: o `pg_dump` da Fase 0
+cobre o banco, não a VM.

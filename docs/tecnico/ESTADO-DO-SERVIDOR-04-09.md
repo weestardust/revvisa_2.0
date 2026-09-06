@@ -36,8 +36,8 @@ use `sudo -u revvo git -C /opt/revvo/sistema-revisao ...`.
 | | |
 |---|---|
 | URL | `https://34-123-115-137.sslip.io` (IP **reservado** `revisao-ip` — reboot não troca) |
-| branch / commit | **`master` @ `e265bd1`** — 28 commits atrás do `rc-31-08` |
-| head do banco | `2f9513b8ad2c`, igual ao head do código no ar |
+| branch / commit | **`rc-31-08` @ `147f53d` desde 2026-09-06** (até 05/09 era `master` @ `e265bd1`) |
+| head do banco | **`4e2a71c3f905` desde 2026-09-06** (até 05/09, `2f9513b8ad2c`) |
 | `APP_ENV` | `homolog` (M19 ativo; `/docs` e `/openapi.json` dão 404) |
 | topologia | Caddy (TLS, 80/443) → uvicorn `127.0.0.1:8000` com `--proxy-headers --forwarded-allow-ips=127.0.0.1` |
 | banco | **PostgreSQL 16 na própria VM** (`127.0.0.1:5432`) — não é Cloud SQL |
@@ -47,7 +47,9 @@ use `sudo -u revvo git -C /opt/revvo/sistema-revisao ...`.
 
 **Como identificar a versão sem entrar:** `/ready` no `rc-31-08` traz o campo
 `esquema` no corpo *sempre*. Se a resposta vier só com `banco`/`redis`/`worker`,
-o código é anterior ao P0.3.
+o código é anterior ao P0.3. Foi assim que o `master` foi identificado em
+04/09 — e foi o aparecimento de `"esquema":"ok"` que confirmou o deploy em
+06/09.
 
 ## 3. A ordem de subir o `rc-31-08`
 
