@@ -132,10 +132,21 @@ no nível da função; falta o caminho ponta a ponta"*. Faltava o **E2E**, não 
 mecanismo — e a diferença importa, porque a versão errada fazia parecer que o
 revisor podia corromper o arquivo do cliente clicando em "Aceitar selecionados".
 
-**O que continua faltando** é só a cobertura ponta a ponta, e ela **custa zero**:
-o `testar_e2e` roda o worker em processo com dublê de IA. Plantar dois
-apontamentos aninhados, aceitar os dois e exigir "um aplicado, um devolvido com
-explicação, arquivo íntegro" fecha a lacuna sem gastar um centavo.
+**A lacuna do E2E foi FECHADA em 2026-09-06** — §14 do `testar_e2e`, 15
+verificações, custo zero: um dublê devolve dois achados aninhados (a palavra e a
+frase que a contém), o revisor aceita os dois, e o teste exige um aplicado, um
+recusado **com a explicação acionável**, o arquivo igual a **exatamente um** dos
+dois desfechos possíveis (nunca uma mistura), os tempos do `.srt` intactos, e a
+tela consumindo `resumo.motivos`. `testar_e2e` 259 → **274**.
+
+**A mutação ensinou mais que o teste verde.** Desligando
+`separar_sobrepostos`, as asserções sobre o **conteúdo continuaram verdes** — a
+ordenação de trás para frente e a verificação de divergência já protegem os
+bytes por conta própria. A única que ficou vermelha foi a da mensagem: o revisor
+receberia `Conteudo divergente em 97:148: esperado 'Damos concinuacao...'` em
+vez de *"escolha um dos dois e rejeite o outro"*. Ou seja: **a integridade do
+arquivo tem duas guardas independentes, e o que a separação acrescenta é a
+explicação** — exatamente o que a docstring do módulo afirmava, agora medido.
 
 ## Fase 3 — provar no material real (autorização explícita)
 

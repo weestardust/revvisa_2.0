@@ -93,8 +93,19 @@ certo: *"o `testar_aplicacao` §9 cobre ancora duplicada no nivel da funcao;
 falta o caminho ponta a ponta"*. Ou seja, faltava o E2E, nao o mecanismo — e a
 diferenca importa, porque a minha versao fazia parecer que o revisor podia
 corromper o arquivo do cliente clicando em "Aceitar selecionados", o que e
-falso. **O que continua faltando e so a cobertura ponta a ponta**, e ela custa
-zero (o `testar_e2e` roda o worker em processo com duble de IA).
+falso.
+
+**A lacuna do E2E foi FECHADA no mesmo dia** (§14 do `testar_e2e`, 15
+verificacoes, custo zero): duble devolve dois achados aninhados, o revisor
+aceita os dois, e o teste exige um aplicado, um recusado COM a explicacao
+acionavel, o arquivo igual a **exatamente um** dos dois desfechos (nunca uma
+mistura), os tempos do `.srt` intactos e a tela consumindo `resumo.motivos`.
+`testar_e2e` 259 -> **274**. **E a mutacao ensinou mais que o verde:**
+desligando `separar_sobrepostos`, as asercoes sobre o CONTEUDO continuaram
+verdes — a ordenacao de tras para frente e a checagem de divergencia ja
+protegem os bytes sozinhas —, e a vermelha foi so a da mensagem. A
+integridade tem duas guardas independentes; o que a separacao acrescenta e a
+EXPLICACAO.
 
 **Fica pendente e depende do responsavel:** a Fase 3 (revisao real de curso,
 ~US$ 1 a 2, com conferencia a mao do arquivo entregue — e o caminho que

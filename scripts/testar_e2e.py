@@ -3099,6 +3099,156 @@ def teste_parcial_continua_parcial(db, cli, tarefa_aplicar) -> None:
 
 
 # ---------------------------------------------------------------------------
+# 14. Ancoras SOBREPOSTAS: aceitar os dois nao pode quebrar o arquivo
+# ---------------------------------------------------------------------------
+class ProvedorDublaSobrepostas(ProvedorDubla):
+    """
+    Devolve DOIS achados aninhados para o mesmo fragmento.
+
+    Reproduz o que apareceu no primeiro uso real do servidor (2026-09-06): o
+    ORT-1 apontou a PALAVRA e a IA apontou a FRASE INTEIRA que a contem. Sao
+    ancoras aninhadas, e o revisor aceita as duas — porque "Aceitar
+    selecionados" e um clique so e ninguem le trecho por trecho.
+
+    O estreito vai PRIMEIRO de proposito: `separar_sobrepostos` mantem o
+    primeiro na ordem recebida, e o modulo assume essa escolha como arbitraria.
+    Travar qual dos dois vence faz uma mudanca silenciosa dessa politica ficar
+    vermelha com o nome do que mudou, em vez de so trocar o arquivo entregue.
+    """
+
+    def revisar_lote(self, system_prompt, lote, numero_lote):
+        super().revisar_lote(system_prompt, lote, numero_lote)
+        achados = []
+        for frag in lote:
+            texto = frag["texto"]
+            if ERRADO not in texto:
+                continue
+            achados.append({
+                "arquivo": frag["arquivo"],
+                "trecho_original": ERRADO,
+                "sugestao": CERTO,
+                "justificativa": "Erro de grafia: falta o 't'.",
+                "categoria": "Ortografia",
+                "severidade": "Alta",
+                "objetivo": True,
+                "regra_origem": "",
+            })
+            achados.append({
+                "arquivo": frag["arquivo"],
+                "trecho_original": texto,
+                "sugestao": texto.replace(ERRADO, CERTO).replace(
+                    "Damos", "Seguimos"),
+                "justificativa": "Reescrita da frase inteira.",
+                "categoria": "Ortografia",
+                "severidade": "Media",
+                "objetivo": True,
+                "regra_origem": "",
+            })
+        return achados
+
+
+def teste_ancoras_sobrepostas(db, cli, projeto, tarefa_aplicar) -> None:
+    secao("14. Ancoras sobrepostas: aceitar os dois nao pode quebrar o arquivo")
+
+    caminho = os.path.join(_TMP, "sobreposta.srt")
+    montar_srt(caminho)
+
+    codigo, corpo = revisar(cli, projeto.id, caminho, "text/plain")
+    if not checar(codigo == 202, "upload aceito", f"{codigo}: {corpo}"):
+        return
+    revisao_id = corpo["revisao_id"]
+
+    db.expire_all()
+    rev = db.get(RevisaoSCORM, revisao_id)
+    if not checar(rev.status == StatusRevisao.CONCLUIDO,
+                  "revisao concluida", f"{rev.status.value} erro={rev.erro!r}"):
+        return
+
+    r = cli.get(f"/api/v1/revisoes/{revisao_id}/apontamentos")
+    dados = r.json()
+    itens = dados["apontamentos"] if isinstance(dados, dict) else dados
+    ids = [i["id"] for i in itens]
+    if not checar(
+        len(ids) == 2,
+        "dois apontamentos ANINHADOS no mesmo trecho (a palavra e a frase)",
+        f"{len(ids)}: {[i.get('trecho_original') for i in itens]}",
+    ):
+        return
+
+    aceitar_todos(cli, revisao_id, ids)
+    db.expire_all()
+    aceitos = [
+        a for a in db.query(Apontamento).filter(
+            Apontamento.revisao_id == revisao_id).all()
+        if a.status == StatusApontamento.ACEITO
+    ]
+    checar(len(aceitos) == 2,
+           "o revisor aceitou os DOIS (e o que 'Aceitar selecionados' faz)",
+           f"{len(aceitos)}")
+
+    r = cli.post(f"/api/v1/revisoes/{revisao_id}/aplicar")
+    checar(r.status_code == 202,
+           "a aplicacao NAO e recusada por existir conflito", r.text[:200])
+
+    db.expire_all()
+    rev = db.get(RevisaoSCORM, revisao_id)
+    if not checar(
+        rev.caminho_pacote_revisado is not None,
+        "o pacote FOI gerado — conflito nao vira falha da revisao",
+        f"status={rev.status.value}\n{tarefa_aplicar.ultimo_erro()}",
+    ):
+        return
+
+    resumo = json.loads(rev.resumo_aplicacao or "{}")
+    checar(resumo.get("aplicados") == 1,
+           "exatamente UM dos dois foi aplicado", f"{resumo}")
+    checar(resumo.get("recusados") == 1,
+           "o outro foi RECUSADO, e nao escrito por cima", f"{resumo}")
+    motivos = " ".join(resumo.get("motivos") or [])
+    checar("escolha um dos dois" in motivos,
+           "o motivo diz ao revisor O QUE FAZER, nao 'conteudo divergente'",
+           motivos[:200])
+
+    r = cli.get(f"/api/v1/revisoes/{revisao_id}/pacote")
+    if not checar(r.status_code == 200, "download responde 200",
+                  str(r.status_code)):
+        return
+    entregue = r.content.decode("utf-8")
+
+    # Os dois desfechos possiveis, inteiros. Comparar contra os DOIS e o que
+    # distingue "aplicou um" de "aplicou os dois e embaralhou": uma mistura nao
+    # e igual a nenhum deles.
+    esperado_estreito = SRT_ORIGINAL.replace(ERRADO, CERTO)
+    esperado_amplo = esperado_estreito.replace("Damos", "Seguimos")
+    checar(entregue in (esperado_estreito, esperado_amplo),
+           "o arquivo e EXATAMENTE um dos dois desfechos, nunca uma mistura",
+           repr(entregue[:160]))
+    checar(entregue == esperado_estreito,
+           "venceu o PRIMEIRO da ordem recebida (politica assumida no modulo)",
+           repr(entregue[:160]))
+    checar(ERRADO not in entregue,
+           "o erro plantado sumiu do arquivo entregue")
+
+    tempos_antes = [ln for ln in SRT_ORIGINAL.splitlines() if "-->" in ln]
+    tempos_depois = [ln for ln in entregue.splitlines() if "-->" in ln]
+    checar(tempos_antes == tempos_depois,
+           "as linhas de tempo continuam identicas mesmo com conflito",
+           f"{tempos_depois}")
+
+    # O ultimo elo: sem a tela mostrando o motivo, o ajuste recusado sumiria em
+    # silencio e o revisor acharia que os dois entraram. Comentario nao conta —
+    # e a licao do FEAT-13, e por isso os comentarios saem antes.
+    _raiz = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    with open(os.path.join(_raiz, "app", "static", "app.js"),
+              encoding="utf-8") as fh:
+        js_bruto = fh.read()
+    js = re.sub(r"/\*.*?\*/", " ", js_bruto, flags=re.S)
+    js = re.sub(r"(?m)^\s*//.*$", " ", js)
+    checar("resumo.motivos" in js and "pacote-recusas" in js,
+           "a TELA mostra os motivos da recusa (senao o ajuste some calado)")
+
+
+# ---------------------------------------------------------------------------
 def main() -> int:
     print("=" * 70)
     print("CAMINHO INTEIRO COM DUBLA DE IA - CUSTO ZERO (ROB-1)")
@@ -3154,6 +3304,12 @@ def main() -> int:
         dubla_volta = ProvedorDubla()
         tasks.criar_provedor = lambda *a, **k: dubla_volta
         teste_caminho_de_volta(db, cli, projeto)
+
+        # Depois do `teste_caminho_de_volta` de proposito: aquela secao conta
+        # as revisoes da lista, e uma revisao nova aqui mudaria a contagem.
+        dubla_sobrepostas = ProvedorDublaSobrepostas()
+        tasks.criar_provedor = lambda *a, **k: dubla_sobrepostas
+        teste_ancoras_sobrepostas(db, cli, projeto, tarefa_aplicar)
 
         # Por ultimo: esta secao instala uma fabrica-espia propria e mexe na
         # tabela de configuracao. Vindo antes, deixaria a configuracao gravada
