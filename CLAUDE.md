@@ -63,10 +63,31 @@ presenca dele com `ok` prova as duas metades de uma vez — codigo do `rc-31-08`
 banco na migracao dele. O sha256 do `app.js` **servido** passou a bater com
 `rc-31-08` e deixou de bater com `master`.
 
-**Fica pendente e depende do responsavel:** a Fase 2 (smoke test do §13 —
-`/api/v1/capacidades` com `entrada_url` desligada, login, e o `.srt` de duas
-linhas que e a **primeira chamada paga** e custa centavos), a Fase 3 (revisao
-real de curso, ~US$ 1 a 2, com conferencia a mao do arquivo entregue) e a
+**A Fase 2 PASSOU no mesmo dia, na segunda tentativa.** A primeira falhou por
+**configuracao**: a chave da Anthropic era de ORGANIZACAO e nao de workspace, e
+a API recusou com 400 (*"not scoped to a workspace"*). Corrigido trocando a
+chave — sem tocar em codigo, porque `ia.py:690` constroi
+`anthropic.Anthropic()` sem headers e nao ha suporte a `anthropic-workspace-id`
+em `app/`; passar o header exigiria variavel nova, que sem entrar no
+`.env.example` deixa a CI vermelha pelo OPS-6. **Aquela falha provou duas
+garantias deste release em producao:** a causa chegou **na tela com o detalhe
+tecnico** (OBS-1) e a revisao terminou em **`Falha`**, nao em "Concluido Parcial
+com zero apontamentos". Custo zero — o 400 veio antes de qualquer token.
+A segunda tentativa concluiu com 3 apontamentos e **as duas camadas acharam
+sozinhas**: a IA pegou a concordancia plantada (`Os prazo` -> `Os prazos`) e o
+ORT-1 pegou o trema declarando *"verificacao deterministica (nao veio da IA)"*.
+
+**Achado novo, do proprio smoke: SOBREPOSICAO DE ANCORAS.** O trema foi
+apontado duas vezes — pelo ORT-1 (a palavra) e pela IA (a frase inteira que a
+contem) —, entao as ancoras sao aninhadas e aceitar as duas poe a segunda
+aplicacao procurando texto que a primeira ja trocou. E o cenario que a §9 do
+relatorio do RC registrou como **NAO testado**, encontrado no primeiro uso real.
+Nao bloqueia (aceita-se uma das duas), e entra na fila: dedup entre camada
+deterministica e IA quando uma ancora contem a outra.
+
+**Fica pendente e depende do responsavel:** a Fase 3 (revisao real de curso,
+~US$ 1 a 2, com conferencia a mao do arquivo entregue — e o caminho que
+exercita a fusao de runs do `ooxml.py`, que reescreve o arquivo do cliente) e a
 Fase 4 (agendamentos, contas nomeadas). **O `master` continua sem uma linha
 deste ciclo** — levar um ao outro segue em aberto.
 

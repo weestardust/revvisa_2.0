@@ -81,6 +81,44 @@ problemas de uma vez — o M19 recusa com todos juntos, não um por vez.
 O 2.4 é o momento em que os **18 commits do `rc-31-08` que tocam código veem IA
 real pela primeira vez**.
 
+### Resultado da Fase 2 (2026-09-06)
+
+**Passou, na segunda tentativa — e as duas tentativas ensinaram.**
+
+**A primeira falhou por configuração, não por código.** A chave da Anthropic no
+servidor era de **organização**, não de workspace, e a API recusou com 400:
+*"This API key is not scoped to a workspace"*. Corrigido trocando a chave por
+uma criada **dentro de um workspace** — sem tocar em código: `ia.py:690`
+constrói `anthropic.Anthropic()` sem headers próprios e não há suporte a
+`anthropic-workspace-id` em lugar nenhum de `app/`. A alternativa (passar o
+header) exigiria variável nova, que sem entrar no `.env.example` deixa a CI
+vermelha pelo OPS-6 — troca ruim a três dias da estreia.
+
+**Aquela falha provou duas garantias deste release, em produção:** a causa
+chegou **na tela com o detalhe técnico** (OBS-1 — antes de 2026-08-01 isso seria
+"Falha inesperada" ou um 500 mudo), e a revisão terminou em **`Falha`**, não em
+"Concluído Parcial com zero apontamentos", que é a leitura que faz alguém
+aprovar material não revisado. **Custo: zero** — o 400 veio antes de qualquer
+token.
+
+**A segunda tentativa concluiu, com 3 apontamentos, e as duas camadas acharam
+de forma independente:** a IA pegou a concordância plantada (`Os prazo` →
+`Os prazos`, severidade Alta) e o **ORT-1** pegou o trema (`freqüência` →
+`frequência`) declarando na justificativa *"verificação determinística (não veio
+da IA)"*. Os 18 commits do `rc-31-08` que tocam código viram IA real pela
+primeira vez aqui.
+
+**Achado novo, do próprio smoke test — sobreposição de âncoras.** O trema foi
+apontado **duas vezes**: uma pelo ORT-1 (a palavra) e outra pela IA (a frase
+inteira que a contém). São âncoras **aninhadas**, e aceitar as duas põe a
+segunda aplicação procurando um texto que a primeira já trocou. É exatamente o
+cenário que a §9 do
+[relatório do RC](RELATORIO-RELEASE-CANDIDATE-31-08.md) registrou como **NÃO
+testado** ("conflito de âncoras"), encontrado no primeiro uso real — que é para
+isso que o piloto existe. **Não é bloqueador do lançamento** (basta aceitar uma
+das duas), mas entra na lista do que medir depois: dedup entre camada
+determinística e IA quando uma âncora contém a outra.
+
 ## Fase 3 — provar no material real (autorização explícita)
 
 | | Passo |
