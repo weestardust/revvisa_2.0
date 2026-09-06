@@ -1,0 +1,14 @@
+# Fim de linha travado SO na pasta que roda no Linux.
+#
+# Escopo estreito de proposito: um `* text=auto` global renormalizaria a arvore
+# inteira, e em 2026-08-28 este projeto registrou que ela tem arquivos CRLF e
+# arquivos LF de verdade — mexer nisso em bloco produziria um diff enorme e
+# mudaria o conteudo que varias verificacoes comparam byte a byte.
+#
+# Aqui o motivo e concreto: script com CRLF nao executa no Linux, e a mensagem
+# (`bad interpreter: /bin/bash^M`) nao diz que o problema e o fim de linha. Em
+# 2026-09-06 o `core.autocrlf=true` desta maquina ja gravava LF; isto existe
+# para que continue valendo em maquina de quem tiver outra configuracao.
+deploy/*.sh      text eol=lf
+deploy/*.service text eol=lf
+deploy/*.timer   text eol=lf
