@@ -161,10 +161,37 @@ explicação** — exatamente o que a docstring do módulo afirmava, agora medid
 
 | | Passo |
 |---|---|
-| 4.1 | Agendar limpeza (**modo relatório**), backup e reconciliador |
+| 4.1 | ✅ **feito em 2026-09-06** — ver o resultado abaixo |
 | 4.2 | Contas nomeadas, uma a uma — sem conta compartilhada, que destrói a trilha |
 | 4.3 | Responsável nas primeiras revisões; revisores depois, **um por vez** (§4 do piloto) |
 | 4.4 | §5 do piloto: o que olhar todo dia da primeira semana |
+
+### Resultado do 4.1 — os agendamentos (2026-09-06)
+
+**Os três timers estão de pé e o backup já produziu um dump verificado.**
+`revvo-backup.timer` 03:00, `revvo-limpeza.timer` 03:30 (modo relatório) e
+`revvo-reconciliador.timer` de 15 em 15 min. O reconciliador já rodou sozinho na
+instalação e reportou *"0 revisao(oes) em estado nao-terminal"*.
+
+O backup foi executado **na hora**, sem esperar as 03:00, porque *tarefa
+agendada não é tarefa executada* — a lição de 03/09, quando três tarefas do
+Windows existiam e uma nunca rodava. Saída: `OK: 8.0K, 15 tabelas, migracao
+4e2a71c3f905`, arquivo com modo `600`. E uma cópia foi puxada **para fora da
+VM** e conferida no destino (15 tabelas, migração `4e2a71c3f905`), em
+`backups/` e no HD externo.
+
+**Duas armadilhas apareceram na instalação, e as duas são de permissão:**
+
+1. `sudo install .../deploy/*.service` falha com `cannot stat`. O `*` é
+   expandido pelo shell de **quem digita**, antes de o `sudo` existir, e o
+   usuário `igor` não consegue listar a pasta, que é do `revvo`. A correção é
+   `sudo bash -c '...'`, para a expansão acontecer no shell do root. O sintoma
+   seguinte engana: *"Unit file revvo-backup.timer does not exist"* parece
+   problema do systemd, e é só a consequência de nada ter sido copiado.
+2. `systemd-analyze verify` acusou *"Command ... python is not executable:
+   Permission denied"* nas unidades que rodam como `revvo`. **Falso alarme pela
+   mesma causa** — o verificador rodava como `igor`. Como root, as três passam
+   sem reclamação, e `sudo -u revvo test -x` confirma que o dono real executa.
 
 ## O que NÃO fazer antes de quarta
 
