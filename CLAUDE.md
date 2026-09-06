@@ -77,13 +77,24 @@ A segunda tentativa concluiu com 3 apontamentos e **as duas camadas acharam
 sozinhas**: a IA pegou a concordancia plantada (`Os prazo` -> `Os prazos`) e o
 ORT-1 pegou o trema declarando *"verificacao deterministica (nao veio da IA)"*.
 
-**Achado novo, do proprio smoke: SOBREPOSICAO DE ANCORAS.** O trema foi
-apontado duas vezes — pelo ORT-1 (a palavra) e pela IA (a frase inteira que a
-contem) —, entao as ancoras sao aninhadas e aceitar as duas poe a segunda
-aplicacao procurando texto que a primeira ja trocou. E o cenario que a §9 do
-relatorio do RC registrou como **NAO testado**, encontrado no primeiro uso real.
-Nao bloqueia (aceita-se uma das duas), e entra na fila: dedup entre camada
-deterministica e IA quando uma ancora contem a outra.
+**Sobreposicao de ancoras no primeiro uso real — e o sistema JA a trata.** O
+trema foi apontado duas vezes: pelo ORT-1 (a palavra) e pela IA (a frase inteira
+que a contem), ancoras aninhadas. **Aceitar as duas nao quebra nada:**
+`ancoragem.separar_sobrepostos` e chamada em `pacote.py:245`, detecta a colisao
+de intervalos, aplica o PRIMEIRO na ordem recebida e devolve o outro com a
+explicacao *"outro ajuste aprovado altera o mesmo trecho... escolha um dos dois
+e rejeite o outro"*; e `ordenar_para_aplicacao` aplica de TRAS PARA FRENTE, para
+uma edicao nao deslocar as ancoras seguintes. O `testar_aplicacao` cobre as duas
+(89 verificacoes, verdes em 06/09).
+
+**Correcao de uma afirmacao minha:** eu disse ao responsavel que este cenario
+estava "NAO testado" citando a v4.7. O texto de la e mais estreito e estava
+certo: *"o `testar_aplicacao` §9 cobre ancora duplicada no nivel da funcao;
+falta o caminho ponta a ponta"*. Ou seja, faltava o E2E, nao o mecanismo — e a
+diferenca importa, porque a minha versao fazia parecer que o revisor podia
+corromper o arquivo do cliente clicando em "Aceitar selecionados", o que e
+falso. **O que continua faltando e so a cobertura ponta a ponta**, e ela custa
+zero (o `testar_e2e` roda o worker em processo com duble de IA).
 
 **Fica pendente e depende do responsavel:** a Fase 3 (revisao real de curso,
 ~US$ 1 a 2, com conferencia a mao do arquivo entregue — e o caminho que

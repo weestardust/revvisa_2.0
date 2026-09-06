@@ -108,16 +108,34 @@ de forma independente:** a IA pegou a concordância plantada (`Os prazo` →
 da IA)"*. Os 18 commits do `rc-31-08` que tocam código viram IA real pela
 primeira vez aqui.
 
-**Achado novo, do próprio smoke test — sobreposição de âncoras.** O trema foi
-apontado **duas vezes**: uma pelo ORT-1 (a palavra) e outra pela IA (a frase
-inteira que a contém). São âncoras **aninhadas**, e aceitar as duas põe a
-segunda aplicação procurando um texto que a primeira já trocou. É exatamente o
-cenário que a §9 do
-[relatório do RC](RELATORIO-RELEASE-CANDIDATE-31-08.md) registrou como **NÃO
-testado** ("conflito de âncoras"), encontrado no primeiro uso real — que é para
-isso que o piloto existe. **Não é bloqueador do lançamento** (basta aceitar uma
-das duas), mas entra na lista do que medir depois: dedup entre camada
-determinística e IA quando uma âncora contém a outra.
+**Sobreposição de âncoras no primeiro uso real — e o sistema já a trata.** O
+trema foi apontado **duas vezes**: pelo ORT-1 (a palavra) e pela IA (a frase
+inteira que a contém), âncoras aninhadas. A pergunta do responsável foi a certa
+— *"as pessoas vão aceitar tudo, não pode dar erro"* — e a resposta, lida no
+código, é que **não dá**:
+
+- `ancoragem.separar_sobrepostos`, chamada em `pacote.py:245`, detecta a colisão
+  de intervalos, aplica o **primeiro na ordem recebida** e devolve o outro com a
+  explicação *"outro ajuste aprovado altera o mesmo trecho deste arquivo;
+  aplicar os dois escreveria um sobre o outro — escolha um dos dois e rejeite o
+  outro"*. Manter o primeiro é escolha arbitrária **assumida** no módulo:
+  qualquer critério automático estaria adivinhando qual correção o revisor
+  preferia.
+- `ancoragem.ordenar_para_aplicacao` aplica de **trás para frente**, para que
+  uma substituição não desloque as âncoras seguintes.
+- `testar_aplicacao` cobre as duas funções; 89 verificações verdes em 2026-09-06.
+
+**Correção de uma afirmação anterior deste documento:** a primeira versão desta
+seção disse que o cenário estava "NÃO testado", citando a v4.7. O texto de lá é
+mais estreito e estava certo: *"o `testar_aplicacao` §9 cobre âncora duplicada
+no nível da função; falta o caminho ponta a ponta"*. Faltava o **E2E**, não o
+mecanismo — e a diferença importa, porque a versão errada fazia parecer que o
+revisor podia corromper o arquivo do cliente clicando em "Aceitar selecionados".
+
+**O que continua faltando** é só a cobertura ponta a ponta, e ela **custa zero**:
+o `testar_e2e` roda o worker em processo com dublê de IA. Plantar dois
+apontamentos aninhados, aceitar os dois e exigir "um aplicado, um devolvido com
+explicação, arquivo íntegro" fecha a lacuna sem gastar um centavo.
 
 ## Fase 3 — provar no material real (autorização explícita)
 
