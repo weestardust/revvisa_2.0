@@ -30,13 +30,36 @@ atalho de propósito, porque o atalho é o que faz alguém ligar sem decidir.
 
 ## Instalação (na VM, uma vez)
 
+Primeiro, trazer os arquivos para a VM:
+
+```
+sudo -u revvo git -C /opt/revvo/sistema-revisao pull
+```
+
+Depois instalar. **O `sudo bash -c` no segundo comando não é enfeite:** a pasta
+`/opt/revvo/sistema-revisao` pertence ao usuário `revvo`, e quem entra por SSH
+(`igor`) não consegue lê-la. O `*` é expandido pelo **shell de quem digita**,
+antes de o `sudo` existir — sem permissão de listar, ele não expande nada e
+entrega a string literal, e o `install` responde `cannot stat`. O `sudo` eleva o
+programa, não a expansão do glob. (Erro cometido de verdade em 2026-09-06, na
+primeira tentativa de instalação.)
+
 ```
 sudo install -m 755 /opt/revvo/sistema-revisao/deploy/backup-postgres.sh \
      /usr/local/bin/revvo-backup
-sudo install -m 644 /opt/revvo/sistema-revisao/deploy/*.service \
-     /opt/revvo/sistema-revisao/deploy/*.timer /etc/systemd/system/
+sudo bash -c 'install -m 644 /opt/revvo/sistema-revisao/deploy/*.service \
+     /opt/revvo/sistema-revisao/deploy/*.timer /etc/systemd/system/'
 sudo systemctl daemon-reload
 sudo systemctl enable --now revvo-backup.timer revvo-limpeza.timer revvo-reconciliador.timer
+```
+
+Conferir que os seis chegaram antes de seguir — `enable` de unidade inexistente
+falha com *"Unit file ... does not exist"*, que é o sintoma dessa mesma
+armadilha:
+
+```
+ls -1 /etc/systemd/system/revvo-*
+ls -l /usr/local/bin/revvo-backup
 ```
 
 ## Conferir que estão de pé — e que EXECUTARAM
