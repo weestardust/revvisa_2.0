@@ -1,0 +1,9 @@
+[Unit]
+Description=Revvo - backup verificado do PostgreSQL
+Documentation=file:///opt/revvo/sistema-revisao/deploy/revvo-manutencao.md
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/revvo-backup
+# Sai com erro quando o dump nao passa na verificacao; o systemd registra a
+# falha e ela aparece em `systemctl list-timers` e no status da unidade.

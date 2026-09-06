@@ -1,0 +1,11 @@
+[Unit]
+Description=Revvo - backup diario do PostgreSQL (03:00)
+
+[Timer]
+OnCalendar=*-*-* 03:00:00
+# Execucao perdida (VM desligada na hora) e recuperada na proxima subida. Sem
+# isso, o dia sem backup nunca e recuperado e ninguem fica sabendo.
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -3268,6 +3268,10 @@ a regra que fica: **linguagem embutida sem parser na CI é defeito esperando dat
 app/              codigo da aplicacao (api, services, worker, db, static)
 scripts/          verificacoes e ferramentas de linha de comando
 alembic/          migracoes
+deploy/           o que roda NO SERVIDOR: backup do Postgres e os tres timers
+                  do systemd (backup, limpeza, reconciliador). Versionado, e
+                  nao escrito direto na VM, porque foi a ausencia disso que fez
+                  o servidor nascer sem agendamento nenhum (2026-09-06)
 fixtures/         pacotes SCORM de teste (ver fixtures/LEIA-ME.md)
 docs/             TODA a documentacao (ver docs/LEIA-ME.md) — nada de .md solto na raiz
   produto/          negocio: caderno, backlog, relatorio executivo, resumo e custos

@@ -1,0 +1,9 @@
+[Unit]
+Description=Revvo - reconciliador de revisoes orfas (MODO RELATORIO)
+Documentation=file:///opt/revvo/sistema-revisao/deploy/revvo-manutencao.md
+
+[Service]
+Type=oneshot
+User=revvo
+WorkingDirectory=/opt/revvo/sistema-revisao
+ExecStart=/opt/revvo/sistema-revisao/.venv/bin/python -m scripts.reconciliar

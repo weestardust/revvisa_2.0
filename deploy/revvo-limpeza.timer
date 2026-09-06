@@ -1,0 +1,9 @@
+[Unit]
+Description=Revvo - retencao diaria (03:30, DEPOIS do backup)
+
+[Timer]
+OnCalendar=*-*-* 03:30:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target
