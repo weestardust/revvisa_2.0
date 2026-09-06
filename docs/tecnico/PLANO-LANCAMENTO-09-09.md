@@ -157,6 +157,49 @@ explicação** — exatamente o que a docstring do módulo afirmava, agora medid
 | 3.3 | **Conferir à mão o arquivo entregue** — é a única forma de exercitar a fusão de runs do `ooxml.py`, que reescreve o arquivo do cliente |
 | 3.4 | Painel de custos: conferir o **pior caso por revisão** contra o teto |
 
+### Resultado da Fase 3 (2026-09-06) — executada, com dois achados
+
+Rodada **num banco descartável**, não no servidor: criar o projeto em produção
+exige sessão Admin autenticada, e a senha não estava na sessão de trabalho. O
+que a Fase 3 existe para provar — PPTX com IA real, fusão de runs, ancoragem,
+aplicação e arquivo entregue — independe da máquina. Banco de desenvolvimento e
+servidor **não foram tocados** (sha do `scorm_review.db` idêntico antes e
+depois; `.env` sem modificação).
+
+Material: um roteiro real de cliente, 115 slides. **Concluído**, 69 apontamentos
+da IA expandidos para 146 ocorrências, 39 auto-aplicáveis, **35 aplicados em 31
+arquivos**, zip íntegro e 115 slides preservados. A fusão de runs rodou na
+aplicação (`967 runs fundidos`), exatamente o número previsto pela medição
+offline — o caminho medido é o caminho real.
+
+**Custo real US$ 2,32, contra os US$ 0,61 que eu estimei — 4× baixo.** A entrada
+ficou na ordem certa; a saída não: previ ~18 mil tokens por passada e vieram 114
+mil no total, porque as justificativas são longas e multiplicam por 69
+apontamentos e 2 passadas. **A régua para orçar roteiro é ~US$ 2,3 por módulo de
+~115 slides.**
+
+**A sobreposição de âncoras deixou de ser hipótese:** 4 dos 39 (**10%**) foram
+recusados por ela, com a mensagem *"escolha um dos dois e rejeite o outro"* — a
+mesma que o §14 do `testar_e2e` passou a exigir horas antes, agora observada em
+material de cliente. Detalhe de produto: **vence o ajuste estreito**, então a
+melhoria extra do ajuste amplo se perde (num caso o cliente recebeu `gifs` em
+vez do `GIFs` com a pontuação corrigida).
+
+**Achado que só a conferência à mão pega:** `tecnês` → `tecniquês` foi **gravado
+no arquivo do cliente** com `objetivo=true`. É gíria trocada por gíria, e
+qual é "a certa" é julgamento, não ortografia. O veto do ORT-2 não pega por
+construção — ele rebaixa a correção da IA quando a palavra **original** está no
+VERO, e aqui nenhuma das duas está. Candidato registrado: estender o veto ao
+caso simétrico (sugestão de Ortografia fora do dicionário perde a
+auto-aplicação). **Não implementado**: três dias antes do lançamento, mexer na
+política que decide o que é escrito no arquivo do cliente é troca ruim.
+
+**Fato operacional que muda a instrução ao revisor:** a triagem em lote aceitou
+**zero** dos 39 — *"39 bloqueado(s) pela politica de aplicacao"*. Está certo (é
+o APL-1, que impediu 52 reescritas editoriais de irem ao pacote em 14/08), mas
+significa que **"Aceitar selecionados" não aceita categoria editorial em massa**;
+o revisor decide item a item. Quem não souber vai achar que o botão quebrou.
+
 ## Fase 4 — abrir
 
 | | Passo |

@@ -107,7 +107,39 @@ protegem os bytes sozinhas —, e a vermelha foi so a da mensagem. A
 integridade tem duas guardas independentes; o que a separacao acrescenta e a
 EXPLICACAO.
 
-**Fica pendente e depende do responsavel:** a Fase 3 (revisao real de curso,
+**A Fase 3 foi EXECUTADA em 06/09, com IA real e material real de cliente** — em
+banco descartavel, nao no servidor, porque criar projeto em producao exige
+sessao Admin e a senha nao estava na sessao. Banco de dev e `.env` intocados
+(sha identico antes e depois). Roteiro de 115 slides: **Concluido**, 69
+apontamentos da IA -> 146 ocorrencias, 39 auto-aplicaveis, **35 aplicados em 31
+arquivos**, zip integro. A fusao de runs rodou na aplicacao com **967 fusoes**,
+o mesmo numero que a medicao offline previu.
+
+**Custo real US$ 2,32 contra os US$ 0,61 que eu estimei — 4x baixo.** Errei a
+SAIDA (previ ~18 mil tokens por passada, vieram 114 mil no total): justificativa
+longa x 69 apontamentos x 2 passadas. A regua para orcar roteiro e **~US$ 2,3
+por modulo de ~115 slides**.
+
+**A sobreposicao de ancoras deixou de ser hipotese: 4 de 39 (10%)** foram
+recusados por ela, com a mensagem *"escolha um dos dois e rejeite o outro"* — a
+mesma que o §14 do `testar_e2e` passou a exigir horas antes. Vence o ajuste
+ESTREITO, entao a melhoria extra do amplo se perde.
+
+**E o achado que so a conferencia a mao pega: `tecnes` -> `tecniques` foi
+GRAVADO no arquivo do cliente** com `objetivo=true`. E giria trocada por giria, e
+qual e a certa e julgamento, nao ortografia. O veto do ORT-2 nao pega por
+construcao — ele rebaixa a correcao da IA quando a palavra ORIGINAL esta no
+VERO, e aqui nenhuma das duas esta. Candidato: estender o veto ao caso simetrico
+(sugestao de Ortografia fora do dicionario perde a auto-aplicacao). **Nao
+implementado a tres dias do lancamento**, de proposito.
+
+**Fato operacional:** a triagem em lote aceitou ZERO dos 39 — *"39 bloqueado(s)
+pela politica de aplicacao"*. Esta certo (APL-1), e significa que **"Aceitar
+selecionados" nao aceita categoria editorial em massa**; o revisor decide item a
+item. Quem nao souber vai achar que o botao quebrou.
+
+**Fica pendente e depende do responsavel:** repetir a Fase 3 no servidor (a
+revisao real de curso,
 ~US$ 1 a 2, com conferencia a mao do arquivo entregue — e o caminho que
 exercita a fusao de runs do `ooxml.py`, que reescreve o arquivo do cliente) e a
 Fase 4 (agendamentos, contas nomeadas). **O `master` continua sem uma linha
