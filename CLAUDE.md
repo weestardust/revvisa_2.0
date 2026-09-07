@@ -29,6 +29,77 @@ link chegou a ser escrita**.
 
 Decisões e medições de cada fase em `docs/requisitos/REQUISITOS-v2.0.md`.
 
+## O primeiro uso real do Admin: abas, custo do revisor, e o catalogo com caminho para o servidor (✅ 2026-09-07)
+
+Rodada pedida pelo responsavel depois de abrir a tela de Cadastro em producao
+pela primeira vez, a dois dias do lancamento. **Zero IA paga, `.env` e banco de
+dev intocados.** Registro no
+[PLANO-LANCAMENTO-09-09.md](docs/tecnico/PLANO-LANCAMENTO-09-09.md) (4.2) e na
+§3c do [ESTADO-DO-SERVIDOR-04-09.md](docs/tecnico/ESTADO-DO-SERVIDOR-04-09.md).
+
+**Duas correcoes de fato antes de qualquer codigo.** (1) **DI, DG e
+EquipeRevisao sao identicos em permissao**: as seis verificacoes de papel do
+sistema (`admin.py:650,742`, `permissoes.py:54,131,156`) perguntam so
+`== ADMIN_GLOBAL`; nenhuma linha pergunta por DI, DG ou EquipeRevisao. O que
+decide o que a pessoa ve e o vinculo com o projeto. Decisao do responsavel:
+so ele e Admin, todo o resto entra como `EquipeRevisao`. (2) **"Trocar a
+propria senha" EXISTE desde 01/09** (`POST /auth/senha`, `auth.py:267`, botao
+"Minha senha" em `index.html:108`, chamado em `app.js:3476`). Eu afirmei o
+contrario duas vezes e escrevi isso no guia do revisor e em dois documentos —
+os tres corrigidos, com a correcao datada dentro.
+
+**O que mudou na tela, a pedido dele:**
+- **Abas no Cadastro** (4: clientes e projetos · usuarios e acesso · regras,
+  criterios e guias · qual IA revisa). Mesmo padrao de `abas-entrada`
+  (role=tablist, setas, `tabIndex -1` nos inativos) e as MESMAS classes — o
+  gerador de CSS e tabela fixa e classe nova o faz falhar. Paineis escondidos
+  por `hidden` no CONTEINER: o lint reprova controle escondido, nao secao.
+- **E-mail esmagado na lista de usuarios**: `flex-1 min-w-0` deixava o e-mail
+  disputar a linha com o `<select>` e tres acoes, e o navegador preferia
+  ENCOLHE-LO a quebrar — ~40 px, letra a letra, no print dele. Virou `w-full`:
+  o e-mail toma a linha e as acoes caem para a de baixo.
+- **Paleta de marca escondida** (nao apagada): zero paletas cadastradas desde
+  30/07. O `form-paleta` fica no DOM porque o JS liga listeners nele.
+- **Rotulo das categorias** passou a dizer o que e verdade: *deixe como esta
+  para reportar todas*. Ausente = todas (P0.1); ninguem precisa marcar nada.
+- **Custo da propria revisao** para quem a enviou: `custo_usd` no `/status` e
+  na linha de titulo dos resultados ("custo estimado US$"). O painel agregado
+  segue so do Admin porque expoe nomes de arquivo de todos os clientes.
+  **Moeda fica em dolar** (decisao): os fornecedores cobram em USD e cotacao
+  fixa envelhece e passa a mentir.
+
+**O teste de navegador passou verde medindo o vazio, e isso foi a licao.** O
+§5b do `verificar_acessibilidade_navegador` medida `lista-config-ia`, que
+passou a viver numa aba ESCONDIDA — elemento escondido tem
+`getBoundingClientRect()` zerado e e pulado, entao a primeira execucao depois
+das abas deu OK sem medir nada. Agora ele clica cada aba e mede cada uma. E a
+asercao do e-mail nasceu ERRADA: exigia >= 200 px e ficou vermelha com o botao
+CERTO (156 de 156 uteis — a 320 px o grid deixa o `<li>` com ~170 px). Virou
+relativa (>= 85% do `<li>`) mais a medicao em **1280 px**, que e onde o print
+foi tirado e onde o defeito existia. **60 -> 71 verificacoes.**
+
+**O servidor nao tinha catalogo.** Um cliente ("ZZ TESTE - apagar"), zero
+regras, zero criterios; GOL (33 regras), Santander e as 12 regras da casa
+vivem so no banco local. Nascem `scripts/exportar_catalogo.py` (por NOME, sem
+ids/usuarios/revisoes/"Cliente Demonstracao") e `scripts/importar_catalogo.py`
+(pelos endpoints do Admin, com auditoria; relatorio por padrao; senha nunca por
+argumento; `--usuarios planilha.xlsx` cria as contas como `EquipeRevisao` com
+senha inicial aleatoria num arquivo para entregar e APAGAR). **Provado em
+servidor descartavel**: 2 clientes, 5 projetos, 46 regras, 6 contas, GOL
+vinculada aos 4 projetos; **idempotente** (segunda `--aplicar` = zero criacoes,
+vinculos nao duplicam). As quatro pessoas da **Arcelor** ficam sinalizadas: o
+cliente nao existe em lugar nenhum. O modo relatorio da primeira versao
+cascateava "pulado" (cliente inexistente -> projetos e regras pulados) e dizia
+menos do que faria; corrigido com marcador de "novo".
+
+**Executar em producao e do responsavel** (exige a senha do Admin): criar
+Arcelor e projetos pela tela, exportar, relatorio, `--aplicar`, entregar senhas,
+apagar o arquivo. Comandos na §3c do runbook.
+
+Numeros: `testar_rotas` 51, `testar_admin` 227, `testar_falhas` 234,
+`testar_e2e` 274, `verificar_acessibilidade_navegador` 60 -> **71**; CSS
+regerado (233 regras) e conferido; lint de XSS e nomes limpos.
+
 ## O `rc-31-08` subiu, e o `/ready` provou (✅ 2026-09-06)
 
 Deploy feito em **domingo, 06/09**, tres dias antes do lancamento de 09/09. A
@@ -3173,7 +3244,7 @@ foi recontado retroativamente — servem para ordem de grandeza, não para aritm
 | imports + `alembic heads` + `gerar_css --conferir` | sintaxe, cabeça única de migração, CSS em dia |
 | `testar_banco.py` (30) | BD-1/BD-2 — `PRAGMA foreign_keys` ligado, FK órfã recusada, índices na ordem certa |
 | `verificar_acessibilidade.py` (15) | contraste calculado, rótulo, foco — o que se vê no fonte |
-| `verificar_acessibilidade_navegador.py` (60) | **P0.8** — teclado ponta a ponta, reflow em 320 px e zoom 200% no **Edge headless**, sobre a API no ar, nas 3 telas; login **sem mouse**; o modal do print leva, prende e devolve o foco. Cada detector se autotesta contra defeito plantado antes de medir. **A semeadura usa um nome de arquivo REAL desde 2026-08-05** (58 caracteres, sem espaço): com o nome curto anterior, o reflow da tela de resultados ficava verde sobre um defeito de 468 px. **Na CI é pulado por DECISÃO (2026-08-05), e ele diz que foi**: o runner TEM Edge, mas reflow e zoom são medidos em pixel e pixel depende da fonte — as do Linux não são as do usuário final. **Desde 2026-08-06 mede também a tela de Cadastro** (§5b), que nunca havia sido medida: a seção nova do CFG-1 passa em 320 px, e o painel INTEIRO não — 609 px, defeito pré-existente impresso como `[ACHADO]` (A11Y-1) |
+| `verificar_acessibilidade_navegador.py` (71) | **P0.8** — teclado ponta a ponta, reflow em 320 px e zoom 200% no **Edge headless**, sobre a API no ar, nas 3 telas; login **sem mouse**; o modal do print leva, prende e devolve o foco. Cada detector se autotesta contra defeito plantado antes de medir. **A semeadura usa um nome de arquivo REAL desde 2026-08-05** (58 caracteres, sem espaço): com o nome curto anterior, o reflow da tela de resultados ficava verde sobre um defeito de 468 px. **Na CI é pulado por DECISÃO (2026-08-05), e ele diz que foi**: o runner TEM Edge, mas reflow e zoom são medidos em pixel e pixel depende da fonte — as do Linux não são as do usuário final. **Desde 2026-08-06 mede também a tela de Cadastro** (§5b), que nunca havia sido medida: a seção nova do CFG-1 passa em 320 px, e o painel INTEIRO não — 609 px, defeito pré-existente impresso como `[ACHADO]` (A11Y-1) |
 | `testar_aplicacao.py` (89) | RF-035 — aplica ajuste real e confere byte a byte; a **seção 9 é o ROB-2**: casos de borda da ancoragem (primeiro/último byte, multibyte, âncora duplicada, as duas recusas do `.srt`, a aspa simples do V.1) que levaram `ancoragem.py` de 47,7% para 96,6% |
 | `testar_regras.py` (89) | RF-013/014/041/042/051 — precedência e trava do system prompt. A §6b trava sha256 ABSOLUTO de cada versão; desde o PRO-3 (2026-08-17) o sha do v2 é `8d5b8536…` (o antigo está em comentário, com a regra: a partir da primeira revisão real com v2, editar de novo exige versão nova) e há um marcador por família recuperada |
 | `testar_guias.py` (56) | RF-011 — candidata **nunca** vira regra sozinha (dublê da API) |

@@ -162,6 +162,18 @@
         <p id="admin-erro" hidden role="alert"
            class="text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2"></p>
 
+        <!-- ---------- Abas do Cadastro (2026-09-06) ----------
+             A tela acumulava sete blocos numa pagina so (clientes, projetos,
+             usuarios, acesso, regras, criterios, guias, paleta, IA) e o
+             responsavel a chamou de "muito grande, com muitas coisas" no
+             primeiro uso real do Admin. Quatro abas, agrupadas pelo que a
+             pessoa foi fazer ali. Mesmo padrao de `abas-entrada`: role=tablist,
+             aria-selected, setas navegam (WCAG 2.1.1). Os paineis escondidos
+             usam `hidden` no CONTEINER, nao nos controles — o lint de
+             acessibilidade reprova controle escondido, nao secao. -->
+        <div id="abas-cadastro" role="tablist" aria-label="Seções do cadastro" class="flex flex-wrap gap-2 mb-4"></div>
+
+        <div id="painel-cad-clientes" role="tabpanel" aria-labelledby="aba-cad-clientes" class="space-y-4">
         <div class="grid gap-4 sm:grid-cols-2">
           <!-- Clientes -->
           <div class="min-w-0 rounded-lg border border-slate-200 p-3">
@@ -193,7 +205,9 @@
             <ul id="lista-projetos" class="space-y-1 text-sm"></ul>
           </div>
         </div>
+        </div><!-- /painel-cad-clientes -->
 
+        <div id="painel-cad-usuarios" role="tabpanel" aria-labelledby="aba-cad-usuarios" class="space-y-4" hidden>
         <div class="grid gap-4 sm:grid-cols-2">
           <!-- Usuários -->
           <div class="min-w-0 rounded-lg border border-slate-200 p-3">
@@ -235,7 +249,9 @@
             <ul id="lista-vinculos" class="space-y-1 text-sm"></ul>
           </div>
         </div>
+        </div><!-- /painel-cad-usuarios -->
 
+        <div id="painel-cad-regras" role="tabpanel" aria-labelledby="aba-cad-regras" class="space-y-4" hidden>
         <!-- ---------- Alvo do cadastro (2026-08-02) ----------
              Antes, "Cliente" nos formulários abaixo significava "o cliente que
              estiver selecionado na lista lá em cima" — vínculo invisível que o
@@ -348,7 +364,8 @@
                       class="w-full rounded-lg border border-traco px-3 py-1.5 text-sm bg-white focus:border-marca-500 focus:ring-2 focus:ring-marca-100 outline-none"></textarea>
             <fieldset>
               <legend class="text-xs text-slate-600 mb-1">
-                Categorias que a IA vai reportar — as marcadas são as que valem
+                Categorias que a IA reporta — <strong>deixe como está para reportar todas</strong>.
+                Desmarque só o que este cliente ou projeto não quer ver.
               </legend>
               <div id="criterio-categorias" class="flex flex-wrap gap-3 text-xs"></div>
               <p id="aviso-categorias-vazias" hidden
@@ -406,7 +423,12 @@
           <!-- Paleta de marca (RF-050): verificação ESTÁTICA de cor no fonte.
                Não substitui o P3 — e o aviso na tela diz isso, porque
                "nenhuma cor proibida encontrada" não é "visual aprovado". -->
-          <div class="mt-3 rounded-lg border border-slate-200 p-3">
+          <!-- Escondida em 2026-09-06 por decisao do responsavel: zero paletas
+               cadastradas desde que existe (30/07), e a expectativa dele e que
+               marca/cor venha pelo guia de estilo. Fica no DOM (o JS liga
+               listeners em `form-paleta`) e a tabela continua — e um `hidden`
+               a menos para voltar, se algum cliente pedir. -->
+          <div class="mt-3 rounded-lg border border-slate-200 p-3" hidden>
             <h4 class="text-sm font-medium text-slate-900 mb-2">Paleta de marca</h4>
             <form id="form-paleta" class="flex flex-wrap gap-2 items-center mb-2">
               <label for="paleta-nivel" class="apenas-leitor">Nível da paleta</label>
@@ -442,7 +464,9 @@
             <ul id="lista-candidatas" class="space-y-1 text-sm"></ul>
           </div>
         </div>
+        </div><!-- /painel-cad-regras -->
 
+        <div id="painel-cad-ia" role="tabpanel" aria-labelledby="aba-cad-ia" class="space-y-4" hidden>
         <!-- ---------- QUAL IA ATENDE CADA TIPO (CFG-1) ----------
              Fora da grade de duas colunas de propósito: não é cadastro de
              conteúdo de cliente, é configuração do sistema, e vale para todos.
@@ -470,6 +494,7 @@
           <p id="config-ia-erro" hidden role="alert"
              class="text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2 mt-2"></p>
         </div>
+        </div><!-- /painel-cad-ia -->
       </div>
     </section>
 

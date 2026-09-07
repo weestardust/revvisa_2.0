@@ -131,8 +131,20 @@ interrompida, sem refazer.
 
 ---
 
-## 9. O que este guia não cobre
+## 9. Sua senha é sua
 
-Não existe ainda: trocar a própria senha (a redefinição é pelo Admin) e
-revogação de um acesso específico sem derrubar a sessão inteira da pessoa. Os
-dois estão na fila e a decisão é de quem opera o sistema.
+O botão **"Minha senha"**, no canto superior direito, troca a sua senha — pede a
+atual e a nova. O Admin define só a **senha inicial**; troque-a no primeiro
+acesso. Trocar a senha encerra as suas outras sessões abertas (a atual
+continua), então se alguém estiver usando o seu acesso, ele cai ali.
+
+Se você esqueceu a senha, aí sim é o Admin que redefine.
+
+*(Correção de 2026-09-06: a primeira versão deste guia dizia que trocar a
+própria senha não existia. Existe desde 2026-09-01.)*
+
+## 10. O que este guia não cobre
+
+Revogação de **um** acesso específico sem derrubar as demais sessões da mesma
+pessoa: em 2026-09-06 a alavanca é "derrubar sessões", que encerra todas. Está na
+fila e a decisão é de quem opera o sistema.

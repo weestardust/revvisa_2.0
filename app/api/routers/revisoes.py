@@ -147,6 +147,13 @@ class StatusOut(BaseModel):
     # A tela cai no texto generico nesse caso — ver `erro-proc` no index.html.
     erro: Optional[str] = None
 
+    # Custo estimado da revisao em dolar (2026-09-06), para quem a enviou. E
+    # o mesmo `ia_custo_usd` que o painel do Admin soma; aqui sai UMA revisao,
+    # a de quem pergunta — o painel agregado continua restrito porque mostra
+    # nomes de arquivo de todos os clientes. Nulo = sem preco configurado na
+    # epoca, ou revisao que ainda nao chamou a IA; a tela so mostra se houver.
+    custo_usd: Optional[float] = None
+
     # --- Watchdog de etapa parada (ROB-4) --------------------------------
     # Aviso, nao veredito: a revisao continua em andamento e pode voltar a
     # avancar. Serve para encurtar a espera cega — antes disto, uma revisao com
@@ -569,6 +576,7 @@ def status_revisao(
         total_apontamentos=total,
         nome_arquivo_original=revisao.nome_arquivo_original,
         erro=revisao.erro,
+        custo_usd=revisao.ia_custo_usd,
         pacote_pronto=_pacote_disponivel(revisao),
         resumo_aplicacao=_resumo_aplicacao(revisao),
         parecer=_parecer(revisao),
@@ -705,6 +713,7 @@ def cancelar_revisao(
         terminal=terminal,
         total_apontamentos=0,
         nome_arquivo_original=revisao.nome_arquivo_original,
+        custo_usd=revisao.ia_custo_usd,
     )
 
 

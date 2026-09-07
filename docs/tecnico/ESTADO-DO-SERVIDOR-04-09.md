@@ -142,12 +142,44 @@ cliente, e o lease do P0.5. Custo estimado ~US$ 1 a 2 numa revisão de texto
 dupla. Sem ela, 09/09 é a estreia **e** o primeiro teste ao mesmo tempo.
 
 **Não estará pronto, e é decisão do responsável:** não existe guia do revisor,
-e não existe "trocar a própria senha" — a redefinição é só pelo Admin.
+e — **correção de 06/09** — "trocar a própria senha" **existe** desde 01/09
+(`POST /auth/senha`, botão "Minha senha" no cabeçalho); esta linha dizia o
+contrário e estava desatualizada.
 
 **Cuidado que não é do servidor:** não migrar o banco **local** de
 desenvolvimento antes de decidir sobre as 9 revisões expiradas. A limpeza de lá
 está quebrada por migração pendente desde 03/09, e é só isso que está
 preservando as baselines de medição.
+
+## 3c. Levar o catálogo e as contas ao servidor (preparado em 2026-09-07)
+
+O servidor nasceu sem catálogo (um cliente de teste, zero regras). O caminho é
+pelos endpoints do Admin, com auditoria — os scripts fazem isso; a senha do
+Admin é de quem opera, então **a execução em produção é do responsável**.
+
+**Antes:** criar pela tela o cliente **Arcelor** e os projetos dele (não existem
+em lugar nenhum; sem projeto não há como vincular as quatro pessoas).
+
+```
+# 1. na maquina de desenvolvimento — exporta o catalogo local
+python -m scripts.exportar_catalogo
+#    -> dados-cliente/catalogo-<data>.json
+
+# 2. relatorio: lista o que faria, sem gravar
+python -m scripts.importar_catalogo --url https://34-123-115-137.sslip.io ^
+  --email igor.magalhaes@revvo.com.br --arquivo dados-cliente\catalogo-<data>.json ^
+  --usuarios dados-cliente\cadastro_revisao.xlsx
+
+# 3. executa (a senha e pedida no terminal; ou CATALOGO_SENHA no ambiente)
+python -m scripts.importar_catalogo ... --aplicar
+```
+
+Depois: o arquivo `dados-cliente/senhas-iniciais-<data>.txt` tem a senha
+inicial de cada conta. **Entregue a cada pessoa e apague o arquivo** — é cópia
+de credencial em texto puro. Cada uma troca a sua em "Minha senha".
+
+Rodar de novo não duplica (conferido em servidor descartável: segunda
+`--aplicar` = zero criações).
 
 ## 4. Matriz de acesso (medida via `testIamPermissions`)
 

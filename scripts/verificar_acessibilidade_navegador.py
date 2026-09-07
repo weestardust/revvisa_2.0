@@ -1360,6 +1360,25 @@ def main(argv=None) -> int:
                 break
             time.sleep(0.3)
         if checar(visivel, "[cadastro] o painel de Cadastro abre pelo menu"):
+            # Abas do Cadastro (2026-09-06): a secao do CFG-1 passou a viver na
+            # aba "Qual IA revisa", ESCONDIDA por padrao. Elemento escondido tem
+            # getBoundingClientRect() zerado e e pulado pelo medidor — sem este
+            # clique, a medicao abaixo passaria VERDE medindo o vazio. Foi
+            # exatamente o que aconteceu na primeira execucao depois das abas.
+            aba_ia_ok = False
+            nav.avaliar("var b = document.getElementById('aba-cad-ia'); b && b.click()")
+            limite = time.monotonic() + 10
+            while time.monotonic() < limite:
+                nav.drenar()
+                if nav.avaliar(
+                    "!!document.getElementById('painel-cad-ia')"
+                    " && !document.getElementById('painel-cad-ia').hidden"
+                ) is True:
+                    aba_ia_ok = True
+                    break
+                time.sleep(0.2)
+            checar(aba_ia_ok, "[cadastro] as abas existem e a aba 'Qual IA revisa' "
+                              "abre (senao a medicao abaixo mede uma secao escondida)")
             # A secao do CFG-1 e a mais larga do painel: rotulo + dois selects
             # + campo de texto + dois botoes na mesma linha. Se algo aqui
             # estoura 320 px, e ela.
@@ -1480,6 +1499,132 @@ def main(argv=None) -> int:
                 f"pagina com {medida['pagina']}px num limite de "
                 f"{medida['limite']}px\n  " + detalhe,
             )
+
+            # As OUTRAS tres abas, uma a uma (2026-09-06). Cada aba e um DOM
+            # diferente na tela; medir so a visivel afirmaria mais do que sabe.
+            # O viewport ja esta em LARGURA_REFLOW desde a medicao acima.
+            MEDIR_PAINEL = """(function () {
+              var limite = document.documentElement.clientWidth;
+              var painel = document.getElementById('painel-admin') || document.body;
+              var largos = [];
+              var tudo = painel.querySelectorAll('*');
+              for (var j = 0; j < tudo.length; j++) {
+                var el = tudo[j];
+                var rj = el.getBoundingClientRect();
+                if (rj.width === 0 || rj.height === 0) continue;
+                var excesso = el.scrollWidth - el.clientWidth;
+                if (excesso <= 1) continue;
+                var cs = getComputedStyle(el);
+                if (cs.overflowX !== 'visible') continue;
+                if (cs.position === 'absolute' || cs.position === 'fixed') continue;
+                var cls = (el.className || '').toString();
+                largos.push({alvo: el.tagName.toLowerCase() + (el.id ? '#' + el.id : '')
+                             + (cls ? '.' + cls.split(/\\s+/).slice(0, 3).join('.') : ''),
+                             ate: excesso});
+              }
+              largos.sort(function (a, b) { return b.ate - a.ate; });
+              return {pagina: document.documentElement.scrollWidth, limite: limite,
+                      largos: largos.slice(0, 6)};
+            })()"""
+            for aba in ("clientes", "usuarios", "regras"):
+                aberta = False
+                nav.avaliar(f"var b = document.getElementById('aba-cad-{aba}'); b && b.click()")
+                limite = time.monotonic() + 10
+                while time.monotonic() < limite:
+                    nav.drenar()
+                    if nav.avaliar(
+                        f"!!document.getElementById('painel-cad-{aba}')"
+                        f" && !document.getElementById('painel-cad-{aba}').hidden"
+                    ) is True:
+                        aberta = True
+                        break
+                    time.sleep(0.2)
+                if not checar(aberta, f"[cadastro] a aba '{aba}' abre pelo botao"):
+                    continue
+                m = nav.avaliar_json(MEDIR_PAINEL)
+                det = "; ".join(f"{i['alvo']}: +{i['ate']}px" for i in m.get("largos", []))
+                checar(
+                    m["pagina"] <= m["limite"] + 1,
+                    f"[cadastro/{aba}] a {LARGURA_REFLOW} px o painel nao rola de lado "
+                    f"(WCAG 1.4.10)",
+                    f"pagina com {m['pagina']}px num limite de {m['limite']}px\n  {det}",
+                )
+                if aba == "usuarios":
+                    # O e-mail esmagado (2026-09-06): com `flex-1 min-w-0` a
+                    # coluna do e-mail encolhia a ~40 px e o texto quebrava
+                    # LETRA A LETRA — legivel para o medidor de reflow (nada
+                    # transborda) e ilegivel para uma pessoa. A prova e a
+                    # forma do botao: largo e baixo, nao estreito e alto.
+                    lista_ok = False
+                    limite = time.monotonic() + 10
+                    while time.monotonic() < limite:
+                        nav.drenar()
+                        if nav.avaliar(
+                            "!!document.querySelector('#lista-usuarios button')"
+                        ) is True:
+                            lista_ok = True
+                            break
+                        time.sleep(0.2)
+                    if checar(lista_ok, "[cadastro/usuarios] a lista de usuarios foi desenhada"):
+                        # O detalhe da falha NOMEIA o vizinho: quem divide a
+                        # linha com o e-mail e com que largura. Sem isso a
+                        # falha diz "156px" e a causa fica para adivinhar.
+                        forma = nav.avaliar_json(
+                            """(function () {
+                              var b = document.querySelector('#lista-usuarios button');
+                              var r = b.getBoundingClientRect();
+                              var li = b.closest('li') || b.parentElement;
+                              var lr = li.getBoundingClientRect();
+                              var filhos = [].slice.call(li.children).map(function (f) {
+                                var fr = f.getBoundingClientRect();
+                                return f.tagName.toLowerCase() + '[' + Math.round(fr.left) + '..'
+                                       + Math.round(fr.right) + ' y' + Math.round(fr.top) + ']';
+                              });
+                              return {w: Math.round(r.width), h: Math.round(r.height),
+                                      texto: (b.textContent || '').slice(0, 40),
+                                      classes: (b.className || '').toString(),
+                                      li_w: Math.round(lr.width), filhos: filhos};
+                            })()"""
+                        )
+                        # A medida e RELATIVA ao <li>, nao absoluta: a 320 px o
+                        # grid de duas colunas deixa o <li> com ~170 px, e o
+                        # botao so pode ter isso. A primeira versao exigia
+                        # ">= 200 px" e ficou vermelha com o botao CERTO (156 de
+                        # 156 uteis) — asercao que quebra sem defeito ensina a
+                        # desligar verificacao. O que o defeito fazia era o botao
+                        # NAO ocupar o <li>: ~40 px de largura, letra a letra.
+                        checar(
+                            forma["w"] >= 0.85 * forma["li_w"] and forma["h"] <= 72,
+                            "[cadastro/usuarios] a 320 px o e-mail ocupa a linha do "
+                            "<li> (>= 85%) e nao colapsa letra a letra",
+                            f"largura={forma['w']}px de li={forma['li_w']}px "
+                            f"altura={forma['h']}px texto={forma['texto']!r}"
+                            f"\n  filhos={forma['filhos']}",
+                        )
+                        # E em largura de DESKTOP, que e onde o defeito foi
+                        # visto (print do responsavel, 2026-09-06, ~1360 px):
+                        # com `flex-1 min-w-0` o e-mail media ~40 px ao lado do
+                        # <select> e das tres acoes. Com `w-full` ele toma a
+                        # linha e as acoes caem para a de baixo.
+                        nav.viewport(1280, 800)
+                        forma_desk = nav.avaliar_json(
+                            """(function () {
+                              var b = document.querySelector('#lista-usuarios button');
+                              var r = b.getBoundingClientRect();
+                              var li = (b.closest('li') || b.parentElement).getBoundingClientRect();
+                              return {w: Math.round(r.width), h: Math.round(r.height),
+                                      li_w: Math.round(li.width)};
+                            })()"""
+                        )
+                        checar(
+                            forma_desk["w"] >= 300 and forma_desk["w"] >= 0.85 * forma_desk["li_w"]
+                            and forma_desk["h"] <= 48,
+                            "[cadastro/usuarios] em 1280 px o e-mail e legivel numa linha "
+                            "(>= 300px, >= 85% do <li>, uma linha) — o defeito do print",
+                            f"largura={forma_desk['w']}px de li={forma_desk['li_w']}px "
+                            f"altura={forma_desk['h']}px",
+                        )
+                        nav.viewport(LARGURA_REFLOW, ALTURA_REFLOW)
             nav.viewport(LARGURA_NORMAL, ALTURA_NORMAL)
             nav.avaliar("document.getElementById('nav-revisao').click()")
             nav.drenar()

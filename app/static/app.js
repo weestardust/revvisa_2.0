@@ -245,6 +245,10 @@ async function carregarCadastro() {
   /* `allSettled` e não `all`: uma carga que falha não pode levar as outras
      nove. O que ela leva é o próprio bloco, e o erro vai para o console em
      vez de virar uma seção que desaparece. */
+  // As abas primeiro: se uma carga abaixo falhar, a navegacao entre secoes
+  // continua existindo — e o bloco que falhou fica visivel na aba dele.
+  montarAbasCadastro();
+
   const cargas = [
     ['papéis', carregarPapeis], ['usuários', desenharUsuarios],
     ['alvo do cadastro', carregarSeletorAlvo], ['tipos de regra', carregarTiposRegra],
@@ -487,9 +491,16 @@ async function desenharUsuarios() {
 
     const nome = document.createElement('button');
     nome.textContent = u.email;
+    /* `w-full`, e nao `flex-1` (2026-09-06): com `flex-1 min-w-0` o e-mail
+       disputava a linha com o <select> de papel e tres acoes, e o navegador
+       preferia ENCOLHE-LO a quebrar a linha — o resultado era o e-mail
+       partido letra a letra numa coluna de 40 px (visto no servidor, primeiro
+       uso real do Admin). Ocupando a linha inteira, o e-mail fica legivel e
+       as acoes caem para a linha de baixo pelo `flex-wrap` do <li>. Continua
+       sem transbordar em 320 px, que e o que o A11Y-1 exige. */
     nome.className = u.is_active
-      ? 'text-left flex-1 min-w-0 break-words text-slate-900'
-      : 'text-left flex-1 min-w-0 break-words text-slate-500 line-through';
+      ? 'text-left w-full min-w-0 break-words text-slate-900'
+      : 'text-left w-full min-w-0 break-words text-slate-500 line-through';
     nome.addEventListener('click', () => selecionarUsuario(u));
 
     /* O papel é um <select> e não um botão: trocar papel não é uma ação
@@ -1838,6 +1849,67 @@ function atualizarAvisoDeFormato() {
   atualizarAvisoEscopo();
 }
 
+/* ---------- Abas do Cadastro (2026-09-06) ----------
+   Copia deliberada do padrao de `montarAbasEntrada`/`selecionarTipoEntrada`:
+   mesma marcacao (role=tab, aria-selected, tabIndex -1 nos inativos, setas) e
+   as MESMAS classes — o gerador de CSS trabalha com tabela fixa, e classe nova
+   o faz falhar. Os paineis sao escondidos por `hidden` no conteiner. */
+const ABAS_CADASTRO = [
+  { id: 'clientes', rotulo: 'Clientes e projetos' },
+  { id: 'usuarios', rotulo: 'Usuários e acesso' },
+  { id: 'regras',   rotulo: 'Regras, critérios e guias' },
+  { id: 'ia',       rotulo: 'Qual IA revisa' },
+];
+let abaCadastro = ABAS_CADASTRO[0].id;
+
+function montarAbasCadastro() {
+  const caixa = el('abas-cadastro');
+  if (!caixa) return;
+  caixa.innerHTML = '';
+
+  ABAS_CADASTRO.forEach((aba, indice) => {
+    const botao = document.createElement('button');
+    botao.type = 'button';
+    botao.id = `aba-cad-${aba.id}`;
+    botao.setAttribute('role', 'tab');
+    botao.setAttribute('aria-controls', `painel-cad-${aba.id}`);
+    botao.textContent = aba.rotulo;
+    botao.className = 'px-3 py-1.5 rounded-lg text-sm border transition';
+    botao.addEventListener('click', () => selecionarAbaCadastro(aba.id));
+    botao.addEventListener('keydown', (evento) => {
+      const passo = evento.key === 'ArrowRight' ? 1 : evento.key === 'ArrowLeft' ? -1 : 0;
+      if (!passo) return;
+      evento.preventDefault();
+      const alvo = ABAS_CADASTRO[(indice + passo + ABAS_CADASTRO.length) % ABAS_CADASTRO.length];
+      selecionarAbaCadastro(alvo.id);
+      el(`aba-cad-${alvo.id}`).focus();
+    });
+    caixa.appendChild(botao);
+  });
+
+  selecionarAbaCadastro(abaCadastro);
+}
+
+function selecionarAbaCadastro(id) {
+  if (!ABAS_CADASTRO.some((a) => a.id === id)) return;
+  abaCadastro = id;
+
+  ABAS_CADASTRO.forEach((aba) => {
+    const ativo = aba.id === id;
+    const botao = el(`aba-cad-${aba.id}`);
+    if (botao) {
+      botao.setAttribute('aria-selected', ativo ? 'true' : 'false');
+      botao.tabIndex = ativo ? 0 : -1;
+      botao.className = 'px-3 py-1.5 rounded-lg text-sm border transition '
+        + (ativo
+          ? 'bg-marca-900 text-white border-marca-900'
+          : 'bg-white text-slate-700 border-traco hover:border-marca-500');
+    }
+    const painel = el(`painel-cad-${aba.id}`);
+    if (painel) painel.hidden = !ativo;
+  });
+}
+
 function montarAbasEntrada() {
   const caixa = el('abas-entrada');
   if (!caixa) return;
@@ -2329,6 +2401,13 @@ async function carregarResultados(revisaoId, statusInfo) {
       + 'ou lote que a IA não completou). Veja o log do worker para saber qual dos dois.';
   el('res-subtitulo').innerHTML =
     esc(resumo.nome_arquivo_original) + ' · ' + resumo.total_apontamentos + ' apontamento(s)' +
+    /* Custo da PROPRIA revisao (2026-09-06): quem enviou ve quanto custou. E
+       o mesmo numero que o painel do Admin soma; o painel agregado segue
+       restrito porque expoe nomes de arquivo de todos os clientes. "estimado"
+       porque e a nossa conta pela tabela de precos, nao a fatura do fornecedor. */
+    (statusInfo && statusInfo.custo_usd != null
+      ? ' · custo estimado US$ ' + Number(statusInfo.custo_usd).toFixed(2)
+      : '') +
     (parcial ? ' · <span class="text-amber-700 font-medium">' + esc(aviso) + '</span>' : '');
 
   desenharCobertura(statusInfo && statusInfo.cobertura);

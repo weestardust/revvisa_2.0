@@ -205,7 +205,7 @@ o revisor decide item a item. Quem não souber vai achar que o botão quebrou.
 | | Passo |
 |---|---|
 | 4.1 | ✅ **feito em 2026-09-06** — ver o resultado abaixo |
-| 4.2 | Contas nomeadas, uma a uma — sem conta compartilhada, que destrói a trilha |
+| 4.2 | Contas nomeadas — **pelo `importar_catalogo --usuarios`** (preparado e provado em 2026-09-07; execução em produção é do responsável, exige a senha do Admin). Sem conta compartilhada, que destrói a trilha |
 | 4.3 | Responsável nas primeiras revisões; revisores depois, **um por vez** (§4 do piloto) |
 | 4.4 | §5 do piloto: o que olhar todo dia da primeira semana |
 
@@ -236,6 +236,36 @@ VM** e conferida no destino (15 tabelas, migração `4e2a71c3f905`), em
    mesma causa** — o verificador rodava como `igor`. Como root, as três passam
    sem reclamação, e `sudo -u revvo test -x` confirma que o dono real executa.
 
+### Resultado do 4.2 — catálogo e contas, preparados (2026-09-07)
+
+**O servidor estava vazio de catálogo.** Medido em 06/09: um cliente ("ZZ TESTE
+- apagar"), um projeto, **zero regras, zero critérios**. Todo o catálogo real —
+GOL com 4 projetos e 33 regras, Santander, 12 regras da casa — vive só no banco
+de desenvolvimento. Redigitar pela tela é o caminho que erra.
+
+Nasceram `scripts/exportar_catalogo.py` (banco local → JSON por **nome**, sem
+ids, sem usuários, sem revisões, sem o "Cliente Demonstração") e
+`scripts/importar_catalogo.py` (JSON → servidor **pelos endpoints do Admin**,
+com auditoria; nunca por SQL). Modo relatório por padrão, `--aplicar` para
+executar, senha por variável ou digitada — nunca por argumento.
+
+**Provado num servidor descartável** (SQLite temporário, admin de teste):
+2 clientes, 5 projetos, **46 regras**, 6 contas da planilha como
+`EquipeRevisao`, as duas da GOL vinculadas aos 4 projetos. **Idempotente:** a
+segunda `--aplicar` criou **zero** e os vínculos não duplicaram (4, não 8). As
+quatro pessoas da **Arcelor** ficam sinalizadas: o cliente não existe em lugar
+nenhum — precisa nascer, com projetos, antes de haver o que vincular.
+
+**Contas:** todas como `EquipeRevisao` por decisão do responsável ("só eu serei
+admin"). Senha inicial aleatória gravada em arquivo em `dados-cliente/` para
+entrega e **apagamento**; cada pessoa troca a sua em "Minha senha". **DI, DG e
+EquipeRevisao são idênticos em permissão** — as seis verificações de papel do
+sistema perguntam só `== ADMIN_GLOBAL`; o que decide o que a pessoa vê é o
+vínculo com o projeto.
+
+Os comandos de produção estão na §3c do
+[ESTADO-DO-SERVIDOR-04-09.md](ESTADO-DO-SERVIDOR-04-09.md).
+
 ## O que NÃO fazer antes de quarta
 
 A11Y-1, EST-3, regenerar o `requirements.lock`, B1/passlib — nenhum muda o
@@ -245,6 +275,9 @@ pendente desde 03/09, e é só isso que preserva as baselines de medição.
 
 ## O que não estará pronto, e é decisão do responsável
 
-Não existe guia do revisor. Não existe "trocar a própria senha" — a redefinição
+Não existe guia do revisor *(escrito em 06/09 — ver `docs/produto/GUIA-DO-REVISOR.md`)*.
+**Correção de 06/09:** "trocar a própria senha" **existe** desde 01/09
+(`POST /auth/senha` + botão "Minha senha" no cabeçalho); a frase original abaixo
+estava desatualizada. Não existe "trocar a própria senha" — a redefinição
 é só pelo Admin. E o snapshot de disco depende do Kinder: o `pg_dump` da Fase 0
 cobre o banco, não a VM.
