@@ -109,9 +109,17 @@ interrompida, sem refazer.
 
 ## 7. Antes de enviar um material
 
-1. **Escolha o cliente e o projeto certos.** Em 2026-08-28 uma revisão real
-   rodou no projeto "Cliente Demonstração" porque o cliente verdadeiro estava
-   cadastrado sem projeto — e o resultado foi revisado **sem as regras dele**.
+1. **Escolha o cliente e o projeto certos — e, se o projeto não existe, crie.**
+   Na tela de envio, abaixo do seletor, há **"Não está na lista? Criar
+   projeto"**: escolha o cliente no menu ou digite um cliente novo, dê nome ao
+   projeto (o curso, a trilha ou a frente de trabalho) e ele já aparece
+   selecionado. **Você fica responsável pelo que criou** — a auditoria registra
+   seu nome. Só o Admin renomeia ou desativa; isso é de propósito, porque
+   desativar um cliente some com o trabalho de todo mundo. (Desde 2026-09-07;
+   antes só o Admin criava.) Por que o cliente certo importa: em 2026-08-28 uma
+   revisão real rodou no projeto "Cliente Demonstração" porque o cliente
+   verdadeiro estava cadastrado sem projeto — e o resultado foi revisado **sem
+   as regras dele**.
 2. **Para receber o arquivo corrigido de volta, mande PPTX, DOCX, SRT ou SCORM
    (`.zip` com `imsmanifest.xml`).** Um `.zip` publicado para web sem manifesto
    gera **apenas relatório**: não há pacote corrigido para baixar.

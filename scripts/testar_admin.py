@@ -1266,6 +1266,93 @@ def teste_config_ia(db, cli, admin, comum) -> None:
 
 
 
+def teste_projeto_self_service(db, cli, admin, comum) -> None:
+    """
+    Self-service de projeto (2026-09-07): quem revisa cria o projeto onde vai
+    trabalhar, e e VINCULADO a ele. O que NAO pode mudar e o resto do Cadastro
+    continuar so do Admin — por isso metade das checagens sao 403.
+    """
+    import re as _re
+    from app.db.models import AcaoAuditoria, LogAuditoria, UsuarioProjeto
+
+    secao("28. Revisor cria projeto (cliente existente ou novo) e passa a ve-lo")
+    como(comum)
+
+    r = cli.get("/api/v1/clientes")
+    checar(r.status_code == 200 and isinstance(r.json(), list),
+           "usuario comum LISTA os clientes ativos (para o dropdown)", r.text[:120])
+    clientes_antes = len(r.json())
+
+    r = cli.post("/api/v1/projetos", json={"cliente_nome": "Arcelor", "nome": "Revisoes 2026"})
+    checar(r.status_code == 201, "comum cria projeto em cliente NOVO com 201", r.text[:160])
+    novo = r.json() if r.status_code == 201 else {}
+    checar(novo.get("cliente_nome") == "Arcelor" and novo.get("projeto_nome") == "Revisoes 2026",
+           "a resposta traz cliente e projeto criados", f"{novo}")
+    pid, cid = novo.get("projeto_id"), novo.get("cliente_id")
+
+    r = cli.get("/api/v1/meus-projetos")
+    checar(any(p["projeto_id"] == pid for p in r.json()),
+           "o projeto criado APARECE no seletor de quem criou (vinculo automatico)",
+           f"{[p['projeto_nome'] for p in r.json()]}")
+    checar(
+        db.query(UsuarioProjeto).filter_by(usuario_id=comum.id, projeto_id=pid).count() == 1,
+        "o vinculo esta gravado no banco, uma vez",
+    )
+
+    r = cli.post("/api/v1/projetos", json={"cliente_nome": "Arcelor", "nome": "Revisoes 2026"})
+    checar(r.status_code == 409, "projeto repetido no mesmo cliente e 409", r.text[:120])
+    checar("Escolha-o na lista" in r.text, "e o 409 diz o que fazer", r.text[:120])
+
+    r = cli.post("/api/v1/projetos", json={"cliente_nome": "  arcelor ", "nome": "Outro curso"})
+    checar(r.status_code == 201 and r.json().get("cliente_id") == cid,
+           "cliente novo com nome ja existente (ignorando caixa/espacos) e REUSADO, nao duplicado",
+           r.text[:160])
+    r = cli.get("/api/v1/clientes")
+    checar(len(r.json()) == clientes_antes + 1,
+           "so UM cliente novo nasceu nas duas chamadas", f"{clientes_antes} -> {len(r.json())}")
+
+    r = cli.post("/api/v1/projetos", json={"cliente_id": cid, "nome": "Por id"})
+    checar(r.status_code == 201, "criar por cliente_id existente funciona", r.text[:120])
+    r = cli.post("/api/v1/projetos", json={"cliente_id": 999999, "nome": "X"})
+    checar(r.status_code == 404, "cliente_id inexistente e 404", r.text[:120])
+    r = cli.post("/api/v1/projetos", json={"nome": "Sem cliente"})
+    checar(r.status_code == 422, "sem cliente nem nome de cliente e 422", r.text[:120])
+    r = cli.post("/api/v1/projetos", json={"cliente_id": cid, "nome": "   "})
+    checar(r.status_code == 422, "nome vazio e 422", r.text[:120])
+
+    # --- O que CONTINUA so do Admin ----------------------------------------
+    r = cli.patch(f"/api/v1/admin/clientes/{cid}", json={"is_active": False})
+    checar(r.status_code == 403, "comum NAO desativa cliente (403) — desativar sumiria com o trabalho dos outros",
+           str(r.status_code))
+    r = cli.patch(f"/api/v1/admin/projetos/{pid}", json={"nome": "Renomeado"})
+    checar(r.status_code == 403, "comum NAO renomeia projeto (403)", str(r.status_code))
+    r = cli.post("/api/v1/admin/usuarios",
+                 json={"email": "x@revvo.com.br", "senha": "Senha-forte-123", "role": "DI"})
+    checar(r.status_code == 403, "comum NAO cria usuario (403)", str(r.status_code))
+
+    # --- Auditoria: quem criou fica registrado -----------------------------
+    trilha = db.query(LogAuditoria).filter_by(acao=AcaoAuditoria.PROJETO_CRIAR, usuario_id=comum.id).all()
+    checar(len(trilha) >= 3, "cada projeto criado pelo comum tem linha de auditoria COM o id dele",
+           f"{len(trilha)}")
+    checar(db.query(LogAuditoria).filter_by(acao=AcaoAuditoria.CLIENTE_CRIAR, usuario_id=comum.id).count() == 1,
+           "o cliente novo tem UMA linha de auditoria, do comum")
+
+    # --- A tela consome (comentarios removidos: mencao em comentario nao e consumidor) ---
+    raiz = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    with open(os.path.join(raiz, "app", "static", "app.js"), encoding="utf-8") as f:
+        js = _re.sub(r"(?m)^\s*//.*$", " ", _re.sub(r"/\*.*?\*/", " ", f.read(), flags=_re.S))
+    with open(os.path.join(raiz, "app", "static", "index.html"), encoding="utf-8") as f:
+        html = f.read()
+    checar("'/api/v1/projetos'" in js and "'/api/v1/clientes'" in js,
+           "o app.js CHAMA /api/v1/projetos e /api/v1/clientes")
+    checar('id="form-novo-projeto"' in html and 'id="btn-novo-projeto"' in html,
+           "a tela de envio tem o formulario e o botao de novo projeto")
+    checar("form-novo-projeto').addEventListener('submit'" in js,
+           "o formulario esta LIGADO (submit) — botao criado e nunca ligado e a forma do FEAT-13")
+
+    como(admin)
+
+
 def teste_revogar_sessoes(db, cli, admin, comum, usuario_id: int) -> None:
     """
     EST-1 (2026-09-01): a alavanca proporcional contra token vazado.
@@ -1438,6 +1525,7 @@ def main() -> int:
         teste_guias_extracao_protegida(db, cli, guia_id)
         teste_guias_auditoria_e_permissao(db, cli, admin, comum, guia_id)
         teste_config_ia(db, cli, admin, comum)
+        teste_projeto_self_service(db, cli, admin, comum)
     finally:
         app.dependency_overrides.clear()
         db.close()

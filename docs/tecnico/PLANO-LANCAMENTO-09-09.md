@@ -263,6 +263,20 @@ EquipeRevisao são idênticos em permissão** — as seis verificações de pape
 sistema perguntam só `== ADMIN_GLOBAL`; o que decide o que a pessoa vê é o
 vínculo com o projeto.
 
+**Decisão de produto do responsável em 2026-09-07 — o revisor cria projeto.**
+*"O revisor precisa sim criar um projeto no sistema. Não pode ficar só em cima
+de mim. Cada pessoa é responsável pelo que vai criar."* Até então criar cliente
+e projeto era só do Admin, e com um Admin só toda revisão nova esperava por
+ele. Implementado no mesmo dia: `GET /api/v1/clientes` e `POST
+/api/v1/projetos` para qualquer usuário ativo (cliente existente **ou** novo),
+com **vínculo automático** de quem criou (senão não veria o próprio projeto) e
+auditoria com o id de quem criou. **O que fica só do Admin, de propósito:**
+renomear e desativar cliente ou projeto, usuários, regras, critérios,
+configuração de IA. Na tela de envio: *"Não está na lista? Criar projeto"*.
+Consequência prática para a Arcelor: **não precisa mais nascer pela mão do
+Admin** — as quatro revisoras criam o projeto delas ao primeiro envio.
+`testar_admin` §28 (+21), `testar_rotas` +2.
+
 Os comandos de produção estão na §3c do
 [ESTADO-DO-SERVIDOR-04-09.md](ESTADO-DO-SERVIDOR-04-09.md).
 

@@ -52,6 +52,7 @@ svg { display: block; }
 .border-l-2 { border-left-width:2px;border-left-style:solid; }
 .border-marca-500 { border-color:#2E5AAC; }
 .border-marca-500\/20 { border-color:rgba(46, 90, 172, 0.2); }
+.border-marca-900 { border-color:#0F2557; }
 .border-red-200 { border-color:#fecaca; }
 .border-red-300 { border-color:#fca5a5; }
 .border-slate-100 { border-color:#f1f5f9; }

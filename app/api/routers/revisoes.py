@@ -38,6 +38,13 @@ from app.core.progresso import (
 )
 from app.core.armazenamento import PREFIXO_CAPTURA_SALVA, SCORM_TEMP_DIR
 from app.db.database import get_db
+# Self-service de projeto (2026-09-07): quem revisa cria o projeto onde vai
+# trabalhar. Import proprio para o bloco ficar legivel como uma unidade.
+from sqlalchemy.exc import IntegrityError  # noqa: E402
+from app.db.models import (  # noqa: E402,F811
+    AcaoAuditoria as _AcaoAud, Cliente as _Cliente,
+    ProjetoCurso as _Projeto, UsuarioProjeto as _Vinculo,
+)
 from app.db.models import (
     AcaoAuditoria,
     Apontamento,
@@ -454,6 +461,144 @@ def meus_projetos(
         )
         for projeto, cliente in db.execute(stmt).all()
     ]
+
+
+# ---------------------------------------------------------------------------
+# Self-service de projeto (2026-09-07)
+# ---------------------------------------------------------------------------
+# Decisao do responsavel: "o revisor precisa sim criar um projeto no sistema;
+# nao pode ficar so em cima de mim. Cada pessoa e responsavel pelo que vai
+# criar". Ate aqui criar cliente/projeto era `get_current_admin` — e com um
+# Admin so, toda revisao nova esperava por ele.
+#
+# O que muda e o que NAO muda, de proposito:
+#   - qualquer usuario ativo CRIA projeto (em cliente existente ou novo) e e
+#     VINCULADO ao que criou — sem o vinculo ele nao veria o proprio projeto
+#     no seletor (`restringir_aos_projetos_visiveis`);
+#   - editar, renomear e DESATIVAR cliente ou projeto continuam so do Admin
+#     (`PATCH /admin/...`): um revisor desativar a GOL sumiria com o trabalho
+#     de todo mundo;
+#   - a auditoria grava quem criou (`cliente.criar`/`projeto.criar`), que e a
+#     forma concreta de "cada pessoa e responsavel pelo que cria".
+#
+# Cliente novo com nome ja existente (ignorando caixa) e REUSADO, nao
+# recusado: quem digita "gol" quer a GOL, e um 409 aqui so ensinaria a criar
+# "GOL " com espaco. Projeto com nome repetido dentro do mesmo cliente e 409,
+# porque ai sao dois lugares diferentes com o mesmo nome — o ambiguo.
+
+
+class ClienteOut(BaseModel):
+    cliente_id: int
+    nome: str
+
+
+class ProjetoNovoIn(BaseModel):
+    nome: str
+    cliente_id: Optional[int] = None
+    cliente_nome: Optional[str] = None
+
+
+@router.get(
+    "/clientes",
+    response_model=list[ClienteOut],
+    summary="Clientes ativos, para escolher ao criar um projeto",
+)
+def listar_clientes(
+    _usuario: Usuario = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+) -> list[ClienteOut]:
+    linhas = db.execute(
+        select(_Cliente).where(_Cliente.is_active.is_(True)).order_by(_Cliente.nome)
+    ).scalars().all()
+    return [ClienteOut(cliente_id=c.id, nome=c.nome) for c in linhas]
+
+
+@router.post(
+    "/projetos",
+    response_model=ProjetoOut,
+    status_code=status.HTTP_201_CREATED,
+    summary="Cria um projeto (e o cliente, se novo) e vincula quem criou",
+)
+def criar_projeto_self_service(
+    dados: ProjetoNovoIn,
+    usuario: Usuario = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+) -> ProjetoOut:
+    nome = " ".join((dados.nome or "").split())
+    if not nome:
+        raise HTTPException(status_code=422, detail="Informe o nome do projeto.")
+    if len(nome) > 255:
+        raise HTTPException(status_code=422, detail="Nome do projeto longo demais (max. 255).")
+
+    cliente: Optional[_Cliente] = None
+    cliente_criado = False
+    if dados.cliente_id is not None:
+        cliente = db.get(_Cliente, dados.cliente_id)
+        if cliente is None:
+            raise HTTPException(status_code=404, detail="Cliente nao encontrado.")
+    else:
+        cnome = " ".join((dados.cliente_nome or "").split())
+        if not cnome:
+            raise HTTPException(
+                status_code=422,
+                detail="Escolha um cliente da lista ou informe o nome do novo cliente.",
+            )
+        if len(cnome) > 255:
+            raise HTTPException(status_code=422, detail="Nome do cliente longo demais (max. 255).")
+        cliente = db.execute(
+            select(_Cliente).where(func.lower(_Cliente.nome) == cnome.lower())
+        ).scalar_one_or_none()
+        if cliente is None:
+            cliente = _Cliente(nome=cnome)
+            db.add(cliente)
+            try:
+                db.commit()
+            except IntegrityError:
+                db.rollback()
+                raise HTTPException(status_code=409, detail=f"Ja existe um cliente '{cnome}'.")
+            db.refresh(cliente)
+            cliente_criado = True
+            registrar_auditoria(
+                db, usuario, _AcaoAud.CLIENTE_CRIAR, f"cliente:{cliente.id}",
+                detalhe=f"nome={cnome!r} (criado ao abrir projeto)",
+            )
+    if not cliente.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Este cliente esta desativado; peca ao Admin para reativa-lo.",
+        )
+
+    projeto = _Projeto(cliente_id=cliente.id, nome=nome, is_active=True)
+    db.add(projeto)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail=f"Ja existe um projeto '{nome}' em '{cliente.nome}'. Escolha-o na lista.",
+        )
+    db.refresh(projeto)
+
+    # O vinculo e o que faz o projeto APARECER para quem o criou. Para o
+    # Admin e redundante (ele ve tudo) e inofensivo; ficar condicional
+    # criaria dois caminhos para a mesma acao.
+    db.add(_Vinculo(usuario_id=usuario.id, projeto_id=projeto.id))
+    db.commit()
+
+    registrar_auditoria(
+        db, usuario, _AcaoAud.PROJETO_CRIAR, f"projeto:{projeto.id}",
+        detalhe=(f"nome={nome!r} cliente={cliente.nome!r}"
+                 f"{' (cliente novo)' if cliente_criado else ''} self-service"),
+    )
+    logger.info(
+        "Projeto %s criado por %s em cliente %s (self-service%s).",
+        projeto.id, usuario.email, cliente.id, ", cliente novo" if cliente_criado else "",
+    )
+    return ProjetoOut(
+        projeto_id=projeto.id, projeto_nome=projeto.nome,
+        cliente_id=cliente.id, cliente_nome=cliente.nome,
+    )
 
 
 # ---------------------------------------------------------------------------

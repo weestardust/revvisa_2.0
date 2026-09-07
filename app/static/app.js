@@ -1596,6 +1596,83 @@ async function carregarProjetos() {
 }
 
 /* =========================================================================
+   Novo projeto pela tela de envio (2026-09-07)
+   =========================================================================
+   Decisao do responsavel: quem revisa cria o projeto onde vai trabalhar, em
+   cliente existente ou novo, sem depender do Admin. O servidor vincula quem
+   criou ao projeto; aqui, depois de criar, recarregamos o seletor e deixamos o
+   projeto novo ja escolhido — criar e ter de procurar na lista seria o mesmo
+   atrito que se quis tirar. */
+const NP_NOVO_CLIENTE = '__novo__';
+
+async function carregarClientesParaNovoProjeto() {
+  const sel = el('np-cliente');
+  try {
+    const clientes = await apiJson('/api/v1/clientes');
+    sel.innerHTML = '<option value="">Escolha o cliente…</option>' + clientes.map(
+      (c) => `<option value="${Number(c.cliente_id)}">${esc(c.nome)}</option>`
+    ).join('') + `<option value="${NP_NOVO_CLIENTE}">+ Novo cliente…</option>`;
+  } catch (erro) {
+    sel.innerHTML = `<option value="">Erro ao carregar: ${esc(erro.message)}</option>`;
+  }
+}
+
+function npMensagem(texto) {
+  const p = el('np-msg');
+  p.textContent = texto || '';
+  p.hidden = !texto;
+}
+
+el('btn-novo-projeto').addEventListener('click', async () => {
+  const form = el('form-novo-projeto');
+  form.hidden = !form.hidden;
+  npMensagem('');
+  if (!form.hidden) {
+    await carregarClientesParaNovoProjeto();
+    el('np-cliente').focus();
+  }
+});
+el('np-cancelar').addEventListener('click', () => {
+  el('form-novo-projeto').hidden = true;
+  npMensagem('');
+});
+el('np-cliente').addEventListener('change', () => {
+  const novo = el('np-cliente').value === NP_NOVO_CLIENTE;
+  el('np-cliente-novo').hidden = !novo;
+  if (novo) el('np-cliente-nome').focus();
+});
+el('form-novo-projeto').addEventListener('submit', async (evento) => {
+  evento.preventDefault();
+  npMensagem('');
+  const escolha = el('np-cliente').value;
+  const corpo = { nome: el('np-nome').value.trim() };
+  if (escolha === NP_NOVO_CLIENTE) {
+    corpo.cliente_nome = el('np-cliente-nome').value.trim();
+  } else if (escolha) {
+    corpo.cliente_id = Number(escolha);
+  } else {
+    npMensagem('Escolha o cliente ou crie um novo.');
+    return;
+  }
+  try {
+    const r = await api('/api/v1/projetos', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(corpo),
+    });
+    const novo = await r.json();
+    await carregarProjetos();
+    el('projeto').value = String(novo.projeto_id);
+    el('form-novo-projeto').hidden = true;
+    el('np-nome').value = '';
+    el('np-cliente-nome').value = '';
+    avaliarBotaoEnviar();
+  } catch (erro) {
+    npMensagem(erro.message);
+  }
+});
+
+/* =========================================================================
    Revisões recentes · o caminho de volta (2026-08-05)
    =========================================================================
    Relato de uso: "saí e voltei e perdi uma revisão". Nada tinha se perdido —

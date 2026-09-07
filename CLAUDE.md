@@ -92,9 +92,29 @@ cliente nao existe em lugar nenhum. O modo relatorio da primeira versao
 cascateava "pulado" (cliente inexistente -> projetos e regras pulados) e dizia
 menos do que faria; corrigido com marcador de "novo".
 
-**Executar em producao e do responsavel** (exige a senha do Admin): criar
-Arcelor e projetos pela tela, exportar, relatorio, `--aplicar`, entregar senhas,
-apagar o arquivo. Comandos na §3c do runbook.
+**Executar em producao e do responsavel** (exige a senha do Admin): exportar,
+relatorio, `--aplicar`, entregar senhas, apagar o arquivo. Comandos na §3c do
+runbook.
+
+**E a decisao de produto que veio em seguida: o REVISOR cria projeto.** *"Nao
+pode ficar so em cima de mim. Cada pessoa e responsavel pelo que vai criar."*
+Ate entao criar cliente/projeto era `get_current_admin`, e com um Admin so toda
+revisao nova esperava por ele. Nascem `GET /api/v1/clientes` e
+`POST /api/v1/projetos` (em `revisoes.py`, ao lado do `/meus-projetos`) para
+qualquer usuario ativo: cliente existente pelo dropdown **ou** cliente novo
+(nome ja existente, ignorando caixa e espacos, e REUSADO — um 409 ali so
+ensinaria a criar "GOL " com espaco), **vinculo automatico** de quem criou
+(sem ele a pessoa nao veria o proprio projeto no seletor), auditoria
+`cliente.criar`/`projeto.criar` com o id de quem criou. **O que fica so do
+Admin, de proposito:** renomear e desativar cliente ou projeto, usuarios,
+regras, criterios, config de IA — um revisor desativar a GOL sumiria com o
+trabalho de todo mundo. Na tela de envio: *"Nao esta na lista? Criar
+projeto"*; depois de criar, o seletor recarrega com o projeto novo ja
+escolhido. **Consequencia: a Arcelor nao precisa nascer pela mao do Admin.**
+`testar_admin` §28 (21 verificacoes: 201, vinculo no banco e no seletor, 409
+com instrucao, reuso de cliente por caixa, 404/422, e os TRES 403 que provam o
+que continua fechado), `testar_rotas` +2. Registro na
+[v5.0](docs/requisitos/REQUISITOS-v5.0.md).
 
 Numeros: `testar_rotas` 51, `testar_admin` 227, `testar_falhas` 234,
 `testar_e2e` 274, `verificar_acessibilidade_navegador` 60 -> **71**; CSS
@@ -3246,7 +3266,7 @@ foi recontado retroativamente — servem para ordem de grandeza, não para aritm
 | Passo | O que trava |
 | --- | --- |
 | `verificar_nomes.py` | nome usado sem import, **em toda a árvore de `app/`** |
-| `testar_rotas.py` (47) | toda rota GET responde sem 5xx, como Admin e como comum; os 4 cabeçalhos de defesa saem nas 36 respostas (SEG-4); **e seletor, lista e detalhe concordam sobre o que cada um vê** (ARQ-2) |
+| `testar_rotas.py` (53) | toda rota GET responde sem 5xx, como Admin e como comum; os 4 cabeçalhos de defesa saem nas 36 respostas (SEG-4); **e seletor, lista e detalhe concordam sobre o que cada um vê** (ARQ-2) |
 | `verificar_js.py` | o `<script>` inline da tela **carrega** (`node --check`) |
 | `verificar_html_seguro.py` | **A.1** — dado interpolado em HTML sem `esc()`. Autotesta-se com 12 casos antes de varrer: lint que parou de enxergar o defeito imprime verde, que é pior que não existir |
 | imports + `alembic heads` + `gerar_css --conferir` | sintaxe, cabeça única de migração, CSS em dia |
@@ -3271,7 +3291,7 @@ foi recontado retroativamente — servem para ordem de grandeza, não para aritm
 | `testar_regressao_linguistica.py` (109) | **MED-4** — o gabarito de regressao: 24 casos positivos (as 7 familias) e 17 negativos, com as reescritas que devem ser RECUSADAS. Distingue conserto de troca de erro: trocar 'geram' por 'geraram' acerta o lugar e e pior que nao achar |
 | `testar_experimento_lote.py` (81) | **MED-8/Etapa 5/Etapa 8** — o arnes do experimento (lote, prompt e provedor), com duble. Trava que o padrao do sistema e RESTAURADO mesmo quando a execucao levanta, que lote perdido nao vira zero em silencio, e que sem terminal a execucao paga e RECUSADA. **Nao pode depender do banco nem do `.env` de quem roda** — foi o defeito que deixou a CI vermelha por seis pushes. A **§7c e a Etapa 8** (2026-08-17): o par provedor:modelo pedido CHEGA a fabrica de producao, a TESTEMUNHA falha a execucao se quem respondeu nao for quem foi pedido (sem ela, os tres "provedores" rodariam no da configuracao com as tres colunas iguais), e a chave sem provedor sai IGUAL a de antes. A **§7d e o teto de gasto REAL** (`--teto-usd`): a primeira execucao roda, as demais sao puladas E declaradas uma a uma |
 | `testar_auth.py` (128) | A.3/S.3 — login, token, sessão, rate limit e cabeçalhos: o portão de entrada |
-| `testar_admin.py` (227) | RF-002 — cadastro, permissão e auditoria. **A §16 é o CFG-1** (2026-08-06): provedor e modelo por tipo de tarefa escolhidos na tela — precedência banco → `.env`, o cruzamento recusado **no campo** (400) e não na revisão, o aviso de modelo sem preço (que ficaria fora do teto do OPS-1), e a leitura do `app.js` provando que a **tela** chama o endpoint |
+| `testar_admin.py` (248) | RF-002 — cadastro, permissão e auditoria. **A §16 é o CFG-1** (2026-08-06): provedor e modelo por tipo de tarefa escolhidos na tela — precedência banco → `.env`, o cruzamento recusado **no campo** (400) e não na revisão, o aviso de modelo sem preço (que ficaria fora do teto do OPS-1), e a leitura do `app.js` provando que a **tela** chama o endpoint |
 | `testar_legendas.py` (32) | Fase 1 — sincronia do `.srt` (linha em branco e `-->` recusados). A **§7 é o ARQ-1** (2026-08-15): a extração saiu para `app/services/extracao/srt.py`, e a trava é **identidade de objeto** mais **árvore sintática** — igualdade de resultado não pega cópia esquecida, e grep de fonte já passou verde três vezes neste projeto. A sonda de isolamento **executa** as quatro funções antes de perguntar se o worker veio junto: a versão que só importava ficou verde com um import adiado dentro da função |
 | `testar_visual.py` (61) | Fase 2 — imagem nos dois dialetos + export de tradução |
 | `testar_parecer.py` (54) | parecer — critério não respondido não vira "atende"; `evidencia` obrigatória |
@@ -3431,7 +3451,13 @@ documento dizendo para que serve e para quem.
   igual na raiz); **não foram consolidados num só de propósito** — o valor deles é serem
   imutáveis e datados, e juntar tudo daria 3.000 linhas sem a cronologia, que é a parte
   útil quando alguém pergunta "por que isso é assim?".
-  A **v4.9 é a vigente** (2026-09-04): o acesso ao servidor conferido entrando —
+  A **v5.0 é a vigente** (2026-09-07): o primeiro uso real do Admin e a decisão
+  de produto que saiu dele — **o revisor cria projeto e cliente** na tela de
+  envio, com vínculo automático e auditoria; abas no Cadastro, custo da própria
+  revisão, catálogo com caminho para o servidor (`exportar`/`importar_catalogo`,
+  provado em servidor descartável), e duas correções de fato: os três papéis
+  não-admin são idênticos, e "trocar a própria senha" existe desde 01/09.
+  A v4.9 (2026-09-04): o acesso ao servidor conferido entrando —
   funciona, e **o que está no ar é o `master`**, 28 commits atrás do
   `rc-31-08`; o `upgrade head` prescrito é no-op, o deploy do `rc-31-08` é
   recusado no boot sem `CONFIA_EM_PROXY`, não há backup do banco nem nada

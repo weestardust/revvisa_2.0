@@ -157,8 +157,11 @@ O servidor nasceu sem catálogo (um cliente de teste, zero regras). O caminho é
 pelos endpoints do Admin, com auditoria — os scripts fazem isso; a senha do
 Admin é de quem opera, então **a execução em produção é do responsável**.
 
-**Antes:** criar pela tela o cliente **Arcelor** e os projetos dele (não existem
-em lugar nenhum; sem projeto não há como vincular as quatro pessoas).
+**Sobre a Arcelor:** o cliente não existe em lugar nenhum, e **não precisa
+nascer pela mão do Admin** — desde 2026-09-07 qualquer usuário cria projeto (e
+cliente) na tela de envio, e fica vinculado ao que criou. O importador vai
+criar as quatro contas e avisar `[ATENCAO] cliente 'Arcelor' nao existe`; está
+certo: elas criam o projeto delas ao primeiro envio.
 
 ```
 # 1. na maquina de desenvolvimento — exporta o catalogo local
