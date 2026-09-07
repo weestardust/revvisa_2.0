@@ -124,9 +124,22 @@ regerado (233 regras) e conferido; lint de XSS e nomes limpos.
 do M19 a seco antes do restart ("boot seria aceito"), `/ready` com
 `esquema: ok`, sha256 do `app.js` SERVIDO igual ao do commit, `abas-cadastro`
 no `index.html` servido, `custo_usd` no `app.js` servido. `master` = `rc-31-08`
-= `fc047d4` nos dois espelhos. O que continua sendo do responsavel: rodar o
-`importar_catalogo` em producao (precisa da senha do Admin), criar o cliente
-Arcelor com seus projetos, e repetir a Fase 3 no servidor.
+= `fc047d4` nos dois espelhos.
+
+**Segundo deploy do dia, `f17a75d` (o self-service de projeto), provado de
+fora do mesmo jeito:** `/ready` com `esquema: ok`, sha256 do `app.js` servido
+igual ao do commit, `form-novo-projeto` no `index.html` servido, e as rotas
+novas respondendo **401 sem token** — 401 prova que a rota existe e exige
+login; 404 seria rota ausente. `master` = `rc-31-08` = `f17a75d` nos dois
+espelhos. **Licao de metodo da rodada:** a primeira versao da mutacao de
+autorizacao trocou a dependencia por `get_current_admin`, que nao esta
+importado em `revisoes.py` — o `testar_admin` morreu no import com **zero
+`[FALHA]`**, e `exit=1` sem falha nomeada nao e prova, e a familia "mutacao que
+nao se aplica parece prova" (terceira vez). Refeita com um 403 inline: 14
+falhas, zero traceback. O que continua sendo do responsavel: rodar o
+`importar_catalogo` em producao (precisa da senha do Admin) e repetir a Fase 3
+no servidor. A Arcelor **nao** precisa mais dele — as revisoras criam o
+projeto na tela de envio.
 
 ## O `rc-31-08` subiu, e o `/ready` provou (✅ 2026-09-06)
 
