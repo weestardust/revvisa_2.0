@@ -100,6 +100,14 @@ Numeros: `testar_rotas` 51, `testar_admin` 227, `testar_falhas` 234,
 `testar_e2e` 274, `verificar_acessibilidade_navegador` 60 -> **71**; CSS
 regerado (233 regras) e conferido; lint de XSS e nomes limpos.
 
+**Deploy desta rodada na VM em 07/09, `fc047d4`, provado de fora:** validacao
+do M19 a seco antes do restart ("boot seria aceito"), `/ready` com
+`esquema: ok`, sha256 do `app.js` SERVIDO igual ao do commit, `abas-cadastro`
+no `index.html` servido, `custo_usd` no `app.js` servido. `master` = `rc-31-08`
+= `fc047d4` nos dois espelhos. O que continua sendo do responsavel: rodar o
+`importar_catalogo` em producao (precisa da senha do Admin), criar o cliente
+Arcelor com seus projetos, e repetir a Fase 3 no servidor.
+
 ## O `rc-31-08` subiu, e o `/ready` provou (✅ 2026-09-06)
 
 Deploy feito em **domingo, 06/09**, tres dias antes do lancamento de 09/09. A
