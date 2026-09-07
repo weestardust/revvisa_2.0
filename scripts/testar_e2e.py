@@ -208,8 +208,14 @@ def aceitar_todos(cli, revisao_id: int, ids: list[int]) -> dict:
         json={"ids": ids, "status": StatusApontamento.ACEITO.value},
     )
     corpo = r.json() if r.status_code == 200 else {}
-    for item in corpo.get("itens_bloqueados", []):
-        cli.put(f"/api/v1/apontamentos/{item['id']}",
+    # Pelo COMPLEMENTO de `ids_alterados`, nao por `itens_bloqueados`: aquela
+    # lista e amostra cortada em 50, e um lote com mais bloqueados deixaria o
+    # resto pendente em silencio — o mesmo defeito que a tela teve em 07/09.
+    alterados = set(corpo.get("ids_alterados", []))
+    for apontamento_id in ids:
+        if apontamento_id in alterados:
+            continue
+        cli.put(f"/api/v1/apontamentos/{apontamento_id}",
                 json={"status": StatusApontamento.ACEITO.value})
     return corpo
 
@@ -1816,21 +1822,125 @@ def teste_barreira_de_massa(db, cli, projeto, dubla, tarefa_aplicar) -> None:
     # declaracao `const bloqueadosIds = ...` intacta, e uma busca pelo nome
     # ficou verde. A verificacao passou a exigir que o conjunto seja usado NA
     # LINHA que monta o alvo — que e onde ele muda o comportamento.
-    linha_alvo = next(
-        (ln for ln in js.splitlines() if "const alvo" in ln and "Set(" in ln),
-        "",
-    )
-    checar("bloqueadosIds" in linha_alvo,
-           "e USA isso na linha que monta o conjunto a marcar — nao basta "
-           "declarar a variavel: senao a tela mostraria 'Aceito' num item que "
-           "ficou pendente, e o revisor so descobriria ao nao achar o ajuste "
-           "no pacote", f"linha={linha_alvo.strip()!r}")
+    # 2026-09-07: a fonte do conjunto a marcar MUDOU. Deduzir dos bloqueados
+    # (`bloqueadosIds`) era o defeito — a amostra e cortada em 50 e a tela
+    # marcou 144 pendentes como Aceito na primeira revisao real. Agora o alvo
+    # sai de `ids_alterados`, a lista completa do que o servidor mudou. A
+    # verificacao exige o campo NA construcao do alvo, e a deducao antiga fora.
+    # Dentro de `triarEmMassa`: ha outros `const alvo` no arquivo (abas de
+    # entrada e do Cadastro), e o primeiro achado nao era este — a asercao
+    # ficou vermelha com o codigo CERTO na primeira execucao.
+    inicio = js.find("async function triarEmMassa")
+    pos = js.find("const alvo", inicio if inicio >= 0 else 0)
+    bloco_alvo = js[pos:pos + 240] if pos >= 0 else ""
+    checar("Set(r.ids_alterados)" in bloco_alvo,
+           "o conjunto a marcar e construido a partir de `ids_alterados` (o que o "
+           "servidor DE FATO mudou), nao deduzido da amostra de bloqueados",
+           f"bloco={bloco_alvo.strip()[:160]!r}")
+    checar("bloqueadosIds" not in bloco_alvo,
+           "a deducao antiga (selecionado e nao listado) nao volta a montar o alvo")
 
 
 
 # ---------------------------------------------------------------------------
 # P0.2 — o WORKER grava o registro da execucao visual
 # ---------------------------------------------------------------------------
+def teste_lote_truncado(db, cli) -> None:
+    """
+    O lote com MAIS de 50 bloqueados (2026-09-07).
+
+    Na primeira revisao real no servidor: 228 apontamentos, lote de todos,
+    194 bloqueados pela politica. O servidor devolvia `itens_bloqueados[:50]`
+    (amostra para a tela) e a tela deduzia "aceito = selecionado e nao
+    listado" — marcou 144 itens como Aceito que continuavam Pendente, e o
+    revisor viu "98 de 178 aprovados" com 85 aceitos de verdade.
+
+    A correcao e `ids_alterados`: a lista COMPLETA do que o servidor mudou,
+    nunca truncada. Esta secao reproduz o cenario com 60 bloqueados + 3
+    em_massa e exige que a amostra continue em 50 (nao e ela que mente) e que
+    `ids_alterados` seja exatamente os 3 — e que a tela consuma ESSE campo.
+    """
+    secao("P0.1b. Lote com mais de 50 bloqueados: a tela nao pode deduzir da amostra")
+    from app.db.models import (Apontamento, CategoriaApontamento,
+                               EscopoApontamento, SeveridadeApontamento,
+                               StatusApontamento)
+
+    rev = (db.query(RevisaoSCORM)
+           .filter(RevisaoSCORM.status == StatusRevisao.CONCLUIDO)
+           .order_by(RevisaoSCORM.id.desc()).first())
+    if not checar(rev is not None, "ha uma revisao concluida para usar"):
+        return
+
+    criados: list[Apontamento] = []
+
+    def novo(**kw):
+        base = dict(
+            revisao_id=rev.id, arquivo="ppt/slides/slide1.xml", tipo_elemento="slide",
+            trecho_original="texto de origem", sugestao="texto corrigido",
+            justificativa="reescrita para clareza", severidade=SeveridadeApontamento.MEDIA,
+            escopo=EscopoApontamento.TEXTO, status=StatusApontamento.PENDENTE,
+            objetivo=True, ancora=json.dumps({"t": "span", "ini": 0, "fim": 5, "cod": "html"}),
+            grupo_ocorrencia="g-lote",
+        )
+        base.update(kw)
+        a = Apontamento(**base)
+        db.add(a)
+        criados.append(a)
+        return a
+
+    editoriais = [novo(categoria=CategoriaApontamento.CLAREZA, grupo_ocorrencia=f"g-ed-{i}")
+                  for i in range(60)]
+    em_massa = [novo(categoria=CategoriaApontamento.ORTOGRAFIA,
+                     justificativa="grafia abolida pelo Acordo Ortografico de 1990",
+                     grupo_ocorrencia=f"g-ort-{i}") for i in range(3)]
+    db.commit()
+    for a in criados:
+        db.refresh(a)
+    ids = [a.id for a in criados]
+
+    r = cli.post(f"/api/v1/revisoes/{rev.id}/triagem",
+                 json={"ids": ids, "status": StatusApontamento.ACEITO.value})
+    if not checar(r.status_code == 200, "lote de 63 aceito pelo endpoint", r.text[:200]):
+        return
+    corpo = r.json()
+    checar(corpo["bloqueados"] == 60, "60 bloqueados pela politica (a CONTAGEM e inteira)",
+           f"{corpo['bloqueados']}")
+    checar(len(corpo["itens_bloqueados"]) == 50,
+           "a lista de bloqueados e uma AMOSTRA de 50 — e continua sendo, de proposito",
+           f"{len(corpo['itens_bloqueados'])}")
+    checar(corpo["atualizados"] == 3, "3 aceitos de verdade (os em_massa)", f"{corpo['atualizados']}")
+    checar(set(corpo.get("ids_alterados", [])) == {a.id for a in em_massa},
+           "`ids_alterados` e EXATAMENTE o que o servidor mudou — a fonte que nao mente",
+           f"{sorted(corpo.get('ids_alterados', []))[:8]}")
+    # A deducao antiga, aplicada a esta resposta, daria 13 "aceitos" — o
+    # numero errado que a tela mostrou em producao, reproduzido aqui.
+    deduzido_errado = len(ids) - len(corpo["itens_bloqueados"])
+    checar(deduzido_errado == 13 and deduzido_errado != corpo["atualizados"],
+           "a deducao 'selecionado e nao listado' daria 13, nao 3 — e o defeito de 07/09",
+           f"{deduzido_errado}")
+
+    db.expire_all()
+    aceitos_db = {a.id for a in db.query(Apontamento).filter(
+        Apontamento.id.in_(ids), Apontamento.status == StatusApontamento.ACEITO)}
+    checar(aceitos_db == {a.id for a in em_massa},
+           "no BANCO so os 3 em_massa estao Aceito; os 60 continuam Pendente",
+           f"{len(aceitos_db)} aceitos")
+
+    # --- A tela consome o campo certo (comentarios removidos) ----------------
+    _raiz = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    with open(os.path.join(_raiz, "app", "static", "app.js"), encoding="utf-8") as fh:
+        js = re.sub(r"(?m)^\s*//.*$", " ", re.sub(r"/\*.*?\*/", " ", fh.read(), flags=re.S))
+    checar("r.ids_alterados" in js,
+           "a tela marca o cache a partir de `ids_alterados`")
+    checar("!bloqueadosIds.has" not in js,
+           "a deducao antiga (selecionado e nao listado) SAIU do app.js")
+
+    # Limpeza: estes 63 nao pertencem a nenhuma outra secao.
+    for a in criados:
+        db.delete(a)
+    db.commit()
+
+
 def teste_registro_visual_no_worker(db, cli, projeto) -> None:
     """
     A cobertura so pode declarar execucao se alguem gravar o que executou.
@@ -3286,6 +3396,7 @@ def main() -> int:
         teste_aplicacao_unica(db, cli, tarefa_aplicar, _usuario)
         teste_parcial_continua_parcial(db, cli, tarefa_aplicar)
         teste_barreira_de_massa(db, cli, projeto, dubla, tarefa_aplicar)
+        teste_lote_truncado(db, cli)
         teste_registro_visual_no_worker(db, cli, projeto)
         teste_sem_categoria_de_ia(db, cli, projeto)
         teste_escopo_que_falhou(db, cli, projeto)

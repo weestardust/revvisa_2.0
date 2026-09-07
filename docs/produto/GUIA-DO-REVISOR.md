@@ -39,6 +39,23 @@ autorização para escrever no arquivo de outra pessoa.
 
 **Na prática:** espere decidir item a item. É mais lento, e é de propósito.
 
+**Mas não é um clique por ocorrência.** A caixa **"Agrupar repetições"** (ligada
+por padrão) junta as ocorrências idênticas numa linha só — na primeira revisão
+real, 228 linhas viraram 109 — e **um Aceitar decide todas as ocorrências
+daquele texto**. Se você vê o mesmo trecho dez vezes, a caixa está desligada.
+
+**Os números que você vai ver, e o que cada um é:**
+
+| Onde | Exemplo | Significa |
+|---|---|---|
+| Cabeçalho | "228 apontamentos" | ocorrências no arquivo (com repetições) |
+| Depois do lote | "194 não foram aceitos em lote" | continuam **pendentes**; você decide um a um ou por grupo |
+| Bloco do pacote | "66 de 85 aprovados podem ser escritos" | 85 você aceitou; 66 o sistema sabe onde escrever; os 19 restantes ficam em "Não aplicados — corrigir manualmente", com o motivo |
+| Motivo "sem âncora" | — | o mesmo trecho aparece mais de uma vez no **mesmo** slide e o sistema não sabe qual corrigir; você corrige à mão |
+
+Um apontamento **pendente não vai para o arquivo**. Se você quer que entre,
+ele precisa estar **Aceito**.
+
 ---
 
 ## 3. Dois apontamentos no mesmo trecho: aceite um só

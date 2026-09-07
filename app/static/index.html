@@ -968,7 +968,10 @@
           <!-- Recusas: a informacao que o revisor precisa para terminar o
                trabalho a mao. Nunca escondida quando existe. -->
           <div id="pacote-recusas" hidden class="mt-3 rounded-lg bg-white border border-traco px-3 py-2">
-            <p class="text-xs font-semibold uppercase tracking-wide text-slate-600">Não aplicados — corrigir manualmente</p>
+            <div class="flex flex-wrap items-baseline justify-between gap-2">
+              <p class="text-xs font-semibold uppercase tracking-wide text-slate-600">Não aplicados — corrigir manualmente</p>
+              <button id="pacote-recusas-toggle" type="button" class="text-xs text-marca-700 hover:underline">mostrar</button>
+            </div>
             <ul id="pacote-motivos" class="mt-1 text-sm text-slate-700 space-y-1"></ul>
           </div>
         </div>
@@ -1034,7 +1037,11 @@
             <option value="Rejeitado">Rejeitado</option><option value="Ignorado">Ignorado</option>
           </select>
           <label class="flex items-center gap-2 text-sm text-slate-600 cursor-pointer select-none">
-            <input id="f-agrupar" type="checkbox" class="rounded border-traco text-marca-700 focus:ring-marca-100">
+            <!-- Ligado por padrao desde 2026-09-07: na primeira revisao real no
+                 servidor, 228 linhas eram 109 textos distintos, e o responsavel
+                 perguntou "por que nao posso aprovar os repetidos de uma vez?"
+                 — podia, com esta caixa; ela e que estava desligada. -->
+            <input id="f-agrupar" type="checkbox" checked class="rounded border-traco text-marca-700 focus:ring-marca-100">
             Agrupar repetições
           </label>
           <!-- aria-live: a contagem muda ao filtrar, e o resultado do filtro e

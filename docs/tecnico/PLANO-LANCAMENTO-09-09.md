@@ -200,6 +200,59 @@ o APL-1, que impediu 52 reescritas editoriais de irem ao pacote em 14/08), mas
 significa que **"Aceitar selecionados" não aceita categoria editorial em massa**;
 o revisor decide item a item. Quem não souber vai achar que o botão quebrou.
 
+### Fase 3 NO SERVIDOR (2026-09-07) — feita pelo responsável, e o que ela revelou
+
+O mesmo roteiro de 115 slides, agora em produção, pelo responsável: revisão
+**#3**, **Concluído**, **228 apontamentos** (109 textos distintos), **US$ 2,72**
+(contra US$ 2,32 do dia anterior — a IA varia). Por categoria: Regra do Cliente
+69, Qualidade Instrucional 49, Pontuação 35, Ortografia 22, Terminologia 21,
+Coerência 10. Pacote gerado: **66 de 85 aplicados em 39 arquivos**.
+
+Os números lidos direto do banco do servidor, porque os da tela não fechavam:
+**85 aceitos, 141 pendentes, 2 rejeitados.** Dos 85 aceitos, 66 aplicáveis (os
+gravados) e 19 não — **12 "sem âncora"** (o mesmo trecho aparece mais de uma
+vez no mesmo slide e o sistema não sabe qual corrigir), 4 editoriais, 3 que a
+própria IA marcou como subjetivos. O relato *"aprovei tudo"* não chegou ao
+servidor: 141 continuavam pendentes.
+
+**Defeito real, achado no primeiro uso:** a tela mostrou *"98 de 178 aprovados
+podem ser escritos"* — e **178 não existia no banco**. Causa: o servidor
+devolve `itens_bloqueados[:50]` (uma amostra para a tela não virar despejo) e a
+tela deduzia *"aceito = selecionado e não listado"*. 228 selecionados − 50
+listados = 178 "aceitos" no cache, com 34 aceitos de verdade — **144 itens
+marcados como Aceito que continuavam Pendente**. O revisor decidia com base em
+números falsos. Corrigido: o servidor passou a devolver **`ids_alterados`**, a
+lista completa do que mudou, nunca truncada, e a tela marca só a partir dela
+(sem o campo, recarrega do servidor em vez de deduzir). Prova: §P0.1b do
+`testar_e2e` — 60 bloqueados + 3 em massa, amostra de 50 continua, a dedução
+antiga daria 13 e o servidor diz 3; e o `aceitar_todos` do próprio arnês herdava
+o mesmo truncamento (iterava a amostra) — corrigido pelo complemento de
+`ids_alterados`.
+
+**Duas queixas do responsável, e o que era cada uma:** *"vários itens
+repetidos, por que não aprovo de uma vez?"* — **podia**: a caixa "Agrupar
+repetições" já fazia um clique decidir todas as ocorrências (228 → 109 linhas);
+ela estava desligada por padrão. **Agora nasce ligada.** *"Essa lista gigante
+deve poder ser minimizada"* — a lista de "não aplicados" tinha um item por
+ocorrência com o mesmo motivo dezenas de vezes; **agora agrupa por motivo, com
+contagem, e nasce recolhida.**
+
+**Decisão que fica com o responsável — aceitar em lote o nível `individual`.**
+A pergunta *"por que não foram aceitos de uma vez se quero?"* é sobre a
+política do APL-1: em lote só entra o que tem substituição definida por regra
+(`em_massa`); Ortografia/Gramática/Pontuação/Terminologia vindas da IA são
+`individual` porque nasceram de julgamento do modelo — e `tecnês → tecniquês`,
+que a IA marcou como objetivo, é o exemplo do que iria para o arquivo com um
+clique. Opções: (a) manter; (b) lote alcança `individual` também; (c) meio-termo:
+lote alcança `individual` **só quando as duas passadas concordaram** (a marca
+`passadas_que_acharam` já existe e já rebaixa os divergentes). **Não
+implementado sem a palavra dele** — é a política que decide o que é escrito no
+arquivo do cliente, a dois dias da estreia.
+
+Achado menor: **`Fabíola`** apontada como *"palavra fora do dicionário"* — nome
+de pessoa passando pelo filtro de nome próprio do ORT-2. Não é gravado (é só
+sugestão), mas é ruído na triagem.
+
 ## Fase 4 — abrir
 
 | | Passo |

@@ -141,6 +141,30 @@ falhas, zero traceback. O que continua sendo do responsavel: rodar o
 no servidor. A Arcelor **nao** precisa mais dele — as revisoras criam o
 projeto na tela de envio.
 
+**A Fase 3 NO SERVIDOR foi feita pelo responsavel em 07/09, e o primeiro uso
+real da triagem achou um defeito que nenhuma suite viu.** Revisao #3, 228
+apontamentos (109 textos distintos), US$ 2,72, pacote com 66 de 85 aplicados em
+39 arquivos. A tela mostrou *"98 de 178 aprovados"* e **178 nao existia no
+banco** (85 aceitos, 141 pendentes, 2 rejeitados). Causa: o servidor devolve
+`itens_bloqueados[:50]` — uma AMOSTRA para a tela — e a tela deduzia "aceito =
+selecionado e nao listado": 228 − 50 = 178, com **144 itens marcados Aceito no
+cache que continuavam Pendente**. O revisor decidia sobre numeros falsos.
+Corrigido com `ids_alterados` (a lista completa do que o servidor mudou, nunca
+truncada); sem o campo, a tela recarrega em vez de deduzir. Prova no §P0.1b do
+`testar_e2e` (60 bloqueados + 3 em massa: amostra segue em 50, a deducao antiga
+daria 13, o servidor diz 3). **E o `aceitar_todos` do proprio arnes herdava o
+truncamento** — iterava a amostra; nenhuma secao tinha mais de 50 bloqueados,
+entao nunca apareceu. Duas queixas dele viraram duas mudancas: **"Agrupar
+repeticoes" nasce ligada** (um clique decide todas as ocorrencias; 228 → 109
+linhas — ele nao sabia que existia) e a lista de "nao aplicados" **agrupa por
+motivo e nasce recolhida**. Dos 19 aceitos nao gravados, **12 eram "sem
+ancora"**: o mesmo trecho repetido no MESMO slide, e o sistema nao sabe qual
+corrigir. **Fica com ele a decisao sobre aceitar em lote o nivel `individual`**
+(a pergunta "por que nao aceita tudo se eu quero?" e sobre o APL-1; o
+meio-termo proposto e lote so quando as duas passadas concordaram) — nao
+implementado sem a palavra dele. E `Fabiola` apontada como "palavra fora do
+dicionario": nome de pessoa passando pelo filtro de nome proprio do ORT-2.
+
 ## O `rc-31-08` subiu, e o `/ready` provou (✅ 2026-09-06)
 
 Deploy feito em **domingo, 06/09**, tres dias antes do lancamento de 09/09. A

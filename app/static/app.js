@@ -2771,11 +2771,17 @@ async function triarEmMassa(novoStatus) {
     // pode marcar o que ele DE FATO mudou — antes desta correção a tela
     // mostrava "Aceito" em itens que o servidor deixou pendentes, e o revisor
     // só descobriria ao gerar o pacote e não achar o ajuste lá.
-    const bloqueadosIds = new Set(
-      (r.itens_bloqueados || []).map((i) => i.id)
-    );
-    const alvo = new Set(ids.filter((id) => !bloqueadosIds.has(id)));
+    /* `itens_bloqueados` e uma AMOSTRA (o servidor a corta em 50 para a tela
+       nao virar despejo). Deduzir "aceito = selecionado e nao listado" a partir
+       de uma amostra marcou 144 itens como Aceito que o servidor deixou
+       Pendente — a tela mostrou "98 de 178 aprovados" com 85 aceitos de
+       verdade (2026-09-07, primeira revisao real no servidor). A fonte da
+       verdade e `ids_alterados`: os ids que o servidor DE FATO mudou. */
+    const alvo = Array.isArray(r.ids_alterados)
+      ? new Set(r.ids_alterados)
+      : new Set();  // servidor antigo sem o campo: nao marca nada; recarrega abaixo
     apontamentosCache.forEach((a) => { if (alvo.has(a.id)) a.status = novoStatus; });
+    if (!Array.isArray(r.ids_alterados)) await carregarApontamentos(revisaoAtual);
     selecionados.clear();
     desenharTabela();
     await recarregarResumoAbas();
@@ -2978,13 +2984,31 @@ function atualizarBlocoPacote(statusInfo) {
   }
   el('pacote-texto').textContent = texto;
 
-  // Lista os que exigem correção manual, com o motivo de cada um.
+  // Lista os que exigem correção manual, AGRUPADOS por motivo (2026-09-07):
+  // na primeira revisão real no servidor a lista tinha um item por ocorrência,
+  // o mesmo motivo repetido dezenas de vezes, e o responsável pediu para poder
+  // minimizá-la. Um grupo por motivo, com a contagem e os trechos; começa
+  // recolhida e abre por clique.
   const lista = el('pacote-motivos');
   if (manuais.length) {
-    lista.innerHTML = manuais
-      .map((a) => `<li>· <span class="font-medium">${esc(a.trecho_original.slice(0, 60))}</span>`
-                + ` — ${esc(a.motivo_nao_aplicavel || 'não aplicável automaticamente')}</li>`)
-      .join('');
+    const grupos = new Map();
+    manuais.forEach((a) => {
+      const motivo = a.motivo_nao_aplicavel || 'não aplicável automaticamente';
+      if (!grupos.has(motivo)) grupos.set(motivo, []);
+      grupos.get(motivo).push(a.trecho_original);
+    });
+    const recolhida = el('pacote-recusas').dataset.aberta !== '1';
+    lista.innerHTML = Array.from(grupos.entries()).map(([motivo, trechos]) => {
+      const distintos = Array.from(new Set(trechos));
+      const itens = recolhida ? '' : distintos
+        .map((t) => `<li class="text-xs text-slate-500">· ${esc(t.slice(0, 80))}</li>`)
+        .join('');
+      return `<li><span class="font-medium">${Number(trechos.length)} ajuste(s)</span> — ${esc(motivo)}`
+        + (itens ? `<ul class="mt-1 space-y-1">${itens}</ul>` : '') + `</li>`;
+    }).join('');
+    el('pacote-recusas-toggle').textContent = recolhida
+      ? `mostrar os ${Number(manuais.length)} itens`
+      : 'recolher';
     mostrar('pacote-recusas', true);
   } else {
     mostrar('pacote-recusas', false);
@@ -3418,6 +3442,14 @@ function mostrarResumoAplicacao(resumo) {
   }
   sincronizarRodapePacote();
 }
+
+/* Recolher/mostrar a lista de "não aplicados" (2026-09-07). O estado vive num
+   data-attribute do bloco, e o redesenho (atualizarBlocoPacote) o respeita. */
+el('pacote-recusas-toggle').addEventListener('click', () => {
+  const bloco = el('pacote-recusas');
+  bloco.dataset.aberta = bloco.dataset.aberta === '1' ? '0' : '1';
+  atualizarBlocoPacote();
+});
 
 /* Os botões do rodapé não repetem a lógica: eles acionam os do topo. Duplicar
    a chamada da API daria dois caminhos para gerar o mesmo pacote, e o dia em

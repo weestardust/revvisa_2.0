@@ -501,6 +501,13 @@ class TriagemLoteOut(BaseModel):
 
     atualizados: int
     ignorados: int      # ids que nao pertencem a esta revisao
+    # Os ids que o servidor DE FATO mudou (2026-09-07). `itens_bloqueados` e
+    # uma AMOSTRA cortada em 50 para a tela; a tela deduzia "aceito =
+    # selecionado e nao listado" a partir dela e marcou 144 itens como Aceito
+    # que continuavam Pendente — "98 de 178 aprovados" com 85 aceitos de
+    # verdade, na primeira revisao real no servidor. A lista completa do que
+    # mudou e a unica fonte que nao mente; ela nunca e truncada.
+    ids_alterados: list[int] = []
     # P0.1 (2026-08-28): itens que a POLITICA recusou aceitar em lote. Contados
     # e NOMEADOS separadamente dos `ignorados` de proposito — os dois querem
     # dizer "nao mexi nisto" por razoes opostas: `ignorados` sao ids que nao
@@ -638,6 +645,7 @@ def triar_em_lote(
         # produziria uma resposta enorme para a tela mostrar "e mais 1.980".
         # O NUMERO acima continua exato; o que e truncado sao os exemplos.
         itens_bloqueados=bloqueados[:50],
+        ids_alterados=[a.id for a in alvos],
         status=dados.status.value,
     )
 
