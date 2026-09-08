@@ -525,15 +525,85 @@ def verificar_fragmentos(
     return achados
 
 
+def _nota_palavra_original(palavra: str, fonte: str) -> str:
+    """A explicacao da metade 1: o dicionario aceita o que a IA quer trocar."""
+    return (
+        f"[Conferido no dicionario] '{palavra}' {fonte}, entao esta correcao "
+        "deixou de ser aplicada automaticamente e aguarda sua decisao. A IA "
+        "pode estar certa por contexto (homonimo, concordancia), mas o sistema "
+        "nao escreve no arquivo do cliente sem uma segunda fonte."
+    )
+
+
+def _conferir_sugestao(apontamento: dict, trecho: str) -> str | None:
+    """
+    Metade 2: devolve a explicacao quando a SUGESTAO nao e palavra conhecida.
+
+    `None` significa "nada a dizer" — e o caminho da grande maioria, inclusive
+    de toda correcao que o ORT-1 produz (as formas modernas dele constam no
+    dicionario, e a validacao cruzada da secao 6 do teste exige isso).
+
+    Tres portoes antes de rebaixar, cada um por um motivo diferente:
+
+    1. **sugestao de mais de uma palavra** — o dicionario nao opina sobre
+       frase, do mesmo jeito que a metade 1 exige trecho de palavra unica;
+    2. **so a caixa muda** — medido: 7 de 7 casos reais do historico
+       (`DTAS` -> `DTAs`, `santander` -> `Santander`). Sao correcoes objetivas
+       cujo resultado o dicionario naturalmente nao lista;
+    3. **sugestao conhecida** em pt_BR ou en_US — a correcao chega a uma
+       palavra que existe, e nao ha o que contestar.
+    """
+    sugestao = (apontamento.get("sugestao") or "").strip()
+    if not sugestao or _RE_PALAVRA.fullmatch(sugestao) is None:
+        return None
+    if sugestao.lower() == trecho.lower():
+        return None
+    if conhece(sugestao) or conhece_em_ingles(sugestao):
+        return None
+    return (
+        f"[Conferido no dicionario] a palavra sugerida '{sugestao}' NAO consta "
+        f"no dicionario pt_BR (VERO {VERSAO_VERO}) nem no de ingles "
+        f"(en_US {VERSAO_EN}), e '{trecho}' tambem nao — trocar uma forma "
+        "desconhecida por outra e julgamento, nao ortografia. A correcao "
+        "deixou de ser aplicada automaticamente e aguarda sua decisao."
+    )
+
+
 def revisar_apontamentos_da_ia(apontamentos: list[dict]) -> int:
     """
     Retira a auto-aplicacao de correcao ortografica que o dicionario CONTESTA.
 
-    Esta e a parte do ORT-2 que ataca o problema de origem. Quando a IA propoe
-    trocar uma palavra que o VERO **aceita**, ha duas possibilidades: a IA esta
-    certa por contexto (homonimo, concordancia) ou esta errada. O sistema nao
-    tem como saber qual — e enquanto nao sabe, **nao escreve no arquivo do
-    cliente**. O apontamento continua no relatorio, para decisao humana.
+    Esta e a parte do ORT-2 que ataca o problema de origem, e ela tem DUAS
+    metades — a segunda nasceu em 2026-09-08, de um defeito que so a
+    conferencia a mao pegou.
+
+    **Metade 1: a palavra ORIGINAL existe.** Quando a IA propoe trocar uma
+    palavra que o VERO **aceita**, ha duas possibilidades: a IA esta certa por
+    contexto (homonimo, concordancia) ou esta errada. O sistema nao tem como
+    saber qual — e enquanto nao sabe, **nao escreve no arquivo do cliente**. O
+    apontamento continua no relatorio, para decisao humana.
+
+    **Metade 2: a SUGESTAO nao existe em lingua nenhuma.** Ate 2026-09-08,
+    original desconhecido nas duas linguas era lido como "a IA tem razao" e o
+    ajuste ia para o arquivo. Na revisao paga de 06/09, com material real de
+    cliente, foi assim que `tecnes` -> `tecniques` foi **GRAVADO no arquivo**
+    com `objetivo=true`: giria trocada por giria, e qual e a certa e
+    julgamento, nao ortografia. Se o dicionario nao conhece o DESTINO da
+    correcao, o sistema nao sabe se ela chega a uma palavra de verdade.
+
+    A metade 2 isenta um caso, e a isencao foi MEDIDA: mudanca so de CAIXA
+    (`DTAS` -> `DTAs`, `santander` -> `Santander`). Sem essa isencao a regra
+    teria rebaixado **7 de 7** correcoes objetivas reais do historico, todas
+    legitimas — o dicionario nao lista variacao de caixa e nao tem o que dizer
+    sobre ela. Com a isencao, rebaixa **0 de 152**: nao ha material em disco
+    que a exercite, e o caso que a justifica e o de 06/09, reproduzido na §4c
+    do `testar_dicionario`.
+
+    Uma isencao para diferenca de ACENTO foi desenhada e cortada: todo acerto
+    de acentuacao que chega a uma palavra de verdade ja e isento por a sugestao
+    ser conhecida (o VERO lista `Fabiola` acentuada, inclusive), e o que
+    sobraria seria a IA inventando um acentuado inexistente — onde rebaixar e a
+    decisao certa.
 
     So mexe em `categoria == 'Ortografia'`: gramatica e pontuacao nao sao
     perguntas de vocabulario, e o dicionario nao tem o que dizer sobre elas.
@@ -555,37 +625,37 @@ def revisar_apontamentos_da_ia(apontamentos: list[dict]) -> int:
             continue
 
         if conhece(trecho):
-            fonte = (
-                f"EXISTE no dicionario pt_BR (VERO {VERSAO_VERO})"
-            )
+            nota = _nota_palavra_original(
+                trecho, f"EXISTE no dicionario pt_BR (VERO {VERSAO_VERO})")
         elif conhece_em_ingles(trecho):
             # O outro lado da regra de 2026-08-06: nao basta o sistema parar de
             # APONTAR estrangeirismo — ele tambem nao pode deixar a IA REESCREVER
             # um em silencio. Sem esta linha, "selling" -> "vendas" continuaria
             # sendo gravado direto no pacote do cliente, que e o efeito que a
             # regra existe para impedir.
-            fonte = (
+            nota = _nota_palavra_original(
+                trecho,
                 f"e palavra valida em INGLES (en_US {VERSAO_EN}), ou seja, "
-                "estrangeirismo escrito corretamente"
-            )
+                "estrangeirismo escrito corretamente")
         else:
-            continue  # a IA tem razao: a palavra nao existe em lingua nenhuma
+            # A palavra original nao existe em lingua nenhuma. Ate 06/09 isto
+            # bastava para gravar a correcao no arquivo do cliente; agora o
+            # DESTINO tambem e conferido (metade 2 da docstring).
+            nota = _conferir_sugestao(ap, trecho)
+            if nota is None:
+                continue
 
         ap["objetivo"] = False
         ap["justificativa"] = (
-            (ap.get("justificativa") or "").rstrip()
-            + f" [Conferido no dicionario] '{trecho}' {fonte}, entao esta "
-              "correcao deixou de ser aplicada automaticamente e aguarda sua "
-              "decisao. A IA pode estar certa por contexto (homonimo, "
-              "concordancia), mas o sistema nao escreve no arquivo do cliente "
-              "sem uma segunda fonte."
+            (ap.get("justificativa") or "").rstrip() + " " + nota
         )
         rebaixados += 1
 
     if rebaixados:
         logger.info(
             "ORT-2: %d correcao(oes) ortografica(s) da IA perderam a "
-            "auto-aplicacao porque o dicionario aceita a palavra original.",
+            "auto-aplicacao — o dicionario aceita a palavra original, ou nao "
+            "reconhece a palavra sugerida.",
             rebaixados,
         )
     return rebaixados

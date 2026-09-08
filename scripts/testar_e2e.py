@@ -228,16 +228,26 @@ def secao(titulo: str) -> None:
 # Dubla de IA
 # ---------------------------------------------------------------------------
 # O defeito plantado nos fixtures. Escolhido com criterio:
-#   - `concinuacao` nao aparece em nenhum outro lugar do pacote, entao a
+#   - `concinuidade` nao aparece em nenhum outro lugar do pacote, entao a
 #     ancoragem tem um alvo unico;
 #   - e um erro OBJETIVO (ortografia), a unica classe que o RF-035 aplica
 #     sozinho — apontamento subjetivo seria bloqueado e o teste nao chegaria
 #     ao pacote;
 #   - aparece em DOIS lugares no PPTX, o que exercita a reexpansao de
 #     ocorrencias (o defeito silencioso de 2026-08-02, em que 30 ocorrencias
-#     viravam 1 e o pacote corrigia so uma dizendo "1 de 1 aplicado").
-ERRADO = "concinuacao"
-CERTO = "continuacao"
+#     viravam 1 e o pacote corrigia so uma dizendo "1 de 1 aplicado");
+#   - **o DESTINO existe no dicionario VERO** (criterio acrescentado em
+#     2026-09-08). O par anterior era `concinuacao` -> `continuacao`, e
+#     `continuacao` sem cedilha nao e palavra do portugues: quando a metade 2
+#     do veto do ORT-2 nasceu — sugestao que nao consta em lingua nenhuma
+#     perde a auto-aplicacao —, ela rebaixou o defeito plantado e **17
+#     verificacoes ficaram vermelhas de uma vez**, todas do tipo "a correcao
+#     nao foi escrita". O arnes vinha plantando um ajuste da forma exata do
+#     `tecnes` -> `tecniques` de 06/09, com 282 verificacoes verdes por cima.
+#     Fixture que escreve um nao-vocabulo no arquivo do cliente nao exercita o
+#     caminho que o cliente percorre.
+ERRADO = "concinuidade"
+CERTO = "continuidade"
 
 # Defeito plantado para o ORT-1 (2026-08-05), e a escolha tem criterio proprio:
 # a dubla de IA NAO conhece esta palavra — ela so procura `ERRADO`. Entao um
@@ -627,6 +637,24 @@ def teste_pptx(db, cli, projeto, dubla, tarefa_processar, tarefa_aplicar) -> Non
         "1 apontamento da IA virou 2 linhas — uma por ocorrencia real "
         "(reexpansao por ancora)",
         f"linhas da IA={len(itens_ia)} de {len(itens)} totais",
+    )
+
+    # --- Sanidade do proprio arnes (2026-09-08) ---------------------------
+    # A metade 2 do veto do ORT-2 rebaixa correcao cuja SUGESTAO nao existe em
+    # lingua nenhuma. Se `CERTO` deixar de ser palavra do dicionario, o defeito
+    # plantado perde a auto-aplicacao e **17 verificacoes desta suite ficam
+    # vermelhas de uma vez**, todas dizendo "a correcao nao foi escrita" — e
+    # nenhuma delas aponta para a causa. Aconteceu ao vivo quando a regra
+    # nasceu: o par era `concinuacao` -> `continuacao`, e `continuacao` sem
+    # cedilha nao e portugues. Esta linha faz o arnes acusar a si mesmo antes.
+    from app.services import dicionario as _dic  # noqa: PLC0415
+
+    checar(
+        _dic.conhece(CERTO) or _dic.conhece_em_ingles(CERTO),
+        f"o destino do defeito plantado ({CERTO!r}) EXISTE no dicionario — "
+        "senao o veto do ORT-2 rebaixa o proprio ajuste que esta suite aplica",
+        f"{CERTO!r} nao consta no VERO nem no en_US: troque o par plantado por "
+        "um cuja correcao chegue a uma palavra de verdade",
     )
 
     # --- ORT-1: a camada deterministica no pipeline de verdade -------------
@@ -1506,10 +1534,16 @@ def teste_revisao_dupla_no_worker(db, cli, projeto) -> None:
 
         caminho = os.path.join(_TMP, "dupla.srt")
         with open(caminho, "wb") as f:
+            # `ERRADO` e a CONSTANTE, nao uma copia. Escrever a palavra a
+            # mao aqui foi o que fez esta secao ficar vermelha quando o par
+            # plantado mudou (2026-09-08): a dubla base so responde sobre
+            # `ERRADO`, entao o apontamento CONCORDANTE — o que as duas
+            # passadas veem — simplesmente nao existia, e `comuns` ficava
+            # vazia. E a licao do ARQ-1: a trava e IDENTIDADE, nao igualdade.
             f.write(b"1\r\n00:00:01,000 --> 00:00:03,000\r\n"
                     b"Texto para a segunda passada conferir.\r\n"
                     b"\r\n2\r\n00:00:04,000 --> 00:00:06,000\r\n"
-                    b"Erro de concinuacao visto pelas duas.\r\n")
+                    + f"Erro de {ERRADO} visto pelas duas.\r\n".encode())
         codigo, corpo = revisar(cli, projeto.id, caminho, "text/plain")
         if not checar(codigo == 202, "upload aceito", f"{codigo}: {corpo}"):
             return
@@ -2396,12 +2430,13 @@ def teste_cancelamento(db, cli, projeto) -> None:
     try:
         caminho = os.path.join(_TMP, "cancelar.srt")
         with open(caminho, "wb") as f:
-            f.write(b"1\r\n00:00:01,000 --> 00:00:03,000\r\n"
-                    b"Damos concinuacao ao primeiro bloco.\r\n"
-                    b"\r\n2\r\n00:00:04,000 --> 00:00:06,000\r\n"
-                    b"Damos concinuacao ao segundo bloco.\r\n"
-                    b"\r\n3\r\n00:00:07,000 --> 00:00:09,000\r\n"
-                    b"Damos concinuacao ao terceiro bloco.\r\n")
+            f.write(
+                b"1\r\n00:00:01,000 --> 00:00:03,000\r\n"
+                + f"Damos {ERRADO} ao primeiro bloco.\r\n".encode()
+                + b"\r\n2\r\n00:00:04,000 --> 00:00:06,000\r\n"
+                + f"Damos {ERRADO} ao segundo bloco.\r\n".encode()
+                + b"\r\n3\r\n00:00:07,000 --> 00:00:09,000\r\n"
+                + f"Damos {ERRADO} ao terceiro bloco.\r\n".encode())
 
         # O id precisa existir ANTES de o worker rodar, e o upload roda o
         # worker em processo. Entao a revisao e criada com o enfileiramento

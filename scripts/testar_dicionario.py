@@ -386,6 +386,121 @@ def teste_veto_ingles() -> None:
 
 
 # ---------------------------------------------------------------------------
+# 4c. A metade SIMETRICA: sugestao que nao existe em lingua nenhuma
+# ---------------------------------------------------------------------------
+def teste_veto_simetrico() -> None:
+    """
+    O caso de 06/09, achado pela conferencia a mao do arquivo entregue.
+
+    Na Fase 3 com material real, `tecnes` -> `tecniques` foi **GRAVADO no
+    arquivo do cliente** com `objetivo=true`. E giria trocada por giria, e qual
+    e a certa e julgamento, nao ortografia. O veto do ORT-2 nao pegava por
+    construcao: ele rebaixa quando a palavra ORIGINAL esta no dicionario, e ali
+    nenhuma das duas estava — o `else` da varredura concluia "a IA tem razao" e
+    seguia.
+
+    Esta secao trava a metade que faltava: quando a SUGESTAO nao existe em pt_BR
+    nem em en_US, o sistema nao sabe se a correcao chega a uma palavra de
+    verdade, e nao escreve no arquivo do cliente.
+
+    A isencao foi MEDIDA, e a segunda foi RECUSADA por medicao
+    ----------------------------------------------------------
+    A primeira versao da regra nao tinha isencao nenhuma e teria rebaixado
+    **7 de 7** correcoes reais do historico — todas de CAIXA (`DTAS` -> `DTAs`,
+    `santander` -> `Santander`), que sao objetivas e legitimas, e cujo
+    resultado o dicionario naturalmente nao lista. Caixa sai da regra: sobre
+    ela o dicionario nao tem o que dizer.
+
+    Uma segunda isencao, para diferenca de ACENTO, foi desenhada e **cortada**.
+    Ela nao tem caso legitimo: todo acerto de acentuacao que chega a uma
+    palavra de verdade ja e isento pela sugestao ser conhecida — inclusive nome
+    proprio, porque o VERO lista `Fabiola` acentuada. O que a isencao
+    protegeria e apenas a IA inventando um acentuado que nao existe, e ali
+    rebaixar e a decisao certa. Ficou como caso POSITIVO abaixo.
+
+    Com as isencoes, a regra rebaixa **0 de 152** correcoes objetivas de
+    Ortografia do banco de desenvolvimento. Isso e declarado em vez de
+    escondido: **nao ha material em disco que a exercite** — o caso que a
+    justifica veio da revisao paga de 06/09, e e ele que esta reproduzido aqui.
+    """
+    secao("4c. Sugestao que nao existe em lingua nenhuma perde a aplicacao")
+
+    def um(trecho: str, sugestao: str, categoria: str = "Ortografia") -> dict:
+        return {"categoria": categoria, "objetivo": True,
+                "trecho_original": trecho, "sugestao": sugestao,
+                "justificativa": "A IA achou."}
+
+    # --- O caso real de 06/09 ---------------------------------------------
+    caso = um("tecnes", "tecniques")
+    dic.revisar_apontamentos_da_ia([caso])
+    checar(caso["objetivo"] is False,
+           "'tecnes' -> 'tecniques' (caso REAL de 06/09) perde a auto-aplicacao",
+           "sem esta regra o ajuste e gravado no arquivo do cliente, e foi")
+    checar("tecniques" in caso["justificativa"],
+           "e a justificativa nomeia a SUGESTAO, nao o trecho original",
+           "a mensagem do veto antigo fala da palavra original; quem le precisa "
+           "saber qual das duas o dicionario contestou")
+
+    acento = um("tecnes", "tecnês")
+    dic.revisar_apontamentos_da_ia([acento])
+    checar(acento["objetivo"] is False,
+           "acento inventado ('tecnes' -> 'tecnês') tambem perde a aplicacao",
+           "a isencao de acento foi cortada de proposito: aqui a sugestao "
+           "continua nao sendo palavra em lingua nenhuma")
+
+    # --- A metade negativa, que e a que sustenta a regra -------------------
+    # Rebaixar tudo passaria na verificacao acima e destruiria a aplicacao
+    # automatica inteira. Estes quatro TEM de sobreviver.
+    manter = [
+        (um("feddback", "feedback"),
+         "a sugestao existe em ingles (en_US)"),
+        (um("corrrentista", "correntista"),
+         "a sugestao existe em pt_BR (VERO)"),
+        (um("santander", "Santander"),
+         "so a CAIXA muda — caso real medido no historico (1x)"),
+        (um("DTAS", "DTAs"),
+         "so a CAIXA muda — caso real medido no historico (6x)"),
+        (um("tecnes", "as tecnicas de venda"),
+         "sugestao de varias palavras: o dicionario nao opina sobre frase"),
+        (um("geram", "geraram", "Gramatica"),
+         "categoria que nao e Ortografia fica fora da regra"),
+    ]
+    dic.revisar_apontamentos_da_ia([ap for ap, _ in manter])
+    for ap, porque in manter:
+        checar(ap["objetivo"] is True,
+               f"CONTINUA auto-aplicavel: {porque}",
+               "rebaixar este caso troca um defeito por outro — a correcao "
+               "legitima passa a exigir decisao humana sem motivo")
+
+    # --- O ELO: o veto roda sobre a lista INTEIRA, ORT-1 incluido ----------
+    # `tasks.py` chama esta funcao depois de o ORT-1 ter acrescentado os
+    # apontamentos DELE, e o comentario de la afirma que o ORT-1 "passa intacto
+    # por construcao". Aquela afirmacao valia para o veto antigo, que olha a
+    # palavra original (abolida, logo ausente do dicionario). A regra nova olha
+    # a SUGESTAO, e a garantia passa a ser outra: a forma moderna que o ORT-1
+    # escreve TEM de constar no dicionario — que e exatamente o que a validacao
+    # cruzada da secao 6 exige. Sem esta verificacao, a regra nova poderia
+    # rebaixar a camada deterministica em silencio.
+    from app.services import ortografia as ort
+
+    frags = [{"arquivo": "s1.xml",
+              "texto": "A freqüência da idéia foi assembléia para o herói."}]
+    do_ort1 = ort.verificar_fragmentos(frags)
+    checar(len(do_ort1) > 0,
+           f"o ORT-1 produziu {len(do_ort1)} apontamento(s) para o material "
+           "plantado",
+           "sem apontamento nenhum a verificacao seguinte nao prova nada")
+    checar(all(a["objetivo"] for a in do_ort1),
+           "e todos nascem objetivo=True (regra do Acordo, sem julgamento)")
+    dic.revisar_apontamentos_da_ia(do_ort1)
+    sobreviventes = [a for a in do_ort1 if a["objetivo"]]
+    checar(len(sobreviventes) == len(do_ort1),
+           "NENHUM apontamento do ORT-1 e rebaixado pela regra nova",
+           f"{len(do_ort1) - len(sobreviventes)} de {len(do_ort1)} foram "
+           "rebaixados: a camada deterministica seria desligada em silencio")
+
+
+# ---------------------------------------------------------------------------
 # 5. As duas decisoes de desenho, travadas no fonte
 # ---------------------------------------------------------------------------
 def teste_desenho() -> None:
@@ -567,6 +682,7 @@ def main() -> int:
     teste_filtros()
     teste_confere_ia()
     teste_veto_ingles()
+    teste_veto_simetrico()
     teste_desenho()
     teste_ruido_medido()
     teste_duas_camadas()
