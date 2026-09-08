@@ -28,6 +28,66 @@ a §11 do `verificar.py` afirmava "modo RELATORIO" enquanto a tarefa real apagav
 Para ligar o modo que apaga, edite a unidade e acrescente `--aplicar` — não há
 atalho de propósito, porque o atalho é o que faz alguém ligar sem decidir.
 
+## O que a limpeza apaga (e o que ela NUNCA apaga)
+
+| Seção | Alvo | Janela | Registro no banco |
+|---|---|---|---|
+| 1 | `.zip` de revisão **falhada** | `RETENCAO_FALHA_HORAS` (24 h) | fica |
+| 2 | material + capturas de revisão **expirada** | `data_expiracao` da revisão | a revisão sai |
+| 3 | pastas de trabalho órfãs (`extract_`, `aplicar_`, `capturas_`) | 60 min de idade | — |
+| 4 | **arquivo** do guia de estilo expirado | a mesma do relatório, do `data_envio` | **fica** |
+| 5 | log de auditoria | `RETENCAO_DIAS` (180 d) | sai |
+
+A seção 4 nasceu em 2026-09-08 e é a única em que o arquivo sai e a linha
+fica. O motivo está na docstring de `limpar_guias_expirados`: `leitura_json` e
+`total_candidatas` são a procedência das regras que alguém aprovou, e apagar a
+linha orfanaria essa história sem liberar um byte — o peso está no PDF.
+
+Dois comportamentos dela que valem saber antes de ligar o `--aplicar`:
+
+- **guia com candidata aguardando decisão é ADIADO**, mesmo expirado (quem
+  aprova pode precisar abrir o PDF). O relatório diz quantos, e o ciclo
+  seguinte os pega depois de a decisão existir;
+- **guia sem arquivo em disco não conta e não falha.** Em 2026-09-08 esse é o
+  caso comum, não a borda: `GUIAS_DIR` cai no temporário do sistema (segunda
+  metade do OPS-7), então o próprio sistema operacional já levou os arquivos.
+  Consequência: o relatório **não distingue** "expirou e foi limpo" de
+  "expirou e o arquivo nunca esteve lá". Distinguir exigiria coluna nova.
+
+Ela também **não grava trilha de auditoria** da exclusão — um valor novo em
+`AcaoAuditoria` recria a tabela `logs_auditoria` numa migração, e isto nasceu
+na véspera de um lançamento. O `limpeza-estado.json` registra as contagens de
+cada execução, que é o que a operação precisa hoje.
+
+## Antes de ligar o `--aplicar`: dry-run, backup e critério de volta
+
+A ordem abaixo não é zelo excessivo: a limpeza é o único agendamento que
+**apaga material de cliente**, e o rollback dela não existe — arquivo removido
+não volta do dump, porque o dump é do banco.
+
+```
+# 1. Dois ou três dias de relatório, lidos. O arquivo de estado responde
+#    "rodou?" e "apagaria o quê?" sem interpretar prosa:
+sudo -u revvo cat /var/lib/revvo/limpeza-estado.json
+journalctl -u revvo-limpeza --since '3 days ago'
+
+# 2. Backup do banco NA MÃO, conferido, antes da primeira execução real:
+sudo /usr/local/bin/revvo-backup
+ls -la /var/backups/revvo/
+
+# 3. Uma execução real, à mão, com o resultado na tela:
+sudo -u revvo /opt/revvo/sistema-revisao/.venv/bin/python \
+    -m scripts.limpeza --aplicar
+
+# 4. Só então a unidade ganha `--aplicar`.
+```
+
+**Critério de volta:** se o `limpeza-estado.json` trouxer
+`falhas_de_remocao > 0` em duas execuções seguidas, ou se
+`revisoes_expiradas` vier muito acima do esperado para o volume do dia, tire o
+`--aplicar` da unidade antes de investigar. O `exit 1` já marca a falha no
+`systemctl`, mas quem decide parar é uma pessoa.
+
 ## Instalação (na VM, uma vez)
 
 Primeiro, trazer os arquivos para a VM:

@@ -94,6 +94,7 @@ _falhas_de_remocao: list[str] = []
 # nunca zerar entre ciclos, alguma revisao ficou presa e a retencao
 # dela nao esta acontecendo — o que e alerta de operacao, nao detalhe.
 _adiadas_por_estado: int = 0
+_guias_adiados_por_decisao: int = 0
 
 
 def _remover_arquivo(caminho: str, aplicar: bool) -> int:
@@ -221,6 +222,99 @@ def limpar_revisoes_expiradas(db, aplicar: bool) -> tuple[int, int]:
 
     if aplicar and qtd:
         db.commit()
+    return qtd, bytes_liberados
+
+
+def limpar_guias_expirados(db, aplicar: bool) -> tuple[int, int]:
+    """
+    Politica 4: o ARQUIVO do guia de estilo expira; o REGISTRO fica.
+
+    Por que isto nasceu em 2026-09-08
+    ---------------------------------
+    O ciclo do `GuiaEstilo` nao tinha retencao NENHUMA. O nome aparece em
+    `models.py`, `guias.py`, `admin.py` e em dois testes, e em nenhum caminho
+    de expiracao — ou seja, o guia de marca do cliente (PDF de ate 23 MB)
+    sobrevivia indefinidamente enquanto o relatorio da revisao morre em 24 h em
+    producao. Nao era descuido de codigo: era politica que ninguem escreveu.
+
+    A politica, peca por peca
+    -------------------------
+    **A janela e a MESMA do relatorio**, contada do `data_envio`. Uma janela
+    propria seria uma segunda promessa ao cliente sobre o mesmo material. Se um
+    dia o Admin quiser guia vivendo mais que relatorio, o lugar e uma variavel
+    nova e declarada — nao um default escondido aqui.
+
+    **O arquivo sai, a linha fica.** `leitura_json` e `total_candidatas` sao a
+    proveniencia das regras que alguem aprovou (no banco de desenvolvimento, 12
+    regras aprovadas vieram de um guia). Apagar a linha orfanaria essa historia
+    e nao liberaria um byte — o peso esta no PDF.
+
+    **Candidata PENDENTE adia.** Enquanto ha proposta esperando decisao, quem
+    aprova pode precisar abrir o documento para conferir. E a mesma forma do M5
+    (2026-09-01): expirado em estado nao decidido e ADIADO e contado, nunca
+    apagado. O ciclo seguinte o pega, depois de a decisao existir.
+
+    **Arquivo ausente nao e falha.** Aqui e o caso COMUM e nao a borda:
+    `GUIAS_DIR` cai no temporario do sistema (segunda metade do OPS-7,
+    2026-08-14), entao o Windows leva os arquivos antes de qualquer limpeza. Um
+    guia sem arquivo em disco sai da contagem em silencio, porque a retencao
+    dele ja esta cumprida por acidente.
+
+    O que esta politica NAO faz, declarado em vez de omitido
+    --------------------------------------------------------
+    Nao grava trilha de auditoria da exclusao. Um valor novo em
+    `AcaoAuditoria` recria a tabela `logs_auditoria` numa migracao, e isto
+    nasceu na vespera de um lancamento. O `limpeza-estado.json` registra
+    quantos sairam em cada execucao, que e o que a operacao precisa hoje.
+
+    Nao marca a linha como "arquivo removido", pelo mesmo motivo (seria coluna
+    nova). A consequencia e visivel e pequena: o relatorio nao distingue
+    "expirou e foi limpo" de "expirou e o arquivo nunca esteve la" — as duas
+    aparecem como guia sem arquivo.
+
+    Devolve `(quantidade de arquivos, bytes liberados)`.
+    """
+    from app.db.models import GuiaEstilo, RegraCandidata, StatusCandidata
+
+    # A janela vem do PONTO UNICO que a define (`RETENCAO_RELATORIO_HORAS`
+    # vence `RETENCAO_RELATORIO_DIAS`). Copiar a precedencia para ca daria
+    # duas versoes da mesma regra, e a segunda divergiria no dia em que
+    # alguem mexesse numa — o defeito que o M2 achou duas vezes na lista de
+    # cobertura. Import local para a limpeza nao arrastar o Celery no import.
+    from app.worker.tasks import _retencao_relatorio_horas
+
+    global _guias_adiados_por_decisao
+
+    limite = _agora() - timedelta(hours=_retencao_relatorio_horas())
+    qtd = 0
+    bytes_liberados = 0
+
+    for guia in db.execute(select(GuiaEstilo)).scalars().all():
+        enviado = _como_utc(guia.data_envio)
+        if enviado is None or enviado > limite:
+            continue
+
+        pendentes = (
+            db.query(RegraCandidata)
+            .filter(
+                RegraCandidata.guia_id == guia.id,
+                RegraCandidata.status == StatusCandidata.PENDENTE,
+            )
+            .count()
+        )
+        if pendentes:
+            _guias_adiados_por_decisao += 1
+            continue
+
+        caminho = guia.caminho_arquivo or ""
+        if not os.path.isfile(caminho):
+            continue
+
+        liberado = _remover_arquivo(caminho, aplicar)
+        if liberado:
+            qtd += 1
+            bytes_liberados += liberado
+
     return qtd, bytes_liberados
 
 
@@ -352,6 +446,13 @@ def main() -> int:
         q3, b3 = limpar_pastas_orfas(args.aplicar, db)
         print(f"   {q3} pasta(s), {_mb(b3)}")
 
+        print("\n4. Arquivos de guia de estilo expirados (o registro fica)")
+        q5, b5 = limpar_guias_expirados(db, args.aplicar)
+        print(f"   {q5} arquivo(s), {_mb(b5)}")
+        if _guias_adiados_por_decisao:
+            print(f"   {_guias_adiados_por_decisao} guia(s) ADIADO(S) por ter "
+                  "candidata aguardando decisao")
+
         # P1.1 (2026-08-28): a retencao de auditoria (RNF-012, 180 dias)
         # existia em `app/services/auditoria.py` e nao era chamada por
         # NINGUEM. E o defeito que este projeto ja catalogou tres vezes
@@ -365,14 +466,15 @@ def main() -> int:
         # auditoria nao e material de cliente e nao libera disco
         # mensuravel — junta-los faria o relatorio da limpeza dizer
         # '1.482 itens, 0,0 MB' e esconder as duas naturezas.
-        print(f"\n4. Logs de auditoria (RNF-012, > {svc_auditoria.RETENCAO_DIAS} dias)")
+        print(f"\n5. Logs de auditoria (RNF-012, > {svc_auditoria.RETENCAO_DIAS} dias)")
         q4 = svc_auditoria.limpar_expirados(db, aplicar=args.aplicar)
         print(f"   {q4} registro(s) de auditoria")
 
         print("\n" + "=" * 68)
-        print(f"Total: {q1 + q2 + q3} item(ns), {_mb(b1 + b2 + b3)} liberados"
+        print(f"Total: {q1 + q2 + q3 + q5} item(ns), "
+              f"{_mb(b1 + b2 + b3 + b5)} liberados"
               f" + {q4} registro(s) de auditoria")
-        if not args.aplicar and (q1 + q2 + q3 + q4):
+        if not args.aplicar and (q1 + q2 + q3 + q4 + q5):
             print("Rode com --aplicar para executar de verdade.")
         print("=" * 68 + "\n")
 
@@ -383,8 +485,10 @@ def main() -> int:
             "temporarios_de_falha": q1,
             "revisoes_expiradas": q2,
             "pastas_orfas": q3,
+            "guias_expirados": q5,
+            "guias_adiados_por_decisao": _guias_adiados_por_decisao,
             "registros_de_auditoria": q4,
-            "bytes_liberados": b1 + b2 + b3,
+            "bytes_liberados": b1 + b2 + b3 + b5,
             "falhas_de_remocao": len(_falhas_de_remocao),
             "expiradas_adiadas_por_estado": _adiadas_por_estado,
             "detalhe_das_falhas": _falhas_de_remocao[:20],

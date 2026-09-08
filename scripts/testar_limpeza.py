@@ -32,6 +32,7 @@ O que este teste protege, entao, e o lado destrutivo: **nao apagar o que esta em
 uso** vale mais do que apagar tudo que poderia sair.
 """
 
+import json
 import os
 import shutil
 import sys
@@ -481,6 +482,129 @@ checar(
     f"revisoes={hasattr(limpeza, 'limpar_revisoes_expiradas')} "
     f"antiga={hasattr(limpeza, 'limpar_expirados')}",
 )
+
+# --------------------------------------------------------------------------
+# 8. Retencao dos GUIAS DE ESTILO (2026-09-08)
+# --------------------------------------------------------------------------
+# O ciclo do `GuiaEstilo` nao tinha retencao nenhuma: o nome aparece em
+# `models.py`, `guias.py`, `admin.py` e em dois testes, e em NENHUM caminho de
+# expiracao. E material de cliente — o guia de marca em PDF — sobrevivendo
+# indefinidamente enquanto o relatorio da revisao morre em 24 h.
+#
+# A politica implementada aqui, cada peca com o seu porque:
+#
+#   - **janela**: a MESMA do relatorio (`_retencao_relatorio_horas`), contada
+#     do `data_envio`. Uma janela propria seria uma segunda promessa ao cliente
+#     sobre o mesmo material; se um dia o Admin quiser guia vivendo mais que
+#     relatorio, o lugar e uma variavel nova, declarada — nao um default
+#     escondido;
+#   - **o ARQUIVO sai, o REGISTRO fica**: `leitura_json` e `total_candidatas`
+#     sao a proveniencia das regras aprovadas (no banco de dev, 12 regras
+#     aprovadas vieram de um guia). Apagar a linha orfanaria essa historia sem
+#     liberar disco nenhum;
+#   - **candidata PENDENTE adia**: enquanto alguem esta decidindo, o aprovador
+#     pode precisar abrir o PDF para conferir a proposta. E a mesma forma do M5
+#     (revisao em andamento e adiada, nao apagada);
+#   - **arquivo ausente NAO e falha**: aqui e o caso COMUM, nao a borda —
+#     `GUIAS_DIR` cai no temporario do Windows (segunda metade do OPS-7), e os
+#     dois guias registrados no dev apontam para arquivos que o sistema
+#     operacional ja levou.
+bloco("8. Guias de estilo: o arquivo expira, o registro fica")
+
+from app.db.models import (  # noqa: E402
+    EscopoApontamento,
+    FormatoGuia,
+    GuiaEstilo,
+    RegraCandidata,
+    SeveridadeApontamento,
+    StatusCandidata,
+    StatusGuia,
+    TipoRegra,
+)
+
+
+def _candidata(guia_id: int, status: StatusCandidata) -> RegraCandidata:
+    return RegraCandidata(
+        guia_id=guia_id, tipo=TipoRegra.PADRAO_ESCRITA, termo="termo",
+        recomendacao="use assim", severidade=SeveridadeApontamento.MEDIA,
+        escopo=EscopoApontamento.TEXTO, status=status,
+    )
+
+
+def _guia(gid: int, dias: int, caminho: str, status=StatusGuia.PROCESSADO):
+    return GuiaEstilo(
+        id=gid, cliente_id=1, nome_arquivo=f"guia{gid}.pdf",
+        caminho_arquivo=caminho, formato=FormatoGuia.PDF, status=status,
+        enviado_por_id=1, data_envio=agora - timedelta(days=dias),
+    )
+
+
+pdf_velho = _arquivo("guia_velho.pdf")
+pdf_novo = _arquivo("guia_novo.pdf")
+pdf_pendente = _arquivo("guia_pendente.pdf")
+db.add(_guia(1, 40, pdf_velho))                      # expirado, decidido
+db.add(_guia(2, 1, pdf_novo))                        # dentro da janela
+db.add(_guia(3, 40, pdf_pendente))                   # expirado, MAS pendente
+db.add(_guia(4, 40, os.path.join(_TMP, "nunca_existiu.pdf")))
+db.flush()
+db.add(_candidata(1, StatusCandidata.APROVADA))
+db.add(_candidata(3, StatusCandidata.PENDENTE))
+db.commit()
+
+# Simulacao nao toca em nada — a mesma regra do bloco 1.
+try:
+    qtd_sim, bytes_sim = limpeza.limpar_guias_expirados(db, aplicar=False)
+except Exception as _e:
+    checar("a simulacao de guias roda sem levantar", False,
+           f"{type(_e).__name__}: {_e}")
+    qtd_sim, bytes_sim = -1, -1
+checar("simulacao preserva o PDF expirado", os.path.exists(pdf_velho))
+checar("e ja conta o que APAGARIA (relatorio util antes de ligar)",
+       qtd_sim == 1, f"qtd={qtd_sim}")
+
+qtd, liberados = limpeza.limpar_guias_expirados(db, aplicar=True)
+
+checar("o PDF do guia expirado FOI removido", not os.path.exists(pdf_velho))
+checar("o PDF dentro da janela ficou", os.path.exists(pdf_novo))
+checar(
+    "o PDF do guia com candidata PENDENTE ficou, mesmo expirado — quem "
+    "aprova pode precisar abrir o documento (mesma forma do M5)",
+    os.path.exists(pdf_pendente),
+)
+checar("exatamente 1 arquivo removido", qtd == 1, f"qtd={qtd}")
+checar("e os bytes liberados foram contados", liberados > 0, f"bytes={liberados}")
+checar(
+    "o REGISTRO do guia expirado CONTINUA no banco — `leitura_json` e a "
+    "proveniencia das regras aprovadas, e apagar a linha nao libera disco",
+    db.get(GuiaEstilo, 1) is not None,
+)
+checar("a candidata aprovada tambem continua",
+       db.query(RegraCandidata).filter_by(guia_id=1).count() == 1)
+checar(
+    "guia expirado cujo arquivo NAO existe nao entra na contagem e nao "
+    "levanta — e o caso comum do OPS-7, nao a borda",
+    db.get(GuiaEstilo, 4) is not None,
+)
+
+# Idempotencia: a segunda passada nao acha mais nada e nao erra. Sem isto, uma
+# limpeza diaria acumularia falha de remocao todo dia sobre o mesmo guia.
+qtd2, liberados2 = limpeza.limpar_guias_expirados(db, aplicar=True)
+checar("rodar de novo nao remove nada (idempotente)", qtd2 == 0, f"qtd={qtd2}")
+checar("e nao libera bytes de novo", liberados2 == 0, f"bytes={liberados2}")
+
+# O ELO: quem monitora le o `limpeza-estado.json`. Uma secao que roda e nao
+# aparece ali e trabalho que ninguem consegue conferir.
+_estado = os.path.join(_TMP, "estado-guias.json")
+os.environ["LIMPEZA_ARQUIVO_ESTADO"] = _estado
+try:
+    limpeza.main()
+    with open(_estado, encoding="utf-8") as _fh:
+        _resumo = json.load(_fh)
+    checar("o estado da execucao declara a secao de guias",
+           "guias_expirados" in _resumo, str(sorted(_resumo)))
+finally:
+    os.environ.pop("LIMPEZA_ARQUIVO_ESTADO", None)
+
 
 # --------------------------------------------------------------------------
 print("\n" + "=" * 70)
