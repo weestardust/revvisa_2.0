@@ -731,38 +731,54 @@ def conferir_provedor_unico(db=None) -> dict:
     `db=None` e deliberado: `config_ia.resolver` cai no `.env` sem sessao, e
     isso permite chamar daqui do `verificar.py` sem abrir banco.
 
-    Devolve `por_tipo`, `provedores` (os distintos, ordenados), `unico` e
-    `aviso` — `None` quando esta coerente, porque verificacao que grita com a
-    configuracao certa ensina quem opera a ignorar o painel.
+    A metade do MODELO (acrescentada em 2026-09-08, fim da noite)
+    -------------------------------------------------------------
+    A primeira versao desta funcao olhava so PROVEDOR, porque a decisao daquela
+    manha era sobre a chave. Horas depois a decisao virou **"tudo com sonnet,
+    para manter o gasto pre-definido"** — e ai quem decide o gasto e o MODELO:
+    `claude-opus-5` custa 5/25 contra 3/15 do `claude-sonnet-5`, exatamente
+    1,667x, e leva o pior caso por revisao de US$ 14,43 para US$ 24,05.
+
+    Com os tres tipos no mesmo provedor e modelos diferentes, a versao anterior
+    respondia "esta coerente" — verdade sobre a pergunta dela, e irrelevante
+    para a pergunta que passou a importar. No banco de desenvolvimento a linha
+    `visual` estava justamente em `claude-opus-5`, e nada avisava.
+
+    As duas unicidades ficam SEPARADAS de proposito: a de provedor e sobre
+    ATRIBUICAO (o gasto conta no teto errado), a de modelo e sobre QUANTO se
+    gasta. Um booleano so faria o aviso de uma falar pela outra.
+
+    Devolve `por_tipo`, `provedores`, `unico` e `aviso` (provedor);
+    `modelo_por_tipo`, `modelos`, `modelo_unico` e `aviso_modelo` (modelo).
+    Os dois avisos sao `None` quando esta coerente, porque verificacao que
+    grita com a configuracao certa ensina quem opera a ignorar o painel.
     """
     from app.db.models import ConfiguracaoIA
 
     por_tipo: dict[str, str] = {}
+    modelo_por_tipo: dict[str, str] = {}
     for tipo in ConfiguracaoIA.TIPOS:
         try:
             from app.services import config_ia as svc_config_ia
 
-            provedor, _modelo = svc_config_ia.resolver(tipo, db=db)
+            provedor, modelo = svc_config_ia.resolver(tipo, db=db)
         except Exception:  # pragma: no cover - degradacao deliberada
             logger.warning(
                 "Nao foi possivel resolver o provedor de '%s' para conferir a "
                 "unicidade; o tipo entra no quadro como desconhecido.",
                 tipo, exc_info=True,
             )
-            provedor = ""
+            provedor, modelo = "", ""
         por_tipo[tipo] = (provedor or "").strip()
+        modelo_por_tipo[tipo] = (modelo or "").strip()
 
     distintos = sorted({p for p in por_tipo.values() if p})
-    if len(distintos) <= 1:
-        return {"por_tipo": por_tipo, "provedores": distintos,
-                "unico": True, "aviso": None}
+    modelos = sorted({m for m in modelo_por_tipo.values() if m})
 
-    detalhe = ", ".join(f"{t}={por_tipo[t] or '?'}" for t in sorted(por_tipo))
-    return {
-        "por_tipo": por_tipo,
-        "provedores": distintos,
-        "unico": False,
-        "aviso": (
+    aviso = None
+    if len(distintos) > 1:
+        detalhe = ", ".join(f"{t}={por_tipo[t] or '?'}" for t in sorted(por_tipo))
+        aviso = (
             f"ATENCAO: os tipos de tarefa de IA estao em provedores DIFERENTES "
             f"({detalhe}). O gasto do mes e somado por revisao na coluna "
             "`ia_provedor`, gravada na PRIMEIRA etapa que consome — entao o "
@@ -770,5 +786,30 @@ def conferir_provedor_unico(db=None) -> dict:
             "o teto dos outros conta ZERO. Se a operacao e de provedor unico, "
             "alinhe os tres em 'qual IA revisa'; se e proposital, o numero "
             "deste painel nao atribui o gasto por provedor."
-        ),
+        )
+
+    aviso_modelo = None
+    if len(modelos) > 1:
+        detalhe_m = ", ".join(
+            f"{t}={modelo_por_tipo[t] or '?'}" for t in sorted(modelo_por_tipo)
+        )
+        aviso_modelo = (
+            f"ATENCAO: os tipos de tarefa usam MODELOS diferentes "
+            f"({detalhe_m}). Modelo e o que decide o gasto por token, e a "
+            "diferenca nao e pequena: entre `claude-sonnet-5` (3/15) e "
+            "`claude-opus-5` (5/25) sao 1,667x, o que leva o pior caso por "
+            "revisao de US$ 14,43 para US$ 24,05. Se a operacao e de modelo "
+            "unico, alinhe os tres em 'qual IA revisa'; se e proposital, o "
+            "pior caso deste painel ja reflete cada modelo no seu tipo."
+        )
+
+    return {
+        "por_tipo": por_tipo,
+        "provedores": distintos,
+        "unico": len(distintos) <= 1,
+        "aviso": aviso,
+        "modelo_por_tipo": modelo_por_tipo,
+        "modelos": modelos,
+        "modelo_unico": len(modelos) <= 1,
+        "aviso_modelo": aviso_modelo,
     }

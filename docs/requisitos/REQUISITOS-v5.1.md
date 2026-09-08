@@ -244,6 +244,67 @@ que está no ar.
 traceback.** 41 de 41 scripts gratuitos verdes; os de navegador e os de
 PostgreSQL não foram executados nesta rodada.
 
+## 8b. Continuação da mesma noite: "tudo com sonnet", e o padrão que é Opus
+
+Seção acrescentada horas depois das outras, no molde da §15 da
+`AUDITORIA-TECNICA` — continuação do mesmo dia, não reescrita do que está
+acima.
+
+**A decisão mudou:** *"vamos tudo com sonnet então para manter o gasto
+pré-definido"*. Ela recupera as duas coisas que eu havia listado como preço do
+Opus: a comparabilidade com toda a série de baselines, e a margem de tempo (o
+soft limit tem 1,62× de folga sobre a revisão mais longa medida, e ninguém
+mediu latência de Opus aqui). O que se abre mão é de um ganho de qualidade
+**não medido** — e o que não foi medido não era um ativo.
+
+**E ela expôs uma lacuna no que a Fatia 2 construiu.** `conferir_provedor_unico`
+olhava só **provedor**, porque a decisão da manhã era sobre a chave. Com "tudo
+sonnet", quem decide o gasto é o **modelo** — e provedor único com modelos
+diferentes passava pela verificação como coerente. No banco de desenvolvimento
+a linha `visual` estava justamente em `claude-opus-5`, e nada avisava.
+
+A função passou a devolver `modelo_por_tipo`, `modelos`, `modelo_unico` e
+`aviso_modelo`, **separados** dos de provedor: a unicidade de provedor é sobre
+atribuição de teto (o gasto conta no provedor errado) e a de modelo é sobre
+quanto se gasta. Um booleano só faria o aviso de uma falar pela outra. A §13 do
+diagnóstico passou a imprimir `provedor / modelo` e a avisar sobre os dois.
+
+**O achado que vale mais que a fatia: o padrão da Anthropic é o modelo mais
+caro.** `MODELOS_PADRAO["anthropic"]` é `claude-opus-5`, e ele vale em dois
+caminhos que ninguém percorre de propósito:
+
+1. `IA_VISUAL_MODELO` / `IA_GUIA_MODELO` ausentes — a cadeia daqueles dois
+   **não** cai no modelo de texto, cai no padrão do provedor;
+2. a tela do CFG-1 escolhendo o **provedor sem escolher o modelo** — ali o
+   modelo vem do banco ou do padrão do provedor, jamais do `.env` (a regra que
+   impede de reconstruir o cruzamento da #47).
+
+Nos dois, o caminho de menor esforço entrega o modelo **1,667× mais caro** em
+silêncio. **Consequência prática para a decisão:** ter "tudo sonnet" exige
+escolher o **modelo** explicitamente nos três tipos; deixar em branco não
+herda o sonnet do texto. É provavelmente por isso que o `visual` do banco de
+dev estava em Opus — ninguém escolheu.
+
+O padrão **não foi trocado**: qual modelo é o padrão do provedor é decisão de
+produto, e mudá-lo alteraria em silêncio o comportamento de quem já configurou.
+Virou verificação que **deriva** quem é o mais caro da tabela de preços, em vez
+de chumbar o nome — assim ela continua verdadeira se o padrão ou a tabela
+mudarem, e fica vermelha no dia em que a afirmação deixar de valer.
+
+**A mutação que passou verde, e é a lição da noite.** A asserção sobre o aviso
+de modelo exigia `"claude-opus-5"` e `"claude-sonnet-5"` no texto, e passou
+**verde** com a mutação que troca a lista de configuração pelo literal
+`"varios"` — porque os dois nomes continuavam na mensagem, citados como
+**exemplo de preço** na frase explicativa. A asserção media a frase fixa, não a
+configuração lida. Corrigida para exigir a forma `tipo=modelo`
+(`visual=claude-opus-5`), a mutação passou a ser acusada. É a mesma família de
+2026-08-02, e desta vez o tropeço foi de quem media.
+
+Números desta continuação: `testar_custos` 95 -> **104**. 4 mutações, 4
+acusadas — incluindo uma em `app/services/ia.py` que troca o padrão da
+Anthropic pelo modelo barato e faz a verificação do achado ficar vermelha,
+provando que ela está viva.
+
 ## 8. O que fica aberto
 
 - **O deploy.** Nada disto chega ao lançamento sem subir: a VM serve

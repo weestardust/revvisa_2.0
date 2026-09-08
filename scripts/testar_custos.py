@@ -874,10 +874,12 @@ def teste_provedor_unico() -> None:
     secao("9. Provedor unico: a decisao de operacao virou verificacao")
 
     from app.db.models import ConfiguracaoIA
+    from app.services import ia as svc_ia
 
     guardados = {
         v: os.environ.get(v)
-        for v in ("IA_TEXTO_PROVEDOR", "IA_VISUAL_PROVEDOR", "IA_GUIA_PROVEDOR")
+        for v in ("IA_TEXTO_PROVEDOR", "IA_VISUAL_PROVEDOR", "IA_GUIA_PROVEDOR",
+                  "IA_TEXTO_MODELO", "IA_VISUAL_MODELO", "IA_GUIA_MODELO")
     }
     db, admin, projeto = montar_banco()
     try:
@@ -931,7 +933,117 @@ def teste_provedor_unico() -> None:
                "e o quadro atribui o provedor ao tipo certo",
                str(quadro["por_tipo"]))
 
+        # --- A metade do MODELO (2026-09-08, fim da noite) -----------------
+        # A primeira versao desta funcao olhava so PROVEDOR, porque a decisao
+        # daquela manha era sobre a chave ("so a anthropic"). Horas depois a
+        # decisao virou **"tudo com sonnet, para manter o gasto
+        # pre-definido"** — e ai quem decide o gasto e o MODELO, nao o
+        # provedor: `claude-opus-5` custa 5/25 contra 3/15, exatamente 1,667x,
+        # e leva o pior caso por revisao de US$ 14,43 para US$ 24,05.
+        #
+        # Com os tres tipos no mesmo provedor e modelos diferentes, a
+        # verificacao anterior dizia "esta coerente" — verdade sobre a
+        # pergunta dela, e irrelevante para a pergunta que passou a importar.
+        # No banco de desenvolvimento a linha `visual` estava justamente em
+        # `claude-opus-5`, e nada avisava.
+        #
+        # A unicidade de PROVEDOR e a de MODELO ficam SEPARADAS de proposito:
+        # a primeira e sobre atribuicao de teto (o gasto conta no provedor
+        # errado), a segunda e sobre quanto se gasta. Juntar as duas num
+        # booleano faria o aviso de uma falar pela outra.
+        # Bloco AUTOCONTIDO: o bloco anterior deixou uma linha `visual`
+        # no banco, e ela venceria o `.env` (precedencia do CFG-1) — o
+        # teste mediria a heranca em vez da regra. Vazamento de estado
+        # entre blocos do mesmo teste e a forma silenciosa de medir outra
+        # coisa, e foi o que aconteceu na primeira execucao desta secao.
+        db.query(ConfiguracaoIA).delete()
+        db.commit()
+        # Os TRES sao fixados, e a razao e um achado desta rodada (abaixo):
+        # ausencia de `IA_VISUAL_MODELO`/`IA_GUIA_MODELO` NAO cai no modelo de
+        # texto — cai no padrao do provedor. Um teste que so definisse o de
+        # texto mediria o padrao e chamaria isso de "modelo unico".
+        for _v in ("IA_TEXTO_MODELO", "IA_VISUAL_MODELO", "IA_GUIA_MODELO"):
+            os.environ[_v] = "claude-sonnet-5"
+
+        quadro = custos.conferir_provedor_unico(db)
+        checar(set(quadro["modelo_por_tipo"]) == set(ConfiguracaoIA.TIPOS),
+               "o quadro traz o MODELO de cada tipo, nao so o provedor",
+               str(quadro.get("modelo_por_tipo")))
+        checar(quadro["modelo_unico"] is True,
+               "com um modelo so definido, os tres tipos caem nele",
+               str(quadro["modelo_por_tipo"]))
+        checar(quadro["aviso_modelo"] is None,
+               "e nao ha aviso de modelo quando estao todos iguais")
+
+        os.environ["IA_VISUAL_MODELO"] = "claude-opus-5"
+        quadro = custos.conferir_provedor_unico(db)
+        checar(quadro["modelo_unico"] is False,
+               "telas num modelo mais caro quebra a unicidade de MODELO",
+               str(quadro["modelo_por_tipo"]))
+        checar(quadro["unico"] is True,
+               "e o PROVEDOR continua unico — as duas perguntas sao "
+               "separadas, e confundi-las faria o aviso de uma falar pela "
+               "outra", str(quadro))
+        aviso_m = quadro["aviso_modelo"] or ""
+        # Exige a forma `tipo=modelo`, e nao os nomes soltos. A primeira
+        # versao pedia "claude-opus-5" e "claude-sonnet-5" no texto, e
+        # passou VERDE com a mutacao que troca a lista por literal
+        # "varios": os dois nomes continuavam na mensagem porque a frase
+        # explicativa os cita como EXEMPLO de preco. A assercao media a
+        # frase fixa, nao a configuracao lida — verde pelo motivo errado,
+        # a familia que este projeto persegue desde 2026-08-02.
+        checar("visual=claude-opus-5" in aviso_m
+               and "texto=claude-sonnet-5" in aviso_m,
+               "e o aviso de modelo diz QUAL tipo esta em QUAL modelo",
+               f"aviso={aviso_m[:160]!r}")
+        checar("gast" in aviso_m.lower() or "custo" in aviso_m.lower(),
+               "e diz que a consequencia e de GASTO, nao so que esta "
+               "diferente",
+               "'configuracao divergente' nao explica por que importa")
+        os.environ["IA_VISUAL_MODELO"] = "claude-sonnet-5"
+
+        # --- O padrao do provedor e o modelo MAIS CARO (achado, 2026-09-08) -
+        # `MODELOS_PADRAO["anthropic"]` e `claude-opus-5`. Isso decide dinheiro
+        # em dois caminhos que ninguem percorre de proposito:
+        #
+        #   1. `IA_VISUAL_MODELO` / `IA_GUIA_MODELO` ausentes — a cadeia
+        #      daqueles dois NAO cai no modelo de texto, cai no padrao;
+        #   2. a tela do CFG-1 escolhendo o PROVEDOR sem escolher o modelo —
+        #      ali o modelo vem do banco ou do padrao do provedor, jamais do
+        #      `.env` (a regra que impede de reconstruir o cruzamento da #47).
+        #
+        # Nos dois, o caminho de menor esforco entrega o modelo 1,667x mais
+        # caro em silencio. E provavelmente por isso que a linha `visual` do
+        # banco de desenvolvimento estava em `claude-opus-5`: ninguem escolheu.
+        #
+        # A verificacao NAO chumba o nome do modelo: ela DERIVA quem e o mais
+        # caro da tabela de precos. Assim ela continua verdadeira se o padrao
+        # mudar ou se a tabela mudar — e fica vermelha no dia em que a
+        # afirmacao deixar de valer, que e quando alguem precisa reler isto.
+        precos = custos.tabela_precos()
+        padrao_anthropic = svc_ia.MODELOS_PADRAO.get("anthropic", "")
+        candidatos = {m: p for m, p in precos.items() if m.startswith("claude-")}
+        if checar(len(candidatos) >= 2,
+                  f"ha {len(candidatos)} modelos claude com preco, entao da "
+                  "para dizer qual e o mais caro",
+                  "com um modelo so a comparacao nao significa nada"):
+            mais_caro = max(candidatos, key=lambda m: candidatos[m]["saida"])
+            checar(padrao_anthropic == mais_caro,
+                   f"o padrao do provedor anthropic ({padrao_anthropic}) e o "
+                   f"modelo MAIS CARO com preco configurado — quem escolhe o "
+                   f"provedor sem escolher o modelo paga o mais alto",
+                   f"padrao={padrao_anthropic} mais_caro={mais_caro}; se isto "
+                   "mudou, a decisao de 2026-09-08 ('tudo sonnet') deixou de "
+                   "exigir escolha explicita de modelo e o comentario acima "
+                   "precisa ser reescrito")
+
         # --- O ELO: o painel CARREGA o aviso -------------------------------
+        # A divergencia de PROVEDOR e recriada aqui: o bloco do modelo apagou
+        # as linhas da configuracao, e sem isto o painel estaria coerente e a
+        # verificacao mediria o silencio em vez do aviso.
+        db.add(ConfiguracaoIA(tipo="visual", provedor="gemini",
+                              modelo="gemini-3.5-flash"))
+        db.commit()
         # Sem esta parte, `conferir_provedor_unico` seria capacidade sem
         # consumidor — a familia do `progresso.tocar()` e do
         # `REVISAO_REPROCESSAR`, que passa por toda assercao de API.

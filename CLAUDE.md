@@ -134,7 +134,30 @@ constante, e resolve **sem conceder excecao nenhuma**) e `itens` foi renomeada
 para `itensRecusa` antes de ser declarada, seguindo a regra do CFG-1: **nome
 novo para HTML novo**.
 
-Numeros: `testar_dicionario` 84 -> **96**, `testar_custos` 80 -> **95**,
+**Continuacao da mesma noite: "tudo com sonnet", e o padrao que e Opus.** A
+decisao virou *"vamos tudo com sonnet entao para manter o gasto
+pre-definido"* — o que recupera a comparabilidade com toda a serie de
+baselines e a margem de tempo (o soft limit tem 1,62x de folga sobre a revisao
+mais longa medida, e ninguem mediu latencia de Opus aqui). **E ela expos uma
+lacuna na Fatia 2:** `conferir_provedor_unico` olhava so PROVEDOR, e provedor
+unico com modelos DIFERENTES passava como coerente — no banco de dev a linha
+`visual` estava em `claude-opus-5` e nada avisava. A funcao passou a devolver
+`modelo_por_tipo`/`modelo_unico`/`aviso_modelo`, **separados** dos de provedor
+(uma pergunta e atribuicao de teto, a outra e quanto se gasta), e a §13 imprime
+`provedor / modelo`. **O achado que vale mais que a fatia:
+`MODELOS_PADRAO["anthropic"]` e `claude-opus-5` — o padrao do provedor e o
+modelo MAIS CARO**, e ele vale quando `IA_VISUAL_MODELO`/`IA_GUIA_MODELO` estao
+ausentes (a cadeia daqueles dois NAO cai no modelo de texto) e quando a tela
+escolhe o provedor sem escolher o modelo. Consequencia pratica: **ter "tudo
+sonnet" exige escolher o MODELO nos tres tipos**; deixar em branco entrega o
+1,667x mais caro em silencio. O padrao nao foi trocado (e decisao de produto);
+virou verificacao que DERIVA o mais caro da tabela de precos em vez de chumbar
+o nome. **A mutacao que passou verde:** a asercao exigia os nomes dos modelos
+no aviso e eles estavam la pela FRASE DE EXEMPLO, nao pela configuracao —
+corrigida para exigir a forma `tipo=modelo`. `testar_custos` 95 -> **104**;
+4 mutacoes, 4 acusadas.
+
+Numeros: `testar_dicionario` 84 -> **96**, `testar_custos` 80 -> **104**,
 `testar_limpeza` 48 -> **61**, `testar_e2e` 282 -> **283**, `testar_marcacao`
 53 -> **55**, `verificar_segredos` **17** (novo); 43 -> **44** scripts na CI,
 cobertura 86,6% -> **87,2%** (piso 80%). **12 mutacoes, 12 acusadas com causa

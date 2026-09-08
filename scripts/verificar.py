@@ -834,7 +834,7 @@ def verificar_coerencia_da_ia() -> bool:
     sobre uma configuracao possivelmente correta, e alarme falso ensina a
     ignorar o diagnostico — a licao que o §12 (espelhos do git) tambem seguiu.
     """
-    print("\n13. COERENCIA DA CONFIGURACAO DE IA (provedor por tipo)")
+    print("\n13. COERENCIA DA CONFIGURACAO DE IA (provedor e modelo por tipo)")
     try:
         from app.services import custos
 
@@ -843,21 +843,40 @@ def verificar_coerencia_da_ia() -> bool:
         print(f"{AVISO} nao foi possivel ler a configuracao de IA: {e}")
         return True
 
+    modelos = quadro["modelo_por_tipo"]
     for tipo, provedor in sorted(quadro["por_tipo"].items()):
-        print(f"           {tipo:<7} -> {provedor or '(nao resolvido)'}")
+        modelo = modelos.get(tipo) or "(nao resolvido)"
+        print(f"           {tipo:<7} -> {provedor or '(nao resolvido)'} / {modelo}")
 
     if quadro["unico"]:
         unico = quadro["provedores"][0] if quadro["provedores"] else "(nenhum)"
         print(f"{VERDE} os tres tipos usam o mesmo provedor ({unico}); o teto "
               "mensal atribui o gasto corretamente.")
-        return True
+    else:
+        print(f"{AVISO} provedores DIFERENTES entre os tipos.")
+        print("           -> o teto do provedor da primeira etapa soma o gasto de")
+        print("              TODAS as etapas; o teto dos outros conta ZERO.")
+        print("           -> alinhe em Cadastro > 'qual IA revisa', ou aceite que")
+        print("              o painel de custos nao atribui gasto por provedor.")
 
-    print(f"{AVISO} provedores DIFERENTES entre os tipos.")
-    print("           -> o teto do provedor da primeira etapa soma o gasto de")
-    print("              TODAS as etapas; o teto dos outros conta ZERO.")
-    print("           -> alinhe em Cadastro > 'qual IA revisa', ou aceite que")
-    print("              o painel de custos nao atribui gasto por provedor.")
-    print("           (isto e AVISO: provedor misto e escolha legitima)")
+    # O MODELO e uma pergunta separada, e virou a que mais importa com a
+    # decisao de 2026-09-08 ("tudo com sonnet, para manter o gasto
+    # pre-definido"): provedor unico com modelos diferentes passava por esta
+    # secao como coerente.
+    if quadro["modelo_unico"]:
+        unico_m = quadro["modelos"][0] if quadro["modelos"] else "(nenhum)"
+        print(f"{VERDE} e o mesmo modelo nos tres ({unico_m}); o gasto por "
+              "token e o mesmo em toda etapa.")
+    else:
+        print(f"{AVISO} MODELOS diferentes entre os tipos.")
+        print("           -> modelo e o que decide o gasto por token: entre")
+        print("              sonnet (3/15) e opus (5/25) sao 1,667x, e o pior")
+        print("              caso por revisao vai de US$ 14,43 a US$ 24,05.")
+        print("           -> alinhe em Cadastro > 'qual IA revisa'.")
+
+    if not (quadro["unico"] and quadro["modelo_unico"]):
+        print("           (isto e AVISO: configuracao mista e escolha "
+              "legitima)")
     return True
 
 
