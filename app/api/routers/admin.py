@@ -160,6 +160,13 @@ def painel_custos(
     ativo = provedor_configurado()
 
     avaliacoes = custos.avaliar_todos(db, agora)
+    # Coerencia da configuracao de IA (2026-09-08). Vai no `aviso` que a tela
+    # JA renderiza com `textContent`, e nao num campo novo: campo novo pediria
+    # id novo, classe nova (o gerador de CSS e tabela fixa) e `innerHTML`, tres
+    # superficies para uma frase. O aviso e ACRESCENTADO, nao substituido — a
+    # ressalva de "estimativa, nao saldo" continua sendo a primeira coisa que
+    # quem abre o painel precisa ler.
+    coerencia = custos.conferir_provedor_unico(db)
     # Lido a cada requisicao, e nao no import: `IA_PASSADAS_TEXTO` e a
     # alavanca de quem opera e muda sem reiniciar o worker — um valor
     # congelado no import faria o painel mostrar a configuracao de ontem.
@@ -234,6 +241,7 @@ def painel_custos(
             "Estimativa calculada a partir dos tokens registrados e da tabela de "
             "precos configurada — nao e o saldo da conta do fornecedor. Se "
             "divergir da fatura, a fatura esta correta."
+            + (f" {coerencia['aviso']}" if coerencia["aviso"] else "")
         ),
     )
 

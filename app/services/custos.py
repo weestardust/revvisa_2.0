@@ -386,11 +386,19 @@ def registrar_consumo(
 
     Limite declarado: `ia_provedor` e `ia_modelo` guardam a PRIMEIRA etapa (a
     revisao de texto, que e a maior e a que o historico de medicao compara).
-    Se um dia as etapas usarem provedores diferentes, o custo somado continua
+    Quando as etapas usam provedores diferentes, o custo somado continua
     correto — cada parcela e calculada com o preco do proprio modelo —, mas a
-    atribuicao por provedor no painel ficara toda no primeiro. Hoje isso nao
+    atribuicao por provedor fica toda no primeiro, e `consumo_do_mes` agrega
+    justamente por essa coluna: o teto de um provedor passa a contar o gasto
+    dos outros, e o deles conta zero.
+
+    **Correcao de 2026-09-08.** Este paragrafo terminava com *"hoje isso nao
     acontece: `IA_VISUAL_PROVEDOR` e `IA_GUIA_PROVEDOR` caem no provedor de
-    texto quando nao configurados.
+    texto quando nao configurados"*. A frase era verdadeira quando foi escrita
+    (2026-08-02) e envelheceu no CFG-1 (2026-08-06), que poe a escolha por
+    tipo no BANCO: uma linha em `configuracoes_ia` produz o cenario sem
+    ninguem tocar no `.env`, pela tela que o Admin usa. O cenario passou a ser
+    CONFERIDO em `conferir_provedor_unico`, no fim deste modulo.
     """
     # Primeira etapa define o provedor/modelo de referencia da revisao.
     if not revisao.ia_provedor:
@@ -692,3 +700,75 @@ def configuracao_absurda(provedor: str = "anthropic") -> str | None:
         f"Reduza IA_MAX_LOTES, IA_PASSADAS_TEXTO ou IA_VISUAL_MAX_TELAS, ou "
         f"suba o teto conscientemente. ({caso.resumo})"
     )
+
+
+def conferir_provedor_unico(db=None) -> dict:
+    """
+    Os tres tipos de tarefa de IA resolvem para o MESMO provedor?
+
+    Por que isto vive em `custos` e nao em `config_ia`
+    --------------------------------------------------
+    A pergunta parece de configuracao e a consequencia e de dinheiro.
+    `consumo_do_mes` agrega por `revisoes_scorm.ia_provedor`, coluna que
+    `registrar_consumo` grava na PRIMEIRA etapa que consome. Com texto num
+    provedor e telas em outro, o teto do primeiro soma o gasto de TODAS as
+    etapas e o teto dos outros conta ZERO — o freio que existe para impedir
+    estouro fica cego exatamente na configuracao que a tela do CFG-1 oferece.
+
+    Nasceu de uma decisao de operacao (2026-09-08): *"so usaremos a chave da
+    anthropic neste lancamento controlado, independente do estilo que sera
+    revisado"*. Enquanto ela vale, deixa de ser combinado verbal e passa a ser
+    coisa que o sistema confere e declara no painel do Admin.
+
+    **Aviso, nunca recusa de boot.** A tentacao era transformar isto em
+    condicao de inicializacao, como o M19 faz com `SECRET_KEY` e
+    `CONFIA_EM_PROXY`. A licao de 2026-09-04 e o contrario: guarda escrita para
+    proteger producao vira a interrupcao da estreia quando ninguem a leu antes
+    — aconteceu duas vezes neste projeto. Provedor misto e uma escolha
+    legitima (a Etapa 8 mediu os tres); o que nao pode e ela valer sem que
+    quem paga a conta saiba o que acontece com o teto.
+
+    `db=None` e deliberado: `config_ia.resolver` cai no `.env` sem sessao, e
+    isso permite chamar daqui do `verificar.py` sem abrir banco.
+
+    Devolve `por_tipo`, `provedores` (os distintos, ordenados), `unico` e
+    `aviso` — `None` quando esta coerente, porque verificacao que grita com a
+    configuracao certa ensina quem opera a ignorar o painel.
+    """
+    from app.db.models import ConfiguracaoIA
+
+    por_tipo: dict[str, str] = {}
+    for tipo in ConfiguracaoIA.TIPOS:
+        try:
+            from app.services import config_ia as svc_config_ia
+
+            provedor, _modelo = svc_config_ia.resolver(tipo, db=db)
+        except Exception:  # pragma: no cover - degradacao deliberada
+            logger.warning(
+                "Nao foi possivel resolver o provedor de '%s' para conferir a "
+                "unicidade; o tipo entra no quadro como desconhecido.",
+                tipo, exc_info=True,
+            )
+            provedor = ""
+        por_tipo[tipo] = (provedor or "").strip()
+
+    distintos = sorted({p for p in por_tipo.values() if p})
+    if len(distintos) <= 1:
+        return {"por_tipo": por_tipo, "provedores": distintos,
+                "unico": True, "aviso": None}
+
+    detalhe = ", ".join(f"{t}={por_tipo[t] or '?'}" for t in sorted(por_tipo))
+    return {
+        "por_tipo": por_tipo,
+        "provedores": distintos,
+        "unico": False,
+        "aviso": (
+            f"ATENCAO: os tipos de tarefa de IA estao em provedores DIFERENTES "
+            f"({detalhe}). O gasto do mes e somado por revisao na coluna "
+            "`ia_provedor`, gravada na PRIMEIRA etapa que consome — entao o "
+            "teto daquele provedor passa a contar o gasto de TODAS as etapas e "
+            "o teto dos outros conta ZERO. Se a operacao e de provedor unico, "
+            "alinhe os tres em 'qual IA revisa'; se e proposital, o numero "
+            "deste painel nao atribui o gasto por provedor."
+        ),
+    }

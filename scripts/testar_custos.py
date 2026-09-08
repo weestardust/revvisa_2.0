@@ -842,6 +842,126 @@ def _teste_pior_caso_com_preco_fixo() -> None:
             os.environ["IA_MAX_LOTES"] = guardadas_lotes
 
 
+def teste_provedor_unico() -> None:
+    """
+    A decisao de operacao de 2026-09-08: *"so usaremos a chave da anthropic
+    neste lancamento controlado, independente do estilo que sera revisado"*.
+
+    Por que isto e uma verificacao de CUSTO e nao de configuracao
+    -------------------------------------------------------------
+    `consumo_do_mes` agrega por `revisoes_scorm.ia_provedor`, e
+    `registrar_consumo` grava essa coluna na PRIMEIRA etapa que consome (o
+    limite esta declarado na docstring dela desde 2026-08-02). Com texto num
+    provedor e telas em outro, a revisao inteira — as duas parcelas — conta no
+    teto de um so, e o teto do outro conta ZERO. O freio que existe para
+    impedir estouro fica cego exatamente na configuracao que a tela do CFG-1
+    oferece desde 2026-08-06.
+
+    A docstring de `registrar_consumo` dizia *"hoje isso nao acontece:
+    IA_VISUAL_PROVEDOR e IA_GUIA_PROVEDOR caem no provedor de texto quando nao
+    configurados"*. A frase envelheceu com o CFG-1: hoje a escolha por tipo
+    tambem mora no BANCO, e uma linha em `configuracoes_ia` produz o cenario
+    sem ninguem tocar no `.env`.
+
+    Enquanto a decisao vale, ela deixa de ser combinado verbal e passa a ser
+    coisa que o sistema confere e declara. **Aviso, nunca recusa de boot**: a
+    licao de 2026-09-04 e que guarda escrita para proteger producao vira a
+    interrupcao da estreia quando ninguem a leu antes.
+
+    As DUAS origens sao exercitadas, porque sao dois caminhos diferentes para o
+    mesmo estado e um teste de um so ficaria verde com o outro quebrado.
+    """
+    secao("9. Provedor unico: a decisao de operacao virou verificacao")
+
+    from app.db.models import ConfiguracaoIA
+
+    guardados = {
+        v: os.environ.get(v)
+        for v in ("IA_TEXTO_PROVEDOR", "IA_VISUAL_PROVEDOR", "IA_GUIA_PROVEDOR")
+    }
+    db, admin, projeto = montar_banco()
+    try:
+        # Este teste NAO pode afirmar o estado do `.env` de quem roda — e a
+        # armadilha do `testar_parecer`, que ficou vermelho no dia em que o
+        # responsavel ligou o parecer. Os tres valores sao fixados aqui.
+        os.environ["IA_TEXTO_PROVEDOR"] = "anthropic"
+        os.environ.pop("IA_VISUAL_PROVEDOR", None)
+        os.environ.pop("IA_GUIA_PROVEDOR", None)
+
+        quadro = custos.conferir_provedor_unico(db)
+        checar(set(quadro["por_tipo"]) == set(ConfiguracaoIA.TIPOS),
+               "o quadro cobre TODO tipo de tarefa que o sistema conhece",
+               f"quadro={sorted(quadro['por_tipo'])} "
+               f"tipos={sorted(ConfiguracaoIA.TIPOS)}")
+        checar(quadro["unico"] is True,
+               "com so o provedor de texto definido, os tres tipos caem nele "
+               "e a configuracao e UNICA", str(quadro))
+        checar(quadro["aviso"] is None,
+               "e nao ha aviso: configuracao coerente nao pode gritar, senao "
+               "quem opera aprende a ignorar o painel", str(quadro["aviso"]))
+
+        # --- Origem 1: o `.env` --------------------------------------------
+        os.environ["IA_VISUAL_PROVEDOR"] = "gemini"
+        quadro = custos.conferir_provedor_unico(db)
+        checar(quadro["unico"] is False,
+               "telas em outro provedor pelo `.env` quebra a unicidade",
+               str(quadro))
+        aviso = quadro["aviso"] or ""
+        checar("gemini" in aviso and "anthropic" in aviso,
+               "e o aviso NOMEIA os dois provedores em jogo",
+               "sem os nomes, quem le nao sabe onde mexer")
+        checar("teto" in aviso.lower(),
+               "e diz que a consequencia e no TETO, nao so que esta diferente",
+               "'configuracao divergente' nao explica por que importa")
+        os.environ.pop("IA_VISUAL_PROVEDOR", None)
+
+        # --- Origem 2: o BANCO (o vetor que o CFG-1 abriu) -----------------
+        checar(custos.conferir_provedor_unico(db)["unico"] is True,
+               "removida a variavel, a unicidade volta — o quadro le a "
+               "configuracao viva, nao um valor congelado no import")
+        db.add(ConfiguracaoIA(tipo="visual", provedor="gemini",
+                              modelo="gemini-3.5-flash"))
+        db.commit()
+        quadro = custos.conferir_provedor_unico(db)
+        checar(quadro["unico"] is False,
+               "uma linha em `configuracoes_ia` produz o MESMO estado sem "
+               "ninguem tocar no `.env` — e o caminho que a tela oferece",
+               str(quadro))
+        checar(quadro["por_tipo"].get("visual") == "gemini",
+               "e o quadro atribui o provedor ao tipo certo",
+               str(quadro["por_tipo"]))
+
+        # --- O ELO: o painel CARREGA o aviso -------------------------------
+        # Sem esta parte, `conferir_provedor_unico` seria capacidade sem
+        # consumidor — a familia do `progresso.tocar()` e do
+        # `REVISAO_REPROCESSAR`, que passa por toda assercao de API.
+        from fastapi.testclient import TestClient
+
+        from app.api.dependencies import get_current_active_user
+        from app.db.database import get_db
+        from app.main import app
+
+        app.dependency_overrides[get_db] = lambda: db
+        app.dependency_overrides[get_current_active_user] = lambda: admin
+        try:
+            dados = TestClient(app).get("/api/v1/admin/custos").json()
+            checar("provedores DIFERENTES" in dados["aviso"],
+                   "o painel do Admin CARREGA o aviso — a verificacao chega a "
+                   "quem opera, e nao so ao log",
+                   f"aviso={dados['aviso'][:160]!r}")
+            checar("nao e o saldo" in dados["aviso"],
+                   "sem apagar o aviso que ja estava la (estimativa != saldo)")
+        finally:
+            app.dependency_overrides.clear()
+    finally:
+        for v, antigo in guardados.items():
+            if antigo is None:
+                os.environ.pop(v, None)
+            else:
+                os.environ[v] = antigo
+        db.close()
+
+
 def teste_painel() -> None:
     secao("8. Painel de custos: so o Admin ve")
 
@@ -911,6 +1031,7 @@ def main() -> int:
     teste_bloqueio()
     teste_registro_consumo()
     teste_painel()
+    teste_provedor_unico()
     teste_pior_caso_por_revisao()
 
     print("\n" + "=" * 70)

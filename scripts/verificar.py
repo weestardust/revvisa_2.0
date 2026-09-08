@@ -813,6 +813,54 @@ def verificar_espelhos_do_git() -> bool:
     return True
 
 
+def verificar_coerencia_da_ia() -> bool:
+    """
+    Os tres tipos de tarefa de IA estao no MESMO provedor?
+
+    Nasceu da decisao de operacao de 2026-09-08 — *"so usaremos a chave da
+    anthropic neste lancamento controlado, independente do estilo que sera
+    revisado"* — para que ela pare de ser combinado verbal.
+
+    A consequencia de divergir e de dinheiro, nao de funcionamento: o gasto do
+    mes e somado por revisao em `ia_provedor`, gravada na PRIMEIRA etapa que
+    consome, entao o teto de um provedor passa a contar o gasto de todas as
+    etapas e o dos outros conta zero. Explicacao completa em
+    `custos.conferir_provedor_unico`.
+
+    **Devolve True mesmo divergente, de proposito.** Provedor misto e escolha
+    legitima — a Etapa 8 (2026-08-17) mediu os tres e a recomendacao registrada
+    e usar segunda opiniao por tipo. O que nao pode e a escolha valer sem
+    ninguem saber o que ela faz com o teto. Um [FALTA] aqui mandaria "corrija"
+    sobre uma configuracao possivelmente correta, e alarme falso ensina a
+    ignorar o diagnostico — a licao que o §12 (espelhos do git) tambem seguiu.
+    """
+    print("\n13. COERENCIA DA CONFIGURACAO DE IA (provedor por tipo)")
+    try:
+        from app.services import custos
+
+        quadro = custos.conferir_provedor_unico()
+    except Exception as e:  # pragma: no cover - diagnostico nao derruba
+        print(f"{AVISO} nao foi possivel ler a configuracao de IA: {e}")
+        return True
+
+    for tipo, provedor in sorted(quadro["por_tipo"].items()):
+        print(f"           {tipo:<7} -> {provedor or '(nao resolvido)'}")
+
+    if quadro["unico"]:
+        unico = quadro["provedores"][0] if quadro["provedores"] else "(nenhum)"
+        print(f"{VERDE} os tres tipos usam o mesmo provedor ({unico}); o teto "
+              "mensal atribui o gasto corretamente.")
+        return True
+
+    print(f"{AVISO} provedores DIFERENTES entre os tipos.")
+    print("           -> o teto do provedor da primeira etapa soma o gasto de")
+    print("              TODAS as etapas; o teto dos outros conta ZERO.")
+    print("           -> alinhe em Cadastro > 'qual IA revisa', ou aceite que")
+    print("              o painel de custos nao atribui gasto por provedor.")
+    print("           (isto e AVISO: provedor misto e escolha legitima)")
+    return True
+
+
 def main() -> None:
     print("=" * 68)
     print("DIAGNOSTICO DO AMBIENTE - Revisao Linguistica de SCORM")
@@ -831,6 +879,7 @@ def main() -> None:
         verificar_ci_no_remoto(),
         verificar_tarefas_agendadas(),
         verificar_espelhos_do_git(),
+        verificar_coerencia_da_ia(),
     ]
 
     print("\n" + "=" * 68)
