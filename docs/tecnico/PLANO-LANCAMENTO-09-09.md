@@ -256,7 +256,12 @@ sugestão), mas é ruído na triagem.
 ### Fase 3 NO SERVIDOR — feita pelo responsável (2026-09-07)
 
 Revisão #3 em produção: **228 apontamentos, US$ 2,72, 66 de 85 aceitos gravados
-em 39 arquivos**. E o primeiro uso real da triagem achou três coisas que
+em 39 arquivos**. **Atualização de 2026-09-08, com a decisão b no ar:** o responsável
+marcou tudo, desmarcou 3 e aceitou — a auditoria registra o lote de 141 e depois o
+de 225 (na véspera, a regra antiga tinha devolvido "0 aceitos, 48 bloqueados" ao
+mesmo clique); pacote regerado com **114 gravados, 111 não aplicados, 60
+arquivos**. Os 48 gravados a mais são exatamente as correções objetivas da IA
+que a decisão b liberou. E o primeiro uso real da triagem achou três coisas que
 nenhuma suíte viu:
 
 1. **A tela mostrava "98 de 178 aprovados" com 85 aceitos no banco.** O
