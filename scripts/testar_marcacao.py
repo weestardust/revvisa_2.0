@@ -214,13 +214,43 @@ def teste_ordem_no_worker() -> None:
     alvos = (
         ("a IA", fonte.find("_revisar_fragmentos(\n", pos_sep)),
         ("o ORT-1", fonte.find("svc_ortografia.verificar_fragmentos(", pos_sep)),
-        ("o ORT-2", fonte.find("svc_dicionario.verificar_fragmentos(", pos_sep)),
     )
     for rotulo, pos in alvos:
         checar(pos > pos_sep,
                f"e o descarte acontece ANTES d{rotulo} — filtrar depois "
                f"tiraria o ruido e nao o custo",
                f"separar em {pos_sep}, {rotulo} em {pos}")
+
+    # --- O ORT-2 saiu desta lista, e o motivo e uma DECISAO ---------------
+    # Ate 2026-09-07 o dicionario tambem GERAVA apontamento, e esta secao
+    # exigia que o descarte viesse antes dele. Naquele dia o responsavel
+    # decidiu o contrario, por um caso concreto: `Fabiola` — nome de pessoa no
+    # comeco da frase — foi apontada como "palavra fora do dicionario", com
+    # uma justificativa que mandava cadastra-la como regra do cliente. Palavras
+    # dele: *"nao da pra ficar cadastrando nomes proprios em regras, e
+    # inadmissivel"*. E os dados ja diziam isso: na baseline de 12/08 os 6
+    # apontamentos proprios do ORT-2 eram TODOS falsos positivos.
+    #
+    # A assercao antiga ficou VERMELHA a partir dali (`o ORT-2 em -1`) e nao
+    # foi atualizada — verificacao que falha sem defeito e o caminho mais curto
+    # para alguem desligar a suite. Ela virou o par de asercoes que protege a
+    # propria decisao: o gerador NAO pode voltar, e o veto TEM de continuar.
+    checar("svc_dicionario.verificar_fragmentos(" not in fonte,
+           "o dicionario NAO gera apontamento no worker (decisao de "
+           "2026-09-07) — se voltar, o ruido de nome proprio volta com ele",
+           "ha chamada a `svc_dicionario.verificar_fragmentos` em tasks.py")
+
+    pos_ia = fonte.find("_revisar_fragmentos(\n", pos_sep)
+    pos_veto = fonte.find("svc_dicionario.revisar_apontamentos_da_ia(", pos_sep)
+    checar(pos_veto != -1,
+           "e o VETO do dicionario continua sendo chamado — era ali que o "
+           "valor do ORT-2 sempre esteve (rebaixar a correcao da IA quando a "
+           "palavra original existe)")
+    checar(pos_veto > pos_ia > 0,
+           "e ele roda DEPOIS da IA, nao antes: aqui a ordem e a inversa da "
+           "do descarte, porque nao ha o que conferir antes de existir "
+           "apontamento",
+           f"IA em {pos_ia}, veto em {pos_veto}")
 
 
 # ---------------------------------------------------------------------------

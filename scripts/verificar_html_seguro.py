@@ -138,6 +138,13 @@ FRAGMENTOS_CONFIAVEIS = {
     # CFG-1 (2026-08-06). Os tres sao HTML montado poucas linhas acima, no
     # mesmo `map`, e a varredura ja conferiu cada `${...}` de dentro deles.
     "seloOrigem": "config de IA: <span> literal escolhido por if, sem dado",
+    # 2026-09-08. HTML montado tres linhas acima, no mesmo `map`, com
+    # `esc(t.slice(0, 80))` em cada item — a varredura ja conferiu aquele
+    # `${...}`. O nome e ESPECIFICO do bloco de recusas de propósito: a
+    # variavel se chamava `itens`, e declarar um nome generico daria a
+    # permissao a qualquer HTML futuro que reusasse a palavra (a regra que
+    # esta escrita aqui desde o CFG-1).
+    "itensRecusa": "pacote: <li> de recusa com esc() no trecho",
     "opcoesProvedor": "config de IA: <option> com esc() no value e no texto",
     "itensAviso": "config de IA: <li> com esc(a), um por aviso do servidor",
     "blocoAvisos": "config de IA: <ul> em volta de itensAviso, ou string vazia",

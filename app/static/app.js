@@ -1625,7 +1625,7 @@ async function carregarClientesParaNovoProjeto() {
     const clientes = await apiJson('/api/v1/clientes');
     sel.innerHTML = '<option value="">Escolha o cliente…</option>' + clientes.map(
       (c) => `<option value="${Number(c.cliente_id)}">${esc(c.nome)}</option>`
-    ).join('') + `<option value="${NP_NOVO_CLIENTE}">+ Novo cliente…</option>`;
+    ).join('') + `<option value="${esc(NP_NOVO_CLIENTE)}">+ Novo cliente…</option>`;
   } catch (erro) {
     sel.innerHTML = `<option value="">Erro ao carregar: ${esc(erro.message)}</option>`;
   }
@@ -3014,11 +3014,12 @@ function atualizarBlocoPacote(statusInfo) {
     const recolhida = el('pacote-recusas').dataset.aberta !== '1';
     lista.innerHTML = Array.from(grupos.entries()).map(([motivo, trechos]) => {
       const distintos = Array.from(new Set(trechos));
-      const itens = recolhida ? '' : distintos
+      const itensRecusa = recolhida ? '' : distintos
         .map((t) => `<li class="text-xs text-slate-500">· ${esc(t.slice(0, 80))}</li>`)
         .join('');
       return `<li><span class="font-medium">${Number(trechos.length)} ajuste(s)</span> — ${esc(motivo)}`
-        + (itens ? `<ul class="mt-1 space-y-1">${itens}</ul>` : '') + `</li>`;
+        + (itensRecusa ? `<ul class="mt-1 space-y-1">${itensRecusa}</ul>` : '')
+        + `</li>`;
     }).join('');
     el('pacote-recusas-toggle').textContent = recolhida
       ? `mostrar os ${Number(manuais.length)} itens`
