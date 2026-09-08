@@ -1,0 +1,261 @@
+# Requisitos — adendo v5.1 (2026-09-08, noite)
+
+> A véspera do lançamento usada para fechar arestas com ninguém testando
+> ainda. Quatro fatias pedidas pelo responsável, mais **três vermelhas que já
+> existiam no `HEAD`** e que a suíte obrigou a consertar. O achado de método da
+> rodada é que **uma hipótese minha morreu na medição** e outra tomou o lugar
+> dela. **Zero IA paga; `.env` e banco de dev intocados; nada foi commitado nem
+> empurrado sem pedido.**
+
+Adendo imutável, como os anteriores. O que envelhecer aqui é corrigido no
+`CLAUDE.md`, não neste arquivo.
+
+---
+
+## 0. A decisão de operação que reordenou a rodada
+
+**"Só usaremos a chave da anthropic nesse lançamento controlado, independente
+do estilo que será revisado"** (responsável, 2026-09-08).
+
+Isso mudou a prioridade que eu havia proposto horas antes. O furo de atribuição
+de custo entre provedores — real, confirmado em `custos.py:225` — passa a ser
+**latente**, porque exige dois provedores ativos. Deixou de ser o item nº 1 e
+virou a Fatia 2, na forma de **verificação da própria decisão**.
+
+## 1. A hipótese que morreu na medição (e a correção do que eu afirmei)
+
+Eu havia dito que a inferência de origem por marcador na justificativa
+(`politica_aplicacao.py:128-149`) era *"o único item que pode escrever texto
+errado no arquivo do cliente amanhã"*. **Medi, e é falso.**
+
+O detector casa `"o Acordo" in justificativa` + categoria Ortografia e devolve
+`ORIGEM_ORT1`, que no passo 6 da política vale `EM_MASSA`. Só que:
+
+- `auto_aplicavel` é `nivel in (INDIVIDUAL, EM_MASSA)`
+  (`politica_aplicacao.py:116`) — os dois níveis escrevem;
+- a tela **não recebe** `origem` nem `permite_aprovacao_em_massa`;
+- o gate de massa saiu do endpoint de triagem com a decisão "b", em 07/09.
+
+No banco de desenvolvimento: **1 caso em 248** apontamentos de Ortografia casa
+`"o Acordo"` sem ser do ORT-1 — e **zero** apontamentos com o prefixo
+`[Ortografia]` existem lá, ou seja, nas únicas vezes em que aquele ramo casou,
+casou com a coisa errada. A consequência hoje é o item ganhar a validação extra
+`dicionario_aceita`, que é **mais** estrita.
+
+**Fica latente e volta a importar** no dia em que a etiqueta de destino da
+direção B ("vai para o arquivo" × "correção manual") entrar, porque ela mostra
+ao revisor uma procedência que o sistema estaria inferindo errado.
+
+## 2. Fatia 1 — a metade simétrica do veto do ORT-2
+
+`dicionario.py:571` terminava em `else: continue  # a IA tem razao: a palavra
+nao existe em lingua nenhuma`. Era por ali que, em 06/09, com IA real e
+material real, **`tecnes` → `tecniques` foi gravado no arquivo do cliente** com
+`objetivo=true`. Gíria trocada por gíria: qual é a certa é julgamento, não
+ortografia. O caso foi nomeado naquele dia e adiado de propósito, a três dias
+do lançamento.
+
+Agora o **destino** também é conferido: sugestão de Ortografia que não consta
+em pt_BR nem em en_US perde a auto-aplicação.
+
+**A isenção foi medida; a segunda foi recusada por medição.** A primeira versão
+da regra não tinha isenção nenhuma e teria rebaixado **7 de 7** correções
+objetivas reais do histórico — todas de **caixa** (`DTAS` → `DTAs`,
+`santander` → `Santander`), legítimas, e cujo resultado o dicionário
+naturalmente não lista. Com a isenção de caixa, a regra rebaixa **0 de 152**.
+
+Uma isenção para diferença de **acento** foi desenhada e cortada: todo acerto
+de acentuação que chega a uma palavra de verdade já é isento por a sugestão ser
+conhecida — o VERO lista `Fabíola` acentuada, inclusive. O que a isenção
+protegeria seria apenas a IA inventando um acentuado inexistente, onde
+rebaixar é a decisão certa. Virou caso **positivo** no teste.
+
+**O elo que faltava:** `tasks.py:3696` afirma que o veto roda sobre a lista
+inteira, ORT-1 incluído, e que *"o ORT-1 passa intacto por construção, porque
+as formas dele foram abolidas e não constam no dicionário"*. Aquela garantia
+falava da palavra **original**; a regra nova olha a **sugestão**, e a garantia
+passa a ser outra — a forma moderna que o ORT-1 escreve tem de constar no
+dicionário, que é exatamente o que a validação cruzada da §6 do
+`testar_dicionario` já exigia. A §4c passa o resultado do ORT-1 pelo veto novo
+e exige zero rebaixamentos.
+
+**E o defeito que a regra achou no próprio arnês.** O E2E ficou com **17
+verificações vermelhas de uma vez**, todas do tipo "a correção não foi
+escrita": o defeito plantado era `concinuacao` → `continuacao`, e
+`continuacao` **sem cedilha não é palavra do português** — o arnês vinha
+plantando um ajuste da forma exata do `tecnes` → `tecniques`, com 282
+verificações verdes por cima. O par virou `concinuidade` → `continuidade`, o
+critério "o destino existe no dicionário" entrou escrito ao lado das
+constantes, e uma verificação nova faz o arnês **acusar a si mesmo** antes de
+17 linhas vermelhas apontarem para o lugar errado.
+
+Três cópias da palavra estavam **escritas à mão** em vez de usarem a
+constante, e uma delas foi a que ficou vermelha depois da troca: a dublê base
+só responde sobre `ERRADO`, então o apontamento **concordante** da seção de
+revisão dupla deixou de existir. É a lição do ARQ-1 — a trava é identidade, não
+igualdade.
+
+**4 mutações, 4 acusadas.** A que remove o portão "sugestão conhecida" derruba
+6 verificações, incluindo a do elo do ORT-1: rebaixar tudo passaria numa
+verificação que só olhasse o caso positivo.
+
+## 3. Fatia 2 — a decisão de provedor único virou verificação
+
+`consumo_do_mes` agrega por `revisoes_scorm.ia_provedor` (`custos.py:225`), e
+`registrar_consumo` grava essa coluna na **primeira** etapa que consome. Com
+texto num provedor e telas em outro, o teto do primeiro soma o gasto de todas
+as etapas e o teto dos outros conta **zero** — o freio que existe para impedir
+estouro fica cego exatamente na configuração que a tela do CFG-1 oferece.
+
+**Uma afirmação do próprio código estava velha e foi corrigida no lugar.** A
+docstring de `registrar_consumo` dizia *"hoje isso não acontece:
+`IA_VISUAL_PROVEDOR` e `IA_GUIA_PROVEDOR` caem no provedor de texto quando não
+configurados"*. Era verdade em 02/08 e envelheceu no CFG-1 (06/08), que põe a
+escolha por tipo no **banco**: uma linha em `configuracoes_ia` produz o cenário
+sem ninguém tocar no `.env`.
+
+Nasce `custos.conferir_provedor_unico(db=None)`, e ela é consumida em dois
+lugares — sem consumidor seria a família do `progresso.tocar()`:
+
+- **o painel de custos do Admin**, acrescentando ao `aviso` que a tela **já**
+  renderiza com `textContent`. Campo novo pediria id novo, classe nova (o
+  gerador de CSS é tabela fixa) e `innerHTML`: três superfícies para uma frase,
+  na véspera de um lançamento;
+- **a §13 do `verificar.py`**, que imprime o provedor de cada tipo.
+
+**Aviso, nunca recusa de boot** — e isso é decisão, não esquecimento. A lição
+de 04/09 é que guarda escrita para proteger produção vira a interrupção da
+estreia quando ninguém a leu antes; aconteceu duas vezes. Provedor misto é
+escolha legítima: a Etapa 8 (17/08) mediu os três e a recomendação registrada é
+segunda opinião por tipo.
+
+Medido no banco de desenvolvimento: os três tipos **já** estão em `anthropic`,
+com o visual em `claude-opus-5` — mesmo provedor, modelo mais caro. Os dois
+modelos têm preço configurado.
+
+**4 mutações, 4 acusadas.**
+
+## 4. Fatia 3 — a retenção dos guias de estilo
+
+O ciclo do `GuiaEstilo` não tinha retenção **nenhuma**: o nome aparece em
+`models.py`, `guias.py`, `admin.py` e em dois testes, e em nenhum caminho de
+expiração. Material de cliente (PDF de até 23 MB) sobrevivendo
+indefinidamente enquanto o relatório da revisão morre em 24 h em produção. Não
+era descuido de código: era política que ninguém havia escrito.
+
+`limpar_guias_expirados` nasce como a **seção 4** da limpeza, em modo relatório
+como todo o resto:
+
+- **janela**: a mesma do relatório, do ponto único que a define
+  (`_retencao_relatorio_horas`), contada do `data_envio`. Janela própria seria
+  uma segunda promessa ao cliente sobre o mesmo material;
+- **o arquivo sai, a linha fica**: `leitura_json` e `total_candidatas` são a
+  procedência das regras aprovadas (no dev, 12 aprovadas vieram de um guia), e
+  apagar a linha não libera um byte;
+- **candidata pendente adia**, como o M5 faz com revisão em andamento — quem
+  aprova pode precisar abrir o PDF;
+- **arquivo ausente não é falha**, e aqui é o caso **comum**: `GUIAS_DIR` cai no
+  temporário do sistema (segunda metade do OPS-7), então o próprio sistema
+  operacional já levou os arquivos.
+
+**Dois limites declarados em vez de omitidos:** não grava trilha de auditoria
+da exclusão (valor novo em `AcaoAuditoria` recria `logs_auditoria` numa
+migração, e isto nasceu na véspera de um lançamento) e não marca a linha como
+"arquivo removido" (seria coluna nova) — então o relatório não distingue
+"expirou e foi limpo" de "expirou e o arquivo nunca esteve lá".
+
+O runbook (`deploy/revvo-manutencao.md`) ganhou a tabela do que cada seção
+apaga, o procedimento de ativação humana (relatório lido → backup à mão →
+execução real à mão → só então a unidade) e o **critério de volta**.
+
+**4 mutações, 4 acusadas.**
+
+## 5. Fatia 4 — detector de segredo no que está versionado
+
+`scripts/verificar_segredos.py`, na CI. Três decisões de desenho:
+
+1. **só o que o `git ls-files` lista** — o que garante que ele **nunca abre**
+   `.env`, `backups/` nem `dados-cliente/`, porque nenhum é rastreado. Uma
+   ferramenta que varre o disco para achar segredo precisa ler segredo;
+2. **nunca imprime valor**, só arquivo, linha e o nome do padrão. O log da CI é
+   legível por quem tem o repositório, e a lição de 04/08 é que máscara por
+   tamanho é chute — uma credencial de 16 caracteres passou inteira;
+3. **prefixo publicado de fornecedor**, não a palavra "key": a varredura de
+   04/08 mediu os dois, e centenas de linhas legítimas são indistinguíveis de
+   nenhum resultado.
+
+**A isenção de `app/core/log.py` nasceu morta e foi removida.** O registro de
+26/08 dizia que as 117 ocorrências de prefixo de chave eram os padrões de
+redação daquele módulo — mas aquela contagem veio de uma busca por prefixo
+solto, e os padrões daqui exigem material de chave depois do prefixo. Medido: o
+`log.py` não casa com nada. A verificação passou a exigir que cada isenção seja
+**necessária**, não apenas que o arquivo exista: isenção morta é permissão
+esperando por um arquivo novo com o mesmo nome.
+
+Resultado da primeira execução: **270 arquivos lidos, zero achados**.
+
+A auditoria de dependência (`pip-audit`) entrou com `continue-on-error`, e o
+motivo está datado no YAML: ela depende de um banco de avisos externo que muda
+sem o nosso código mudar, e um vermelho que não decorre do commit ensina a
+ignorar o painel. Torná-la bloqueante é decisão de depois do lançamento, junto
+com a regeneração do `requirements.lock`. **SBOM e licenças ficaram de fora**,
+declarados: exigem escolha de ferramenta e o lock regenerado, que está
+entrelaçado com a série de baselines de medição.
+
+## 6. As três vermelhas que já existiam
+
+A suíte completa acusou três falhas, e o worktree em `HEAD` provou que
+**nenhuma era desta rodada**: a CI estava vermelha em `rc-31-08` = `master` = o
+que está no ar.
+
+- **`testar_marcacao` §4** exigia que o descarte viesse antes do ORT-2, e o
+  ORT-2 **deixou de gerar apontamento em 07/09**, por decisão (o caso
+  `Fabiola`). A asserção ficou vermelha sem defeito — o caminho mais curto para
+  alguém desligar a suíte. Virou o par que protege a decisão: o gerador não
+  pode voltar, e o veto tem de continuar sendo chamado **depois** da IA.
+- **`verificar_env`** (OPS-6): `CATALOGO_SENHA`, lida pelo
+  `importar_catalogo.py` que nasceu em 07/09, não estava no `.env.example`.
+  Declarada, com o motivo de a senha não ir por argumento.
+- **`verificar_html_seguro`**: duas interpolações sem escape comprovado em
+  `app.js`. As duas eram seguras por construção — uma constante do próprio
+  arquivo e um fragmento com `esc()` dentro —, então **não havia XSS vivo**; o
+  custo do vermelho era o guarda do A.1 **não rodar**, no dia em que o
+  formulário de criar cliente entra em uso real. `NP_NOVO_CLIENTE` ganhou
+  `esc()` (no-op numa constante, e resolve **sem conceder exceção nenhuma**) e
+  `itens` foi renomeada para `itensRecusa` antes de ser declarada, seguindo a
+  regra que o CFG-1 deixou escrita ali: **nome novo para HTML novo**, porque
+  declarar um nome genérico dá a permissão a qualquer HTML futuro que reuse a
+  palavra.
+
+## 7. Números
+
+| | antes | agora |
+|---|---|---|
+| `testar_dicionario` | 84 | **96** |
+| `testar_custos` | 80 | **95** |
+| `testar_limpeza` | 48 | **61** |
+| `testar_e2e` | 282 | **283** |
+| `testar_marcacao` | 53 | **55** |
+| `verificar_segredos` | — | **17** |
+| scripts na CI (derivados) | 43 | **44** |
+| cobertura de linha | 86,6% | **87,2%** (piso 80%) |
+
+**12 mutações no ciclo, 12 acusadas com causa nomeada, zero acusada só por
+traceback.** 41 de 41 scripts gratuitos verdes; os de navegador e os de
+PostgreSQL não foram executados nesta rodada.
+
+## 8. O que fica aberto
+
+- **O deploy.** Nada disto chega ao lançamento sem subir: a VM serve
+  `3970432`, e as Fatias 1 e 2 só protegem amanhã se houver deploy.
+- **Origem estruturada** (Fase 2.1 do pedido): medida como latente, e o
+  gatilho para retomá-la é a etiqueta de destino da direção B.
+- **Ledger de IA por chamada**: a fatia mínima foi feita (a atribuição agora é
+  conferida e declarada); a entidade por chamada continua não existindo.
+- **Regenerar o `requirements.lock`**, com a decisão sobre as baselines tomada
+  por escrito antes.
+- **SBOM, licenças e `pip-audit` bloqueante.**
+- **`verificar_chave_ia` (§4 do diagnóstico) só conhece anthropic e gemini** —
+  achado de lado desta rodada, não corrigido: com `openai` configurado ele diz
+  "não é um provedor conhecido", o que é falso desde o PROV-1 (06/08). Latente
+  enquanto a operação for de provedor único.
