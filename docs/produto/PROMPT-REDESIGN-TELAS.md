@@ -20,7 +20,7 @@ arquivo a entregar junto com este prompt.
 
 | Decisão | O que fica valendo |
 |---|---|
-| **Ninguém vai usar no celular** | A triagem é trabalho de mesa. **Não relaxa os 320 px:** WCAG 1.4.10 é *Must* da RNF-014 e o teste de navegador continua reprovando página que rola de lado. O que muda é que a *qualidade* da experiência móvel deixou de ser critério de desempate. |
+| **Não haverá versão de celular** | A triagem é trabalho de mesa, e os artboards de telefone saíram dos protótipos em 08/09. **Responsividade básica continua obrigatória:** a faixa de trabalho é ~880 px a 1920 px (notebook de 1366, monitor dividido, painel lateral), e nada pode quebrar nela. **Não relaxa os 320 px:** WCAG 1.4.10 é *Must* da RNF-014 e o teste de navegador continua reprovando página que rola de lado — mas isso é conformidade, não uma tela desenhada, e sai de graça do mesmo layout fluido. |
 | **Direção B (linhas-cartão com destino), como base** | A tabela sai; cada apontamento vira bloco com a frase em destaque e uma etiqueta dizendo se aceitar **escreve no arquivo** ou **manda para correção manual** — é a resposta desenhada ao problema 6. |
 | **Direção C (fila de decisão), como modo** | Um apontamento por vez, com teclas. Entra depois de B, sem refazer B. Muda comportamento, por isso é modo e não substituto. |
 | **Direção A (tabela calma) fica fora** | Ficou mais competitiva quando o celular saiu de cena, e mesmo assim não resolve o problema 6. |
@@ -130,11 +130,16 @@ compacta de B, não voltar para A.
 > estilo Tailwind): use as classes que já existem ou liste explicitamente as
 > novas que propõe, cada uma com a regra CSS — classe sem regra faz
 > `gerar_css --conferir` FALHAR e o mockup não entra.
-> **Existe um único ponto de quebra: `sm:` (40rem).** O gerador não entende
-> `md:` nem `lg:`, e hoje o CSS tem três classes responsivas ao todo
-> (`sm:grid-cols-2`, `sm:grid-cols-4`, `sm:h-16`). Desenhe para dois tamanhos,
-> não para quatro; se precisar de um terceiro, diga qual e por quê — estender o
-> gerador é decisão à parte.
+> **Responsividade é fluida, não por ponto de quebra.** A faixa de trabalho é
+> **~880 px a 1920 px** — não há versão de celular (decisão de 08/09), mas a
+> tela não pode quebrar quando a janela estreita: notebook de 1366, monitor
+> dividido ao meio, painel lateral aberto. Resolva com `flex-wrap`,
+> `min-w-0`, `max-width` e coluna que cede. **O único ponto de quebra que
+> existe (`sm:`, 40rem) fica ABAIXO dessa faixa e praticamente deixa de ter
+> uso** — o gerador não entende `md:` nem `lg:`, e hoje o CSS tem três
+> classes responsivas ao todo (`sm:grid-cols-2`, `sm:grid-cols-4`,
+> `sm:h-16`). Se precisar mesmo de um ponto de quebra na faixa de trabalho,
+> diga qual e por quê — estender o gerador é decisão à parte.
 > **Acessibilidade medida por teste automático e obrigatória**: teclado ponta a
 > ponta, sem controle interativo escondido com `hidden` (esconda o contêiner),
 > foco visível, `role=tablist` com setas nas abas, **reflow em 320 px sem
@@ -146,9 +151,10 @@ compacta de B, não voltar para A.
 > **Duas coisas que os testes NÃO pegam, e por isso você precisa decidir por
 > escrito.** (i) A tabela de triagem já rola de lado a 320 px **dentro do
 > próprio contêiner** (`overflow-x-auto`); o teste mede a PÁGINA, então isso
-> passa hoje e passaria com qualquer tabela. A pergunta real, que ninguém vai
-> reprovar automaticamente, é: **no celular a linha vira cartão, ou continua
-> uma tabela de 6 colunas para arrastar?** Responda. (ii) O teste de navegador
+> passa hoje e passaria com qualquer tabela — verde ali não prova que a tela
+> estreita bem. **Isto ficou decidido em 08/09:** a direção escolhida troca a
+> tabela por blocos, que refluem sozinhos; se você propuser tabela em algum
+> lugar, diga o que acontece com ela a 880 px. (ii) O teste de navegador
 > mede login, envio, cadastro, resultados e o modal do print — **não mede
 > "processando", "custos" nem "minha senha"**. Nessas três, verde não prova
 > nada; entregue a conferência de teclado e de 320 px feita à mão.

@@ -155,7 +155,6 @@ section.dir{margin-top:64px;scroll-margin-top:20px}
 
 /* ---------- moldura de mockup ---------- */
 .canvas{display:grid;gap:18px}
-@media(min-width:960px){.canvas{grid-template-columns:1fr 320px;align-items:start}}
 .frame{
   background:var(--surface);border:1px solid var(--line);border-radius:14px;
   box-shadow:var(--shadow);overflow:hidden;
@@ -295,10 +294,6 @@ section.dir{margin-top:64px;scroll-margin-top:20px}
 }
 .rec b{color:var(--accent)}
 hr.sep{border:0;border-top:1px solid var(--line);margin:0}
-.legenda-320{
-  font-family:"IBM Plex Mono",monospace;font-size:11px;color:var(--ink-3);
-  text-align:center;padding-top:6px;line-height:1.45;
-}
 </style>
 
 <div class="wrap">
@@ -314,7 +309,7 @@ hr.sep{border:0;border-top:1px solid var(--line);margin:0}
     <div class="meta-row">
       <span><b>Paleta e fontes:</b> as reais do sistema (<code>gerar_css.py</code>)</span>
       <span><b>Sem CDN, sem framework</b></span>
-      <span><b>Dois tamanhos:</b> 1280&nbsp;px de uso e 320&nbsp;px de conformidade</span>
+      <span><b>Faixa medida:</b> 1280&nbsp;px de referência e 880&nbsp;px de janela dividida</span>
     </div>
   </header>
 
@@ -323,14 +318,15 @@ hr.sep{border:0;border-top:1px solid var(--line);margin:0}
     <p class="eyebrow">Decidido em 08 set 2026 pelo responsável</p>
     <dl>
       <dt>Celular</dt>
-      <dd><b>Ninguém vai usar no celular.</b> A triagem é trabalho de mesa.
+      <dd><b>Não haverá versão de celular</b> — a triagem é trabalho de mesa.
+        <b>Responsividade básica continua obrigatória:</b> a tela não pode
+        quebrar quando a janela estreita, que é o que acontece de verdade
+        (notebook de 1366, monitor dividido ao meio, painel lateral aberto).
+        Os artboards de telefone saíram desta página em 08/09; o que ficou
+        está em <a href="#faixa">Responsividade sem versão de celular</a>.
         Consequência honesta: <b>um dos três argumentos a favor de B caiu</b>
-        — o refluxo deixou de ser desempate, e A ficou mais
-        competitiva do que era quando esta página foi escrita.
-        <b>O que NÃO muda:</b> os 320&nbsp;px continuam sendo exigência de
-        conformidade (WCAG 1.4.10, <em>Must</em> da RNF-014) e continuam sendo
-        reprovados pelo teste automático. Não usar no celular não é permissão
-        para a página rolar de lado.</dd>
+        — o refluxo deixou de ser desempate, e A ficou mais competitiva do que
+        era quando esta página foi escrita.</dd>
       <dt>Direção</dt>
       <dd><b>B e C aprovadas.</b> B como base da linguagem visual, C como modo
         de foco. A fica fora.</dd>
@@ -437,32 +433,6 @@ hr.sep{border:0;border-top:1px solid var(--line);margin:0}
         </div>
       </div>
 
-      <div>
-        <div class="frame">
-          <div class="frame-bar"><div class="dots"><i></i><i></i><i></i></div><span>320 px</span></div>
-          <div class="frame-scroll">
-            <div class="mock" style="width:600px">
-              <div class="barra-topo" style="font-size:11px"><span class="marca">REVVO</span><span>igor</span></div>
-              <div style="padding:10px">
-                <div class="b sm">Modulo-02-Onboarding.pptx</div>
-                <div class="xs muted" style="margin-bottom:8px">109 apontamentos · US$ 2,72</div>
-                <table style="font-size:11.5px">
-                  <tr><th></th><th>Onde</th><th>Problema</th><th>Trecho → sugestão</th><th>Status</th><th>Decisão</th></tr>
-                  <tr class="stripe-alta">
-                    <td><input type="checkbox" checked></td>
-                    <td><div class="b">Slide 14</div></td>
-                    <td><span class="badge b-alta">Alta</span></td>
-                    <td><div class="strike">Os prazo de</div><div class="sug">Os prazos de</div></td>
-                    <td><span class="badge b-pend">Pendente</span></td>
-                    <td><span class="btn btn-ok">Aceitar</span></td>
-                  </tr>
-                </table>
-              </div>
-            </div>
-          </div>
-        </div>
-        <p class="legenda-320">arrasta de lado dentro do contorno —<br>passa no teste, que mede a página</p>
-      </div>
     </div>
 
     <div class="nota">
@@ -617,51 +587,6 @@ hr.sep{border:0;border-top:1px solid var(--line);margin:0}
         </div>
       </div>
 
-      <div>
-        <div class="frame">
-          <div class="frame-bar"><div class="dots"><i></i><i></i><i></i></div><span>320 px</span></div>
-          <div class="mock" style="width:100%">
-            <div class="barra-topo" style="font-size:11px"><span class="marca">REVVO</span><span>igor</span></div>
-            <div style="padding:10px;display:grid;gap:9px">
-              <div>
-                <div class="xs dim" style="text-transform:uppercase;letter-spacing:.05em">GOL › Onboarding</div>
-                <div class="b sm">Modulo-02-Onboarding.pptx</div>
-                <div class="xs muted">109 apontamentos · US$ 2,72</div>
-              </div>
-              <div class="cobertura xs"><span class="b" style="color:#0F2557">Telas não revisadas</span> <span class="muted">— PPTX não renderiza</span></div>
-              <div class="grupo-hd" style="margin:0 -10px">Concordância · 18</div>
-              <div class="item stripe-alta" style="border:1px solid #e2e8f0;border-radius:10px;padding:10px">
-                <div class="item-topo">
-                  <input type="checkbox" checked>
-                  <span class="badge b-alta">Alta</span>
-                  <span class="badge b-qtd">12×</span>
-                  <span class="xs b">Slide 14</span>
-                </div>
-                <div style="font-size:13px">
-                  <div class="strike">Os prazo de recebimento</div>
-                  <div class="sug">Os prazos de recebimento</div>
-                </div>
-                <span class="dest dest-arq">→ vai para o arquivo</span>
-                <div style="display:flex;gap:6px"><span class="btn btn-ok" style="flex:1;text-align:center">Aceitar</span><span class="btn btn-no">Rejeitar</span><span class="btn btn-ed">✎</span></div>
-              </div>
-              <div class="item stripe-baixa" style="border:1px solid #e2e8f0;border-radius:10px;padding:10px">
-                <div class="item-topo">
-                  <input type="checkbox">
-                  <span class="badge b-baixa">Baixa</span>
-                  <span class="xs b">Slide 22</span>
-                </div>
-                <div style="font-size:13px">
-                  <div class="strike">Neste momento, é importante que você possa realizar a análise</div>
-                  <div class="sug">Analise agora</div>
-                </div>
-                <span class="dest dest-mao">✎ correção manual</span>
-                <div style="display:flex;gap:6px"><span class="btn btn-ok" style="flex:1;text-align:center">Aceitar</span><span class="btn btn-no">Rejeitar</span><span class="btn btn-ed">✎</span></div>
-              </div>
-            </div>
-          </div>
-        </div>
-        <p class="legenda-320">reflui sozinha — passa nos 320 px<br>sem contorno de rolagem</p>
-      </div>
     </div>
 
     <div class="nota">
@@ -746,44 +671,136 @@ hr.sep{border:0;border-top:1px solid var(--line);margin:0}
         </div>
       </div>
 
-      <div>
-        <div class="frame">
-          <div class="frame-bar"><div class="dots"><i></i><i></i><i></i></div><span>320 px</span></div>
-          <div class="mock" style="width:100%">
-            <div class="barra-topo" style="font-size:11px"><span class="marca">REVVO</span><span>igor</span></div>
-            <div style="padding:10px;display:grid;gap:11px">
-              <div>
-                <div class="xs dim">42 de 109 decididos</div>
-                <div style="height:4px;background:#e2e8f0;border-radius:2px;margin-top:4px"><div style="width:38%;height:100%;background:#1B3B7F;border-radius:2px"></div></div>
-              </div>
-              <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
-                <span class="badge b-alta">Alta</span><span class="b sm">Concordância</span><span class="badge b-qtd">12×</span>
-              </div>
-              <div style="background:#f8fafc;border-left:3px solid #cbd5e1;padding:9px 11px;font-size:12.5px;line-height:1.55">
-                <span class="muted">…porque </span><span class="strike b">Os prazo de recebimento</span><span class="muted"> variam conforme o canal.</span>
-              </div>
-              <div style="font-size:15px;display:grid;gap:2px">
-                <span class="strike">Os prazo de recebimento</span>
-                <span class="sug">Os prazos de recebimento</span>
-              </div>
-              <span class="dest dest-arq">→ escreve nos 12 slides</span>
-              <div style="display:flex;gap:6px">
-                <span class="btn btn-ok" style="flex:1;text-align:center;padding:9px">Aceitar</span>
-                <span class="btn btn-no" style="flex:1;text-align:center;padding:9px">Rejeitar</span>
-                <span class="btn btn-ed" style="padding:9px 12px">✎</span>
-              </div>
-              <div class="xs dim" style="text-align:center">2 de 109 · próximo</div>
-            </div>
-          </div>
-        </div>
-        <p class="legenda-320">reflui sozinha — a conformidade<br>sai de graça neste desenho</p>
-      </div>
     </div>
 
     <div class="nota">
       <p><b>Custo:</b> o maior. Componente novo, navegação por teclado própria, e um estado a mais para o teste de acessibilidade cobrir.</p>
       <p><b>Ganho:</b> 109 decisões viram 109 teclas. É a única direção que ataca o volume, não só a aparência — e o volume é o que faz a triagem durar.</p>
       <p class="risco"><b>Risco:</b> tira a visão de conjunto — quem tria item a item perde o "isto tudo é a mesma palavra repetida". Por isso é modo, e a lista de B continua sendo o padrão.</p>
+    </div>
+  </section>
+
+  <!-- ================= FAIXA DE TELA ================= -->
+  <section class="dir" id="faixa">
+    <div class="dir-head">
+      <div class="dir-title"><h2>Responsividade sem versão de celular</h2></div>
+      <p class="dir-thesis">
+        Não há artboard de telefone nesta página, de propósito — decisão de
+        08/09. O que fica no lugar é a exigência de que a tela não quebre
+        quando a janela estreita, que é o que acontece de verdade num dia de
+        trabalho: notebook de 1366, monitor dividido ao meio, painel do
+        navegador aberto ao lado.
+      </p>
+    </div>
+
+    <div class="legenda" style="margin-bottom:20px">
+      <p class="eyebrow">O que "responsividade básica" quer dizer aqui</p>
+      <ol>
+        <li><span class="pnum">1</span><span><b>A faixa é de ~880&nbsp;px a 1920&nbsp;px.</b>
+          1280 é a referência de desenho; nada pode quebrar dentro dessa faixa.
+          Abaixo dela não é caso de uso — é conformidade.</span></li>
+        <li><span class="pnum">2</span><span><b>A técnica é layout fluido, não ponto de quebra:</b>
+          <code>flex-wrap</code>, <code>min-w-0</code>, <code>max-width</code>,
+          coluna que cede. E há uma consequência que vale saber:
+          <b>o único ponto de quebra que existe (<code>sm:</code>, 640&nbsp;px)
+          fica abaixo da faixa que interessa</b> — com o celular fora, ele
+          praticamente deixa de ter uso, e quem construir não deve tentar
+          resolver a faixa de 880–1280 com ele.</span></li>
+        <li><span class="pnum">3</span><span><b>Os 320&nbsp;px continuam obrigatórios — como teste, não como tela.</b>
+          WCAG 1.4.10 é <em>Must</em> da RNF-014 e o
+          <code>verificar_acessibilidade_navegador</code> reprova página que
+          rola de lado. A boa notícia: isso <b>sai de graça</b> das mesmas
+          regras fluidas do item 2. Não usar no celular não é permissão para a
+          página rolar de lado, e também não obriga ninguém a desenhar para
+          telefone.</span></li>
+      </ol>
+    </div>
+
+    <div class="frame">
+      <div class="frame-bar"><div class="dots"><i></i><i></i><i></i></div><span>direção B · 880 px · janela dividida ao meio</span></div>
+      <div class="frame-scroll">
+        <div class="mock" style="width:880px">
+          <div class="barra-topo"><span class="marca">REVVO · Revisão</span><span>igor</span></div>
+          <div class="pad" style="display:grid;gap:13px">
+
+            <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap">
+              <div>
+                <div class="xs dim" style="letter-spacing:.06em;text-transform:uppercase">GOL › Onboarding Especialista › revisão #3</div>
+                <div class="b" style="font-size:18px;line-height:1.25">Modulo-02-Onboarding.pptx</div>
+                <div class="sm muted">109 apontamentos de 228 ocorrências · 2 passadas · US$&nbsp;2,72</div>
+              </div>
+              <div style="display:flex;gap:6px"><span class="btn btn-gh">Exportar</span><span class="btn btn-gh">Nova revisão</span></div>
+            </div>
+
+            <div class="cobertura sm">
+              <span class="b" style="color:#0F2557">O que foi revisado</span>
+              <span class="muted"> · texto dos 84 slides, 2 passadas · </span>
+              <span style="color:#92400e;font-weight:600">não revisado: aparência das telas (PPTX não renderiza)</span>
+            </div>
+
+            <div style="display:flex;gap:10px;align-items:center;font-size:12.5px;flex-wrap:wrap">
+              <span class="b" style="color:#0F2557;border-bottom:2px solid #0F2557;padding-bottom:5px">Ortografia e gramática <span class="muted">62</span></span>
+              <span class="muted" style="padding-bottom:5px">Qualidade do texto <span class="dim">47</span></span>
+              <span style="margin-left:auto" class="muted xs">☑ Agrupar repetições · 228 → 109</span>
+            </div>
+
+            <div class="card" style="overflow:hidden">
+              <div class="grupo-hd"><span>Concordância</span><span style="letter-spacing:0;text-transform:none;font-weight:500;color:#64748b">18 apontamentos · 41 ocorrências</span></div>
+
+              <div class="item stripe-alta">
+                <div class="item-topo">
+                  <input type="checkbox" checked>
+                  <span class="badge b-alta">Alta</span>
+                  <span class="b sm">Slide 14</span>
+                  <span class="badge b-qtd">12×</span>
+                  <span class="badge b-auto">auto</span>
+                  <span class="xs dim" style="margin-left:auto">slide14.xml</span>
+                </div>
+                <div class="frase"><span class="strike">Os prazo de recebimento</span> &nbsp;→&nbsp; <span class="sug">Os prazos de recebimento</span></div>
+                <div class="xs muted">Sujeito no plural exige verbo e artigo no plural. Aparece em 12 slides.</div>
+                <div class="item-acoes">
+                  <span class="dest dest-arq">→ vai para o arquivo</span>
+                  <span style="display:flex;gap:6px"><span class="btn btn-ok">Aceitar</span><span class="btn btn-no">Rejeitar</span><span class="btn btn-ed">Editar</span></span>
+                </div>
+              </div>
+
+              <div class="grupo-hd"><span>Clareza</span><span style="letter-spacing:0;text-transform:none;font-weight:500;color:#64748b">31 apontamentos · nenhum entra no arquivo</span></div>
+
+              <div class="item stripe-baixa">
+                <div class="item-topo">
+                  <input type="checkbox">
+                  <span class="badge b-baixa">Baixa</span>
+                  <span class="b sm">Slide 22</span>
+                  <span class="badge b-1de2">1 de 2 passadas</span>
+                  <span class="xs dim" style="margin-left:auto">slide22.xml</span>
+                </div>
+                <div class="frase"><span class="strike">Neste momento, é importante que você possa realizar a análise</span> &nbsp;→&nbsp; <span class="sug">Analise agora</span></div>
+                <div class="xs muted">Rodeio; a ordem direta encurta sem perder sentido.</div>
+                <div class="item-acoes">
+                  <span class="dest dest-mao">✎ correção manual — não é escrito no arquivo</span>
+                  <span style="display:flex;gap:6px"><span class="btn btn-ok">Aceitar</span><span class="btn btn-no">Rejeitar</span><span class="btn btn-ed">Editar</span></span>
+                </div>
+              </div>
+            </div>
+
+            <div class="card" style="padding:13px 14px;display:flex;align-items:center;gap:12px;flex-wrap:wrap;background:#f8fafc">
+              <div>
+                <div class="b sm">66 de 85 aprovados podem ser escritos no arquivo</div>
+                <div class="xs muted">19 ficam para correção manual — <span style="color:#1B3B7F;text-decoration:underline">ver os motivos</span></div>
+              </div>
+              <span class="btn btn-ok" style="margin-left:auto;padding:7px 14px">Gerar pacote revisado</span>
+            </div>
+
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="nota">
+      <p><b>O que muda de 1280 para 880:</b> nada de estrutura. A barra de ações
+      do cabeçalho cai para a linha de baixo, a justificativa ocupa mais linhas,
+      e a etiqueta de destino desce para junto dos botões. Nenhuma coluna some,
+      nenhuma decisão fica escondida — que é o critério.</p>
     </div>
   </section>
 

@@ -105,13 +105,22 @@ nem "minha senha".
 com a paleta e a fonte reais, em 1280 px e 320 px): **A** tabela calma,
 **B** linhas-cartao com etiqueta de **destino** ("vai para o arquivo" x
 "correcao manual"), **C** fila de decisao com teclas. **Decisao do responsavel
-em 08/09: ninguem vai usar no celular; B como base e C como modo; A fora; e
+em 08/09: NAO havera versao de celular; B como base e C como modo; A fora; e
 NAO construir — as duas passam antes por uma analise externa.** A consequencia
 honesta de tirar o celular esta escrita nos dois documentos: **um dos tres
 argumentos a favor de B caiu** (o refluxo deixou de ser desempate e A ficou
-mais competitiva), e B venceu pelos outros dois. **O que nao muda:** os 320 px
-continuam sendo *Must* da RNF-014 e continuam reprovados pelo teste — nao usar
-no celular nao e permissao para a pagina rolar de lado. O risco declarado de B
+mais competitiva), e B venceu pelos outros dois. **Responsividade basica continua
+obrigatoria, e ele foi explicito nisso** (08/09): os artboards de telefone
+sairam dos prototipos, e no lugar deles ficou a faixa de trabalho de **~880 px
+a 1920 px** — notebook de 1366, monitor dividido ao meio, painel lateral —,
+onde nada pode quebrar. Achado que saiu dai: **com o celular fora, o unico
+ponto de quebra que existe (`sm:`, 640 px) fica ABAIXO da faixa que interessa
+e praticamente deixa de ter uso** — a faixa de 880 a 1280 se resolve com
+layout fluido (`flex-wrap`, `min-w-0`, `max-width`), nao com breakpoint. **E o
+que nao muda:** os 320 px continuam sendo *Must* da RNF-014 e continuam
+reprovados pelo teste — nao usar no celular nao e permissao para a pagina
+rolar de lado. A diferenca e que agora isso e conformidade que sai de graca do
+mesmo layout fluido, e nao uma tela que alguem precise desenhar. O risco declarado de B
 (densidade: ~6 itens por tela contra ~9 da tabela, com 109 linhas) e o
 primeiro item a levar para a analise externa; se ela disser que perde, a saida
 e uma variante compacta de B, nao voltar para A.
