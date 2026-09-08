@@ -276,10 +276,17 @@ nenhuma suíte viu:
    correções da IA — a baseline de 12/08 já dizia que os 6 apontamentos
    próprios dele eram todos falsos positivos.
 
-**Decisão pendente do responsável:** aceitar em lote o nível `individual`
-(Ortografia/Gramática/Pontuação/Terminologia vindas da IA). Opções dadas:
-(a) manter; (b) lote aceita tudo objetivo; (c) lote aceita só o que as duas
-passadas concordaram — recomendada. Não implementado sem a palavra dele.
+**Decisão do responsável (2026-09-08): opção b.** Palavras dele: *"Meu problema
+é em ter que clicar um a um. Quero que o revisor selecione tudo e fique
+marcado. Ele lê tudo e o que não concordar ele desmarca. Depois aceite tudo que
+foi marcado."* Implementado: o lote aceita **tudo** que foi selecionado; a
+barreira que protege o arquivo passou a viver só na **geração do pacote**
+(`separar_aprovados` escreve só o `auto_aplicavel`). O que muda de fato:
+correções objetivas da IA (Ortografia/Gramática/Pontuação/Terminologia) vão ao
+arquivo com um clique de lote — o risco `tecnês → tecniquês` passa a depender
+de o revisor desmarcar e de abrir o arquivo entregue. **Risco aceito por
+escrito.** As opções (a) manter e (c) só concordantes das duas passadas foram
+apresentadas e recusadas.
 
 ## Fase 4 — abrir
 

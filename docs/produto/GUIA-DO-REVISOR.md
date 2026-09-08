@@ -16,28 +16,31 @@ Isso é outra coisa, e não está neste produto.
 
 ---
 
-## 2. A coisa que mais confunde: "Aceitar selecionados" não aceita tudo
+## 2. Como triar: marque tudo, leia, desmarque o que não concorda, aceite
 
-**Se você marcar tudo e clicar em "Aceitar selecionados", pode aceitar zero.**
-Numa revisão real de 2026-09-06, dos 39 apontamentos marcados como aplicáveis,
-o botão aceitou **nenhum** e informou *"39 bloqueados pela política de
-aplicação"*.
+O fluxo desenhado para a triagem (decisão de 2026-09-08):
 
-**Isso não é defeito.** É proteção. O sistema divide os apontamentos em três
-níveis:
+1. **"Selecionar visíveis"** — tudo fica marcado.
+2. **Leia a lista.** O que você **não** concorda, **desmarque**.
+3. **"Aceitar selecionados"** — aceita tudo que ficou marcado, de uma vez.
 
-| Nível | O que é | Como aceitar |
+**Aceitar não é o mesmo que gravar.** O que vai para o arquivo é decidido na
+hora de gerar o pacote, e depende do tipo de apontamento:
+
+| Tipo | Aceito no lote? | Vai para o arquivo? |
 |---|---|---|
-| **Em massa** | Regra do cliente com termo cadastrado, e ortografia determinística | o botão de lote aceita |
-| **Individual** | Ortografia, gramática, pontuação, terminologia vindas da IA | **um a um**, no botão da linha |
-| **Apenas sugestão** | Clareza, tom, fluidez, coerência, repetição, sintaxe, qualidade instrucional | não são gravados no arquivo — servem de recomendação |
+| Regra do cliente com termo cadastrado; regra do Acordo Ortográfico | sim | **sim** |
+| Ortografia, gramática, pontuação, terminologia vindas da IA | sim | **sim** |
+| Clareza, tom, fluidez, coerência, repetição, sintaxe, qualidade instrucional | sim | **não** — ficam em "não aplicados — corrigir manualmente", com o motivo |
+| Sem âncora (mesmo trecho repetido no mesmo slide) | sim | **não** — você corrige à mão |
 
-O motivo é concreto: em 2026-08-14 havia **52 reescritas editoriais** que
-seriam gravadas no arquivo do cliente vindas de um clique só, porque a IA as
-marcara como "objetivas". Um campo preenchido pelo modelo deixou de valer como
-autorização para escrever no arquivo de outra pessoa.
+**O risco que isso traz, dito com todas as letras:** uma correção objetiva
+**errada** da IA entra no arquivo se você não a desmarcar. Aconteceu em
+2026-09-06 (`tecnês → tecniquês`, gíria trocada por gíria). Por isso os passos
+2 e a §4 (abrir o arquivo entregue) não são opcionais.
 
-**Na prática:** espere decidir item a item. É mais lento, e é de propósito.
+*(Até 2026-09-08 o lote recusava as correções da IA e exigia um clique por item;
+o responsável decidiu trocar essa proteção pela leitura antes de aceitar.)*
 
 **Mas não é um clique por ocorrência.** A caixa **"Agrupar repetições"** (ligada
 por padrão) junta as ocorrências idênticas numa linha só — na primeira revisão

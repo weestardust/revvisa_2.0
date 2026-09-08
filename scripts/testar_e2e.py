@@ -701,19 +701,20 @@ def teste_pptx(db, cli, projeto, dubla, tarefa_processar, tarefa_aplicar) -> Non
         str(r.status_code),
     )
 
-    # --- Triagem: lote para o que a politica permite, individual para o resto
-    # Ate o P0.1 um POST so aceitava os 3. Isso mudou de proposito: os 2 da IA
-    # sao "Ortografia" produzida por julgamento de modelo e exigem decisao item
-    # a item; o da camada deterministica cita a regra que aplicou e pode ir em
-    # lote. O teste passou a percorrer o caminho do revisor real.
+    # --- Triagem em lote: aceita tudo que foi selecionado (decisao "b")
+    # Historico: de 2026-08-28 (P0.1) a 2026-09-08 o lote so aceitava a
+    # correcao deterministica e BLOQUEAVA as 2 da IA, que exigiam clique
+    # individual. Em 2026-09-08 o responsavel decidiu o fluxo "marca tudo, le,
+    # desmarca o que nao concorda, aceita" — e a barreira do APL-1 passou a
+    # viver so na ESCRITA (pacote.separar_aprovados), nao na triagem.
     ids = [i["id"] for i in itens]
     lote = aceitar_todos(cli, revisao_id, ids)
-    checar(lote.get("atualizados", 0) >= 1,
-           "o lote aceita o que a politica autoriza (a correcao "
-           "deterministica)", str(lote))
-    checar(lote.get("bloqueados", 0) >= 1,
-           "e BLOQUEIA os que exigem decisao individual — a barreira do P0.1 "
-           "esta no caminho real, nao so no teste dela", str(lote))
+    checar(lote.get("atualizados", 0) == 3,
+           "o lote aceita os 3 selecionados de uma vez (decisao b, 2026-09-08)",
+           str(lote))
+    checar(lote.get("bloqueados", 0) == 0 and lote.get("itens_bloqueados") == [],
+           "e nao bloqueia nada — a barreira que protege o arquivo e a da "
+           "escrita, verificada no pacote abaixo", str(lote))
     r = cli.get(f"/api/v1/revisoes/{revisao_id}/apontamentos")
     dados_pos = r.json()
     itens_pos = dados_pos["apontamentos"] if isinstance(dados_pos, dict) else dados_pos
@@ -1733,44 +1734,34 @@ def teste_barreira_de_massa(db, cli, projeto, dubla, tarefa_aplicar) -> None:
         return
     corpo = r.json()
 
-    checar(corpo["atualizados"] == 2,
-           "6. no lote misto, so os 2 permitidos foram alterados",
+    # 2026-09-08 — decisao "b" do responsavel: o lote aceita TUDO que foi
+    # selecionado; a barreira saiu da TRIAGEM e vive so na ESCRITA (item 7
+    # abaixo). De 2026-08-28 a 2026-09-08 este bloco exigia 2 aceitos e 2
+    # bloqueados; o que ele protege agora e que a resposta continue completa
+    # (`ids_alterados`) e que nada seja contado como bloqueado.
+    checar(corpo["atualizados"] == 4,
+           "6. no lote misto, os 4 selecionados foram aceitos (decisao b, 2026-09-08)",
            f"atualizados={corpo['atualizados']}")
-    checar(corpo["bloqueados"] == 2,
-           "e os 2 proibidos sao contados como BLOQUEADOS, nao como ignorados "
-           "— 'a tela esta dessincronizada' e 'exige sua decisao' sao coisas "
-           "diferentes", f"bloqueados={corpo.get('bloqueados')} "
-                         f"ignorados={corpo.get('ignorados')}")
+    checar(corpo["bloqueados"] == 0 and corpo["itens_bloqueados"] == [],
+           "e nada e contado como bloqueado — o lote nao filtra mais por nivel",
+           f"bloqueados={corpo.get('bloqueados')}")
     checar(corpo["ignorados"] == 0,
            "e nenhum id foi contado como de outra revisao")
-
-    bloqueados_ids = {i["id"] for i in corpo["itens_bloqueados"]}
-    checar(bloqueados_ids == {editorial.id, visual.id},
-           "a API NOMEIA quais foram bloqueados — sem isso a tela nao teria "
-           "como marcar so o que mudou", str(bloqueados_ids))
-    checar(all(i["motivo"] for i in corpo["itens_bloqueados"]),
-           "e cada um vem com MOTIVO escrito para o revisor ler",
-           str(corpo["itens_bloqueados"]))
+    checar(set(corpo.get("ids_alterados", [])) == set(ids),
+           "`ids_alterados` nomeia os 4 — e a lista que a tela usa para marcar o cache",
+           str(sorted(corpo.get("ids_alterados", []))))
 
     for a in (editorial, ort1, regra_cliente, visual):
         db.refresh(a)
-    checar(editorial.status is StatusApontamento.PENDENTE
-           and visual.status is StatusApontamento.PENDENTE,
-           "e o STATUS dos proibidos nao mudou no banco — a resposta HTTP nao "
-           "e a barreira, o banco e")
-    checar(ort1.status is StatusApontamento.ACEITO
-           and regra_cliente.status is StatusApontamento.ACEITO,
-           "enquanto os permitidos foram aceitos de verdade")
+    checar(all(a.status is StatusApontamento.ACEITO
+               for a in (editorial, ort1, regra_cliente, visual)),
+           "e os 4 estao Aceito no banco — aceitar e concordar; escrever e outra decisao")
 
-    # --- A rota INDIVIDUAL continua aceitando ----------------------------
+    # --- A rota INDIVIDUAL continua funcionando -------------------------
     r = cli.put(f"/api/v1/apontamentos/{editorial.id}",
                 json={"status": "Aceito"})
-    checar(r.status_code == 200, "2. a MESMA sugestao e aceita individualmente",
+    checar(r.status_code == 200, "2. a rota individual segue aceitando (idempotente)",
            f"{r.status_code}: {r.text[:150]}")
-    db.refresh(editorial)
-    checar(editorial.status is StatusApontamento.ACEITO,
-           "e o status muda pela rota individual — a barreira e sobre COMO se "
-           "decide, nao sobre proibir a decisao")
 
     # --- Rejeitar em lote continua livre ---------------------------------
     # A assimetria e o ponto: aceitar escreve no arquivo de outra pessoa,
@@ -1785,8 +1776,9 @@ def teste_barreira_de_massa(db, cli, projeto, dubla, tarefa_aplicar) -> None:
            "a ignorar o cuidado", str(corpo))
 
     # --- 7. E o PACOTE so recebe o que a politica autoriza ---------------
-    # A verificacao que atravessa tudo. `editorial` esta ACEITO (pela rota
-    # individual, acima) — e mesmo assim NAO pode ser escrito, porque a
+    # Desde a decisao "b" (2026-09-08) esta e A barreira: o lote aceita tudo,
+    # e e AQUI que "aceito" vira ou nao vira escrita no arquivo do cliente.
+    # `editorial` esta ACEITO — e mesmo assim NAO pode ser escrito, porque a
     # politica o classifica como `apenas_sugestao`.
     from app.services import pacote as svc_pacote
 
@@ -1903,28 +1895,32 @@ def teste_lote_truncado(db, cli) -> None:
     if not checar(r.status_code == 200, "lote de 63 aceito pelo endpoint", r.text[:200]):
         return
     corpo = r.json()
-    checar(corpo["bloqueados"] == 60, "60 bloqueados pela politica (a CONTAGEM e inteira)",
-           f"{corpo['bloqueados']}")
-    checar(len(corpo["itens_bloqueados"]) == 50,
-           "a lista de bloqueados e uma AMOSTRA de 50 — e continua sendo, de proposito",
-           f"{len(corpo['itens_bloqueados'])}")
-    checar(corpo["atualizados"] == 3, "3 aceitos de verdade (os em_massa)", f"{corpo['atualizados']}")
-    checar(set(corpo.get("ids_alterados", [])) == {a.id for a in em_massa},
-           "`ids_alterados` e EXATAMENTE o que o servidor mudou — a fonte que nao mente",
-           f"{sorted(corpo.get('ids_alterados', []))[:8]}")
-    # A deducao antiga, aplicada a esta resposta, daria 13 "aceitos" — o
-    # numero errado que a tela mostrou em producao, reproduzido aqui.
-    deduzido_errado = len(ids) - len(corpo["itens_bloqueados"])
-    checar(deduzido_errado == 13 and deduzido_errado != corpo["atualizados"],
-           "a deducao 'selecionado e nao listado' daria 13, nao 3 — e o defeito de 07/09",
-           f"{deduzido_errado}")
+    # 2026-09-08, decisao "b" do responsavel: o lote aceita TUDO que foi
+    # selecionado. A barreira saiu da triagem e ficou so na ESCRITA (pacote).
+    checar(corpo["bloqueados"] == 0 and corpo["itens_bloqueados"] == [],
+           "o lote nao bloqueia mais nada (decisao b, 2026-09-08)",
+           f"bloqueados={corpo['bloqueados']}")
+    checar(corpo["atualizados"] == 63, "os 63 selecionados foram aceitos", f"{corpo['atualizados']}")
+    checar(set(corpo.get("ids_alterados", [])) == set(ids),
+           "`ids_alterados` e EXATAMENTE o que o servidor mudou — a fonte que nao mente "
+           "(e o que a tela usa para marcar o cache; deduzir da amostra foi o defeito de 07/09)",
+           f"{len(corpo.get('ids_alterados', []))} ids")
 
     db.expire_all()
     aceitos_db = {a.id for a in db.query(Apontamento).filter(
         Apontamento.id.in_(ids), Apontamento.status == StatusApontamento.ACEITO)}
-    checar(aceitos_db == {a.id for a in em_massa},
-           "no BANCO so os 3 em_massa estao Aceito; os 60 continuam Pendente",
-           f"{len(aceitos_db)} aceitos")
+    checar(aceitos_db == set(ids), "no BANCO os 63 estao Aceito", f"{len(aceitos_db)} aceitos")
+
+    # A barreira que FICA: aceitar nao e escrever. Dos 63 aceitos, so os 3 do
+    # Acordo Ortografico sao aplicaveis; os 60 editoriais aparecem como "nao
+    # aplicados — corrigir manualmente", nunca no arquivo do cliente.
+    from app.services import pacote as svc_pacote
+    aplicaveis, nao_aplicaveis = svc_pacote.separar_aprovados(criados)
+    checar({a.id for a in aplicaveis} == {a.id for a in em_massa},
+           "dos 63 aceitos, so os 3 do Acordo sao ESCRITOS — a barreira vive na geracao do pacote",
+           f"{len(aplicaveis)} aplicaveis")
+    checar(len(nao_aplicaveis) == 60 and all(m for _, m in nao_aplicaveis),
+           "os 60 editoriais aceitos ficam como 'corrigir manualmente', cada um com motivo")
 
     # --- A tela consome o campo certo (comentarios removidos) ----------------
     _raiz = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))

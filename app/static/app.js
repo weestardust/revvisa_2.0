@@ -202,7 +202,16 @@ el('btn-sair').addEventListener('click', () => sair(false));
 async function iniciarApp() {
   mostrar('tela-login', false);
   mostrar('app', true);
-  el('rotulo-usuario').textContent = pegarEmail();
+  /* Primeiro nome, nao o e-mail (pedido do responsavel, 2026-09-08). O
+     usuario nao tem campo `nome`; o e-mail da casa e `nome.sobrenome@`, entao
+     o que vem antes do primeiro ponto e o nome. O e-mail inteiro fica no
+     `title`, para quem precisar saber com qual conta esta logado. */
+  const email = pegarEmail() || '';
+  const primeiro = email.split('@')[0].split('.')[0];
+  el('rotulo-usuario').textContent = primeiro
+    ? primeiro.charAt(0).toUpperCase() + primeiro.slice(1)
+    : email;
+  el('rotulo-usuario').title = email;
   irPara('tela-upload');
   montarAbasEntrada();      // antes dos projetos: define o `accept` do campo
   await carregarCapacidades();  // o que o servidor faz — antes de oferecer
@@ -476,6 +485,11 @@ async function desenharUsuarios() {
   const usuarios = await apiAdmin('/api/v1/admin/usuarios');
   const lista = el('lista-usuarios');
   lista.innerHTML = '';
+  /* Os papeis vem de `carregarPapeis`, que roda em PARALELO com esta funcao
+     (allSettled, M1). Quando esta ganhava a corrida, o <select> de papel de
+     cada linha nascia sem opcao nenhuma — so a seta, "que nao funciona", no
+     print do responsavel em 2026-09-08. Aqui a dependencia fica explicita. */
+  if (!el('novo-papel').options.length) await carregarPapeis();
   const papeis = [...el('novo-papel').options].map((o) => o.value);
 
   usuarios.forEach((u) => {

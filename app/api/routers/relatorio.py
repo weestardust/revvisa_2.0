@@ -559,7 +559,8 @@ def triar_em_lote(
     )
 
     # --- A barreira da politica (P0.1, 2026-08-28) -----------------------
-    # ACEITAR em lote so alcanca o que a politica marcou como `em_massa`.
+    # HISTORICO (valeu de 2026-08-28 a 2026-09-08; ver a decisao "b" abaixo):
+    # ACEITAR em lote so alcancava o que a politica marcou como `em_massa`.
     #
     # `Apontamento.permite_aprovacao_em_massa` existia desde o APL-1
     # (2026-08-14) e NAO tinha um unico consumidor fora do proprio teste — e o
@@ -574,25 +575,31 @@ def triar_em_lote(
     # livres, e a assimetria e o ponto: aceitar escreve no arquivo de outra
     # pessoa; rejeitar nao escreve em lugar nenhum. Um botao que exigisse
     # cuidado igual nos dois ensinaria a ignorar o cuidado.
+    # 2026-09-08 — DECISAO DO RESPONSAVEL (opcao "b"): o lote aceita TUDO que
+    # foi selecionado. O bloqueio por nivel (`permite_aprovacao_em_massa`), que
+    # existiu de 2026-08-28 ate aqui e esta descrito no comentario historico
+    # acima, saiu. Palavras dele, depois da primeira revisao real no servidor
+    # (228 apontamentos, 194 bloqueados no lote): "Meu problema e em ter que
+    # clicar um a um. Quero que o revisor selecione tudo e fique marcado. Ele
+    # le tudo e o que nao concordar ele desmarca. Depois aceite tudo que foi
+    # marcado."
+    #
+    # O que continua protegendo o arquivo do cliente NAO e este endpoint — e a
+    # geracao do pacote: `pacote.separar_aprovados` so escreve o que e
+    # `auto_aplicavel` (a politica do APL-1 decide isso por categoria, origem,
+    # ancora e dicionario). Aceitar em lote uma sugestao editorial a marca como
+    # Aceita e ela aparece em "nao aplicados — corrigir manualmente"; nunca e
+    # gravada. O que MUDA de fato com "b": correcoes objetivas vindas da IA
+    # (Ortografia, Gramatica, Pontuacao, Terminologia) passam a ir ao arquivo
+    # com um clique de lote, e o risco conhecido — `tecnes -> tecniques`,
+    # gravado em 06/09 — passa a depender de o revisor DESMARCAR antes de
+    # aceitar e de abrir o arquivo entregue (guia do revisor, §2 e §4). Risco
+    # aceito por escrito pelo responsavel.
+    #
+    # `bloqueados`/`itens_bloqueados` ficam na resposta, sempre vazios, para a
+    # tela e o arnes nao quebrarem; `ids_alterados` segue sendo a fonte da
+    # verdade do que mudou.
     bloqueados: list[ItemBloqueado] = []
-    if dados.status is StatusApontamento.ACEITO:
-        permitidos = []
-        for apontamento in alvos:
-            if apontamento.permite_aprovacao_em_massa:
-                permitidos.append(apontamento)
-                continue
-            decisao = apontamento.decisao_de_aplicacao
-            bloqueados.append(ItemBloqueado(
-                id=apontamento.id,
-                # `motivo` da politica e escrito para o REVISOR ler. Quando ela
-                # nao tem motivo proprio (o caso do nivel `individual`, que nao
-                # e uma recusa e sim uma exigencia), a frase e montada aqui.
-                motivo=decisao.motivo or (
-                    "este ajuste exige decisao item a item: abra o apontamento, "
-                    "confira o trecho e aceite individualmente."
-                ),
-            ))
-        alvos = permitidos
 
     for apontamento in alvos:
         apontamento.status = dados.status

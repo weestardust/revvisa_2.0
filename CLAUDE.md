@@ -29,6 +29,54 @@ link chegou a ser escrita**.
 
 Decisões e medições de cada fase em `docs/requisitos/REQUISITOS-v2.0.md`.
 
+## Vespera do lancamento: o lote aceita tudo (decisao "b"), e tres arestas do primeiro uso (✅ 2026-09-08)
+
+Terca, um dia antes do lancamento. Rodada saida das perguntas do responsavel
+depois da primeira triagem real no servidor. **Zero IA paga.** Registro na
+§"Fase 3 no SERVIDOR" do
+[PLANO-LANCAMENTO-09-09.md](docs/tecnico/PLANO-LANCAMENTO-09-09.md).
+
+**A decisao "b": o lote aceita TUDO que foi selecionado.** Apresentei tres
+opcoes — (a) manter o bloqueio por nivel do APL-1, (b) o lote aceita tambem
+Ortografia/Gramatica/Pontuacao/Terminologia vindas da IA, (c) so quando as
+duas passadas concordaram, que eu recomendava — e ele escolheu **b**, com o
+fluxo dito em palavras: *"o revisor seleciona tudo e fica marcado; le tudo e o
+que nao concordar desmarca; depois aceita tudo que foi marcado"*. O gate
+`permite_aprovacao_em_massa` saiu do endpoint de triagem em lote
+(`relatorio.py`, comentario historico mantido). **A barreira que protege o
+arquivo do cliente passou a viver so na geracao do pacote**:
+`separar_aprovados` escreve so o `auto_aplicavel` — editoriais aceitos vao
+para "nao aplicados — corrigir manualmente", nunca para o arquivo. O que muda
+de fato: correcao objetiva ERRADA da IA (o `tecnes -> tecniques` de 06/09)
+entra no arquivo se o revisor nao desmarcar. **Risco aceito por escrito**, e o
+guia (§2) passou a ensinar o fluxo com o risco nomeado. `teste_barreira_de_massa`
+e a §P0.1b do `testar_e2e` foram reescritos: exigem lote completo, `ids_alterados`
+igual ao selecionado, e a barreira na escrita.
+
+**Tres arestas do primeiro uso, corrigidas:** (1) o `<select>` de papel na
+lista de usuarios nascia **sem opcao nenhuma** — so a seta — quando
+`desenharUsuarios` ganhava a corrida de `carregarPapeis` (as duas rodam em
+paralelo no `allSettled` do M1); agora a dependencia e explicita
+(`if (!options.length) await carregarPapeis()`). O responsavel viu "seta que
+nao funciona" e estava certo. (2) O cabecalho mostra o **primeiro nome**
+(derivado do `nome.sobrenome@` da casa; o e-mail fica no `title`) — o usuario
+nao tem campo `nome`. (3) **Qualidade Instrucional continua funcionando**: a
+remocao de 07/09 foi so do dicionario como gerador; nenhuma categoria da IA foi
+tocada. Ele leu "sugestao, nao gravada" como "nao funciona mais" — o guia agora
+distingue "aceito" de "gravado" numa tabela.
+
+**Revisao dupla:** ja e o padrao (28/08) e faz o que ele descreveu — o que as
+duas acharam igual vira um apontamento marcado "2 passadas"; o que so uma achou
+e ACRESCENTADO, marcado "1 passada". Medido no Modulo 02: 10 concordantes, 54
+divergentes, 10 colapsados.
+
+**E o pedido de redesenho** — *"telas muito confusas e sem hierarquia"* —
+virou um prompt completo em
+[PROMPT-REDESIGN-TELAS.md](docs/produto/PROMPT-REDESIGN-TELAS.md): quem usa,
+as seis telas, os seis problemas observados, as restricoes duras (sem CDN, CSS
+por tabela fixa, acessibilidade medida em 320 px) e os entregaveis. **Para
+depois de 09/09**, de proposito.
+
 ## O primeiro uso real do Admin: abas, custo do revisor, e o catalogo com caminho para o servidor (✅ 2026-09-07)
 
 Rodada pedida pelo responsavel depois de abrir a tela de Cadastro em producao
@@ -3365,7 +3413,7 @@ foi recontado retroativamente — servem para ordem de grandeza, não para aritm
 | `testar_ambiente.py` (75) | **M19** (2026-08-15) — `APP_ENV` com a assimetria do MOD-1: ausência = dev, valor errado recusa em qualquer ambiente, fora de dev o boot é RECUSADO com a lista INTEIRA de problemas (SECRET_KEY, SQLite, Redis/banco, diretório, modelo sem preço). `/docs` fechado fora de dev (testado por subprocesso — a decisão é tomada na construção do app), `release=` no envelope e o middleware do `req=`. A **§6 é o M9** (2026-08-16): `/ready` com dublês das três dependências — worker sem batida global e batida velha dão 503 dizendo qual caiu, o cache curto segura a carga (e o preço declarado: queda demora até 5 s a aparecer), `/health` continua 200 com tudo fora, e o `/ready` fica FORA do OpenAPI porque 503 é o contrato dele. Toda variável mexida é salva e restaurada — este teste não pode afirmar o estado do `.env` de quem roda |
 | `testar_operacao.py` (61) | **M12 + M8 parcial** (2026-08-16) — a limpeza agendada nasce em MODO RELATÓRIO (nem o `.bat` nem o agendador ligam `--aplicar` sozinhos, cada um com mutação própria); o backup roda ANTES da limpeza; a cópia externa é VERIFICADA NO DESTINO, reprovada não fica com nome de backup, falha externa é exit 1 com a cópia local mantida, e sem destino o script avisa que o backup segue no MESMO disco |
 | `testar_gabarito.py` | **MED-1** — o arnês que mede recall e precisão: planilha escrita e lida de volta (o comparador acha as colunas pelo nome, e um rename silencioso viraria "precisão não medida"), branco nunca contado como "sem erro", e o caractere de controle que o XLSX proíbe |
-| `testar_e2e.py` (285) | **ROB-1 — o caminho inteiro**: upload → worker em processo → apontamentos → triagem → aplicação → download, conferindo o arquivo entregue byte a byte, em PPTX, DOCX e SRT. Dublê de IA, sem Celery e sem Redis. **Validado por mutação** (4 mutações no cabeçalho do script). A **§5 é o caminho de volta** (2026-08-05): triagem parcial reaberta só a partir da lista, `total_pendentes` menor que o total (senão o filtro poderia estar desligado) e — a que pega o defeito real — **a TELA chama o endpoint**, conferido no `app.js`, porque endpoint sem chamador não aparece em asserção de API nenhuma. A **§6 é o CFG-1** (2026-08-06): a configuração escolhida na tela **chega ao worker** — fábrica-espiã capturando o par pedido, nos **dois** sentidos (com linha no banco, o par dela; sem linha, o `.env`). É a trava que o grep de fonte do `testar_ia` não dá: naquela, a string sobrevive nos outros blocos e a mutação passa verde. A **§8 é o M14** (2026-08-15): a aplicação é única — dez pedidos concorrentes com threads de verdade geram **uma** tarefa (um 202, nove 409), a reentrega com revisão terminal é ignorada sem apagar o pacote, e a fila caindo depois da reivindicação reverte o estado. O dublê da §8 é um **gravador**, não o síncrono: o síncrono fecharia a janela por construção e a seção mediria outra coisa. A **§9 é a decisão B** (2026-08-16): revisão `Concluido Parcial` que gera pacote VOLTA a `Concluido Parcial` — o terminal de origem viaja como argumento da tarefa, e o download não depende do status |
+| `testar_e2e.py` (282) | **ROB-1 — o caminho inteiro**: upload → worker em processo → apontamentos → triagem → aplicação → download, conferindo o arquivo entregue byte a byte, em PPTX, DOCX e SRT. Dublê de IA, sem Celery e sem Redis. **Validado por mutação** (4 mutações no cabeçalho do script). A **§5 é o caminho de volta** (2026-08-05): triagem parcial reaberta só a partir da lista, `total_pendentes` menor que o total (senão o filtro poderia estar desligado) e — a que pega o defeito real — **a TELA chama o endpoint**, conferido no `app.js`, porque endpoint sem chamador não aparece em asserção de API nenhuma. A **§6 é o CFG-1** (2026-08-06): a configuração escolhida na tela **chega ao worker** — fábrica-espiã capturando o par pedido, nos **dois** sentidos (com linha no banco, o par dela; sem linha, o `.env`). É a trava que o grep de fonte do `testar_ia` não dá: naquela, a string sobrevive nos outros blocos e a mutação passa verde. A **§8 é o M14** (2026-08-15): a aplicação é única — dez pedidos concorrentes com threads de verdade geram **uma** tarefa (um 202, nove 409), a reentrega com revisão terminal é ignorada sem apagar o pacote, e a fila caindo depois da reivindicação reverte o estado. O dublê da §8 é um **gravador**, não o síncrono: o síncrono fecharia a janela por construção e a seção mediria outra coisa. A **§9 é a decisão B** (2026-08-16): revisão `Concluido Parcial` que gera pacote VOLTA a `Concluido Parcial` — o terminal de origem viaja como argumento da tarefa, e o download não depende do status |
 | `testar_postgres_suite.py` (4) | **M3.2** (2026-08-16) — `testar_e2e` e `testar_admin` INTEIROS contra o PostgreSQL real, cada um num banco recém-criado, com TESTEMUNHA (os dados aterrissaram no Postgres — senão, script que ignorasse a `TESTE_DATABASE_URL` rodaria no sqlite e o verde não provaria nada). As duas suítes passaram de primeira |
 | `testar_postgres.py` (11) | **M3.1** (2026-08-16) — a cadeia INTEIRA de migrações contra um PostgreSQL 16 REAL (embutido via `pgserver`, o mesmo caminho local e na CI): as 14 tabelas nascem, TODO valor de enum grava (a falha prevista: 15 valores fora do CHECK), FK/CHECK valem, índices parciais existem, e **M17/M15 rodam no motor de produção** — foi ele que capturou o `rowcount = -1` do psycopg3 que fazia o reconciliador reivindicar em dobro. Sem pgserver e sem `TESTE_POSTGRES_URL`, pula dizendo que pulou |
 | `verificar_env.py` (3) | **OPS-6** — o `.env.example` documenta **toda** variável que `app/` lê, e nenhuma que ele ignora. Achado de 2026-08-03: o código lia 58 e o exemplo documentava 31; faltavam blocos inteiros (`RENDER_*`, `IA_VISUAL_*`, os limites que contêm o SSRF) |
