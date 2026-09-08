@@ -481,11 +481,26 @@
             <h3 class="text-sm font-medium text-slate-900">Qual IA revisa o quê</h3>
             <span class="text-xs text-slate-500">vale para todos os clientes</span>
           </div>
+          <!-- O texto abaixo foi corrigido em 2026-09-08. Ele dizia que
+               deixar em branco "faz herdar do arquivo de configuração do
+               servidor", e isso só vale para o PROVEDOR. Com o provedor
+               escolhido e o modelo em branco, o endpoint grava
+               `MODELOS_PADRAO[provedor]` — de propósito, para nunca herdar
+               um modelo do `.env` que pode ser de outro fornecedor (o
+               cruzamento que originou o CFG-1). Só que o padrão da
+               Anthropic é o modelo MAIS CARO, então o caminho de menor
+               esforço custava 1,667x sem avisar. A §9 do `testar_custos`
+               deriva quem é o mais caro da tabela de preços e fica
+               vermelha se o padrão mudar — é ela que mantém esta frase
+               verdadeira. -->
           <p class="text-xs text-slate-500 mb-3">
-            Escolha o provedor e o modelo de cada tipo de tarefa. Deixar em
-            branco faz herdar do arquivo de configuração do servidor. Vale para
-            a <strong>próxima</strong> revisão — as que já rodaram guardam o
-            modelo que usaram.
+            Escolha o provedor <strong>e o modelo</strong> de cada tipo de
+            tarefa. Modelo em branco não herda nada: grava o
+            <strong>padrão do provedor</strong>, que na Anthropic é o
+            <code>claude-opus-5</code> — o mais caro. Para voltar a herdar do
+            arquivo do servidor, use “Voltar ao servidor”, que limpa a linha
+            inteira. Vale para a <strong>próxima</strong> revisão — as que já
+            rodaram guardam o modelo que usaram.
           </p>
           <div id="lista-config-ia" class="space-y-2"></div>
           <!-- Sugestão, não lista fechada: modelo novo do fornecedor existe
