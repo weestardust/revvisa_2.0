@@ -460,6 +460,193 @@ def editar_cliente(
     return _cliente_saida(db, cliente)
 
 
+# ---------------------------------------------------------------------------
+# Excluir catalogo VAZIO (2026-09-08)
+# ---------------------------------------------------------------------------
+# Por que isto nasceu, e por que so agora
+# ---------------------------------------
+# Ate hoje nao havia DELETE de cliente nem de projeto, e a razao registrada em
+# julho continua boa: desativar preserva o historico, e apagar um cliente com
+# revisoes destruiria a trilha do que foi entregue a ele.
+#
+# O que mudou foi a porta de ENTRADA. Desde 2026-09-07 qualquer revisor cria
+# cliente e projeto digitando o nome na tela de envio — decisao do responsavel
+# ("nao pode ficar so em cima de mim"), e ela esta certa. Mas ela abriu uma
+# entrada de lixo sem criar a saida: erro de digitacao vira cliente
+# permanente. Em 08/09 o responsavel encontrou no servidor um
+# "ZZ TESTE - apagar" que ele nao criou, que ninguem usa, e que so podia ser
+# desativado. E o caso vai se repetir: "GOl", "Arcelor Mittal" contra
+# "ArcelorMittal", teste de alguem.
+#
+# Desativar resolve para o REVISOR — a tela de envio filtra inativo dos dois
+# lados (cliente e projeto). Nao resolve para o Admin, que segue vendo a linha
+# para sempre.
+#
+# A guarda E o desenho, nao um detalhe
+# ------------------------------------
+# Estes endpoints apagam **somente catalogo vazio**, e recusam com 409 dizendo
+# o que esta pendurado:
+#
+#   - **revisao**: a mais importante. O proprio banco recusaria, por
+#     `ondelete="RESTRICT"` em `revisoes_scorm.projeto_id` — mas um 409
+#     explicado e melhor que um IntegrityError virando 500 na tela;
+#   - **regra, criterio, guia ou paleta**: catalogo de verdade. Apagar um
+#     cliente com 33 regras porque alguem clicou no lugar errado seria pior
+#     que nao ter o botao.
+#
+# Sobrando so o vazio, os projetos vazios saem junto com o cliente — por
+# exclusao EXPLICITA e nao pelo `ondelete="CASCADE"` da coluna, pelo motivo
+# que esta no corpo de `excluir_cliente`. E exatamente o caso do "ZZ TESTE".
+#
+# A trilha, e a divida declarada
+# ------------------------------
+# A auditoria e gravada com `CLIENTE_EDITAR`/`PROJETO_EDITAR` e o detalhe
+# comecando por "EXCLUIDO". Uma acao propria (`cliente.excluir`) exigiria
+# migracao que RECRIA `logs_auditoria`: o enum e um CHECK, e mexer no
+# vocabulario recria a tabela (foi assim na `77b8955661a3`). Isso e mudanca de
+# esquema, e ela nao entra na vespera de um lancamento por causa de um rotulo.
+# A divida fica escrita: quem auditar exclusao filtra `*.editar` e le o
+# detalhe. Promover a acao propria e fatia de depois de 09/09.
+
+
+def _bloqueios_do_projeto(db: Session, projeto: ProjetoCurso) -> list[str]:
+    """O que impede apagar ESTE projeto. Lista vazia = pode."""
+    checagens = (
+        ("revisao(oes)", RevisaoSCORM, {"projeto_id": projeto.id}),
+        ("regra(s) de estilo", RegraEstilo, {"projeto_id": projeto.id}),
+        ("criterio(s) de qualidade", CriterioQualidade, {"projeto_id": projeto.id}),
+        ("guia(s) de estilo", GuiaEstilo, {"projeto_id": projeto.id}),
+        ("paleta(s) de marca", PaletaMarca, {"projeto_id": projeto.id}),
+    )
+    bloqueios = []
+    for rotulo, modelo, filtros in checagens:
+        n = db.query(modelo).filter_by(**filtros).count()
+        if n:
+            bloqueios.append(f"{n} {rotulo}")
+    return bloqueios
+
+
+def _bloqueios_do_cliente(db: Session, cliente: Cliente) -> list[str]:
+    """
+    O que impede apagar ESTE cliente. Lista vazia = pode.
+
+    As revisoes sao contadas pelos PROJETOS do cliente: nao ha
+    `revisoes_scorm.cliente_id`, e contar so o que pende direto do cliente
+    deixaria passar o caso que mais importa.
+    """
+    ids_projetos = [
+        p.id for p in db.query(ProjetoCurso).filter_by(cliente_id=cliente.id).all()
+    ]
+    bloqueios = []
+    if ids_projetos:
+        n = (
+            db.query(RevisaoSCORM)
+            .filter(RevisaoSCORM.projeto_id.in_(ids_projetos))
+            .count()
+        )
+        if n:
+            bloqueios.append(f"{n} revisao(oes) nos projetos deste cliente")
+    for rotulo, modelo in (
+        ("regra(s) de estilo", RegraEstilo),
+        ("criterio(s) de qualidade", CriterioQualidade),
+        ("guia(s) de estilo", GuiaEstilo),
+        ("paleta(s) de marca", PaletaMarca),
+    ):
+        n = db.query(modelo).filter_by(cliente_id=cliente.id).count()
+        if n:
+            bloqueios.append(f"{n} {rotulo}")
+    return bloqueios
+
+
+@router.delete("/clientes/{cliente_id}", status_code=204)
+def excluir_cliente(
+    cliente_id: int,
+    db: Session = Depends(get_db),
+    admin: Usuario = Depends(get_current_admin),
+) -> None:
+    """
+    Apaga um cliente SEM catalogo e SEM revisao. Ver o cabecalho da secao.
+
+    404 para inexistente, 409 com a lista do que pende quando nao esta vazio.
+    Os projetos vazios saem junto, pelo CASCADE.
+    """
+    cliente = db.get(Cliente, cliente_id)
+    if cliente is None:
+        raise HTTPException(status_code=404, detail="Cliente nao encontrado.")
+
+    bloqueios = _bloqueios_do_cliente(db, cliente)
+    if bloqueios:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"O cliente '{cliente.nome}' nao esta vazio: "
+                + ", ".join(bloqueios)
+                + ". Exclusao apaga apenas catalogo vazio — para tirar de "
+                "circulacao sem perder historico, desative."
+            ),
+        )
+
+    nome = cliente.nome
+    quantos = db.query(ProjetoCurso).filter_by(cliente_id=cliente.id).count()
+    # Os projetos saem EXPLICITAMENTE, e nao pelo CASCADE do banco. Motivo
+    # medido: `db.delete(cliente)` faz o ORM tentar `UPDATE projetos_cursos
+    # SET cliente_id = NULL`, porque o relacionamento nao declara
+    # `passive_deletes` — e a coluna e NOT NULL, entao o resultado e um
+    # IntegrityError em vez da exclusao. Apagar em duas etapas e mais legivel
+    # que configurar o relacionamento, e diz na propria leitura o que acontece
+    # com os projetos.
+    db.query(ProjetoCurso).filter_by(cliente_id=cliente.id).delete()
+    db.delete(cliente)
+    db.commit()
+    registrar_auditoria(
+        db, admin, AcaoAuditoria.CLIENTE_EDITAR, f"cliente:{cliente_id}",
+        detalhe=(
+            f"EXCLUIDO: cliente '{nome}' e {quantos} projeto(s) vazio(s). "
+            "Nao havia revisao, regra, criterio, guia nem paleta."
+        ),
+    )
+
+
+@router.delete("/projetos/{projeto_id}", status_code=204)
+def excluir_projeto(
+    projeto_id: int,
+    db: Session = Depends(get_db),
+    admin: Usuario = Depends(get_current_admin),
+) -> None:
+    """
+    Apaga um projeto SEM catalogo proprio e SEM revisao.
+
+    O cliente fica: apagar o cliente por causa de um projeto vazio seria
+    apagar o que o resto da equipe usa.
+    """
+    projeto = db.get(ProjetoCurso, projeto_id)
+    if projeto is None:
+        raise HTTPException(status_code=404, detail="Projeto nao encontrado.")
+
+    bloqueios = _bloqueios_do_projeto(db, projeto)
+    if bloqueios:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"O projeto '{projeto.nome}' nao esta vazio: "
+                + ", ".join(bloqueios)
+                + ". Exclusao apaga apenas projeto vazio — para tirar de "
+                "circulacao sem perder historico, desative."
+            ),
+        )
+
+    nome = projeto.nome
+    db.delete(projeto)
+    db.commit()
+    registrar_auditoria(
+        db, admin, AcaoAuditoria.PROJETO_EDITAR, f"projeto:{projeto_id}",
+        detalhe=(
+            f"EXCLUIDO: projeto '{nome}'. Nao havia revisao, regra, criterio, "
+            "guia nem paleta."
+        ),
+    )
+
+
 @router.get("/projetos", response_model=list[ProjetoSaida])
 def listar_projetos(
     cliente_id: int | None = None,

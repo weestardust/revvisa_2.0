@@ -1353,6 +1353,160 @@ def teste_projeto_self_service(db, cli, admin, comum) -> None:
     como(admin)
 
 
+def teste_excluir_catalogo_vazio(db, cli, admin, comum) -> None:
+    """
+    Excluir cliente/projeto VAZIO (2026-09-08).
+
+    Nasceu de um caso real: em 08/09 o responsavel achou no servidor um
+    "ZZ TESTE - apagar" que ele nao criou, que ninguem usa, e que so podia ser
+    desativado. A porta de entrada (revisor cria cliente digitando o nome, 07/09)
+    nao tinha saida.
+
+    Metade das checagens aqui e do que NAO pode ser apagado, e essa proporcao e
+    deliberada: um DELETE de catalogo que erre para o lado permissivo apaga a
+    GOL com 33 regras porque alguem clicou no lugar errado. O 409 tem de vir
+    com a CONTAGEM, senao quem le nao sabe o que tirar primeiro.
+    """
+    from app.db.models import AcaoAuditoria, LogAuditoria
+
+    class _Resposta:
+        """Resposta de mentira para excecao virar FALHA NOMEADA."""
+
+        def __init__(self, erro: Exception) -> None:
+            self.status_code = 500
+            self.text = f"{type(erro).__name__}: {erro}"
+
+    def apagar(url: str):
+        """
+        `DELETE` que nunca deixa a excecao subir.
+
+        Sem isto, a mutacao que remove a guarda de revisao faz o banco levantar
+        `IntegrityError` (o `ondelete="RESTRICT"`), o TestClient repropaga, e o
+        script MORRE antes de qualquer `checar` — exit 1 com zero `[FALHA]`.
+        Medido nesta secao: duas das tres mutacoes eram acusadas so por
+        traceback, que e a "mutacao meio-acusada" do M18 (2026-08-15). Agora a
+        excecao chega como status 500 e a asercao a nomeia.
+        """
+        try:
+            return cli.delete(url)
+        except Exception as e:  # noqa: BLE001 - e exatamente o que se quer
+            db.rollback()
+            return _Resposta(e)
+
+    secao("29. Excluir catalogo VAZIO (e recusar tudo o que nao esta vazio)")
+    como(admin)
+
+    # --- Cenario: um cliente de lixo, com um projeto vazio ----------------
+    r = cli.post("/api/v1/admin/clientes", json={"nome": "ZZ LIXO - apagar"})
+    lixo_id = r.json()["id"] if r.status_code == 201 else 0
+    checar(lixo_id > 0, "cliente de lixo criado para o cenario", r.text[:120])
+    r = cli.post("/api/v1/admin/projetos",
+                 json={"cliente_id": lixo_id, "nome": "projeto vazio"})
+    proj_vazio = r.json()["id"] if r.status_code == 201 else 0
+    checar(proj_vazio > 0, "e um projeto vazio dentro dele", r.text[:120])
+
+    # --- O que NAO pode ser apagado ---------------------------------------
+    r = apagar("/api/v1/admin/clientes/999999")
+    checar(r.status_code == 404, "cliente inexistente devolve 404", r.text[:120])
+    r = apagar("/api/v1/admin/projetos/999999")
+    checar(r.status_code == 404, "projeto inexistente devolve 404", r.text[:120])
+
+    # Uma REGRA no cliente basta para recusar: e catalogo de verdade.
+    r = cli.post("/api/v1/admin/regras", json={
+        "cliente_id": lixo_id, "tipo": "Termo Proibido", "termo": "xyz",
+        "recomendacao": "nao usar", "severidade": "Media",
+    })
+    checar(r.status_code == 201, "regra criada no cliente de lixo", r.text[:120])
+    r = apagar(f"/api/v1/admin/clientes/{lixo_id}")
+    checar(r.status_code == 409,
+           "cliente COM regra e recusado com 409 — nao se apaga catalogo por "
+           "clique errado", r.text[:160])
+    checar("1 regra" in r.text,
+           "e o 409 diz QUANTAS e de que tipo, para quem le saber o que tirar",
+           r.text[:200])
+    # Desmontagem pelo ORM, e nao por outro endpoint: o cenario precisa de
+    # uma regra AUSENTE para o proximo bloco, e depender da forma da
+    # resposta de `POST /regras` fez esta secao medir outra coisa na
+    # primeira execucao — `regra_id` vinha vazio e a regra sobrevivia.
+    from app.db.models import RegraEstilo as _R
+
+    db.query(_R).filter_by(cliente_id=lixo_id).delete()
+    db.commit()
+    checar(db.query(_R).filter_by(cliente_id=lixo_id).count() == 0,
+           "cenario desmontado: o cliente de lixo ficou sem regra")
+
+    # --- 403: continua sendo do Admin --------------------------------------
+    como(comum)
+    r = apagar(f"/api/v1/admin/clientes/{lixo_id}")
+    checar(r.status_code == 403, "usuario comum NAO apaga cliente (403)", r.text[:120])
+    r = apagar(f"/api/v1/admin/projetos/{proj_vazio}")
+    checar(r.status_code == 403, "nem projeto (403)", r.text[:120])
+    como(admin)
+
+    # --- 409 por REVISAO: o caso que mais importa -------------------------
+    # O banco recusaria sozinho (`ondelete="RESTRICT"` em
+    # `revisoes_scorm.projeto_id`), mas um IntegrityError vira 500 na tela. O
+    # que se prova aqui e que a recusa e EXPLICADA antes de chegar ao banco.
+    from app.db.models import RevisaoSCORM, StatusRevisao
+
+    rev = RevisaoSCORM(
+        usuario_id=admin.id, projeto_id=proj_vazio,
+        nome_arquivo_original="x.zip", caminho_arquivo_temp="",
+        status=StatusRevisao.CONCLUIDO,
+    )
+    db.add(rev)
+    db.commit()
+    r = apagar(f"/api/v1/admin/projetos/{proj_vazio}")
+    checar(r.status_code == 409,
+           "projeto COM revisao e recusado com 409, nao com 500 do banco",
+           r.text[:160])
+    checar("1 revisao" in r.text, "e o motivo nomeia a revisao", r.text[:200])
+    r = apagar(f"/api/v1/admin/clientes/{lixo_id}")
+    checar(r.status_code == 409,
+           "e o CLIENTE tambem e recusado — a revisao pende do projeto dele, e "
+           "contar so o que pende direto do cliente deixaria passar o caso "
+           "que mais importa", r.text[:160])
+    db.delete(rev)
+    db.commit()
+
+    # --- Agora vazio: 204, e o projeto sai junto pelo CASCADE -------------
+    r = apagar(f"/api/v1/admin/clientes/{lixo_id}")
+    checar(r.status_code == 204, "cliente VAZIO e apagado com 204", r.text[:160])
+    from app.db.models import Cliente, ProjetoCurso
+
+    db.expire_all()
+    checar(db.get(Cliente, lixo_id) is None, "e ele sai do banco de verdade")
+    checar(db.get(ProjetoCurso, proj_vazio) is None,
+           "e o projeto vazio sai junto — por exclusao EXPLICITA no endpoint, "
+           "porque `db.delete(cliente)` sozinho faz o ORM tentar anular "
+           "`projetos_cursos.cliente_id`, que e NOT NULL")
+
+    # --- A trilha registra, mesmo sem acao propria no enum ----------------
+    logs = db.query(LogAuditoria).filter(
+        LogAuditoria.acao == AcaoAuditoria.CLIENTE_EDITAR,
+        LogAuditoria.recurso == f"cliente:{lixo_id}",
+    ).all()
+    checar(any((l.detalhe or "").startswith("EXCLUIDO") for l in logs),
+           "a exclusao fica na trilha com o detalhe comecando por EXCLUIDO — "
+           "uma acao propria no enum exigiria migracao que RECRIA "
+           "logs_auditoria, e isso nao entra na vespera de um lancamento",
+           str([(l.acao, (l.detalhe or '')[:40]) for l in logs]))
+
+    # --- Projeto vazio sozinho: sai, e o CLIENTE fica ---------------------
+    r = cli.post("/api/v1/admin/clientes", json={"nome": "ZZ LIXO 2"})
+    c2 = r.json()["id"] if r.status_code == 201 else 0
+    r = cli.post("/api/v1/admin/projetos", json={"cliente_id": c2, "nome": "p vazio"})
+    p2 = r.json()["id"] if r.status_code == 201 else 0
+    r = apagar(f"/api/v1/admin/projetos/{p2}")
+    checar(r.status_code == 204, "projeto vazio sozinho e apagado", r.text[:160])
+    db.expire_all()
+    checar(db.get(ProjetoCurso, p2) is None, "e sai do banco")
+    checar(db.get(Cliente, c2) is not None,
+           "e o CLIENTE fica: apagar o cliente por causa de um projeto vazio "
+           "seria apagar o que o resto da equipe usa")
+    apagar(f"/api/v1/admin/clientes/{c2}")
+
+
 def teste_revogar_sessoes(db, cli, admin, comum, usuario_id: int) -> None:
     """
     EST-1 (2026-09-01): a alavanca proporcional contra token vazado.
@@ -1526,6 +1680,7 @@ def main() -> int:
         teste_guias_auditoria_e_permissao(db, cli, admin, comum, guia_id)
         teste_config_ia(db, cli, admin, comum)
         teste_projeto_self_service(db, cli, admin, comum)
+        teste_excluir_catalogo_vazio(db, cli, admin, comum)
     finally:
         app.dependency_overrides.clear()
         db.close()
