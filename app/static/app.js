@@ -2992,12 +2992,36 @@ async function carregarTiposRegra() {
   el('regra-tipo').innerHTML = tipos.map((t) => `<option value="${esc(t)}">${esc(t)}</option>`).join('');
 }
 
-async function desenharRegras() {
+/* O filtro das listas de catalogo segue a barra "Cadastrando para", nos TRES
+   casos: projeto escolhido (`projeto_id`), cliente sem projeto (`cliente_id`)
+   e nenhum dos dois (catalogo inteiro). Ate 2026-09-08 a tela so conhecia o
+   primeiro e o ultimo: com um cliente escolhido e nenhum projeto, mostrava as
+   46 regras do catalogo inteiro, e a etiqueta de escopo era a unica pista
+   (defeito visto em producao). O servidor ja aceitava `cliente_id`. */
+function filtroDeAlvo() {
   const projetoId = el('regras-projeto').value;
-  const regras = await apiAdmin(projetoId ? '/api/v1/admin/regras?projeto_id=' + projetoId : '/api/v1/admin/regras');
+  if (projetoId) return '?projeto_id=' + encodeURIComponent(projetoId);
+  if (clienteSelecionado) return '?cliente_id=' + encodeURIComponent(clienteSelecionado.id);
+  return '';
+}
+function descricaoDoAlvo() {
+  const sel = el('regras-projeto');
+  const projeto = sel.value ? sel.options[sel.selectedIndex].textContent : '';
+  if (projeto && clienteSelecionado) return `casa + ${clienteSelecionado.nome} + ${projeto}`;
+  if (clienteSelecionado) return `casa + ${clienteSelecionado.nome}`;
+  return 'catálogo inteiro (todos os clientes)';
+}
+
+async function desenharRegras() {
+  const regras = await apiAdmin('/api/v1/admin/regras' + filtroDeAlvo());
   const lista = el('lista-regras');
   lista.innerHTML = '';
-  if (!regras.length) { lista.innerHTML = '<li class="rv-fraco">Nenhuma regra cadastrada ainda.</li>'; return; }
+  // A contagem no cabecalho responde "quantas sao?" sem contar na tela, e diz
+  // de que escopo ela e — a mesma pergunta que a etiqueta responde item a item.
+  el('regras-contagem').textContent = regras.length
+    ? `${regras.length} regra(s) · ${descricaoDoAlvo()}`
+    : `nenhuma regra · ${descricaoDoAlvo()}`;
+  if (!regras.length) { lista.innerHTML = '<li class="rv-fraco">Nenhuma regra cadastrada neste escopo.</li>'; return; }
   regras.forEach((r) => {
     const li = document.createElement('li');
     const nivel = seloNivel(r.nivel, r.alvo_nome, r.alvo_nome ? `Esta regra vale só para ${r.alvo_nome}.` : '');
@@ -3082,7 +3106,7 @@ function avisarCategoriasVazias() {
 }
 async function desenharCriterios() {
   const projetoId = el('regras-projeto').value;
-  const dados = await apiAdmin(projetoId ? '/api/v1/admin/criterios?projeto_id=' + projetoId : '/api/v1/admin/criterios');
+  const dados = await apiAdmin('/api/v1/admin/criterios' + filtroDeAlvo());
   /* Ausente = "nao configurado, todas valem": as caixas nascem TODAS MARCADAS.
      Desmarcar todas e ato explicito e envia `[]` (P0.1). */
   const vigentes = dados.vigente && dados.vigente.categorias_ativas;
@@ -3289,8 +3313,7 @@ el('form-guia').addEventListener('submit', (ev) => {
 
 /* --- Paleta de marca (RF-050; formulario escondido desde 2026-09-06) ------ */
 async function desenharPaletas() {
-  const projetoId = el('regras-projeto').value;
-  const dados = await apiAdmin(projetoId ? '/api/v1/admin/paletas?projeto_id=' + projetoId : '/api/v1/admin/paletas');
+  const dados = await apiAdmin('/api/v1/admin/paletas' + filtroDeAlvo());
   const lista = el('lista-paletas');
   lista.innerHTML = '';
   if (!dados.registros.length) lista.innerHTML = '<li class="rv-fraco">Nenhuma paleta cadastrada — a verificação de cor não roda.</li>';
