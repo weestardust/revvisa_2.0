@@ -3697,9 +3697,6 @@ def processar_scorm_task(self, tarefa_id: int) -> dict:
             #    intacto por construcao, porque as formas dele foram abolidas e
             #    nao constam no dicionario.
             try:
-                termos_cliente = {
-                    r["termo"] for r in (regras or []) if r.get("termo")
-                }
                 rebaixados = svc_dicionario.revisar_apontamentos_da_ia(
                     apontamentos
                 )
@@ -3709,23 +3706,27 @@ def processar_scorm_task(self, tarefa_id: int) -> dict:
                         "auto-aplicaveis (o dicionario aceita a palavra "
                         "original).", revisao.id, rebaixados,
                     )
-                # As palavras que a IA e o ORT-1 ja apontaram saem da varredura:
-                # sem isto, "idéia" chegava duas vezes na tela — uma do ORT-1,
-                # com a correcao pronta, e outra daqui, sem correcao nenhuma.
-                # Por isso este bloco vem DEPOIS de tudo que aponta texto.
-                achados_vocab = svc_dicionario.verificar_fragmentos(
-                    fragmentos,
-                    termos_do_cliente=termos_cliente,
-                    ja_apontadas={
-                        (a.get("trecho_original") or "") for a in apontamentos
-                    },
+                # O dicionario NAO gera mais apontamentos proprios (decisao do
+                # responsavel em 2026-09-07). Ate aqui `verificar_fragmentos`
+                # apontava toda palavra fora do VERO como "suspeita" — e a
+                # medicao ja dizia o que isso valia: na baseline de 12/08 os
+                # 6 apontamentos do ORT-2 eram TODOS falsos positivos (7 de 7
+                # falsos eram deterministicos), e na #43 os 2 reais a IA ja
+                # tinha achado. No primeiro uso real no servidor ele apontou
+                # "Fabiola" — nome de pessoa no comeco da frase, onde a
+                # heuristica de maiuscula nao distingue nada — e a
+                # justificativa mandava "cadastrar como regra do cliente".
+                # Cadastrar nomes proprios em regra e inadmissivel, nas palavras
+                # dele. A IA, que e a fonte de conhecimento do sistema, NAO
+                # apontou Fabiola. O que o dicionario faz de valioso — vetar a
+                # correcao da IA quando a palavra original existe — continua
+                # acima. `verificar_fragmentos` fica no modulo, testada, para
+                # o dia em que alguem quiser religar com criterio melhor.
+                logger.info(
+                    "Revisao %s: dicionario usado so como conferencia das "
+                    "correcoes da IA; nao gera apontamento proprio (2026-09-07).",
+                    revisao.id,
                 )
-                if ativas is not None:
-                    achados_vocab = [
-                        a for a in achados_vocab if a.get("categoria") in ativas
-                    ]
-                if achados_vocab:
-                    apontamentos.extend(achados_vocab)
             except Exception:  # pragma: no cover - extra nunca derruba
                 logger.exception(
                     "Revisao %s: falha na verificacao de vocabulario (ORT-2); "

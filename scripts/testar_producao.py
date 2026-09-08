@@ -356,16 +356,26 @@ def teste_ligado() -> None:
     pos_sep = tasks.find("svc_producao.separar(")
     pos_ia = tasks.find("_revisar_fragmentos(\n", pos_sep)
     pos_ort1 = tasks.find("svc_ortografia.verificar_fragmentos(", pos_sep)
-    pos_ort2 = tasks.find("svc_dicionario.verificar_fragmentos(", pos_sep)
+    # 2026-09-07: o ORT-2 deixou de GERAR apontamento (decisao do responsavel,
+    # depois de "Fabiola" apontada como palavra fora do dicionario). O que
+    # sobra dele no worker e o VETO — `revisar_apontamentos_da_ia` —, e e ele
+    # que tem de vir depois do filtro. A ausencia da chamada geradora e
+    # asserida aqui de proposito: religar por descuido voltaria a apontar
+    # nome proprio e a mandar "cadastre como regra do cliente".
+    pos_veto = tasks.find("svc_dicionario.revisar_apontamentos_da_ia(", pos_sep)
     checar(pos_sep != -1 and pos_ia > pos_sep,
            "o filtro roda ANTES da chamada de IA — e o que torna o pedido "
            "'assim temos menos custo' verdadeiro",
            "filtrar depois limparia a tela e pagaria os tokens do mesmo jeito")
-    checar(pos_ort1 > pos_sep and pos_ort2 > pos_sep,
-           "e antes do ORT-1 e do ORT-2, que senao apontariam ortografia "
-           "dentro de instrucao de producao",
-           "o 'xxxxx' de 'Nº Tela: xxxxx' e exatamente o tipo de coisa que o "
-           "ORT-2 acharia")
+    checar(pos_ort1 > pos_sep and pos_veto > pos_sep,
+           "e antes do ORT-1 e do veto do dicionario, que senao apontariam "
+           "ortografia dentro de instrucao de producao",
+           "o 'xxxxx' de 'Nº Tela: xxxxx' e exatamente o tipo de coisa que "
+           "seria apontado")
+    checar("svc_dicionario.verificar_fragmentos(" not in tasks,
+           "o worker NAO chama mais o gerador de suspeitas do dicionario "
+           "(decisao de 2026-09-07: os 6 apontamentos do ORT-2 na baseline eram "
+           "todos falsos; o dicionario fica so como veto)")
 
     # E a cobertura, exercitada DE VERDADE. A primeira versao desta secao so
     # procurava "ignorados_json" no fonte de `cobertura.py`, e passou verde com

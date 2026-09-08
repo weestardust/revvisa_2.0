@@ -253,6 +253,34 @@ Achado menor: **`Fabíola`** apontada como *"palavra fora do dicionário"* — n
 de pessoa passando pelo filtro de nome próprio do ORT-2. Não é gravado (é só
 sugestão), mas é ruído na triagem.
 
+### Fase 3 NO SERVIDOR — feita pelo responsável (2026-09-07)
+
+Revisão #3 em produção: **228 apontamentos, US$ 2,72, 66 de 85 aceitos gravados
+em 39 arquivos**. E o primeiro uso real da triagem achou três coisas que
+nenhuma suíte viu:
+
+1. **A tela mostrava "98 de 178 aprovados" com 85 aceitos no banco.** O
+   servidor devolve `itens_bloqueados[:50]` (amostra) e a tela deduzia "aceito
+   = selecionado e não listado": 228 − 50 = 178, com 144 pendentes marcados
+   Aceito no cache. Corrigido com `ids_alterados` (lista completa do que
+   mudou), prova no §P0.1b do `testar_e2e` (60 bloqueados + 3 em massa; a
+   dedução antiga daria 13). O `aceitar_todos` do arnês herdava o mesmo
+   truncamento — nenhuma seção passava de 50, por isso nunca apareceu.
+2. **"Vários itens repetidos, por que não aprovo de uma vez?"** — podia:
+   "Agrupar repetições" (228 → 109 linhas, um clique decide todas as
+   ocorrências) estava desligada por padrão. Nasce ligada. E a lista de "não
+   aplicados" agrupa por motivo e nasce recolhida.
+3. **`Fabíola` apontada como "palavra fora do dicionário"**, com a instrução
+   "cadastre como regra do cliente". Decisão do responsável: *"inadmissível"*.
+   **O dicionário deixou de gerar apontamento e ficou só como veto** das
+   correções da IA — a baseline de 12/08 já dizia que os 6 apontamentos
+   próprios dele eram todos falsos positivos.
+
+**Decisão pendente do responsável:** aceitar em lote o nível `individual`
+(Ortografia/Gramática/Pontuação/Terminologia vindas da IA). Opções dadas:
+(a) manter; (b) lote aceita tudo objetivo; (c) lote aceita só o que as duas
+passadas concordaram — recomendada. Não implementado sem a palavra dele.
+
 ## Fase 4 — abrir
 
 | | Passo |

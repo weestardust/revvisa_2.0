@@ -90,6 +90,20 @@ cliente.** É a única etapa que pega esse tipo de erro, e ela leva minutos.
 
 ---
 
+## 4b. Apontamento que não propõe correção: rejeite, não aceite
+
+Alguns apontamentos vêm **sem sugestão** — só a suspeita ("palavra fora do
+dicionário", por exemplo). **Aceitar não muda nada no arquivo**, porque não há
+o que escrever; só registra que você concordou com a suspeita. Se ela está
+errada (um nome de pessoa, um termo do cliente), **Rejeitar** é a decisão
+certa: é o que diz ao sistema "isto não é erro".
+
+Desde 2026-09-07 o dicionário deixou de gerar esse tipo de apontamento — na
+primeira revisão real ele apontou o nome de uma pessoa da equipe, e cadastrar
+nomes próprios como regra não é caminho. Ele continua atuando por baixo: quando
+a IA quer "corrigir" uma palavra que existe no dicionário, a correção perde a
+aplicação automática e espera sua decisão.
+
 ## 5. Leia o quadro de cobertura antes da lista
 
 Acima da tabela de apontamentos há um bloco dizendo **o que foi revisado e o

@@ -164,6 +164,21 @@ corrigir. **Fica com ele a decisao sobre aceitar em lote o nivel `individual`**
 meio-termo proposto e lote so quando as duas passadas concordaram) — nao
 implementado sem a palavra dele. E `Fabiola` apontada como "palavra fora do
 dicionario": nome de pessoa passando pelo filtro de nome proprio do ORT-2.
+**O dicionario deixou de GERAR apontamento e ficou so como VETO (decisao do
+responsavel, 2026-09-07).** O gatilho foi `Fabiola` — nome de pessoa no comeco
+da frase, onde a heuristica de maiuscula de `_e_nome_proprio` nao distingue
+nada — apontada como "palavra fora do dicionario" com uma justificativa que
+mandava *"cadastre-a como regra do cliente"*. Palavras dele: *"nao da pra ficar
+cadastrando nomes proprios em regras, e inadmissivel"*. **Os dados ja diziam
+isso:** na baseline de 12/08 os 6 apontamentos proprios do ORT-2 eram TODOS
+falsos positivos, e na #43 os 2 reais a IA ja tinha achado — o valor do ORT-2
+sempre esteve em `revisar_apontamentos_da_ia`, que rebaixa a correcao da IA
+quando a palavra original existe (isso CONTINUA). `verificar_fragmentos` fica
+no modulo, testada, sem chamador no worker. A IA nao apontou Fabiola: ela e a
+fonte de conhecimento; o ruido era a camada offline. Aceitar uma suspeita sem
+sugestao **nao escreve nada** (`sugestao=""`, `objetivo=False`) — a decisao
+certa para nome proprio e **Rejeitar**, e o guia passou a dizer isso (§4b).
+
 **Terceiro deploy do dia, `9645262`, provado de fora:** `/ready` ok, `app.js`
 servido igual ao commit, `r.ids_alterados` no JS servido, `f-agrupar` nascendo
 marcada no HTML servido; `master` = `rc-31-08` = `9645262`. `testar_e2e`
@@ -3326,7 +3341,7 @@ foi recontado retroativamente — servem para ordem de grandeza, não para aritm
 | `testar_ooxml.py` (36) | **A fusão de runs** (2026-08-28) — a primeira operação que REESCREVE o XML do arquivo do cliente antes de qualquer revisão — e ela roda na extração do PACOTE, não na do texto, porque a aplicação REEXTRAI o zip original e uma fusão só no caminho da revisão deslocaria todas as âncoras (a §4 extrai o mesmo pacote DUAS vezes e compara os bytes). Por isso *mais da metade confere o que ela NÃO pode fazer*: `<a:br/>` e `<a:fld>` entre os runs barram a fusão (colar linhas diferentes inventaria texto que ninguém vê), negrito/corpo/cor/hiperlink barram (45% dos pares do deck real), e run do Word com mais de um filho barra (ali a ORDEM desenha o parágrafo). As três invariantes: texto do parágrafo byte a byte idêntico, `rPr` sobrevivente verbatim, e idempotência — senão a segunda revisão do mesmo material entregaria arquivo diferente da primeira. A §4 exige que a extração CHAME a fusão e que a **âncora aponte para a frase dentro do arquivo já reescrito** |
 | `testar_ortografia.py` (88) | **ORT-1** — as grafias que o Acordo aboliu. **Mais da metade confere o que NÃO deve ser apontado**, e a proporção é deliberada: em 2026-08-05 era o primeiro verificador estático cuja saída é `objetivo=True`, logo ela é ESCRITA no arquivo do cliente. `pôde`, `pôr` e `fôrma` têm verificação própria — uma regra por padrão as escreveria erradas. A última seção planta um representante de cada família: família que para de ser varrida imprime verde |
 | `testar_dicionario.py` (84) | **ORT-2 e ORT-3** — o VERO como veto. Trava que `suggest()` continua FORA (devolve "Revivo" para "Revvo"; custou 1.948 s para 20 palavras) e que a conferência da IA funciona nos **dois** sentidos: rebaixar tudo destruiria a aplicação automática, e um teste só do caso positivo ficaria verde com esse defeito. A §6 é a **validação cruzada** entre as camadas, nascida de `fôrma`. A **§4b é o ORT-3** (2026-08-06): as 7 falsas da #45 uma a uma, mais `feddback`/`managment`, que NÃO existem em inglês e seguem apontáveis. As palavras vão em **minúscula de propósito** — com `Storyboard` maiúsculo o filtro de nome próprio engolia a palavra antes, e o teste passava medindo outra coisa |
-| `testar_producao.py` (85) | **PROD-1** — o único filtro que DESCARTA material antes de qualquer verificação. Padrão largo demais aqui não levanta erro nem aparece na tela: faz o curso ser revisado pela metade com a revisão dizendo que terminou. **Mais da metade confere o que NÃO deve ser filtrado**; o colchete tem trava própria (é decisão, não esquecimento — `[Nome]` é personalização que o aluno lê); a §6 exige que o worker **chame** o filtro **e** que ele rode **antes** da IA, do ORT-1 e do ORT-2; e a §7 imprime tudo que cada padrão descarta, que é o procedimento de quem for acrescentar padrão |
+| `testar_producao.py` (86) | **PROD-1** — o único filtro que DESCARTA material antes de qualquer verificação. Padrão largo demais aqui não levanta erro nem aparece na tela: faz o curso ser revisado pela metade com a revisão dizendo que terminou. **Mais da metade confere o que NÃO deve ser filtrado**; o colchete tem trava própria (é decisão, não esquecimento — `[Nome]` é personalização que o aluno lê); a §6 exige que o worker **chame** o filtro **e** que ele rode **antes** da IA, do ORT-1 e do ORT-2; e a §7 imprime tudo que cada padrão descarta, que é o procedimento de quem for acrescentar padrão |
 | `testar_imagem.py` (28) | **VIS-1** — a conta de blocos de token (já foi feita errada uma vez: o custo é por resolução, não por tamanho de arquivo) e o PNG com transparência, que é o formato dos prints do Storyline e levanta `OSError` como JPEG sem conversão — sem isso a análise visual morreria no melhor caso de uso do produto |
 | `testar_politica_aplicacao.py` (79) | **APL-1** — quem decide o que e ESCRITO no arquivo do cliente. A maior parte das verificacoes **planta `objetivo=true` de proposito** em categoria editorial e exige a recusa: era o furo real, com 52 reescritas que seriam gravadas no pacote. Tres niveis (apenas sugestao / individual / em massa), matriz por categoria x origem x portador |
 | `testar_regressao_linguistica.py` (109) | **MED-4** — o gabarito de regressao: 24 casos positivos (as 7 familias) e 17 negativos, com as reescritas que devem ser RECUSADAS. Distingue conserto de troca de erro: trocar 'geram' por 'geraram' acerta o lugar e e pior que nao achar |
