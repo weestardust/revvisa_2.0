@@ -76,6 +76,10 @@ capturas/
 *.png
 *.jpg
 *.jpeg
+# Excecao unica e nominal (2026-09-08, redesign-b): a logo da marca Revvisa e
+# um ativo do PRODUTO, nao material de cliente. A negacao e por caminho
+# completo, e nao por pasta, para que nenhum outro PNG entre por acidente.
+!app/static/img/revvisa-logo.png
 
 # --- Editor / sistema operacional -----------------------------------------
 .vscode/
