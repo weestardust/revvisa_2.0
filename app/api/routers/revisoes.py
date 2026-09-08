@@ -24,8 +24,8 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from fastapi.responses import FileResponse
-from pydantic import BaseModel
-from sqlalchemy import func, select
+from pydantic import BaseModel, Field
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.api.dependencies import get_current_active_user
@@ -49,11 +49,15 @@ from app.db.models import (
     AcaoAuditoria,
     Apontamento,
     Cliente,
+    EscopoApontamento,
     ProjetoCurso,
+    RegraEstilo,
     RevisaoSCORM,
     RoleUsuario,
+    SeveridadeApontamento,
     StatusApontamento,
     StatusRevisao,
+    TipoRegra,
     Usuario,
     UsuarioProjeto,
 )
@@ -64,6 +68,7 @@ from app.services.auditoria import registrar as registrar_auditoria
 from app.services.transicao import transicionar
 from app.services.permissoes import (
     restringir_aos_projetos_visiveis,
+    validar_acesso_projeto,
     validar_acesso_revisao,
 )
 
@@ -598,6 +603,228 @@ def criar_projeto_self_service(
     return ProjetoOut(
         projeto_id=projeto.id, projeto_nome=projeto.nome,
         cliente_id=cliente.id, cliente_nome=cliente.nome,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Regras DO PROJETO, cadastradas por quem revisa (2026-09-08)
+# ---------------------------------------------------------------------------
+# Pedido do responsavel, em palavras dele: *"quero que revisor possa cadastrar
+# regra. NAO pode depender de mim."* E a continuacao direta da decisao de
+# 07/09 — quem revisa cria o projeto onde vai trabalhar — para o caso que ele
+# levantou: *"pode ser que tenha uma regra especifica para aquele projeto"*.
+#
+# O que abre, e o que continua fechado
+# ------------------------------------
+# Abre **so o nivel do PROJETO**, e so nos projetos em que a pessoa tem
+# vinculo. Cliente e padrao da casa continuam exclusivos do Admin, e a razao e
+# de alcance: uma regra de cliente vale para TODOS os projetos daquele
+# cliente, inclusive os de outras pessoas. Um revisor cadastrar "Cliente" em
+# minuscula no nivel da GOL mudaria a revisao de todo mundo — o oposto do
+# isolamento que o responsavel escolheu em 08/09.
+#
+# A precedencia do RF-014 e o que faz isso funcionar sem conflito: projeto
+# vence cliente, que vence a casa. Entao a regra que a pessoa cadastra no
+# projeto dela SOBREPOE a do cliente naquele projeto, e nao encosta nos
+# outros.
+#
+# `nao_negociavel` fica FORA
+# --------------------------
+# A marca inverte a precedencia (regra da casa marcada assim vence o projeto)
+# e registra conflito. Deixar um revisor marcar isso seria dar a ele a
+# alavanca que existe para o Admin proteger o padrao da casa CONTRA o projeto.
+# Nasce sempre `False` aqui; quem precisa dela pede ao Admin.
+#
+# Desativar, nao apagar
+# ---------------------
+# Erro de digitacao numa regra tem de ter saida, senao repete o problema do
+# "ZZ TESTE": entrada sem saida. Mas apagar catalogo apagaria tambem o motivo
+# pelo qual uma revisao passada apontou o que apontou — e o `regras_snapshot`
+# (RF-041) congela o que valeu em cada revisao, entao o historico sobrevive de
+# um jeito, mas a linha do catalogo e a explicacao viva. Desativar resolve o
+# erro de digitacao sem tocar no passado, que e a mesma regra de cliente e
+# projeto.
+
+
+class RegraProjetoEntrada(BaseModel):
+    tipo: TipoRegra
+    termo: str = Field(min_length=1, max_length=255)
+    recomendacao: str = Field(min_length=1, max_length=500)
+    severidade: SeveridadeApontamento = SeveridadeApontamento.MEDIA
+    escopo: EscopoApontamento = EscopoApontamento.TEXTO
+
+
+class RegraProjetoSaida(BaseModel):
+    id: int
+    tipo: TipoRegra
+    termo: str
+    recomendacao: str
+    severidade: SeveridadeApontamento
+    escopo: EscopoApontamento
+    is_active: bool
+    # De onde a regra vem: "projeto" (desta pessoa), "cliente" ou "casa". E o
+    # campo que faz a lista ser util — sem ele o revisor ve trinta linhas e nao
+    # sabe quais ele pode mexer.
+    nivel: str
+    editavel: bool
+
+
+def _nivel_da_regra(regra: RegraEstilo, projeto_id: int) -> tuple[str, bool]:
+    """`(nivel, editavel)`. So a regra DESTE projeto e editavel pelo revisor."""
+    if regra.projeto_id == projeto_id:
+        return "projeto", True
+    if regra.cliente_id is not None:
+        return "cliente", False
+    return "casa", False
+
+
+@router.get("/projetos/{projeto_id}/regras",
+            response_model=list[RegraProjetoSaida])
+def listar_regras_do_projeto(
+    projeto_id: int,
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(get_current_active_user),
+) -> list[RegraProjetoSaida]:
+    """
+    O catalogo que ALCANCA este projeto: casa, cliente dele e o proprio projeto.
+
+    Mesma consulta que o Admin ve em `/admin/regras?projeto_id=`, e de
+    proposito: duas versoes da pergunta "quais regras valem aqui?" divergiriam,
+    e a que o revisor le tem de ser a que o worker manda para a IA.
+
+    404 quando a pessoa nao tem vinculo com o projeto — nunca 403, pela mesma
+    politica do resto do sistema: 403 confirmaria que o projeto existe.
+    """
+    projeto = validar_acesso_projeto(db, usuario, projeto_id)
+    regras = db.execute(
+        select(RegraEstilo)
+        .where(
+            RegraEstilo.revisao_id.is_(None),
+            RegraEstilo.is_active.is_(True),
+            or_(
+                RegraEstilo.cliente_id.is_(None),
+                and_(
+                    RegraEstilo.cliente_id == projeto.cliente_id,
+                    or_(
+                        RegraEstilo.projeto_id.is_(None),
+                        RegraEstilo.projeto_id == projeto_id,
+                    ),
+                ),
+            ),
+        )
+        .order_by(RegraEstilo.termo)
+    ).scalars().all()
+
+    saida = []
+    for r in regras:
+        nivel, editavel = _nivel_da_regra(r, projeto_id)
+        saida.append(RegraProjetoSaida(
+            id=r.id, tipo=r.tipo, termo=r.termo, recomendacao=r.recomendacao,
+            severidade=r.severidade, escopo=r.escopo, is_active=r.is_active,
+            nivel=nivel, editavel=editavel,
+        ))
+    return saida
+
+
+@router.post("/projetos/{projeto_id}/regras",
+             response_model=RegraProjetoSaida, status_code=201)
+def criar_regra_do_projeto(
+    projeto_id: int,
+    dados: RegraProjetoEntrada,
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(get_current_active_user),
+) -> RegraProjetoSaida:
+    """
+    Cria uma regra NO NIVEL DO PROJETO. Ver o cabecalho da secao.
+
+    409 quando o mesmo termo ja existe neste projeto — a mensagem diz o que
+    fazer, porque o `UNIQUE` parcial do banco viraria 500 sem isto.
+    """
+    projeto = validar_acesso_projeto(db, usuario, projeto_id)
+
+    termo = dados.termo.strip()
+    existente = db.execute(
+        select(RegraEstilo).where(
+            RegraEstilo.projeto_id == projeto_id,
+            RegraEstilo.revisao_id.is_(None),
+            func.lower(RegraEstilo.termo) == termo.lower(),
+        )
+    ).scalars().first()
+    if existente is not None:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"Este projeto ja tem uma regra para '{existente.termo}'. "
+                "Edite a que existe em vez de criar outra — duas regras para o "
+                "mesmo termo apareceriam as duas no pedido a IA."
+            ),
+        )
+
+    regra = RegraEstilo(
+        tipo=dados.tipo,
+        termo=termo,
+        recomendacao=dados.recomendacao.strip(),
+        severidade=dados.severidade,
+        escopo=dados.escopo,
+        cliente_id=projeto.cliente_id,
+        projeto_id=projeto_id,
+        # Ver o cabecalho: a marca que INVERTE a precedencia fica com o Admin.
+        nao_negociavel=False,
+    )
+    db.add(regra)
+    db.commit()
+    db.refresh(regra)
+    registrar_auditoria(
+        db, usuario, AcaoAuditoria.REGRA_CRIAR, f"regra:{regra.id}",
+        detalhe=(
+            f"regra de PROJETO criada por quem revisa: '{regra.termo}' "
+            f"({regra.tipo.value}) no projeto {projeto_id}"
+        ),
+    )
+    logger.info(
+        "regra de projeto criada id=%s projeto=%s por=%s",
+        regra.id, projeto_id, usuario.email,
+    )
+    nivel, editavel = _nivel_da_regra(regra, projeto_id)
+    return RegraProjetoSaida(
+        id=regra.id, tipo=regra.tipo, termo=regra.termo,
+        recomendacao=regra.recomendacao, severidade=regra.severidade,
+        escopo=regra.escopo, is_active=regra.is_active,
+        nivel=nivel, editavel=editavel,
+    )
+
+
+@router.delete("/projetos/{projeto_id}/regras/{regra_id}", status_code=204)
+def desativar_regra_do_projeto(
+    projeto_id: int,
+    regra_id: int,
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(get_current_active_user),
+) -> None:
+    """
+    DESATIVA uma regra deste projeto (nao apaga). Ver o cabecalho da secao.
+
+    404 quando a regra nao e deste projeto — inclusive quando e do cliente ou
+    da casa. Um revisor nao desliga a regra que vale para os outros, e a
+    resposta nao diferencia "nao existe" de "nao e sua".
+    """
+    validar_acesso_projeto(db, usuario, projeto_id)
+    regra = db.get(RegraEstilo, regra_id)
+    if regra is None or regra.projeto_id != projeto_id or \
+            regra.revisao_id is not None:
+        raise HTTPException(
+            status_code=404,
+            detail=("Regra nao encontrada neste projeto. Regras do cliente e "
+                    "padroes da casa sao mantidos pelo Admin."),
+        )
+    if not regra.is_active:
+        return
+    regra.is_active = False
+    db.commit()
+    registrar_auditoria(
+        db, usuario, AcaoAuditoria.REGRA_EDITAR, f"regra:{regra_id}",
+        detalhe=(f"regra de PROJETO desativada por quem revisa: "
+                 f"'{regra.termo}' no projeto {projeto_id}"),
     )
 
 

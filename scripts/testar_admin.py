@@ -1507,6 +1507,182 @@ def teste_excluir_catalogo_vazio(db, cli, admin, comum) -> None:
     apagar(f"/api/v1/admin/clientes/{c2}")
 
 
+def teste_regra_do_revisor(db, cli, admin, comum) -> None:
+    """
+    O revisor cadastra regra DO PROJETO dele (2026-09-08).
+
+    Pedido do responsavel: *"quero que revisor possa cadastrar regra. NAO pode
+    depender de mim."* Continuacao da decisao de 07/09 (quem revisa cria o
+    projeto) para o caso que ele levantou: regra especifica daquele projeto.
+
+    Metade das checagens e do que ele NAO pode fazer, e a proporcao e
+    deliberada: uma regra de CLIENTE vale para os projetos de todo mundo, e
+    deixar um revisor mexer nela desfaz o isolamento escolhido em 08/09.
+
+    A verificacao mais forte da secao e a ultima: a regra criada por ele
+    CHEGA A LISTA EFETIVA que o worker manda para a IA, e VENCE a do cliente
+    para o mesmo termo. Sem ela, isto seria capacidade sem consumidor — uma
+    regra que a tela aceita, o banco guarda e a revisao ignora.
+    """
+    from sqlalchemy import select
+
+    from app.db.models import ProjetoCurso, RegraEstilo, UsuarioProjeto
+    from app.services.regras import _obter_regras_ativas
+
+    class _Falha:
+        """Resposta de mentira: excecao vira status 500 e falha NOMEADA."""
+
+        def __init__(self, erro: Exception) -> None:
+            self.status_code = 500
+            self.text = f"{type(erro).__name__}: {erro}"
+
+        def json(self) -> dict:
+            return {"detail": self.text}
+
+    def req(metodo: str, url: str, **kw):
+        """
+        Requisicao que nunca deixa a excecao subir.
+
+        Sem isto, a mutacao que faz a regra nascer no nivel do CLIENTE colide
+        com o `UNIQUE` parcial `uq_regra_cliente_termo`, o banco levanta, o
+        TestClient repropaga e o script MORRE antes de qualquer `checar` —
+        exit 1 com zero [FALHA], que e a "mutacao meio-acusada" do M18. Aqui
+        ela chega como 500 e a asercao a nomeia.
+        """
+        try:
+            return getattr(cli, metodo)(url, **kw)
+        except Exception as e:  # noqa: BLE001 - e exatamente o que se quer
+            db.rollback()
+            return _Falha(e)
+
+    secao("30. Revisor cadastra regra do PROJETO dele (e nada alem)")
+
+    # Cenario: um cliente com regra de CLIENTE, e um projeto vinculado ao comum.
+    como(admin)
+    r = cli.post("/api/v1/admin/clientes", json={"nome": "ZZ REGRA - cliente"})
+    cid = r.json()["id"] if r.status_code == 201 else 0
+    r = cli.post("/api/v1/admin/projetos", json={"cliente_id": cid, "nome": "curso A"})
+    pid = r.json()["id"] if r.status_code == 201 else 0
+    r = cli.post("/api/v1/admin/projetos", json={"cliente_id": cid, "nome": "curso B"})
+    pid_alheio = r.json()["id"] if r.status_code == 201 else 0
+    r = cli.post("/api/v1/admin/regras", json={
+        "cliente_id": cid, "tipo": "Termo Proibido", "termo": "onboarding",
+        "recomendacao": "usar 'integracao' (regra do cliente)",
+        "severidade": "Media",
+    })
+    checar(r.status_code == 201, "cenario: regra de CLIENTE criada pelo Admin",
+           r.text[:120])
+    db.add(UsuarioProjeto(usuario_id=comum.id, projeto_id=pid))
+    db.commit()
+    checar(pid > 0 and pid_alheio > 0,
+           "cenario: dois projetos, e o comum vinculado a UM deles")
+
+    como(comum)
+
+    # --- O que ele PODE ---------------------------------------------------
+    r = req("get", f"/api/v1/projetos/{pid}/regras")
+    checar(r.status_code == 200, "revisor LISTA as regras que valem no projeto dele",
+           r.text[:160])
+    niveis = {x["nivel"] for x in r.json()} if r.status_code == 200 else set()
+    checar("cliente" in niveis and "casa" in niveis,
+           "e a lista traz o NIVEL de cada uma (casa, cliente, projeto) — sem "
+           "isso ele ve trinta linhas e nao sabe quais pode mexer",
+           str(niveis))
+    checar(all(not x["editavel"] for x in r.json() if x["nivel"] != "projeto"),
+           "e nada de cliente ou casa vem marcado como editavel")
+
+    r = req("post", f"/api/v1/projetos/{pid}/regras", json={
+        "tipo": "Termo Preferencial", "termo": "onboarding",
+        "recomendacao": "neste curso, manter 'onboarding' em ingles",
+    })
+    checar(r.status_code == 201, "revisor CRIA regra no projeto dele (201)",
+           r.text[:200])
+    nova = r.json() if r.status_code == 201 else {}
+    regra_id = nova.get("id", 0) if isinstance(nova, dict) else 0
+    checar(nova.get("nivel") == "projeto" and nova.get("editavel") is True,
+           "e ela nasce no nivel do projeto, editavel por ele", str(nova))
+
+    # A marca que INVERTE a precedencia nao esta ao alcance dele: ela existe
+    # para o Admin proteger o padrao da casa CONTRA o projeto.
+    if regra_id:
+        obj = db.get(RegraEstilo, regra_id)
+        db.refresh(obj)
+        checar(obj.nao_negociavel is False,
+               "e `nao_negociavel` nasce FALSO — a marca que inverte a "
+               "precedencia continua sendo do Admin")
+        checar(obj.cliente_id == cid,
+               "e a regra guarda o cliente do projeto, para a precedencia do "
+               "RF-014 funcionar")
+
+    r = req("post", f"/api/v1/projetos/{pid}/regras", json={
+        "tipo": "Termo Preferencial", "termo": "ONBOARDING",
+        "recomendacao": "outra",
+    })
+    checar(r.status_code == 409,
+           "termo repetido no MESMO projeto e recusado com 409 (ignorando "
+           "caixa) — duas regras do mesmo termo iriam as duas para a IA",
+           r.text[:160])
+
+    # --- O que ele NAO pode -----------------------------------------------
+    r = req("get", f"/api/v1/projetos/{pid_alheio}/regras")
+    checar(r.status_code == 404,
+           "projeto SEM vinculo devolve 404 na listagem — nunca 403, que "
+           "confirmaria a existencia", r.text[:120])
+    r = req("post", f"/api/v1/projetos/{pid_alheio}/regras", json={
+        "tipo": "Termo Proibido", "termo": "x", "recomendacao": "y",
+    })
+    checar(r.status_code == 404, "e 404 ao tentar criar nele", r.text[:120])
+
+    # A regra do CLIENTE nao esta ao alcance dele: ela vale para os projetos
+    # de outras pessoas.
+    regra_cliente = db.execute(
+        select(RegraEstilo).where(
+            RegraEstilo.cliente_id == cid, RegraEstilo.projeto_id.is_(None)
+        )
+    ).scalars().first()
+    r = req("delete", f"/api/v1/projetos/{pid}/regras/{regra_cliente.id}")
+    checar(r.status_code == 404,
+           "revisor NAO desativa regra do CLIENTE pelo endpoint do projeto — "
+           "ela vale para os projetos de todo mundo", r.text[:160])
+    db.refresh(regra_cliente)
+    checar(regra_cliente.is_active is True, "e ela continua ativa no banco")
+
+    # --- O ELO: a regra dele CHEGA ao pedido da IA, e VENCE a do cliente ---
+    efetivas = _obter_regras_ativas(db, projeto_id=pid, cliente_id=cid)
+    termos = {x["termo"].lower(): x for x in efetivas}
+    checar("onboarding" in termos,
+           "a regra criada pelo revisor esta na lista EFETIVA que vai para a "
+           "IA — senao seria capacidade sem consumidor: a tela aceita, o banco "
+           "guarda e a revisao ignora", str(list(termos)[:6]))
+    checar("ingles" in (termos.get("onboarding", {}).get("recomendacao", "")),
+           "e ela VENCE a do cliente para o mesmo termo (precedencia do "
+           "RF-014: projeto vence cliente)",
+           str(termos.get("onboarding")))
+
+    # --- Desativar: 204, e sai da lista efetiva ---------------------------
+    if regra_id:
+        r = req("delete", f"/api/v1/projetos/{pid}/regras/{regra_id}")
+        checar(r.status_code == 204, "revisor DESATIVA a regra dele (204)",
+               r.text[:160])
+        db.expire_all()
+        obj = db.get(RegraEstilo, regra_id)
+        checar(obj is not None and obj.is_active is False,
+               "e ela e DESATIVADA, nao apagada — o catalogo e a explicacao "
+               "viva de por que uma revisao apontou o que apontou")
+        depois = {x["termo"].lower() for x in
+                  _obter_regras_ativas(db, projeto_id=pid, cliente_id=cid)}
+        checar("onboarding" in depois,
+               "e o termo volta a valer pela regra do CLIENTE, que nunca foi "
+               "tocada", str(list(depois)[:6]))
+
+    # Limpeza do cenario, pelo ORM (o cliente tem regra e nao seria apagavel).
+    como(admin)
+    db.query(RegraEstilo).filter_by(cliente_id=cid).delete()
+    db.query(UsuarioProjeto).filter_by(projeto_id=pid).delete()
+    db.query(ProjetoCurso).filter_by(cliente_id=cid).delete()
+    db.commit()
+
+
 def teste_revogar_sessoes(db, cli, admin, comum, usuario_id: int) -> None:
     """
     EST-1 (2026-09-01): a alavanca proporcional contra token vazado.
@@ -1681,6 +1857,7 @@ def main() -> int:
         teste_config_ia(db, cli, admin, comum)
         teste_projeto_self_service(db, cli, admin, comum)
         teste_excluir_catalogo_vazio(db, cli, admin, comum)
+        teste_regra_do_revisor(db, cli, admin, comum)
     finally:
         app.dependency_overrides.clear()
         db.close()
