@@ -184,6 +184,12 @@ servido igual ao commit, `r.ids_alterados` no JS servido, `f-agrupar` nascendo
 marcada no HTML servido; `master` = `rc-31-08` = `9645262`. `testar_e2e`
 274 -> **285**.
 
+**Quarto deploy do dia, `4d61b81` (o dicionario so como veto), provado de
+fora:** o `tasks.py` da VM tem **0** chamadas a `verificar_fragmentos` e **1**
+a `revisar_apontamentos_da_ia`, validacao do M19 a seco aceita, worker e API
+`active`, `/ready` com `esquema: ok`. `master` = `rc-31-08` = `4d61b81`.
+`testar_producao` 85 -> **86**.
+
 ## O `rc-31-08` subiu, e o `/ready` provou (✅ 2026-09-06)
 
 Deploy feito em **domingo, 06/09**, tres dias antes do lancamento de 09/09. A
