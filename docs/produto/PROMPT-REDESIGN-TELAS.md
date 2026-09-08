@@ -11,6 +11,28 @@ o código.** A revisão tirou um problema que já estava resolvido, acrescentou 
 sétimo que o primeiro uso real produziu, e — o que mais muda o resultado —
 declarou que **metade da interface não está no HTML**.
 
+## Decisões de 2026-09-08 (depois dos protótipos)
+
+Três direções foram desenhadas e mostradas ao responsável antes de qualquer
+código — os mockups estão em
+[prototipos/triagem-direcoes.html](prototipos/triagem-direcoes.html), que é o
+arquivo a entregar junto com este prompt.
+
+| Decisão | O que fica valendo |
+|---|---|
+| **Ninguém vai usar no celular** | A triagem é trabalho de mesa. **Não relaxa os 320 px:** WCAG 1.4.10 é *Must* da RNF-014 e o teste de navegador continua reprovando página que rola de lado. O que muda é que a *qualidade* da experiência móvel deixou de ser critério de desempate. |
+| **Direção B (linhas-cartão com destino), como base** | A tabela sai; cada apontamento vira bloco com a frase em destaque e uma etiqueta dizendo se aceitar **escreve no arquivo** ou **manda para correção manual** — é a resposta desenhada ao problema 6. |
+| **Direção C (fila de decisão), como modo** | Um apontamento por vez, com teclas. Entra depois de B, sem refazer B. Muda comportamento, por isso é modo e não substituto. |
+| **Direção A (tabela calma) fica fora** | Ficou mais competitiva quando o celular saiu de cena, e mesmo assim não resolve o problema 6. |
+| **Não construir ainda** | As duas direções passam antes por uma **análise externa** contratada pelo responsável. Nenhuma linha de código até o retorno dela. |
+
+**A consequência honesta de tirar o celular:** um dos três argumentos a favor
+de B caiu. B continua vencendo pelos outros dois (problema 6 e hierarquia), e
+o **risco declarado de B — densidade: ~6 itens por tela contra ~9 da tabela,
+com 109 linhas para percorrer — é o primeiro item a levar para a análise
+externa.** Se a análise disser que a densidade perde, a saída é uma variante
+compacta de B, não voltar para A.
+
 ---
 
 ## O prompt
@@ -154,8 +176,11 @@ declarou que **metade da interface não está no HTML**.
 
 ## Como usar
 
-- **Depois de 09/09.** Redesenho na semana da estreia é a troca errada.
-  Protótipo e escolha de direção podem acontecer antes: não tocam em produção.
+- **Depois de 09/09, e depois da análise externa.** Redesenho na semana da
+  estreia é a troca errada, e em 08/09 o responsável acrescentou um segundo
+  portão: as direções B e C passam por análise externa antes de virarem
+  código. Protótipo e escolha de direção já aconteceram — não tocam em
+  produção.
 - Entregar junto com o prompt: um print de cada tela atual (login, envio,
   processando, resultados com uma revisão real, cadastro em cada aba, custos)
   e o [guia do revisor](GUIA-DO-REVISOR.md), que diz o que o revisor precisa

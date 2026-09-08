@@ -73,9 +73,48 @@ divergentes, 10 colapsados.
 **E o pedido de redesenho** — *"telas muito confusas e sem hierarquia"* —
 virou um prompt completo em
 [PROMPT-REDESIGN-TELAS.md](docs/produto/PROMPT-REDESIGN-TELAS.md): quem usa,
-as seis telas, os seis problemas observados, as restricoes duras (sem CDN, CSS
+as seis telas, os problemas observados, as restricoes duras (sem CDN, CSS
 por tabela fixa, acessibilidade medida em 320 px) e os entregaveis. **Para
 depois de 09/09**, de proposito.
+
+**O prompt foi CONFERIDO contra o codigo no mesmo dia, e a correcao que mais
+importa foi uma REMOCAO.** Ele mandava atacar o "e-mail esmagado na lista de
+usuarios" — que a propria rodada de 06/09 tinha resolvido, e o conserto foi
+`w-full`. `flex-1 min-w-0`, a escolha instintiva de quem desenha, e
+exatamente o que produzia o defeito: o e-mail disputava a linha com o
+`<select>` e as acoes, e o navegador preferia encolhe-lo a quebrar. O prompt
+estava pedindo a reversao; virou aviso com o motivo. O que faltava e decide o
+resultado: **metade da interface nao esta no HTML** — `app.js` faz **55
+escritas de `innerHTML`**, e a linha da tabela de triagem, que o proprio
+prompt chama de bloco mais importante, e um template literal; "mockup em HTML
+estatico" nao alcanca aquilo, entao o prompt passou a pedir o HTML de um
+exemplo POR ESTADO de cada bloco gerado em JS. Mais tres restricoes que
+existiam sem estar escritas: existe **um unico ponto de quebra** (`sm:`,
+40rem — `md:`/`lg:` fazem `gerar_css --conferir` falhar, e ha tres classes
+responsivas no CSS inteiro); ha **15 dialogos nativos** (4 `window.prompt`,
+7 `alert`, 4 `confirm`), e um deles e **"Editar"**, a unica acao em que o
+revisor escreve o texto que vai para o arquivo do cliente; e sao **185 ids no
+HTML com 160 lidos pelo JS**. E duas coisas que os testes NAO pegam, agora
+declaradas: a tabela ja rola de lado a 320 px **dentro do contorno**
+(`overflow-x-auto`) e o teste mede a PAGINA, entao "reflow em 320 px" nao
+cobre a decisao real; e o teste de navegador nao mede "processando", "custos"
+nem "minha senha".
+
+**Tres direcoes foram desenhadas e mostradas ANTES de qualquer codigo**
+([prototipos/triagem-direcoes.html](docs/produto/prototipos/triagem-direcoes.html),
+com a paleta e a fonte reais, em 1280 px e 320 px): **A** tabela calma,
+**B** linhas-cartao com etiqueta de **destino** ("vai para o arquivo" x
+"correcao manual"), **C** fila de decisao com teclas. **Decisao do responsavel
+em 08/09: ninguem vai usar no celular; B como base e C como modo; A fora; e
+NAO construir — as duas passam antes por uma analise externa.** A consequencia
+honesta de tirar o celular esta escrita nos dois documentos: **um dos tres
+argumentos a favor de B caiu** (o refluxo deixou de ser desempate e A ficou
+mais competitiva), e B venceu pelos outros dois. **O que nao muda:** os 320 px
+continuam sendo *Must* da RNF-014 e continuam reprovados pelo teste — nao usar
+no celular nao e permissao para a pagina rolar de lado. O risco declarado de B
+(densidade: ~6 itens por tela contra ~9 da tabela, com 109 linhas) e o
+primeiro item a levar para a analise externa; se ela disser que perde, a saida
+e uma variante compacta de B, nao voltar para A.
 
 **Deploy `3970432` na VM em 08/09, provado de fora:** validacao do M19 a seco
 aceita, API e worker `active`, `/ready` com `esquema: ok`, sha256 do `app.js`
