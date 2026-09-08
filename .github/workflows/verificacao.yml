@@ -541,6 +541,40 @@ jobs:
       - name: Links, contagem sem data e afirmação de capacidade sem data
         run: python -m scripts.verificar_docs
 
+      # Credencial no que está VERSIONADO (2026-09-08). O `.gitignore` é uma
+      # rede e já falhou de um jeito registrado: em 2026-08-15 duas pastas com
+      # trecho de curso estavam fora dele, e um `git add -A` as teria
+      # versionado. A lista de exclusão responde "o que eu decidi ignorar"; não
+      # responde "o que eu já commitei sem querer".
+      #
+      # Ele varre SÓ o que o `git ls-files` lista — então nunca abre `.env`,
+      # `backups/` nem `dados-cliente/` — e **nunca imprime o valor**, só
+      # arquivo, linha e o nome do padrão. O log da CI é legível por quem tem
+      # o repositório: um scanner que despeja o achado vaza o segredo que
+      # existe para proteger. A lição é de 2026-08-04, quando uma máscara por
+      # tamanho deixou passar uma credencial de 16 caracteres inteira.
+      - name: Credencial no que está versionado
+        run: python -m scripts.verificar_segredos
+
+      # Vulnerabilidade conhecida nas dependências instaladas.
+      #
+      # `continue-on-error` de propósito, e a razão está datada: este passo
+      # depende de um banco de avisos EXTERNO que muda sem o nosso código
+      # mudar, então ele pode ficar vermelho num dia em que ninguém tocou em
+      # nada. A CI é o instrumento em que se confia quando tudo o mais muda
+      # (a razão pela qual o TST-6 foi adiado até a semana da estreia), e um
+      # vermelho que não decorre do commit ensina a ignorar o painel.
+      #
+      # O resultado APARECE como passo falho-porém-ignorado — não é pulo
+      # silencioso. Torná-lo bloqueante é decisão de depois do lançamento de
+      # 2026-09-09, e vem junto com a regeneração do `requirements.lock`, que
+      # é o que permite auditar versões fixas em vez das instaladas.
+      - name: Auditoria de dependências (avisa, não bloqueia)
+        continue-on-error: true
+        run: |
+          python -m pip install --quiet pip-audit
+          python -m pip_audit --strict --progress-spinner off
+
       # ======================================================================
       # OS PASSOS QUE DEPENDEM DE NAVEGADOR FICAM NO FIM, e a ordem e politica
       # de risco — nao arrumacao.
