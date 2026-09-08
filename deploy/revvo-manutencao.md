@@ -59,6 +59,32 @@ Ela também **não grava trilha de auditoria** da exclusão — um valor novo em
 na véspera de um lançamento. O `limpeza-estado.json` registra as contagens de
 cada execução, que é o que a operação precisa hoje.
 
+## O backup se autotesta (desde 2026-09-08)
+
+O `revvo-backup.service` falhou **todas as noites entre 08/09 e o conserto**,
+com `ERRO: dump sem alembic_version` — e o dump estava correto. Era
+`set -o pipefail` + `grep -q`: o grep achava a linha, fechava o pipe, o
+`gunzip` morria com SIGPIPE e o script lia isso como ausência, **apagando o
+dump**. Funcionou em 06 e 07/09 porque o dump era pequeno o bastante para o
+gunzip terminar antes; passou a falhar quando o banco cresceu, na primeira
+triagem real. "Passou ontem" não era prova.
+
+Depois de qualquer mexida no script, rode:
+
+```
+/usr/local/bin/revvo-backup --autoteste
+```
+
+Ele fabrica dumps em pasta temporária — sem PostgreSQL, sem `sudo`, sem
+escrever em `/var/backups` — e confere os dois lados: dump bom passa (pequeno
+**e grande**), e dump com poucas tabelas, gzip truncado ou arquivo que não é
+gzip são recusados. **O caso que pega essa família é o "dump bom e GRANDE"**:
+com o pequeno, a verificação antiga passava.
+
+E o que o `list-timers` não responde: ele mostra que o timer **disparou**, não
+que o serviço **deu certo**. A pergunta certa é
+`journalctl -u revvo-backup -n 15` mais `ls -la /var/backups/revvo/`.
+
 ## Antes de ligar o `--aplicar`: dry-run, backup e critério de volta
 
 A ordem abaixo não é zelo excessivo: a limpeza é o único agendamento que
