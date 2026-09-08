@@ -93,8 +93,11 @@ não volta do dump, porque o dump é do banco.
 
 ```
 # 1. Dois ou três dias de relatório, lidos. O arquivo de estado responde
-#    "rodou?" e "apagaria o quê?" sem interpretar prosa:
-sudo -u revvo cat /var/lib/revvo/limpeza-estado.json
+#    "rodou?" e "apagaria o quê?" sem interpretar prosa.
+#    O caminho sai do SCORM_TEMP_DIR daquela máquina — na VM, medido no
+#    log em 2026-09-08, é /var/lib/revvo/uploads. Na dúvida, o próprio
+#    log imprime a linha "Estado da execução gravado em ...".
+sudo -u revvo cat /var/lib/revvo/uploads/limpeza-estado.json
 journalctl -u revvo-limpeza --since '3 days ago'
 
 # 2. Backup do banco NA MÃO, conferido, antes da primeira execução real:
