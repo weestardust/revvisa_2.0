@@ -77,6 +77,13 @@ as seis telas, os seis problemas observados, as restricoes duras (sem CDN, CSS
 por tabela fixa, acessibilidade medida em 320 px) e os entregaveis. **Para
 depois de 09/09**, de proposito.
 
+**Deploy `3970432` na VM em 08/09, provado de fora:** validacao do M19 a seco
+aceita, API e worker `active`, `/ready` com `esquema: ok`, sha256 do `app.js`
+servido igual ao do commit, e no JS servido o primeiro nome do cabecalho e o
+`await carregarPapeis()` do select. `master` = `rc-31-08` = `3970432`.
+Mutacao da decisao b (religar o bloqueio no lote): **12 falhas nomeadas**.
+`testar_e2e` 285 -> **282** (as secoes reescritas tem menos asercoes).
+
 ## O primeiro uso real do Admin: abas, custo do revisor, e o catalogo com caminho para o servidor (✅ 2026-09-07)
 
 Rodada pedida pelo responsavel depois de abrir a tela de Cadastro em producao
