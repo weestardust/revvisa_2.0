@@ -505,6 +505,57 @@ só usava `projeto_id` — então, com um cliente escolhido, ela mostrava as 46
 regras do catálogo inteiro. Terceira capacidade sem consumidor da mesma noite, e
 o conserto foi uma linha.
 
+### O que a repaginação contém, para o registro não dizer só "repaginou"
+
+Identidade **Revvisa**: Montserrat **servida localmente** (sem CDN, que é
+restrição dura do projeto), tokens de tema, **três modos de aparência**, rotas
+por hash, a triagem em **linhas-cartão com etiqueta de destino** ("vai para o
+arquivo" × "correção manual"), o **modo fila** da direção C, e a Gestão em cinco
+abas. E — item que fecha uma dívida antiga — **modais próprios no lugar de
+`prompt`/`confirm`/`alert`**: eram 15 diálogos nativos, um deles o "Editar", a
+única ação em que o revisor escreve o texto que vai para o arquivo do cliente.
+
+### O painel de regras declara o que NÃO faz, e isso é desenho
+
+Ele **não oferece** `nao_negociavel` (a marca inverte a precedência e fica com o
+Admin), **não oferece escopo** (o servidor assume `Texto`) e **não permite
+editar a recomendação** — o contrato tem `POST` e `DELETE`, não `PATCH`. Cada
+ausência corresponde a uma decisão do servidor, em vez de a tela oferecer um
+campo que a rota ignoraria.
+
+E ele **declara na tela um limite do contrato**: o `GET` devolve só as regras
+**ATIVAS**, então desativar **faz a linha sumir**. Escrever isso na interface é
+mais honesto que deixar o revisor concluir que perdeu a regra — é a mesma
+disciplina do quadro de cobertura, que declara o que não foi revisado.
+
+### O tutorial e o guia se apontam em vez de repetir
+
+Nasceu o **`TUTORIAL-DO-REVISOR`** (`.html` e `.pdf`): 22 páginas, **16
+capturas do próprio sistema** com dados sintéticos, recortadas no elemento por
+CDP com escala 2. Ele ensina o **caminho** pelas telas; o `GUIA-DO-REVISOR`
+continua ensinando a **decisão** — o que aceitar, o que rejeitar, o que editar.
+Os dois se referenciam em vez de duplicar a regra, que é o que faz um dos dois
+envelhecer sem ninguém notar.
+
+O guia foi corrigido nos **quatro lugares** em que a repaginação mudou a
+topografia — o seletor virou dois campos, as revisões recentes saíram da tela de
+envio para a Visão geral, o quadro de cobertura virou faixa de três blocos, e
+"Minha senha" entrou no menu do perfil — **cada correção datada no próprio
+parágrafo**, como manda o DOC-2. Ganhou a §7.4 (o revisor cria regra do projeto)
+e a §7b (o modo fila, **com a ressalva escrita de que ninguém mediu se ele
+acelera**).
+
+### As duas exceções do `.gitignore`, e por que são nominais
+
+A regra que bloqueia `*.png` existe porque **print de curso é material de
+cliente** (achado I.4). As duas exceções são **por caminho e com o motivo ao
+lado**: a logo da marca e a pasta `docs/produto/imagens/`. As 16 capturas são
+prints da **interface**, geradas contra um banco descartável com dados
+inventados — nenhum byte de cliente passa por ali. E a exceção é da **pasta**, e
+não de cada arquivo, porque as imagens são regeradas juntas quando a tela muda:
+listar uma a uma faria a lista envelhecer no primeiro redesenho. Em troca, a
+pasta existe **só** para isso.
+
 ### Uma família de defeito nova: atribuir `.value` não dispara `change`
 
 O painel de regras não aparecia depois de criar um projeto pelo self-service,
@@ -528,6 +579,29 @@ projeto, não do Admin. Isso fecha o pedido de 08/09 (*"não pode ficar só em
 cima de mim"*) do lado de quem usa.
 
 `frontend-2` e `redesign-b` foram integradas e podem ser aposentadas.
+
+### A outra metade da mesma lição: mudança de assinatura sem perguntar quem chama
+
+O `verificar.bat` morreu no §8 de 13 com
+`TypeError: gerar() missing 1 required positional argument: 'tema'`, levando as
+seções 9 a 13 com ele — inclusive a §10, que é a que responde "a CI está verde
+no remoto?".
+
+A causa foi cruzar uma fronteira: o `tema.css` nasceu, `gerar()` passou a exigir
+o tema, a CLI foi atualizada e **o consumidor em `verificar.py` não** — e a CI
+não pegou porque ela chama o gerador pela **linha de comando**, que era a forma
+verificada. A forma não verificada era a do diagnóstico local.
+
+Consertado em `cfdf3ff` com `gerar_das_fontes()`, um ponto usado pelos dois
+caminhos — reimplementar a separação no `verificar.py` consertaria o sintoma e
+garantiria a próxima quebra. **Registrado como acerto, não como pendência:**
+depois do merge, `gerar_css --conferir` verde e zero classe sem regra.
+
+E a §8 acusou um defeito **meu** minutos depois: a primeira versão de
+`gerar_das_fontes` iterou `FONTES` e tomou o último item como tema, mas `FONTES`
+guarda só as fontes de marcação e o tema entra como `FONTES + (TEMA,)` — o
+`app.js` virou "tema" e as ~90 classes `rv-*` saíram como sem regra. É para isso
+que a seção existe, e foi o que faltou quando o defeito original passou.
 
 ### A CI estava vermelha havia quatro pushes, e o defeito era meu
 
@@ -574,8 +648,32 @@ sem `.env` e sem banco — **41 de 41 verdes**. `testar_custos` 104 → **105**.
 
 | ref | commit | observação |
 |---|---|---|
-| **no ar (VM)** | `c333622` | as duas entregas de frontend |
-| `master` = `rc-31-08` | `318ba58` | um commit à frente; a diferença é **só** `scripts/testar_custos.py`, e não pede deploy |
+| **código no ar (VM)** | `c333622` | e **continua atual** |
+| `master` = `rc-31-08` | `e02b60e` | à frente **só** em documentação, imagens e três scripts de verificação |
+
+**Não há deploy pendente, e isso é fato conferido e não suposição:**
+`git diff --name-only c333622 origin/master -- app/ alembic/` devolve **vazio**.
+
+As branches `frontend-2`, `frontend-3`, `redesign-b` e `regra-revisor` foram
+integradas e **apagadas dos dois espelhos**; o worktree do frontend foi removido
+depois de o trabalho dele estar commitado, e voltou a haver **uma pasta só**.
+
+## 8e. O que fica aberto do lado do frontend
+
+- **A análise externa de densidade da direção B** — era o gate, e foi pulado
+  para subir. O risco declarado: ~6 itens por tela contra ~9 da tabela anterior,
+  com 109 linhas numa revisão real. Se a análise disser que perde, a saída
+  acordada é uma **variante compacta de B**, não voltar para a tabela.
+- **O modo fila nunca foi usado em revisão real.** Medir se ele acelera vale
+  mais que qualquer ajuste nele — e a §7b do guia já diz isso por escrito, em vez
+  de prometer.
+- **Telas para observabilidade e para o ledger de custo por chamada** dependem
+  das duas pendências de servidor. Hoje a Gestão **declara a ausência** dos dois
+  em vez de mostrar "OK": mostrar saúde sem medição seria inventar, e é a mesma
+  regra do "ausência de achado não é aprovação".
+- **"Resumo e conteúdo programático em Word" aparece no protótipo e não existe
+  no backend** — lacuna declarada e não simulada.
+- **Leitor de tela real (NVDA)** continua pendente de humano, como desde o P0.8.
 
 ## 8. O que fica aberto
 

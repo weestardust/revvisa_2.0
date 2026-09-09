@@ -228,7 +228,52 @@ false)`), `/gestao` digitado na URL cai em **"Area restrita"**, e o painel de
 regras **aparece** para ele — porque as tres rotas sao de quem tem vinculo com
 o projeto, nao do Admin.
 
-**`frontend-2` e `redesign-b` foram integradas** e podem ser aposentadas.
+**O que a repaginacao contem**, para o registro nao dizer so "repaginou":
+identidade Revvisa, Montserrat **servida localmente** (sem CDN, restricao dura),
+tokens de tema, tres modos de aparencia, rotas por hash, triagem em
+**linhas-cartao com etiqueta de destino**, o **modo fila** da direcao C, Gestao
+em cinco abas, e — divida antiga fechada — **modais proprios no lugar dos 15
+dialogos nativos** (`prompt`/`confirm`/`alert`), um deles o "Editar", a unica
+acao em que o revisor escreve o texto que vai para o arquivo do cliente.
+
+**O painel de regras DECLARA o que nao faz, e isso e desenho:** nao oferece
+`nao_negociavel` (a marca inverte a precedencia e fica com o Admin), nem escopo
+(o servidor assume Texto), nem edicao da recomendacao (o contrato tem POST e
+DELETE, nao PATCH). E declara na tela um limite do contrato: **o GET devolve so
+as regras ATIVAS, entao desativar faz a linha SUMIR** — escrever isso e mais
+honesto que deixar o revisor concluir que perdeu a regra.
+
+**Nasceu o `TUTORIAL-DO-REVISOR`** (`.html`/`.pdf`): 22 paginas, **16 capturas
+do proprio sistema** com dados sinteticos, recortadas no elemento por CDP em
+escala 2. Ele ensina o CAMINHO pelas telas; o `GUIA-DO-REVISOR` segue ensinando
+a DECISAO, e os dois se apontam em vez de repetir a regra — que e o que faz um
+dos dois envelhecer sem ninguem notar. O guia foi corrigido nos quatro lugares
+em que a repaginacao mudou a topografia, **cada correcao datada no proprio
+paragrafo**, e ganhou a §7.4 (o revisor cria regra) e a §7b (modo fila, com a
+ressalva escrita de que ninguem mediu se acelera).
+
+**As duas excecoes do `.gitignore` sao por CAMINHO e com o motivo ao lado** — a
+logo e a pasta `docs/produto/imagens/`. A regra que bloqueia `*.png` existe
+porque print de CURSO e material de cliente (achado I.4); estas sao prints da
+INTERFACE, com dados inventados. A excecao e da PASTA e nao de cada arquivo,
+porque as imagens sao regeradas juntas quando a tela muda — em troca, aquela
+pasta existe SO para isso.
+
+**A outra metade da licao do dia: mudanca de assinatura sem perguntar quem
+chama.** O `tema.css` nasceu, `gerar()` passou a exigir o tema, a CLI foi
+atualizada e o consumidor em `verificar.py` nao — e a CI nao pegou porque ela
+chama o gerador pela LINHA DE COMANDO. Consertado com `gerar_das_fontes()`, um
+ponto usado pelos dois caminhos. **Registrado como acerto:** depois do merge,
+`gerar_css --conferir` verde e zero classe sem regra.
+
+**`frontend-2`, `frontend-3`, `redesign-b` e `regra-revisor` foram integradas e
+APAGADAS dos dois espelhos**, o worktree do frontend foi removido depois de o
+trabalho dele estar commitado, e voltou a haver **uma pasta so**.
+
+**Nao ha deploy pendente, e e fato conferido:**
+`git diff --name-only c333622 origin/master -- app/ alembic/` devolve VAZIO. O
+codigo no ar e o `c333622` e continua atual; `master` esta a frente so em
+documentacao, imagens e tres scripts de verificacao.
 
 **Correcao de rumo sobre os numeros de commit:** o que esta no ar e `c333622`.
 O `master` esta em `318ba58`, um commit a frente, e a diferenca e **so um
