@@ -1,0 +1,91 @@
+# Caddyfile do servidor de producao — Revvo / revisao linguistica
+# =================================================================
+# Por que este arquivo esta versionado
+# ------------------------------------
+# Ate 2026-09-09 ele existia SO na VM, sem copia em lugar nenhum. E a mesma
+# forma de falha que fez o servidor nascer sem agendamento algum: o que nao
+# esta no repositorio ninguem sabe que existe, ninguem revisa, e nao volta se a
+# maquina se perder. Os tres timers do systemd vivem aqui ao lado pela mesma
+# razao.
+#
+# Este arquivo e a FONTE. O que roda e a copia em `/etc/caddy/Caddyfile`; ver
+# a instalacao no fim.
+#
+# O que cada linha faz, e por que ela nao pode ser esquecida
+# ----------------------------------------------------------
+# `reverse_proxy 127.0.0.1:8000` — o uvicorn escuta so no loopback, e o Caddy e
+# quem termina o TLS. O uvicorn sobe com `--proxy-headers
+# --forwarded-allow-ips=127.0.0.1`, e e isso que faz o rate limit do login ver o
+# IP real de quem tenta entrar em vez de um balde unico para o mundo (M3).
+#
+# `request_body max_size 1100MB` — o sistema aceita upload de ate 1 GB, e o
+# padrao do Caddy e MUITO menor. Sem esta diretiva o upload de um SCORM de
+# verdade e recusado pelo proxy, ANTES de chegar a aplicacao — e o erro nao se
+# parece com "arquivo grande demais", se parece com falha de rede.
+#
+# Esse detalhe custou uma quase-armadilha em 2026-09-09: ao acrescentar o
+# segundo nome, a saida obvia seria criar um bloco separado com
+# `reverse_proxy` e mais nada. O nome novo funcionaria em toda navegacao e
+# recusaria upload acima do padrao — um defeito que nenhum `curl /health`
+# mostra e que apareceria semanas depois, so em quem usasse o endereco novo.
+# Dai os dois nomes dividirem UM bloco: o que valer para um vale para o outro,
+# por construcao e nao por disciplina.
+#
+# Os nomes, e por que sao dois
+# ----------------------------
+# `34-123-115-137.sslip.io` e o endereco original: o `sslip.io` devolve o IP
+# embutido no proprio nome, entao ele nunca precisou de registro de DNS.
+#
+# `revvisa.34-123-115-137.sslip.io` foi acrescentado em 2026-09-09 porque o
+# primeiro "esta horrivel" (palavras do responsavel) para mandar a uma equipe.
+# O `sslip.io` aceita PREFIXO LIVRE antes do IP — conferido por consulta de DNS
+# antes de mexer em qualquer coisa: `revvisa.34-123-115-137.sslip.io` ja
+# resolvia para `34.123.115.137` sem ninguem registrar nada.
+#
+# O nome definitivo seria `revisao.revvo.com.br`, e ele NAO depende de codigo:
+# depende de um registro `A` no DNS de `revvo.com.br`, que hoje esta com quem
+# provisiona a infraestrutura. Enquanto isso nao existir, o prefixo do
+# `sslip.io` e o que se consegue sem depender de terceiro — nao ha compra, nao
+# ha conta a criar e nao ha e-mail a confirmar.
+#
+# O certificado dos dois sai automaticamente (Let's Encrypt via Caddy) no
+# primeiro acesso a cada nome. Acrescentar um nome nunca derruba o outro, e foi
+# por isso que a mudanca foi feita de forma ADITIVA: se o certificado do nome
+# novo demorasse, o antigo seguiria servindo.
+
+34-123-115-137.sslip.io, revvisa.34-123-115-137.sslip.io {
+    reverse_proxy 127.0.0.1:8000
+    request_body {
+        max_size 1100MB
+    }
+}
+
+# Instalacao / atualizacao (na VM)
+# --------------------------------
+#   sudo cp /etc/caddy/Caddyfile /etc/caddy/Caddyfile.bak-$(date +%F)
+#   sudo install -m 644 /opt/revvo/sistema-revisao/deploy/Caddyfile \
+#       /etc/caddy/Caddyfile
+#   sudo caddy validate --config /etc/caddy/Caddyfile   # antes do reload
+#   sudo systemctl reload caddy
+#
+# A ordem importa: `validate` primeiro, pelo mesmo motivo da validacao a seco
+# do M19 — erro de sintaxe descoberto com o servico fora do ar e caro; o mesmo
+# erro descoberto por um comando de dois segundos, nao e.
+#
+# Depois de recarregar, prove os DOIS nomes, e o antigo primeiro:
+#   curl -sI https://34-123-115-137.sslip.io/health | head -1
+#   curl -sI https://revvisa.34-123-115-137.sslip.io/health | head -1
+#
+# Volta atras:
+#   sudo cp /etc/caddy/Caddyfile.bak-<data> /etc/caddy/Caddyfile
+#   sudo systemctl reload caddy
+#
+# O que este arquivo NAO faz, declarado em vez de omitido
+# -------------------------------------------------------
+# - nao configura HSTS: quem emite `Strict-Transport-Security` e a aplicacao
+#   (`app/core/cabecalhos.py`), e so quando a requisicao chega por HTTPS;
+# - nao serve arquivo estatico: `/static/*` sai do proprio FastAPI, entao o
+#   sha256 do `app.js` SERVIDO prova a versao da aplicacao, e nao a do proxy —
+#   e e por isso que aquela conferencia de deploy significa algo;
+# - nao tem rate limit proprio: o do login vive na aplicacao (S.3) e depende
+#   dos `--proxy-headers` do uvicorn para ver o IP certo.
