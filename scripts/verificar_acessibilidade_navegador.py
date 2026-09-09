@@ -1312,7 +1312,49 @@ def main(argv=None) -> int:
             return relatorio(nav)
 
         # --- Tela de upload -----------------------------------------------
+        # NAVEGAR ATE ELA e o passo que faltava, e a falta custou uma medicao
+        # inteira em silencio (2026-09-08).
+        #
+        # Ate o redesenho do frontend, o login caia direto na tela de envio, e
+        # medir "logo apos entrar" era medir o upload. O redesenho poe uma
+        # **Visao geral** no lugar, e esta secao continuou medindo o que estava
+        # na frente: 11 controles, reflow e zoom da Visao geral, tudo rotulado
+        # `[upload]` e tudo VERDE. A tela de envio — a que tem as abas de tipo
+        # de material, o campo de arquivo, as caixas de escopo e o seletor de
+        # projeto — nao foi medida em nenhum dos quatro criterios.
+        #
+        # E a mesma familia do §5b em 2026-09-07 (medir uma aba escondida da
+        # `getBoundingClientRect()` zerada e passar) e do fixture de nome curto
+        # em 2026-08-05: a medicao existia e nao alcancava o caso que importava.
+        #
+        # A trava contra a repeticao NAO e navegar: e EXIGIR a prova de que
+        # chegou. As duas asercoes abaixo falham alto se o roteiro da tela
+        # mudar de novo, em vez de deixar a secao medir a tela da vez.
         secao("5. Tela de upload (pos-login) — teclado, reflow e zoom")
+        nav.devolver_teclado_a_pagina()
+        nav.avaliar("document.getElementById('nav-nova').click()")
+        na_tela = False
+        limite = time.monotonic() + 10
+        while time.monotonic() < limite:
+            nav.drenar()
+            if nav.avaliar("!document.getElementById('tela-upload').hidden") is True:
+                na_tela = True
+                break
+            time.sleep(0.3)
+        if not checar(na_tela,
+                      "[upload] a tela de envio abre pelo menu (o login cai na "
+                      "Visao geral desde o redesenho)",
+                      "sem isto a secao mede a tela que estiver na frente e "
+                      "chama de upload — foi o que aconteceu em 2026-09-08"):
+            return relatorio(nav)
+        abas = nav.avaliar(
+            "document.querySelectorAll('#abas-entrada button[role=tab]').length"
+        )
+        checar(isinstance(abas, int) and abas >= 2,
+               f"[upload] as abas de tipo de material estao desenhadas ({abas}) "
+               "— medir uma tela vazia nao mede nada",
+               f"abas encontradas: {abas!r}")
+
         nav.avaliar(MEDIDOR)
         medir_teclado(nav, "upload")
         medir_reflow(nav, "upload")
