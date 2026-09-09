@@ -1,0 +1,640 @@
+<meta charset="utf-8">
+<title>Revvisa — tutorial do revisor, do acesso à entrega</title>
+
+<!--
+  FONTE DO PDF. Editou o texto? Edite este arquivo e rode `gerar-pdf.bat`.
+  O Edge headless imprime exatamente o que a folha `@media print` manda, então
+  a página e o PDF não divergem — mesma disciplina do RESUMO-E-CUSTOS.
+
+  Este documento ensina O CAMINHO (onde clicar, o que esperar). Quem ensina o
+  JULGAMENTO (o que aceitar, o que rejeitar, por quê) é o GUIA-DO-REVISOR.md,
+  e os dois se apontam de propósito: duplicar a regra faria as duas versões
+  divergirem no dia em que uma mudasse.
+-->
+
+<style>
+  :root {
+    --paper:   #f6f7f9;
+    --surface: #ffffff;
+    --text:    #16202e;
+    --muted:   #5a6a80;
+    --rule:    #d9dee7;
+    --ink:     #181818;
+    --marca:   #7a5200;
+    --marca-bg:#fdf1cc;
+    --gold:    #b45309;
+    --gold-bg: #fdf6ec;
+    --green:   #047857;
+    --green-bg:#eefaf4;
+    --red:     #a32020;
+    --red-bg:  #fbe6e6;
+    --shadow:  0 1px 2px rgba(24,24,24,.06), 0 8px 24px rgba(24,24,24,.05);
+    --body: "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+    --mono: ui-monospace, "Cascadia Mono", Consolas, "DejaVu Sans Mono", monospace;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--paper); color: var(--text);
+    font-family: var(--body); font-size: 16px; line-height: 1.62;
+  }
+  .folha { max-width: 47rem; margin: 0 auto; padding: 3rem 1.5rem 5rem; }
+
+  header.capa { border-bottom: 3px solid var(--ink); padding-bottom: 1.4rem; margin-bottom: 2rem; }
+  .selo {
+    display: inline-block; margin: 0 0 .8rem; padding: .2rem .6rem;
+    background: var(--marca-bg); color: var(--marca); border-radius: 999px;
+    font-size: .72rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase;
+  }
+  h1 { margin: 0; font-size: 2.1rem; line-height: 1.15; letter-spacing: -.02em; }
+  .sub { margin: .7rem 0 0; color: var(--muted); font-size: 1.02rem; }
+
+  h2 {
+    margin: 2.6rem 0 .8rem; padding-top: 1.1rem; border-top: 1px solid var(--rule);
+    font-size: 1.28rem; letter-spacing: -.01em;
+  }
+  h3 { margin: 1.6rem 0 .5rem; font-size: 1.02rem; }
+  p { margin: .7rem 0; }
+  ul, ol { margin: .7rem 0; padding-left: 1.3rem; }
+  li { margin: .35rem 0; }
+  strong { font-weight: 650; }
+  code {
+    font-family: var(--mono); font-size: .89em;
+    background: var(--surface); border: 1px solid var(--rule);
+    border-radius: 4px; padding: .05em .35em;
+  }
+
+  .passo {
+    background: var(--surface); border: 1px solid var(--rule); border-radius: 10px;
+    padding: 1rem 1.2rem; margin: 1rem 0; box-shadow: var(--shadow);
+  }
+  .passo > :first-child { margin-top: 0; }
+  .passo > :last-child { margin-bottom: 0; }
+  .passo h3 { margin-top: 0; }
+
+  .aviso {
+    border-left: 4px solid var(--gold); background: var(--gold-bg);
+    padding: .8rem 1rem; margin: 1rem 0; border-radius: 0 8px 8px 0;
+  }
+  .aviso.bom { border-left-color: var(--green); background: var(--green-bg); }
+  .aviso.ruim { border-left-color: var(--red); background: var(--red-bg); }
+  .aviso p { margin: .35rem 0; }
+  .aviso .rotulo {
+    display: block; font-size: .74rem; font-weight: 700;
+    letter-spacing: .07em; text-transform: uppercase; color: var(--gold);
+    margin-bottom: .25rem;
+  }
+  .aviso.bom .rotulo { color: var(--green); }
+  .aviso.ruim .rotulo { color: var(--red); }
+
+  table { width: 100%; border-collapse: collapse; margin: 1rem 0; font-size: .95rem; }
+  th, td { text-align: left; padding: .5rem .6rem; border-bottom: 1px solid var(--rule); vertical-align: top; }
+  th { font-size: .78rem; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+
+  .tela {
+    display: inline-block; padding: .08em .45em; border-radius: 5px;
+    background: var(--ink); color: #fff; font-size: .84em; font-weight: 600;
+  }
+  .botao {
+    display: inline-block; padding: .08em .45em; border-radius: 5px;
+    border: 1px solid var(--rule); background: var(--surface);
+    font-size: .87em; font-weight: 600;
+  }
+  .sumario { background: var(--surface); border: 1px solid var(--rule); border-radius: 10px; padding: 1rem 1.4rem; }
+  .sumario ol { margin: .4rem 0; }
+  footer { margin-top: 3rem; padding-top: 1rem; border-top: 1px solid var(--rule); color: var(--muted); font-size: .88rem; }
+
+  @media print {
+    :root {
+      --paper: #fff; --surface: #fff; --text: #10161f; --muted: #4b5768;
+      --rule: #c8cfda; --marca-bg: #fff; --gold-bg: #fff; --green-bg: #fff;
+      --red-bg: #fff; --shadow: none;
+    }
+    body { font-size: 10.5pt; line-height: 1.5; background: #fff; }
+    .folha { max-width: none; padding: 0; }
+    h1 { font-size: 23pt; }
+    h2 { font-size: 13.5pt; page-break-after: avoid; }
+    h3 { page-break-after: avoid; }
+    .passo, .aviso, table, .sumario { page-break-inside: avoid; }
+    .passo { box-shadow: none; }
+    thead { display: table-header-group; }
+    tr { page-break-inside: avoid; }
+    a { text-decoration: none; color: inherit; }
+  }
+</style>
+
+<div class="folha">
+
+<header class="capa">
+  <p class="selo">Revvisa · Revvo</p>
+  <h1>Tutorial do revisor</h1>
+  <p class="sub">
+    Do primeiro acesso até o arquivo corrigido na sua mão. Escrito para quem
+    nunca usou o sistema: cada passo diz onde clicar, o que vai aparecer e o
+    que fazer se não aparecer.
+  </p>
+</header>
+
+<div class="sumario">
+  <strong>O caminho inteiro, em oito passos</strong>
+  <ol>
+    <li>Entrar no sistema</li>
+    <li>Entender a tela inicial</li>
+    <li>Enviar o material para revisão</li>
+    <li>Acompanhar o processamento</li>
+    <li>Triar os apontamentos (é aqui que está o trabalho)</li>
+    <li>Gerar o arquivo corrigido</li>
+    <li>Baixar o que foi produzido</li>
+    <li>Encerrar — e o que fazer com o que sobrou</li>
+  </ol>
+</div>
+
+<div class="aviso">
+  <span class="rotulo">Antes de começar</span>
+  <p>
+    Este tutorial ensina <strong>o caminho</strong>. O que <strong>decidir</strong>
+    em cada apontamento — o que aceitar, o que rejeitar e por quê — está no
+    <strong>Guia do revisor</strong>, um documento separado. Os dois se
+    completam: leia este uma vez para aprender a mexer, e volte ao Guia sempre
+    que ficar em dúvida sobre uma decisão.
+  </p>
+</div>
+
+<h2>1. Entrar no sistema</h2>
+
+<div class="passo">
+  <h3>1.1 Abra o endereço</h3>
+  <p>
+    No navegador (Chrome, Edge ou Firefox), abra o endereço do Revvisa que a
+    Revvo passou para você. Guarde-o nos favoritos: você vai voltar todo dia.
+  </p>
+  <p>
+    Vai aparecer a tela de entrada, com a marca <strong>Revvisa</strong>, um
+    campo de <strong>E-mail</strong> e um de <strong>Senha</strong>.
+  </p>
+</div>
+
+<div class="passo">
+  <h3>1.2 Entre com a sua conta</h3>
+  <p>
+    Digite o seu e-mail da Revvo e a senha que você recebeu. Clique em
+    <span class="botao">Entrar</span>.
+  </p>
+  <p>
+    Se aparecer <em>“E-mail ou senha incorretos”</em>, confira se não há espaço
+    sobrando no fim do e-mail. Se aparecer <em>“Muitas tentativas”</em>, espere
+    alguns minutos: é uma proteção contra quem fica tentando adivinhar senha.
+  </p>
+</div>
+
+<div class="aviso ruim">
+  <span class="rotulo">Não existe “esqueci minha senha”</span>
+  <p>
+    O sistema <strong>não envia e-mail</strong>, então não há link de
+    recuperação. Se você esquecer a senha, quem administra o Revvisa precisa
+    redefini-la para você. Peça a ele.
+  </p>
+  <p>
+    Assim que entrar pela primeira vez, <strong>troque a senha</strong>: clique
+    no círculo com as suas iniciais, no canto superior direito, e escolha
+    <span class="botao">Minha senha</span>.
+  </p>
+</div>
+
+<div class="passo">
+  <h3>1.3 Opcional: tema claro ou escuro</h3>
+  <p>
+    No canto superior direito há um ícone de sol. Ele abre três opções:
+    <strong>Claro</strong>, <strong>Escuro</strong> e <strong>Sistema</strong>
+    (que acompanha o tema do seu computador). A escolha vale só neste
+    navegador e não muda nada do funcionamento.
+  </p>
+</div>
+
+<h2>2. Entender a tela inicial</h2>
+
+<p>
+  Depois de entrar, você cai na <span class="tela">Visão geral</span>. À
+  esquerda fica o menu, que é o mesmo em todas as telas:
+</p>
+
+<table>
+  <thead>
+    <tr><th>Item do menu</th><th>Para que serve</th></tr>
+  </thead>
+  <tbody>
+    <tr><td><strong>Visão geral</strong></td><td>O resumo do dia: o que espera decisão sua, o que está processando, o que falhou.</td></tr>
+    <tr><td><strong>Nova revisão</strong></td><td>Enviar um material novo. É por onde tudo começa.</td></tr>
+    <tr><td><strong>Processando</strong></td><td>As revisões que a IA ainda está analisando.</td></tr>
+    <tr><td><strong>Revisar</strong></td><td>As revisões prontas, esperando a sua triagem. <strong>É aqui que está o trabalho.</strong></td></tr>
+    <tr><td><strong>Entregas</strong></td><td>Os arquivos produzidos: pacote corrigido e relatórios.</td></tr>
+  </tbody>
+</table>
+
+<p>
+  Se você administra o sistema, aparece também <strong>Gestão</strong>. Se não
+  aparece, é porque a sua conta não administra — e está certo assim.
+</p>
+
+<p>
+  Os números amarelos ao lado de <strong>Processando</strong> e
+  <strong>Revisar</strong> mostram quanto há esperando você. Quando somem, não
+  há nada pendente.
+</p>
+
+<h2>3. Enviar o material para revisão</h2>
+
+<p>Clique em <strong>Nova revisão</strong>. A tela tem duas colunas: à esquerda o material, à direita o escopo e o custo.</p>
+
+<div class="passo">
+  <h3>3.1 Escolha o cliente e o projeto</h3>
+  <p>
+    São dois campos, nesta ordem. Escolha o <strong>Cliente</strong> primeiro;
+    o campo <strong>Projeto</strong> passa a mostrar só os projetos daquele
+    cliente aos quais você tem acesso.
+  </p>
+  <p>
+    Se o campo de projeto disser <em>“Nenhum projeto seu neste cliente”</em>,
+    clique em <span class="botao">Não está na lista? Criar projeto</span>,
+    logo abaixo. Você pode criar o projeto num cliente que já existe ou criar
+    um cliente novo. Quem cria fica com acesso automático.
+  </p>
+</div>
+
+<div class="passo">
+  <h3>3.2 Opcional: confira as regras deste projeto</h3>
+  <p>
+    Com o projeto escolhido, aparece o bloco
+    <strong>“Regras deste projeto”</strong>. Clique em
+    <span class="botao">Ver e editar</span> para ver quais regras de escrita
+    valem ali — as do projeto, as do cliente e os padrões da casa.
+  </p>
+  <p>
+    Você pode <strong>acrescentar uma regra do projeto</strong> (por exemplo:
+    o termo <code>a nível de</code> deve virar <code>em nível de</code>) e
+    desativar as que você mesmo criou. As regras do cliente e os padrões da
+    casa aparecem só para leitura — elas são mantidas por quem administra.
+  </p>
+  <div class="aviso">
+    <span class="rotulo">Vale a partir da próxima</span>
+    <p>
+      Uma regra criada agora entra na <strong>próxima</strong> revisão deste
+      projeto. Ela não muda uma revisão que já rodou.
+    </p>
+  </div>
+</div>
+
+<div class="passo">
+  <h3>3.3 Diga que tipo de material é</h3>
+  <p>São três opções, e a diferença é <strong>o que você recebe de volta</strong>:</p>
+  <table>
+    <thead><tr><th>Tipo</th><th>Formatos</th><th>Você recebe</th></tr></thead>
+    <tbody>
+      <tr><td><strong>Roteiro</strong></td><td>.pptx, .docx, .srt</td><td>Relatório <strong>e</strong> o arquivo corrigido para baixar.</td></tr>
+      <tr><td><strong>Curso publicado</strong></td><td>.zip de web, ou endereço</td><td><strong>Só o relatório.</strong> Nesta fase não há arquivo corrigido.</td></tr>
+      <tr><td><strong>Pacote SCORM</strong></td><td>.zip com <code>imsmanifest.xml</code></td><td>Relatório <strong>e</strong> o pacote corrigido, pronto para o LMS.</td></tr>
+    </tbody>
+  </table>
+  <p>A frase logo abaixo das abas repete isso, para você conferir antes de enviar.</p>
+</div>
+
+<div class="passo">
+  <h3>3.4 Escolha o arquivo</h3>
+  <p>
+    Arraste o arquivo para a área tracejada, ou clique nela para procurar no
+    computador. O limite é <strong>1 GB</strong>.
+  </p>
+  <p>
+    Se o arquivo não for do tipo escolhido, o sistema recusa na hora e explica.
+    Nesse caso, troque a aba acima ou escolha outro arquivo.
+  </p>
+</div>
+
+<div class="passo">
+  <h3>3.5 Escolha o que revisar (coluna da direita)</h3>
+  <table>
+    <thead><tr><th>Opção</th><th>O que faz</th><th>Custo</th></tr></thead>
+    <tbody>
+      <tr>
+        <td><strong>Texto</strong><br><em>já vem marcado</em></td>
+        <td>Ortografia, gramática, terminologia e as regras do cliente. É a única que gera ajustes aplicáveis no arquivo.</td>
+        <td>O normal</td>
+      </tr>
+      <tr>
+        <td><strong>Telas</strong></td>
+        <td>Analisa a imagem de cada tela: texto cortado, elemento sobreposto, desalinhamento.</td>
+        <td>Maior</td>
+      </tr>
+      <tr>
+        <td><strong>Parecer andragógico</strong></td>
+        <td>Avalia o material como um todo em 13 critérios de educação de adultos. Não gera ajustes: gera uma avaliação.</td>
+        <td>Maior</td>
+      </tr>
+    </tbody>
+  </table>
+  <p>
+    Se <strong>Telas</strong> aparecer desabilitada, o sistema está dizendo que
+    aquele formato não tem tela para analisar — e explica o motivo logo abaixo.
+    Não é defeito.
+  </p>
+  <div class="aviso">
+    <span class="rotulo">Sem “Texto”, não há arquivo corrigido</span>
+    <p>
+      Se você desmarcar <strong>Texto</strong>, o resultado será só um
+      relatório: não haverá ajuste para gravar no arquivo. A tela avisa isso
+      antes de enviar.
+    </p>
+  </div>
+</div>
+
+<div class="passo">
+  <h3>3.6 Envie</h3>
+  <p>
+    Clique em <span class="botao">Iniciar revisão</span>. Aparece uma barra de
+    <strong>envio do arquivo</strong> — isso é a transferência para o servidor,
+    não a revisão. Terminada a transferência, o sistema leva você sozinho para
+    a tela de acompanhamento.
+  </p>
+</div>
+
+<h2>4. Acompanhar o processamento</h2>
+
+<p>
+  A tela <span class="tela">Processando</span> mostra em que etapa a revisão
+  está: na fila, extraindo textos, revisando com IA, finalizando, concluído.
+  Ela se atualiza sozinha.
+</p>
+
+<div class="aviso bom">
+  <span class="rotulo">Pode fechar a página</span>
+  <p>
+    O processamento roda no servidor, não no seu computador. Você pode fechar
+    o navegador e desligar a máquina: quando voltar, a revisão estará em
+    <strong>Revisar</strong>. Uma revisão grande leva dezenas de minutos.
+  </p>
+</div>
+
+<p>Duas mensagens que podem aparecer:</p>
+
+<ul>
+  <li>
+    <strong>“Possivelmente travada”</strong>, em amarelo — o sistema não vê
+    sinal de avanço há alguns minutos. É um aviso, não um erro: ela pode voltar
+    a andar sozinha. Se persistir por muito tempo, avise quem administra.
+  </li>
+  <li>
+    <strong>Uma mensagem em vermelho</strong> — a revisão falhou, e o texto diz
+    o motivo. Os motivos mais comuns são de configuração, não do seu material.
+    Avise quem administra e mostre a mensagem.
+  </li>
+</ul>
+
+<p>
+  Se precisar interromper, use <span class="botao">Cancelar revisão</span>. O
+  pedido vai ao servidor e o processamento para no próximo ponto seguro — por
+  isso a tela mostra primeiro “cancelamento pedido” e só depois a confirmação.
+  O que já foi gasto com a IA não volta.
+</p>
+
+<h2>5. Triar os apontamentos</h2>
+
+<p>
+  Quando a revisão termina, você cai na tela de triagem. É o coração do
+  trabalho. Ela tem, de cima para baixo:
+</p>
+
+<div class="passo">
+  <h3>5.1 A faixa de cobertura — leia antes de tudo</h3>
+  <p>
+    Logo abaixo do nome do arquivo há três blocos: <strong>Texto</strong>,
+    <strong>Visual</strong> e <strong>Parecer</strong>. Cada um diz se aquela
+    dimensão foi analisada, não foi, ou não estava disponível.
+  </p>
+  <div class="aviso ruim">
+    <span class="rotulo">O erro mais caro que este sistema pode induzir</span>
+    <p>
+      <strong>Não achar problema não é o mesmo que não haver problema.</strong>
+      Se a faixa disser que o visual não foi analisado, ela está dizendo que
+      ninguém olhou — e não que está tudo certo. Leia essa faixa antes de
+      concluir qualquer coisa sobre o material.
+    </p>
+  </div>
+</div>
+
+<div class="passo">
+  <h3>5.2 As abas e os filtros</h3>
+  <p>
+    As abas separam os apontamentos por <strong>tipo de decisão</strong>
+    (ortografia e gramática, qualidade do texto, interface, visual). O número
+    em cada aba é <strong>quanto falta decidir</strong>, não o total.
+  </p>
+  <p>
+    Abaixo há filtros por severidade, categoria, status e destino, e a caixa
+    <strong>“Agrupar repetições”</strong>, que já vem marcada. Com ela ligada,
+    o mesmo erro repetido em vinte telas vira <strong>uma linha só</strong>, e
+    uma decisão sua vale para as vinte. Mantenha ligada: foi ela que reduziu
+    228 linhas a 109 numa revisão real.
+  </p>
+</div>
+
+<div class="passo">
+  <h3>5.3 Como ler um apontamento</h3>
+  <p>Cada apontamento é um cartão. De cima para baixo:</p>
+  <ul>
+    <li><strong>Severidade</strong> (Alta, Média, Baixa) e <strong>onde está</strong> (o slide ou a página).</li>
+    <li><strong>Quantas vezes se repete</strong>, quando agrupado — por exemplo <code>12×</code>.</li>
+    <li><strong>“2 passadas”</strong> ou <strong>“1 de 2 passadas”</strong>: o sistema lê o material duas vezes. Achado pelas duas é mais confiável que achado por uma.</li>
+    <li><strong>O trecho original riscado</strong> e, ao lado, <strong>a sugestão em verde</strong>.</li>
+    <li><strong>A justificativa</strong>: por que aquilo é um problema.</li>
+    <li>
+      <strong>A etiqueta de destino</strong> — a linha mais importante do cartão:
+      <ul>
+        <li><em>“Se aceito, entra no arquivo quando você gerar o pacote”</em> — este vira correção de verdade.</li>
+        <li><em>“Correção manual: não é escrito no arquivo”</em> — aceitar registra a sua concordância, mas o texto <strong>não</strong> será gravado. Você precisa corrigir à mão depois, ou editar a sugestão.</li>
+      </ul>
+    </li>
+  </ul>
+</div>
+
+<div class="passo">
+  <h3>5.4 O fluxo recomendado</h3>
+  <ol>
+    <li>Clique em <strong>“Selecionar visíveis”</strong> — tudo fica marcado.</li>
+    <li><strong>Leia a lista inteira.</strong> O que você não concorda, <strong>desmarque</strong>.</li>
+    <li>Clique em <span class="botao">Aceitar selecionados</span>.</li>
+  </ol>
+  <div class="aviso">
+    <span class="rotulo">Por que ler antes</span>
+    <p>
+      O sistema aceita tudo que estiver marcado, inclusive correções erradas da
+      IA. A leitura é a sua parte do trabalho e não tem substituto. Em caso de
+      dúvida sobre um item específico, consulte o Guia do revisor.
+    </p>
+  </div>
+  <p>Você também pode decidir um a um, com os botões de cada cartão:</p>
+  <ul>
+    <li><span class="botao">Aceitar</span> — concorda com a sugestão.</li>
+    <li><span class="botao">Rejeitar</span> — discorda; nada acontece com o trecho.</li>
+    <li><span class="botao">Editar</span> — abre uma caixa para você <strong>escrever o texto que quer</strong>. Ao salvar, o apontamento já fica aceito com o seu texto, e o seu texto entra no arquivo.</li>
+  </ul>
+  <p>
+    Decidiu errado? O botão vira <span class="botao">Desfazer</span> e volta o
+    apontamento para pendente.
+  </p>
+</div>
+
+<div class="passo">
+  <h3>5.5 Ver a tela do apontamento</h3>
+  <p>
+    Quando o material traz imagens das telas, aparece o link
+    <strong>“Ver a tela”</strong>. Ele abre a captura daquela tela com todos os
+    apontamentos dela ao lado, e você pode aceitar ou rejeitar ali mesmo, sem
+    perder o lugar na lista. Feche com <strong>Esc</strong> ou no botão Fechar.
+  </p>
+  <p>
+    Se a imagem não abrir e aparecer um aviso de retenção, é porque o material
+    original já passou do prazo. O apontamento continua válido.
+  </p>
+</div>
+
+<div class="passo">
+  <h3>5.6 Modo fila — para listas longas</h3>
+  <p>
+    O botão <span class="botao">Modo fila</span>, no alto da tela, mostra
+    <strong>um apontamento por vez</strong>, grande, com o trecho em volta para
+    dar contexto. Dá para decidir sem tirar a mão do teclado:
+  </p>
+  <table>
+    <thead><tr><th>Tecla</th><th>O que faz</th></tr></thead>
+    <tbody>
+      <tr><td><code>A</code></td><td>Aceitar</td></tr>
+      <tr><td><code>R</code></td><td>Rejeitar</td></tr>
+      <tr><td><code>E</code></td><td>Editar o texto</td></tr>
+      <tr><td><code>→</code> e <code>←</code></td><td>Próximo e anterior</td></tr>
+      <tr><td><code>Esc</code></td><td>Sair do modo fila e voltar à lista</td></tr>
+    </tbody>
+  </table>
+  <p>É opcional. Use quando a lista for longa; a lista comum continua disponível.</p>
+</div>
+
+<h2>6. Gerar o arquivo corrigido</h2>
+
+<p>
+  À direita da triagem fica o painel <strong>Decisão e entrega</strong>, com
+  cinco números que se atualizam enquanto você decide:
+</p>
+
+<table>
+  <thead><tr><th>Número</th><th>Significa</th></tr></thead>
+  <tbody>
+    <tr><td><strong>Aceitos</strong></td><td>Tudo que você aceitou.</td></tr>
+    <tr><td><strong>Entram no arquivo</strong></td><td>Quantos, dos aceitos, o sistema sabe gravar. <strong>É este que importa.</strong></td></tr>
+    <tr><td><strong>Correção manual</strong></td><td>Aceitos que não serão gravados. Ficam listados com o motivo.</td></tr>
+    <tr><td><strong>Pendentes</strong></td><td>Ainda esperando decisão sua.</td></tr>
+    <tr><td><strong>Rejeitados</strong></td><td>Os que você recusou.</td></tr>
+  </tbody>
+</table>
+
+<div class="aviso">
+  <span class="rotulo">Aceitar e gravar são duas coisas</span>
+  <p>
+    Aceitar é <strong>registrar a sua decisão</strong>. O arquivo só muda
+    quando você clica em gerar o pacote — e só com os ajustes elegíveis. Por
+    isso “Aceitos” e “Entram no arquivo” costumam ser números diferentes, e
+    isso é normal.
+  </p>
+</div>
+
+<div class="passo">
+  <h3>6.1 Gere</h3>
+  <p>
+    Clique em <span class="botao">Gerar pacote com N ajustes</span>. O sistema
+    pede confirmação e mostra exatamente quantos serão escritos. Confirme.
+  </p>
+  <p>
+    A geração leva de segundos a alguns minutos. Ao terminar, aparece o resumo
+    — quantos foram aplicados, em quantos arquivos e o tamanho — e o botão
+    <span class="botao">Baixar pacote revisado</span>.
+  </p>
+</div>
+
+<div class="passo">
+  <h3>6.2 Leia os “não aplicados”</h3>
+  <p>
+    Se algum ajuste foi recusado na hora de gravar, ele aparece agrupado por
+    motivo. Vale ler: essa lista é o que <strong>você ainda precisa corrigir à
+    mão</strong> no material. Os motivos mais comuns:
+  </p>
+  <ul>
+    <li><strong>Dois ajustes no mesmo trecho</strong> — escolha um e rejeite o outro.</li>
+    <li><strong>O texto mudou desde a análise</strong> — o material foi editado depois; gere uma revisão nova.</li>
+    <li><strong>Ajuste de redação</strong> — precisa da sua escrita; use <strong>Editar</strong> e gere de novo.</li>
+  </ul>
+</div>
+
+<h2>7. Baixar o que foi produzido</h2>
+
+<p>Há dois arquivos, e eles servem a coisas diferentes:</p>
+
+<table>
+  <thead><tr><th>Arquivo</th><th>Para quê</th><th>Onde</th></tr></thead>
+  <tbody>
+    <tr>
+      <td><strong>Pacote revisado</strong></td>
+      <td>O material com as correções já gravadas. É o que você entrega.</td>
+      <td>Botão na triagem, ou em <strong>Entregas</strong>.</td>
+    </tr>
+    <tr>
+      <td><strong>Relatório (Excel)</strong></td>
+      <td>Todos os apontamentos com trecho, sugestão, justificativa e a sua decisão. Serve para prestar contas e para a correção manual.</td>
+      <td><span class="botao">Exportar relatório</span>, na triagem.</td>
+    </tr>
+  </tbody>
+</table>
+
+<p>
+  A tela <span class="tela">Entregas</span> reúne isso por revisão, com data,
+  custo estimado e o prazo de validade. Se o pacote ainda não foi gerado, ela
+  diz e leva você de volta à triagem.
+</p>
+
+<h2>8. Encerrar — e os prazos</h2>
+
+<div class="aviso ruim">
+  <span class="rotulo">Prazo de 24 horas</span>
+  <p>
+    O material enviado e os arquivos gerados são apagados <strong>24 horas</strong>
+    depois. Isso é proteção de dados do cliente, não falha.
+  </p>
+  <p>
+    <strong>Baixe o pacote e o relatório no mesmo dia.</strong> Passado o prazo,
+    a revisão continua na lista mas os arquivos não existem mais, e será preciso
+    enviar o material de novo — e pagar a análise de novo.
+  </p>
+</div>
+
+<p>
+  Cada linha das listas mostra até quando dá para reabrir. Sair do sistema não
+  descarta nada: a triagem que você já fez volta como estava.
+</p>
+
+<h3>Se algo parecer errado</h3>
+<ul>
+  <li><strong>Um botão não responde</strong> — atualize a página com <code>F5</code>. Se persistir, avise quem administra.</li>
+  <li><strong>“Sua sessão expirou”</strong> — normal depois de horas parado. Entre de novo; o sistema devolve você ao ponto em que estava.</li>
+  <li><strong>A revisão falhou</strong> — copie a mensagem em vermelho e mande para quem administra. Ela nomeia a causa.</li>
+  <li><strong>Um apontamento sugere algo errado</strong> — rejeite. É informação útil: anote e avise, porque isso ajuda a calibrar o sistema.</li>
+</ul>
+
+<footer>
+  <p>
+    <strong>Revvisa</strong> — tutorial do revisor. Este documento cobre o
+    caminho pelas telas. Para as decisões de triagem, consulte o
+    <strong>Guia do revisor</strong>.
+  </p>
+  <p>
+    Arquivo-fonte: <code>docs/produto/TUTORIAL-DO-REVISOR.html</code>. Para
+    gerar o PDF de novo depois de editar, rode <code>gerar-pdf.bat</code>.
+  </p>
+</footer>
+
+</div>
