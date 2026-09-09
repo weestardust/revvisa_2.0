@@ -82,6 +82,18 @@ PRECOS = {
     "modelo-barato": {"entrada": 1, "saida": 2},
 }
 
+# Os DOIS modelos claude, com os precos publicados (por milhao de tokens).
+# Diferente da `PRECOS` acima, aqui os valores sao os REAIS, porque a §9
+# compara qual deles e o mais caro — e a comparacao tem de refletir a tabela
+# que a operacao usa. Fica FIXA no teste, nunca herdada do `.env`: ver o
+# comentario no topo da §9.
+PRECOS_CLAUDE = {
+    "claude-sonnet-5": {"entrada": 3, "saida": 15,
+                        "cache_leitura": 0.3, "cache_escrita": 3.75},
+    "claude-opus-5": {"entrada": 5, "saida": 25,
+                      "cache_leitura": 0.5, "cache_escrita": 6.25},
+}
+
 AGORA = datetime(2026, 7, 29, 12, 0, tzinfo=timezone.utc)
 
 
@@ -876,6 +888,37 @@ def teste_provedor_unico() -> None:
     from app.db.models import ConfiguracaoIA
     from app.services import ia as svc_ia
 
+    # A TABELA DE PRECOS E FIXADA AQUI, e isto e o conserto de um defeito
+    # real desta secao (2026-09-09)
+    # ----------------------------------------------------------------------
+    # A primeira versao chamava `custos.tabela_precos()` direto, que le
+    # `IA_PRECOS_USD` do ambiente. Na maquina de quem programa a variavel
+    # existe (vem do `.env`) e o teste passava; **na CI ela nao existe em
+    # lugar nenhum** — zero ocorrencias no `verificacao.yml`, e nao ha `.env`
+    # —, entao a tabela vinha vazia, `candidatos` ficava com zero itens e a
+    # asercao falhava.
+    #
+    # Custo do descuido: a CI ficou VERMELHA em `master` por quatro pushes,
+    # incluindo o commit que foi para producao. E o vermelho nao e o custo —
+    # o custo e o que ele esconde: este e o **23o de 52 passos**, e os **29
+    # seguintes nao rodaram**, entre eles `testar_admin`, `testar_falhas`, o
+    # `testar_e2e` (o caminho inteiro com duble de IA) e o piso de cobertura.
+    # E a licao do CI-1 (2026-08-05) e da vermelha de seis pushes (12/08),
+    # acontecendo pela terceira vez.
+    #
+    # E a familia e a mesma das duas anteriores: **teste que afirma o estado
+    # do ambiente de quem roda**. O `testar_parecer` ficou vermelho no dia em
+    # que o responsavel ligou o parecer; o `testar_experimento_lote` resolveu
+    # exatamente isto em 15/08, fixando a tabela no topo do script. O helper
+    # `com_precos()` existe neste arquivo desde sempre e todas as outras
+    # secoes o usam — esta simplesmente nao usava.
+    #
+    # Fixar a tabela NAO relaxa a asercao: ela continua DERIVANDO qual e o
+    # modelo mais caro em vez de chumbar o nome, entao segue pegando o dia em
+    # que `MODELOS_PADRAO["anthropic"]` deixar de ser ele — que e o risco de
+    # 1,667x em silencio que ela existe para vigiar.
+    precos_antes = com_precos(PRECOS_CLAUDE)
+
     guardados = {
         v: os.environ.get(v)
         for v in ("IA_TEXTO_PROVEDOR", "IA_VISUAL_PROVEDOR", "IA_GUIA_PROVEDOR",
@@ -1020,6 +1063,26 @@ def teste_provedor_unico() -> None:
         # caro da tabela de precos. Assim ela continua verdadeira se o padrao
         # mudar ou se a tabela mudar — e fica vermelha no dia em que a
         # afirmacao deixar de valer, que e quando alguem precisa reler isto.
+        def mais_caro_de(tabela: dict) -> str:
+            """O modelo claude de saida mais caro da tabela dada."""
+            claudes = {m: p for m, p in tabela.items() if m.startswith("claude-")}
+            return max(claudes, key=lambda m: claudes[m]["saida"], default="")
+
+        # A DERIVACAO se autotesta, com uma tabela INVERTIDA
+        # ---------------------------------------------------
+        # Uma mutacao de 2026-09-09 chumbou `mais_caro = "claude-opus-5"` e
+        # passou VERDE: hoje o valor derivado e o mesmo, entao a asercao
+        # principal nao distingue "derivou" de "adivinhou". A diferenca so
+        # aparece no dia em que a tabela mudar — que e exatamente o dia em que
+        # ela precisa funcionar. Com a tabela invertida, quem chuta um nome
+        # fica vermelho aqui.
+        invertida = {"claude-sonnet-5": {"entrada": 9, "saida": 99},
+                     "claude-opus-5": {"entrada": 1, "saida": 2}}
+        checar(mais_caro_de(invertida) == "claude-sonnet-5",
+               "a regra do 'mais caro' segue a TABELA e nao um nome chumbado "
+               "(conferido com os precos invertidos)",
+               f"com a tabela invertida deu {mais_caro_de(invertida)!r}")
+
         precos = custos.tabela_precos()
         padrao_anthropic = svc_ia.MODELOS_PADRAO.get("anthropic", "")
         candidatos = {m: p for m, p in precos.items() if m.startswith("claude-")}
@@ -1027,7 +1090,7 @@ def teste_provedor_unico() -> None:
                   f"ha {len(candidatos)} modelos claude com preco, entao da "
                   "para dizer qual e o mais caro",
                   "com um modelo so a comparacao nao significa nada"):
-            mais_caro = max(candidatos, key=lambda m: candidatos[m]["saida"])
+            mais_caro = mais_caro_de(precos)
             checar(padrao_anthropic == mais_caro,
                    f"o padrao do provedor anthropic ({padrao_anthropic}) e o "
                    f"modelo MAIS CARO com preco configurado — quem escolhe o "
@@ -1066,6 +1129,7 @@ def teste_provedor_unico() -> None:
         finally:
             app.dependency_overrides.clear()
     finally:
+        restaurar("IA_PRECOS_USD", precos_antes)
         for v, antigo in guardados.items():
             if antigo is None:
                 os.environ.pop(v, None)
