@@ -473,6 +473,110 @@ Números da noite: `testar_admin` 248 -> **287**, `testar_custos` 95 -> **104**,
 nomeada** — três delas só depois de o teste ser consertado para nomear a falha
 em vez de morrer por traceback.
 
+## 8d. O que a frente de frontend entregou, e a CI que estava vermelha
+
+Seção acrescentada em 2026-09-09, depois de a frente de frontend reportar o
+achado da CI. Registra o que ela entregou na noite de 08/09 — que o `CLAUDE.md`
+ainda não mencionava — e o defeito que ela encontrou no meu trabalho.
+
+### Duas entregas, e as duas fecharam "capacidade sem consumidor"
+
+**`c333622` é o que está no ar.** Sem migração e sem backend: só
+`app/static/app.js` e `index.html`. Provado de fora pelos três sinais —
+`/ready` com `esquema: ok`, sha256 do `app.js` servido igual ao do commit
+(`071024bf…`, conferido), e a tela servida trazendo `for="cliente"`,
+`for="projeto"` e `bloco-regras-curso`.
+
+1. **O painel "Regras deste projeto" na tela de envio.** Ele deu consumidor às
+   três rotas de `/api/v1/projetos/{id}/regras`, que haviam nascido poucas horas
+   antes **sem tela nenhuma**. É a família que este projeto já pegou cinco
+   vezes — servidor aceita, banco guarda, ninguém usa —, desta vez fechada antes
+   de virar defeito.
+2. **Cliente e Projeto em dois campos**, com o segundo filtrando o primeiro em
+   memória (o `/meus-projetos` já traz `cliente_id` por item; nenhuma chamada
+   nova). O pedido veio de um caso concreto: com os projetos de teste
+   desativados, o campo único mostrava "Nenhum projeto atribuído a você" e não
+   havia como escolher o cliente para criar um. O `0` que o diagnóstico
+   devolveu estava **certo**, e era a demonstração do argumento.
+
+Antes dessas duas, na mesma frente: **a lista de regras do Cadastro passou a
+filtrar por `cliente_id`**. O servidor aceitava o filtro desde o P1.6 e a tela
+só usava `projeto_id` — então, com um cliente escolhido, ela mostrava as 46
+regras do catálogo inteiro. Terceira capacidade sem consumidor da mesma noite, e
+o conserto foi uma linha.
+
+### Uma família de defeito nova: atribuir `.value` não dispara `change`
+
+O painel de regras não aparecia depois de criar um projeto pelo self-service,
+porque o código escolhia o projeto novo no `<select>` por atribuição e o
+ouvinte de `change` nunca corria.
+
+O conserto foi **disparar o evento**
+(`el('projeto').dispatchEvent(new Event('change'))`), e a escolha entre as duas
+saídas possíveis é o que vale registro: fazer o caminho passar pelo **mesmo
+ponto** que a escolha manual, em vez de repetir ali a lista de quem precisa ser
+avisado. A segunda funciona hoje e envelhece no dia em que alguém acrescentar um
+terceiro consumidor do evento — é a mesma razão pela qual a precedência de
+regras vive em `services/regras.py` e não em dois lugares.
+
+### A visão do revisor comum, medida no navegador
+
+12 verificações pela frente de frontend: a Gestão **desaparece da barra**,
+`/gestao` digitado na URL cai em **"Área restrita"**, e o painel de regras
+**aparece** para ele — porque as três rotas são de quem tem vínculo com o
+projeto, não do Admin. Isso fecha o pedido de 08/09 (*"não pode ficar só em
+cima de mim"*) do lado de quem usa.
+
+`frontend-2` e `redesign-b` foram integradas e podem ser aposentadas.
+
+### A CI estava vermelha havia quatro pushes, e o defeito era meu
+
+A §9 do `testar_custos` — escrita por mim na mesma noite — chamava
+`custos.tabela_precos()` direto, que lê `IA_PRECOS_USD` do ambiente. Na máquina
+de quem programa a variável vem do `.env` e o teste passava; **na CI ela não
+existe em lugar nenhum** (zero ocorrências no `verificacao.yml`, e não há
+`.env`), então a tabela vinha vazia e a asserção falhava.
+
+Terceira aparição da família **"teste que afirma o estado do ambiente de quem
+roda"**: o `testar_parecer` ficou vermelho no dia em que o responsável ligou o
+parecer, e o `testar_experimento_lote` deixou a CI vermelha por seis pushes em
+12/08 — e recebeu, em 15/08, exatamente este conserto. O helper `com_precos()`
+existe naquele arquivo desde sempre e todas as outras seções o usam.
+
+**O custo não é o vermelho: é o que ele esconde.** O passo é o **23º de 52**, e
+os **29 seguintes não rodaram** — entre eles `testar_admin`, `testar_falhas`, o
+`testar_e2e` (o caminho inteiro com dublê de IA) e o piso de cobertura. Por
+quatro pushes, incluindo o commit que foi para produção, a CI não verificou o
+caminho que o usuário percorre. É o CI-1 (05/08) pela terceira vez, e a ordem
+dos passos limita o dano sem eliminá-lo.
+
+Consertado com a tabela fixa no próprio script, **sem relaxar a asserção** —
+ela continua derivando qual é o modelo mais caro em vez de chumbar o nome, e
+segue pegando o dia em que o padrão da Anthropic deixar de ser ele.
+
+**E a derivação passou a se autotestar.** Uma mutação chumbando
+`mais_caro = "claude-opus-5"` no ponto de uso passou **verde**, e a leitura
+correta é que ela era uma **mutação equivalente**: hoje o valor derivado é esse
+mesmo, então não havia defeito para acusar. Mas o episódio mostrou que a
+asserção não distinguia "derivou" de "adivinhou", e a diferença só apareceria no
+dia em que a tabela mudasse — o dia em que ela precisa funcionar. A derivação
+virou função própria, exercitada também com uma tabela **invertida** (sonnet
+mais caro que opus); com o alvo certo, a mutação é acusada.
+
+Conferido que **nenhuma outra seção** herda o ambiente sem querer, pelo método
+registrado no projeto: `git clone` numa pasta temporária e a suíte rodada lá,
+sem `.env` e sem banco — **41 de 41 verdes**. `testar_custos` 104 → **105**.
+
+**Fica de observação:** ninguém viu a CI verde no remoto depois do conserto. A
+§10 do `verificar.py` existe para essa pergunta, e é ela que fecha o item.
+
+### Onde cada commit está
+
+| ref | commit | observação |
+|---|---|---|
+| **no ar (VM)** | `c333622` | as duas entregas de frontend |
+| `master` = `rc-31-08` | `318ba58` | um commit à frente; a diferença é **só** `scripts/testar_custos.py`, e não pede deploy |
+
 ## 8. O que fica aberto
 
 - **O deploy.** Nada disto chega ao lançamento sem subir: a VM serve

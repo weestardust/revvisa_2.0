@@ -187,7 +187,77 @@ hoje"*), revertendo o gate da analise externa depois de eu levantar a objecao.
 O que a medicao cobre: 41 de 41 gratuitos e as 73 de navegador (teclado,
 reflow 320 px, zoom 200%, foco no modal). O que ela **nao** cobre, e era o que
 o gate protegia: se a direcao B e melhor de USAR com 109 linhas (densidade de
-~9 para ~6 itens por tela). `master` = `rc-31-08` = **`9dd0722`**.
+~9 para ~6 itens por tela).
+
+**E a frente de frontend entregou mais duas coisas na mesma noite, e subiu:
+`c333622` e o que esta NO AR.** Sem migracao e sem backend — so
+`app/static/app.js` e `index.html`. Provado DE FORA pelos tres sinais de
+sempre: `/ready` com `esquema: ok`, sha256 do `app.js` **servido** igual ao do
+commit (`071024bf…`), e a tela servida trazendo `for="cliente"`,
+`for="projeto"` e `bloco-regras-curso`.
+
+- **O painel "Regras deste projeto" na tela de ENVIO** — e ele **deu consumidor
+  as tres rotas de `/api/v1/projetos/{id}/regras`**, que nasceram poucas horas
+  antes sem tela nenhuma. Era a familia "capacidade sem consumidor" outra vez,
+  desta vez pega antes de virar defeito: o servidor aceitava, o banco guardava e
+  ninguem tinha como usar.
+- **Cliente e Projeto em DOIS campos**, com o segundo filtrando o primeiro em
+  memoria (o `/meus-projetos` ja traz `cliente_id` por item, entao nao houve
+  chamada nova). O pedido nasceu de um caso concreto: com os projetos de teste
+  desativados, o campo unico mostrava "Nenhum projeto atribuido a voce" e nao
+  havia como escolher o cliente para criar um.
+- Antes disso, na mesma frente: **a lista de regras do Cadastro passou a filtrar
+  por `cliente_id`**. O servidor aceitava esse filtro desde o P1.6 e a tela so
+  usava `projeto_id`, entao com um cliente escolhido ela mostrava as **46 regras
+  do catalogo inteiro**. Mais uma capacidade sem consumidor, e o conserto foi
+  uma linha.
+
+**Um defeito de familia NOVA, que vale escrito: atribuir `.value` nao dispara
+`change`.** O painel de regras nao aparecia depois de criar um projeto pelo
+self-service, porque o codigo escolhia o projeto novo no `<select>` por
+atribuicao e o ouvinte de `change` nunca corria. O conserto foi **disparar o
+evento** (`el('projeto').dispatchEvent(new Event('change'))`, `app.js:1179`) —
+e a escolha importa: fazer o caminho passar pelo MESMO ponto que a escolha
+manual, em vez de repetir ali a lista de quem precisa ser avisado. A segunda
+opcao funciona hoje e envelhece no dia em que alguem acrescentar um terceiro
+consumidor do evento.
+
+**A visao do REVISOR COMUM foi verificada no navegador** (12 verificacoes pela
+frente de frontend): a Gestao **desaparece da barra** (`mostrar('nav-admin',
+false)`), `/gestao` digitado na URL cai em **"Area restrita"**, e o painel de
+regras **aparece** para ele — porque as tres rotas sao de quem tem vinculo com
+o projeto, nao do Admin.
+
+**`frontend-2` e `redesign-b` foram integradas** e podem ser aposentadas.
+
+**Correcao de rumo sobre os numeros de commit:** o que esta no ar e `c333622`.
+O `master` esta em `318ba58`, um commit a frente, e a diferenca e **so um
+arquivo de teste** (`scripts/testar_custos.py`) — nao precisa de deploy.
+
+**A CI estava VERMELHA em `master` havia quatro pushes, incluindo o commit que
+foi para producao — e o defeito era meu.** Achado pela frente de frontend. A §9
+do `testar_custos`, escrita naquela mesma noite, chamava `custos.tabela_precos()`
+direto, que le `IA_PRECOS_USD` do ambiente: na maquina de quem programa a
+variavel vem do `.env` e o teste passava; **na CI ela nao existe em lugar
+nenhum**, entao a tabela vinha vazia e a asercao falhava. Terceira aparicao da
+familia "teste que afirma o estado do ambiente de quem roda" — o
+`testar_parecer` e o `testar_experimento_lote` foram as outras duas, e o
+segundo recebeu ESTE MESMO conserto em 15/08.
+
+**O custo nao e o vermelho, e o que ele esconde:** o passo e o **23o de 52**, e
+os **29 seguintes nao rodaram** — entre eles `testar_admin`, `testar_falhas`, o
+`testar_e2e` (o caminho inteiro) e o piso de cobertura. Consertado com a tabela
+FIXA no proprio script (`com_precos`, o helper que todas as outras secoes ja
+usavam), sem relaxar a asercao — ela continua DERIVANDO qual e o modelo mais
+caro. E a derivacao passou a se autotestar com uma tabela invertida, porque
+chumbar o nome passava verde: hoje o valor derivado e o mesmo, e a diferenca so
+apareceria no dia em que a tabela mudasse. Conferido que nenhuma outra secao
+herda o ambiente, pelo metodo registrado — `git clone` numa pasta temporaria e a
+suite rodada la, sem `.env` e sem banco: 41 de 41 verdes. `testar_custos`
+104 -> **105**.
+
+**Fica de observacao:** ninguem viu a CI verde no remoto depois do conserto. A
+§10 do `verificar.py` existe para essa pergunta e e ela que fecha o item.
 
 **Achado que fica aberto:** `data_expiracao` e gravado num unico lugar, no
 passo 7 do worker (conclusao). **Revisao que FALHA nunca recebe prazo**, entao
