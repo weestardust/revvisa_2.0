@@ -99,6 +99,16 @@
     border: 1px solid var(--rule); background: var(--surface);
     font-size: .87em; font-weight: 600;
   }
+  figure.tela-img { margin: 1rem 0; }
+  figure.tela-img img {
+    display: block; width: 100%; height: auto;
+    border: 1px solid var(--rule); border-radius: 8px; background: #fff;
+  }
+  figure.tela-img figcaption {
+    margin-top: .4rem; color: var(--muted); font-size: .84rem; line-height: 1.45;
+  }
+  figure.tela-img figcaption::before { content: "▲ "; color: var(--marca); }
+
   .sumario { background: var(--surface); border: 1px solid var(--rule); border-radius: 10px; padding: 1rem 1.4rem; }
   .sumario ol { margin: .4rem 0; }
   footer { margin-top: 3rem; padding-top: 1rem; border-top: 1px solid var(--rule); color: var(--muted); font-size: .88rem; }
@@ -114,7 +124,8 @@
     h1 { font-size: 23pt; }
     h2 { font-size: 13.5pt; page-break-after: avoid; }
     h3 { page-break-after: avoid; }
-    .passo, .aviso, table, .sumario { page-break-inside: avoid; }
+    .passo, .aviso, table, .sumario, figure.tela-img { page-break-inside: avoid; }
+    figure.tela-img img { border-color: #b9c1cd; }
     .passo { box-shadow: none; }
     thead { display: table-header-group; }
     tr { page-break-inside: avoid; }
@@ -149,6 +160,17 @@
 </div>
 
 <div class="aviso">
+  <span class="rotulo">Sobre as imagens deste tutorial</span>
+  <p>
+    As telas mostradas são <strong>reais</strong> — capturadas do próprio
+    sistema —, mas os dados são <strong>inventados para o tutorial</strong>:
+    clientes, projetos e apontamentos de exemplo. Nada aqui é material de
+    cliente. O que você vai ver na sua tela tem a mesma forma, com os seus
+    dados.
+  </p>
+</div>
+
+<div class="aviso">
   <span class="rotulo">Antes de começar</span>
   <p>
     Este tutorial ensina <strong>o caminho</strong>. O que <strong>decidir</strong>
@@ -171,6 +193,10 @@
     Vai aparecer a tela de entrada, com a marca <strong>Revvisa</strong>, um
     campo de <strong>E-mail</strong> e um de <strong>Senha</strong>.
   </p>
+  <figure class="tela-img" style="max-width:26rem">
+    <img src="imagens/01-login.png" alt="A tela de entrada. O ícone de sol, no alto à direita, troca entre tema claro e escuro.">
+    <figcaption>A tela de entrada. O ícone de sol, no alto à direita, troca entre tema claro e escuro.</figcaption>
+  </figure>
 </div>
 
 <div class="passo">
@@ -216,6 +242,11 @@
   Depois de entrar, você cai na <span class="tela">Visão geral</span>. À
   esquerda fica o menu, que é o mesmo em todas as telas:
 </p>
+  <figure class="tela-img" style="max-width:15rem">
+    <img src="imagens/02-menu.png" alt="O menu da esquerda. Os números amarelos mostram quanto há esperando você em cada área.">
+    <figcaption>O menu da esquerda. Os números amarelos mostram quanto há esperando você em cada área.</figcaption>
+  </figure>
+
 
 <table>
   <thead>
@@ -240,10 +271,20 @@
   <strong>Revisar</strong> mostram quanto há esperando você. Quando somem, não
   há nada pendente.
 </p>
+  <figure class="tela-img">
+    <img src="imagens/03-visao-geral.png" alt="A Visão geral: primeiro os números do dia, depois o que espera decisão, o que está processando, o que falhou e as revisões recentes. Cada linha traz o prazo.">
+    <figcaption>A Visão geral: primeiro os números do dia, depois o que espera decisão, o que está processando, o que falhou e as revisões recentes. Cada linha traz o prazo.</figcaption>
+  </figure>
+
 
 <h2>3. Enviar o material para revisão</h2>
 
 <p>Clique em <strong>Nova revisão</strong>. A tela tem duas colunas: à esquerda o material, à direita o escopo e o custo.</p>
+  <figure class="tela-img">
+    <img src="imagens/06-dois-campos.png" alt="A tela de envio inteira. À esquerda, na ordem: Cliente, Projeto, as regras do projeto e o arquivo. À direita, o que analisar e o custo de cada opção.">
+    <figcaption>A tela de envio inteira. À esquerda, na ordem: Cliente, Projeto, as regras do projeto e o arquivo. À direita, o que analisar e o custo de cada opção.</figcaption>
+  </figure>
+
 
 <div class="passo">
   <h3>3.1 Escolha o cliente e o projeto</h3>
@@ -274,6 +315,11 @@
     desativar as que você mesmo criou. As regras do cliente e os padrões da
     casa aparecem só para leitura — elas são mantidas por quem administra.
   </p>
+
+  <figure class="tela-img">
+    <img src="imagens/07-regras-do-projeto.png" alt="As regras que valem no projeto. A etiqueta verde marca as que você mantém; “do cliente” e “padrão da casa” são só leitura.">
+    <figcaption>As regras que valem no projeto. A etiqueta verde marca as que você mantém; “do cliente” e “padrão da casa” são só leitura.</figcaption>
+  </figure>
   <div class="aviso">
     <span class="rotulo">Vale a partir da próxima</span>
     <p>
@@ -331,6 +377,11 @@
       </tr>
     </tbody>
   </table>
+
+  <figure class="tela-img">
+    <img src="imagens/05-escopo.png" alt="A coluna da direita: o que analisar, com o custo medido de cada opção e os limites do envio.">
+    <figcaption>A coluna da direita: o que analisar, com o custo medido de cada opção e os limites do envio.</figcaption>
+  </figure>
   <p>
     Se <strong>Telas</strong> aparecer desabilitada, o sistema está dizendo que
     aquele formato não tem tela para analisar — e explica o motivo logo abaixo.
@@ -364,6 +415,11 @@
   Ela se atualiza sozinha.
 </p>
 
+
+  <figure class="tela-img">
+    <img src="imagens/08-processando.png" alt="O acompanhamento: a etapa atual, a trilha dos cinco passos e, à direita, o que já se sabe da revisão. Atualiza sozinho.">
+    <figcaption>O acompanhamento: a etapa atual, a trilha dos cinco passos e, à direita, o que já se sabe da revisão. Atualiza sozinho.</figcaption>
+  </figure>
 <div class="aviso bom">
   <span class="rotulo">Pode fechar a página</span>
   <p>
@@ -398,8 +454,17 @@
 <h2>5. Triar os apontamentos</h2>
 
 <p>
-  Quando a revisão termina, você cai na tela de triagem. É o coração do
-  trabalho. Ela tem, de cima para baixo:
+  Em <span class="tela">Revisar</span> ficam as revisões prontas, com quanto
+  falta decidir em cada uma. Clique em <span class="botao">Decidir</span> ou
+  <span class="botao">Retomar</span> para abrir.
+</p>
+  <figure class="tela-img">
+    <img src="imagens/09-revisar-lista.png" alt="A lista de revisões prontas, ordenada por quanto falta decidir.">
+    <figcaption>A lista de revisões prontas, ordenada por quanto falta decidir.</figcaption>
+  </figure>
+
+<p>
+  A tela de triagem é o coração do trabalho. Ela tem, de cima para baixo:
 </p>
 
 <div class="passo">
@@ -409,6 +474,11 @@
     <strong>Visual</strong> e <strong>Parecer</strong>. Cada um diz se aquela
     dimensão foi analisada, não foi, ou não estava disponível.
   </p>
+
+  <figure class="tela-img">
+    <img src="imagens/10-cobertura.png" alt="A faixa de cobertura. Aqui o texto foi analisado, o visual não (PPTX não é renderizado) e o parecer não foi gerado — três estados diferentes, ditos com todas as letras.">
+    <figcaption>A faixa de cobertura. Aqui o texto foi analisado, o visual não (PPTX não é renderizado) e o parecer não foi gerado — três estados diferentes, ditos com todas as letras.</figcaption>
+  </figure>
   <div class="aviso ruim">
     <span class="rotulo">O erro mais caro que este sistema pode induzir</span>
     <p>
@@ -427,6 +497,11 @@
     (ortografia e gramática, qualidade do texto, interface, visual). O número
     em cada aba é <strong>quanto falta decidir</strong>, não o total.
   </p>
+
+  <figure class="tela-img">
+    <img src="imagens/11-abas-filtros.png" alt="As abas por tipo de decisão. O número em cada uma é quanto falta decidir, não o total.">
+    <figcaption>As abas por tipo de decisão. O número em cada uma é quanto falta decidir, não o total.</figcaption>
+  </figure>
   <p>
     Abaixo há filtros por severidade, categoria, status e destino, e a caixa
     <strong>“Agrupar repetições”</strong>, que já vem marcada. Com ela ligada,
@@ -439,6 +514,11 @@
 <div class="passo">
   <h3>5.3 Como ler um apontamento</h3>
   <p>Cada apontamento é um cartão. De cima para baixo:</p>
+  <figure class="tela-img">
+    <img src="imagens/12-um-apontamento.png" alt="Um apontamento. Note a etiqueta “Correção manual: não é escrito no arquivo”: neste caso aceitar registra a sua concordância, mas o texto não vai para o arquivo.">
+    <figcaption>Um apontamento. Note a etiqueta “Correção manual: não é escrito no arquivo”: neste caso aceitar registra a sua concordância, mas o texto não vai para o arquivo.</figcaption>
+  </figure>
+
   <ul>
     <li><strong>Severidade</strong> (Alta, Média, Baixa) e <strong>onde está</strong> (o slide ou a página).</li>
     <li><strong>Quantas vezes se repete</strong>, quando agrupado — por exemplo <code>12×</code>.</li>
@@ -476,6 +556,11 @@
     <li><span class="botao">Rejeitar</span> — discorda; nada acontece com o trecho.</li>
     <li><span class="botao">Editar</span> — abre uma caixa para você <strong>escrever o texto que quer</strong>. Ao salvar, o apontamento já fica aceito com o seu texto, e o seu texto entra no arquivo.</li>
   </ul>
+
+  <figure class="tela-img" style="max-width:34rem">
+    <img src="imagens/15-editar.png" alt="A caixa de edição. O texto que você escrever aqui é o que vai para o arquivo, e salvar já aceita o apontamento.">
+    <figcaption>A caixa de edição. O texto que você escrever aqui é o que vai para o arquivo, e salvar já aceita o apontamento.</figcaption>
+  </figure>
   <p>
     Decidiu errado? O botão vira <span class="botao">Desfazer</span> e volta o
     apontamento para pendente.
@@ -513,6 +598,11 @@
       <tr><td><code>Esc</code></td><td>Sair do modo fila e voltar à lista</td></tr>
     </tbody>
   </table>
+
+  <figure class="tela-img">
+    <img src="imagens/14-modo-fila.png" alt="O modo fila: à esquerda a trilha do que já foi decidido, à direita um apontamento por vez com o trecho em volta e as teclas de decisão.">
+    <figcaption>O modo fila: à esquerda a trilha do que já foi decidido, à direita um apontamento por vez com o trecho em volta e as teclas de decisão.</figcaption>
+  </figure>
   <p>É opcional. Use quando a lista for longa; a lista comum continua disponível.</p>
 </div>
 
@@ -534,6 +624,11 @@
   </tbody>
 </table>
 
+
+  <figure class="tela-img" style="max-width:22rem">
+    <img src="imagens/13-painel-entrega.png" alt="O painel de decisão e entrega. “Aceitos” e “Entram no arquivo” são números diferentes de propósito — e é o segundo que diz o que vai mudar no material.">
+    <figcaption>O painel de decisão e entrega. “Aceitos” e “Entram no arquivo” são números diferentes de propósito — e é o segundo que diz o que vai mudar no material.</figcaption>
+  </figure>
 <div class="aviso">
   <span class="rotulo">Aceitar e gravar são duas coisas</span>
   <p>
@@ -596,6 +691,11 @@
   custo estimado e o prazo de validade. Se o pacote ainda não foi gerado, ela
   diz e leva você de volta à triagem.
 </p>
+  <figure class="tela-img">
+    <img src="imagens/16-entregas.png" alt="Entregas, por revisão. Aqui o pacote das duas ainda não foi gerado, e o botão leva de volta à triagem — a tela diz o estado em vez de oferecer um download que falharia.">
+    <figcaption>Entregas, por revisão. Aqui o pacote das duas ainda não foi gerado, e o botão leva de volta à triagem — a tela diz o estado em vez de oferecer um download que falharia.</figcaption>
+  </figure>
+
 
 <h2>8. Encerrar — e os prazos</h2>
 
@@ -617,6 +717,12 @@
   descarta nada: a triagem que você já fez volta como estava.
 </p>
 
+
+  <figure class="tela-img" style="max-width:20rem">
+    <img src="imagens/17-perfil.png" alt="O menu do perfil, no círculo com as suas iniciais: é onde ficam “Minha senha” e “Sair”.">
+    <figcaption>O menu do perfil, no círculo com as suas iniciais: é onde ficam “Minha senha” e “Sair”.</figcaption>
+  </figure>
+
 <h3>Se algo parecer errado</h3>
 <ul>
   <li><strong>Um botão não responde</strong> — atualize a página com <code>F5</code>. Se persistir, avise quem administra.</li>
@@ -634,6 +740,13 @@
   <p>
     Arquivo-fonte: <code>docs/produto/TUTORIAL-DO-REVISOR.html</code>. Para
     gerar o PDF de novo depois de editar, rode <code>gerar-pdf.bat</code>.
+  </p>
+  <p>
+    As imagens ficam em <code>docs/produto/imagens/</code> e são capturadas do
+    próprio sistema, com dados sintéticos, por
+    <code>capturas_tutorial.py</code>. Quando a tela mudar, regere as imagens
+    <strong>antes</strong> do PDF — tutorial com print velho é pior que
+    tutorial sem print.
   </p>
 </footer>
 

@@ -81,6 +81,21 @@ capturas/
 # completo, e nao por pasta, para que nenhum outro PNG entre por acidente.
 !app/static/img/revvisa-logo.png
 
+# Segunda excecao, tambem por CAMINHO e com o motivo (2026-09-08): as capturas
+# de tela do TUTORIAL-DO-REVISOR. A regra de cima existe porque print de CURSO
+# e material de cliente; estas sao prints da INTERFACE, geradas por
+# `scratchpad/capturas_tutorial.py` contra um banco descartavel com dados
+# sinteticos (cliente "CAIXA" e "GOL Linhas Aereas" inventados, apontamentos
+# escritos a mao). Nenhum byte de cliente passa por aqui.
+#
+# A excecao e da PASTA, e nao de cada arquivo, porque as 17 imagens sao
+# regeradas juntas quando a tela muda — listar uma a uma faria a lista
+# envelhecer no primeiro redesenho. Em troca, a regra da pasta e estreita:
+# `docs/produto/imagens/` existe SO para isto. Print de curso continua
+# proibido em qualquer lugar da arvore.
+!docs/produto/imagens/
+!docs/produto/imagens/*.png
+
 # --- Editor / sistema operacional -----------------------------------------
 .vscode/
 .idea/
