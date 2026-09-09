@@ -209,12 +209,30 @@
           <div class="rv-superficie space-y-4">
             <h2 class="rv-h2">Material</h2>
 
+            <!-- Cliente e projeto sao DOIS campos (2026-09-08). Eram um
+                 `<select>` so, com "GOL — Projeto A" concatenado: numa casa com
+                 varios clientes a lista vira um paredao onde a pessoa procura
+                 o nome do cliente no meio do texto de cada linha.
+
+                 A lista de clientes vem de `/api/v1/clientes` (todos os
+                 ativos), e nao dos projetos da pessoa, DE PROPOSITO: e assim
+                 que um cliente onde ela ainda nao tem projeto aparece, que e
+                 justamente o caso de uso de "Criar projeto". O segundo campo
+                 sai de `/meus-projetos`, filtrado em memoria — nao ha chamada
+                 nova a cada troca de cliente. -->
             <div class="rv-campo">
-              <label for="projeto" class="rv-rotulo">Cliente e projeto</label>
-              <select id="projeto" class="rv-input" required>
+              <label for="cliente" class="rv-rotulo">Cliente</label>
+              <select id="cliente" class="rv-input" required>
                 <option value="">Carregando…</option>
               </select>
-              <p class="rv-ajuda">Só aparecem os projetos aos quais você tem acesso.</p>
+            </div>
+
+            <div class="rv-campo">
+              <label for="projeto" class="rv-rotulo">Projeto</label>
+              <select id="projeto" class="rv-input" required>
+                <option value="">Escolha o cliente primeiro</option>
+              </select>
+              <p id="projeto-ajuda" class="rv-ajuda">Só aparecem os projetos aos quais você tem acesso.</p>
               <div>
                 <button id="btn-novo-projeto" type="button" class="rv-link">Não está na lista? Criar projeto</button>
               </div>
