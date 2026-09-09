@@ -305,6 +305,174 @@ acusadas — incluindo uma em `app/services/ia.py` que troca o padrão da
 Anthropic pelo modelo barato e faz a verificação do achado ficar vermelha,
 provando que ela está viva.
 
+## 8c. A noite inteira: quatro consertos, um deles meu, e o redesenho no ar
+
+Seção acrescentada de madrugada, continuação da §8b. O que aconteceu depois
+não estava em plano nenhum: cada item veio de uma pergunta do responsável
+enquanto ele operava o sistema pela primeira vez de verdade.
+
+### O backup de produção falhava todas as noites, e o defeito era meu
+
+Pedido para conferir se os três timers da VM tinham **executado**, e não só
+disparado. O log respondeu: `Finished` em 07/09 e `status=1/FAILURE` em 08/09,
+com `gzip: stdout: Broken pipe` e `ERRO: dump sem alembic_version`.
+
+O modo de falha, reproduzido antes de qualquer conserto: `alembic_version` é a
+primeira tabela do dump (ordem alfabética), `grep -q` sai no primeiro
+casamento e **fecha o pipe**, o `gunzip` morre com SIGPIPE, o
+`set -o pipefail` devolve o código dele, e o `if !` lê isso como "não achou" —
+registrando "restaurar daria banco sem versão" e **apagando o dump**.
+
+O diagnóstico acusava a ausência de uma coisa que estava lá, e a conclusão era
+destrutiva. E era uma **corrida**: funcionou em 06 e 07/09, enquanto o dump era
+pequeno o bastante para o `gunzip` terminar antes, e passou a falhar toda noite
+quando o banco cresceu — a primeira triagem real, 228 apontamentos, em 07/09.
+**"Passou ontem" não era prova.** O último backup bom era de 07/09 03:00,
+anterior ao primeiro dado real de cliente.
+
+O conserto não foi remover o `pipefail` — ele está certo e já pegou coisa real.
+Foi parar de usar consumidor que sai antes do fim: três passadas de `gunzip`
+viraram **uma** de `awk`, que lê o dump inteiro e devolve as três respostas
+juntas. E nasceu `backup-postgres.sh --autoteste`, que fabrica dumps em pasta
+temporária — sem PostgreSQL, sem `sudo` — e confere os dois lados. **O caso que
+pega esta família é o "dump bom e GRANDE"**: com o pequeno, a verificação antiga
+passava. Provado por mutação, com a mensagem exata da produção.
+
+Nota de método: a primeira tentativa de rodar essa mutação usou caminho
+`/c/...` do git bash com o Python do Windows, o arquivo não foi encontrado, e o
+autoteste rodou **verde sobre a cópia intocada**. Mutação que não se aplica
+parece prova — quarta vez desta família.
+
+### Excluir catálogo vazio: o self-service abriu a entrada e não criou a saída
+
+O responsável encontrou no servidor um `ZZ TESTE - apagar` que ele não criou,
+que ninguém usa, e que só podia ser **desativado**. Até então não havia DELETE
+de cliente nem de projeto, e a razão de julho continua boa: apagar cliente com
+revisões destruiria a trilha do que foi entregue a ele.
+
+O que mudou foi a **porta de entrada**. Desde 07/09 qualquer revisor cria
+cliente e projeto digitando o nome na tela de envio — decisão certa — e isso
+abriu uma entrada de lixo sem saída: erro de digitação vira cliente
+permanente. Vai se repetir com "GOl", "Arcelor Mittal" contra "ArcelorMittal".
+
+Nascem `DELETE /admin/clientes/{id}` e `/admin/projetos/{id}`, e **a guarda é o
+desenho**: apagam somente catálogo vazio e recusam com **409 dizendo o que
+pende e quantos**. Revisão, regra, critério, guia ou paleta bloqueiam. A
+contagem de revisões do cliente passa pelos **projetos** dele — não existe
+`revisoes_scorm.cliente_id`, e contar só o que pende direto do cliente
+deixaria passar o caso que mais importa. Mais o `scripts/excluir_catalogo.py`,
+no molde do `importar_catalogo`, porque o botão na tela pertencia à outra
+frente.
+
+Dois achados: **`db.delete(cliente)` não cascateia** — o ORM tenta
+`UPDATE projetos_cursos SET cliente_id = NULL`, a coluna é NOT NULL, e o
+resultado é IntegrityError; os projetos vazios passaram a ser apagados
+explicitamente. E **duas das três mutações eram acusadas só por traceback**, a
+"mutação meio-acusada" do M18: com a guarda removida o banco levanta, o
+TestClient repropaga e o script morre antes de qualquer `checar`. A seção ganhou
+um embrulho que transforma exceção em status 500.
+
+**E a tentativa de apagar o ZZ TESTE foi RECUSADA pela própria guarda**, com
+"1 revisão(ões) nos projetos deste cliente" — funcionando como projetado.
+
+### O revisor cadastra regra do projeto dele
+
+*"Quero que revisor possa cadastrar regra. NÃO pode depender de mim."* Três
+rotas em `revisoes.py` para quem tem vínculo: listar o catálogo que alcança o
+projeto, criar **no nível do projeto**, e desativar a própria.
+
+Abre só o nível do projeto, e a razão é de **alcance**: regra de cliente vale
+para os projetos de todo mundo. A precedência do RF-014 é o que faz funcionar —
+projeto vence cliente — e a verificação mais forte da seção prova que a regra
+criada pelo revisor **chega à lista efetiva que o worker manda para a IA** e
+vence a do cliente. Sem isso seria capacidade sem consumidor, a família que
+este projeto já pegou cinco vezes.
+
+`nao_negociavel` ficou fora de propósito: a marca **inverte** a precedência e
+existe para o Admin proteger o padrão da casa contra o projeto. E o DELETE
+**desativa**, não apaga.
+
+O `verificar_nomes` acusou **cinco** nomes usados sem import (`or_`, `and_`,
+`RegraEstilo`, `validar_acesso_projeto`, `Field`). Cada um seria um 500 na
+primeira execução, e `import app.main` não pegaria nenhum — é exatamente a
+lição de 2026-07-31 que criou aquele lint.
+
+### Um achado que fica aberto: revisão que falha nunca recebe prazo
+
+`data_expiracao` é gravado em **um único lugar**, no passo "7. Conclusão" do
+worker. Revisão que termina em `Falha` nunca recebe prazo, então a limpeza
+remove o **arquivo** dela (seção 1, depois de 24 h) e **nunca a linha**. Elas
+ficam para sempre.
+
+Já havia sido medido — o inventário de 14/08 registrou *"14 revisões sem prazo,
+todas Falha"* — e o que faltava era ligar à consequência. Foi essa a revisão
+que bloqueou apagar o ZZ TESTE. O conserto certo é gravar o prazo ao terminar
+em **qualquer** estado terminal: fecha a retenção, faz as falhadas pararem de
+acumular, e destrava o ZZ TESTE sem endpoint novo. **Não feito nesta noite.**
+
+### O medidor de acessibilidade estava medindo a tela ERRADA
+
+Achado ao integrar o redesenho. Até então o login caía na tela de envio, e
+medir "logo após entrar" era medir o upload. O redesenho põe uma **Visão geral**
+no lugar, e a §5 continuou medindo o que estava na frente: **11 controles**,
+reflow e zoom da Visão geral, tudo rotulado `[upload]` e tudo **verde**. A tela
+de envio não foi medida em nenhum dos quatro critérios.
+
+O único sinal vermelho era a asserção das setas do tablist, e apontava para o
+lugar errado: ela lê `document.activeElement.id`, o `#abas-entrada` estava
+escondido, o `.focus()` não pegou, e a comparação ficou `'' != ''`. O tratador
+de seta existia e funcionava. **As onze verificações verdes ao lado eram as
+falsas.**
+
+O conserto tem duas partes, e a segunda é a que importa: a seção navega até a
+tela **e exige a prova de que chegou** (tela visível e ao menos duas abas
+`role=tab` desenhadas). Navegar sem provar consertaria o caso e deixaria a
+classe aberta. Depois do conserto: **73 verificações, zero falhas**, com 16
+controles em vez de 11 e o reflow em 320 px da tela de envio medido pela
+primeira vez desde o redesenho.
+
+### O redesenho subiu, com o risco declarado
+
+Decisão do responsável: *"eu quero subir tudo hoje"* — o que reverte o gate de
+08/09 (análise externa antes de construir). Reafirmado depois de eu levantar a
+objeção, e executado.
+
+O que a medição **cobre**: 41 de 41 scripts gratuitos verdes, e as 73
+verificações de navegador — teclado ponta a ponta, reflow em 320 px, zoom 200%
+e o foco preso no modal, nas quatro telas medidas. O que ela **não cobre**, e é
+justamente o que o gate protegia: se a direção B é melhor de **usar** com 109
+linhas, com a densidade caindo de ~9 para ~6 itens por tela. Subiu com esse
+risco nomeado.
+
+`master` = `rc-31-08` = `9dd0722` nos dois espelhos.
+
+### Operação, feita pelo responsável na mesma noite
+
+Catálogo importado (GOL com 33 regras, Santander, 12 da casa — conferido na
+tela: 32 no nível do cliente mais 1 no do projeto Orange Cap). Revisões de
+teste apagadas pela limpeza com `--aplicar`, inclusive a #3 real — **e ela
+tinha prazo**, o que confirma que a retenção funciona em produção. `ZZ TESTE`
+desativado e fora do alcance dos revisores. Projetos de teste desativados **de
+propósito** — e o seletor de envio vazio que isso produziu é a demonstração do
+pedido dele de separar cliente e projeto em dois campos: com zero projetos
+ativos, ainda é preciso escolher o cliente para criar um.
+
+### O arranjo de duas sessões
+
+Uma segunda sessão trabalhou no frontend em paralelo. O primeiro arranjo falhou
+do jeito previsto — as duas dividindo a mesma pasta e a mesma branch, com o
+redesenho commitado na branch de release. Corrigido: branch própria, empurrada
+para os dois espelhos, e a regra de propriedade de arquivos (`app/static/` e o
+gerador de CSS de um lado; `app/services/`, `app/worker/`, `alembic/` e
+`scripts/testar_*` do outro). A ferramenta certa para isso é `git worktree` —
+duas pastas, um repositório — e não disciplina.
+
+Números da noite: `testar_admin` 248 -> **287**, `testar_custos` 95 -> **104**,
+`verificar_acessibilidade_navegador` 71 -> **73**, `verificar_segredos` **17**;
+44 scripts na CI. **17 mutações no ciclo inteiro, 17 acusadas com causa
+nomeada** — três delas só depois de o teste ser consertado para nomear a falha
+em vez de morrer por traceback.
+
 ## 8. O que fica aberto
 
 - **O deploy.** Nada disto chega ao lançamento sem subir: a VM serve

@@ -157,7 +157,47 @@ no aviso e eles estavam la pela FRASE DE EXEMPLO, nao pela configuracao —
 corrigida para exigir a forma `tipo=modelo`. `testar_custos` 95 -> **104**;
 4 mutacoes, 4 acusadas.
 
+**A noite inteira, depois disso: quatro consertos e o redesenho no ar.**
+(1) **O backup de producao falhava TODA NOITE, e o defeito era meu.** `set -o
+pipefail` + `grep -q`: o grep acha `alembic_version` (primeira tabela do dump,
+por ordem alfabetica), fecha o pipe, o `gunzip` morre com SIGPIPE, e o script le
+isso como ausencia — **apagando o dump**. Era uma CORRIDA: funcionou em 06 e
+07/09 com o dump pequeno e passou a falhar quando o banco cresceu (a triagem
+real de 07/09). O ultimo backup bom era de 07/09 03:00, anterior ao primeiro
+dado real. Tres passadas de `gunzip` viraram UMA de `awk`, e nasceu o
+`--autoteste`, cujo caso decisivo e o **dump bom e GRANDE** — com o pequeno, a
+verificacao antiga passava. (2) **DELETE de catalogo VAZIO**: o self-service de
+07/09 abriu a entrada de lixo sem criar a saida (o responsavel achou no servidor
+um "ZZ TESTE - apagar" que nao criou). Apaga so catalogo vazio, recusa com 409
+dizendo o que pende; `db.delete(cliente)` NAO cascateia (o ORM tenta anular uma
+coluna NOT NULL), e duas mutacoes eram acusadas so por traceback. (3) **O
+revisor cadastra regra DO PROJETO dele** — abre so esse nivel, porque regra de
+cliente vale para os projetos de todo mundo; a asercao mais forte prova que ela
+CHEGA a lista efetiva que vai para a IA e vence a do cliente. O
+`verificar_nomes` acusou CINCO imports faltando. (4) **O medidor de
+acessibilidade estava medindo a tela ERRADA**: com o redesenho o login passou a
+cair na Visao geral, e a §5 media 11 controles dela chamando de `[upload]` —
+onze verdes falsos, e o vermelho que apareceu (as setas) apontava para o lugar
+errado.
+Agora a secao navega **e exige a prova de que chegou**; 71 -> **73**
+verificacoes, zero falhas.
+
+**E o redesenho SUBIU, por decisao do responsavel** (*"eu quero subir tudo
+hoje"*), revertendo o gate da analise externa depois de eu levantar a objecao.
+O que a medicao cobre: 41 de 41 gratuitos e as 73 de navegador (teclado,
+reflow 320 px, zoom 200%, foco no modal). O que ela **nao** cobre, e era o que
+o gate protegia: se a direcao B e melhor de USAR com 109 linhas (densidade de
+~9 para ~6 itens por tela). `master` = `rc-31-08` = **`9dd0722`**.
+
+**Achado que fica aberto:** `data_expiracao` e gravado num unico lugar, no
+passo 7 do worker (conclusao). **Revisao que FALHA nunca recebe prazo**, entao
+a limpeza remove o arquivo dela e nunca a linha — elas ficam para sempre, e foi
+uma dessas que bloqueou apagar o ZZ TESTE. O conserto e gravar o prazo em
+QUALQUER estado terminal.
+
 Numeros: `testar_dicionario` 84 -> **96**, `testar_custos` 80 -> **104**,
+`testar_admin` 248 -> **287**,
+`verificar_acessibilidade_navegador` 71 -> **73**,
 `testar_limpeza` 48 -> **61**, `testar_e2e` 282 -> **283**, `testar_marcacao`
 53 -> **55**, `verificar_segredos` **17** (novo); 43 -> **44** scripts na CI,
 cobertura 86,6% -> **87,2%** (piso 80%). **12 mutacoes, 12 acusadas com causa
