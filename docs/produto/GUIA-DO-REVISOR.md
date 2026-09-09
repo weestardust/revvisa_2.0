@@ -3,6 +3,15 @@
 Escrito em 2026-09-06, para a primeira semana de uso. Tudo aqui é medido, não
 suposto — os números vêm de revisões reais deste sistema.
 
+**Este guia ensina DECISÃO**: o que aceitar, o que rejeitar e por quê. Quem
+ensina o CAMINHO pelas telas — onde clicar, o que aparece em cada passo — é o
+**TUTORIAL-DO-REVISOR.pdf**, na mesma pasta. Os dois se completam e não se
+repetem.
+
+*(Revisão de 2026-09-08: as telas foram repaginadas nessa data. Os nomes de
+botão e os lugares citados abaixo foram conferidos contra a interface nova; o
+que mudou está marcado no próprio parágrafo.)*
+
 ---
 
 ## 1. O que o sistema faz, em uma frase
@@ -25,7 +34,12 @@ O fluxo desenhado para a triagem (decisão de 2026-09-08):
 3. **"Aceitar selecionados"** — aceita tudo que ficou marcado, de uma vez.
 
 **Aceitar não é o mesmo que gravar.** O que vai para o arquivo é decidido na
-hora de gerar o pacote, e depende do tipo de apontamento:
+hora de gerar o pacote, e depende do tipo de apontamento.
+
+*(Desde 2026-09-08 você não precisa mais decorar a tabela abaixo: cada
+apontamento traz uma **etiqueta de destino** dizendo, antes do clique, se
+aceitar significa "entra no arquivo" ou "correção manual". A tabela continua
+aqui porque explica o porquê — a etiqueta diz o quê.)*
 
 | Tipo | Aceito no lote? | Vai para o arquivo? |
 |---|---|---|
@@ -43,7 +57,7 @@ hora de gerar o pacote, e depende do tipo de apontamento:
 o responsável decidiu trocar essa proteção pela leitura antes de aceitar.)*
 
 **Mas não é um clique por ocorrência.** A caixa **"Agrupar repetições"** (ligada
-por padrão) junta as ocorrências idênticas numa linha só — na primeira revisão
+por padrão, na barra de filtros) junta as ocorrências idênticas numa linha só — na primeira revisão
 real, 228 linhas viraram 109 — e **um Aceitar decide todas as ocorrências
 daquele texto**. Se você vê o mesmo trecho dez vezes, a caixa está desligada.
 
@@ -53,7 +67,7 @@ daquele texto**. Se você vê o mesmo trecho dez vezes, a caixa está desligada.
 |---|---|---|
 | Cabeçalho | "228 apontamentos" | ocorrências no arquivo (com repetições) |
 | Depois do lote | "194 não foram aceitos em lote" | continuam **pendentes**; você decide um a um ou por grupo |
-| Bloco do pacote | "66 de 85 aprovados podem ser escritos" | 85 você aceitou; 66 o sistema sabe onde escrever; os 19 restantes ficam em "Não aplicados — corrigir manualmente", com o motivo |
+| Painel "Decisão e entrega" | "Aceitos 85 · Entram no arquivo 66" | 85 você aceitou; 66 o sistema sabe onde escrever; os 19 restantes aparecem em "Não aplicados — corrigir à mão", agrupados por motivo |
 | Motivo "sem âncora" | — | o mesmo trecho aparece mais de uma vez no **mesmo** slide e o sistema não sabe qual corrigir; você corrige à mão |
 
 Um apontamento **pendente não vai para o arquivo**. Se você quer que entre,
@@ -107,11 +121,17 @@ nomes próprios como regra não é caminho. Ele continua atuando por baixo: quan
 a IA quer "corrigir" uma palavra que existe no dicionário, a correção perde a
 aplicação automática e espera sua decisão.
 
-## 5. Leia o quadro de cobertura antes da lista
+## 5. Leia a faixa de cobertura antes da lista
 
-Acima da tabela de apontamentos há um bloco dizendo **o que foi revisado e o
-que não foi, com o motivo de cada um**. Ele existe porque a leitura mais cara
-que este sistema pode induzir é *"não apareceu nada, então está bom"*.
+Logo abaixo do nome do arquivo há três blocos — **Texto**, **Visual** e
+**Parecer** — dizendo, em cada um, **se aquilo foi analisado, não foi, ou não
+estava disponível**, com o motivo. "Ver detalhes" abre a lista completa do que
+entrou e do que ficou de fora. Ele existe porque a leitura mais cara que este
+sistema pode induzir é *"não apareceu nada, então está bom"*.
+
+*(Até 2026-09-08 isto era um quadro único acima da tabela; virou faixa de três
+blocos com a repaginação, e passou a distinguir "não analisado" de
+"indisponível" — que não são a mesma coisa.)*
 
 Dois exemplos de coisa que ele declara:
 
@@ -135,16 +155,22 @@ apagados — é política de tratamento de dado de cliente, não limitação té
 **Baixe o pacote ajustado no mesmo dia.** Se o prazo passar, a revisão precisa
 ser refeita, e refazer custa uma revisão paga nova.
 
-A tela de upload lista as **revisões recentes** com o prazo de cada uma e
-quantos apontamentos faltam triar — é por ali que se volta a uma revisão
-interrompida, sem refazer.
+A **Visão geral** (a tela em que você cai ao entrar) lista o que espera decisão
+sua, com o prazo de cada revisão e quantos apontamentos faltam triar. A tela
+**Revisar** traz a mesma lista, só das concluídas. É por ali que se volta a uma
+revisão interrompida, sem refazer.
+
+*(Até 2026-09-08 essa lista ficava embaixo da tela de envio.)*
 
 ---
 
 ## 7. Antes de enviar um material
 
 1. **Escolha o cliente e o projeto certos — e, se o projeto não existe, crie.**
-   Na tela de envio, abaixo do seletor, há **"Não está na lista? Criar
+   Em **Nova revisão** são **dois campos**: escolha o **Cliente** primeiro, e o
+   campo **Projeto** passa a mostrar só os projetos daquele cliente aos quais
+   você tem acesso. Se ele disser "Nenhum projeto seu neste cliente", logo
+   abaixo há **"Não está na lista? Criar
    projeto"**: escolha o cliente no menu ou digite um cliente novo, dê nome ao
    projeto (o curso, a trilha ou a frente de trabalho) e ele já aparece
    selecionado. **Você fica responsável pelo que criou** — a auditoria registra
@@ -158,6 +184,24 @@ interrompida, sem refazer.
    (`.zip` com `imsmanifest.xml`).** Um `.zip` publicado para web sem manifesto
    gera **apenas relatório**: não há pacote corrigido para baixar.
 3. **Marque só o que precisa.** Cada caixa tem custo, e ele aparece ao lado.
+4. **Confira as regras do projeto — e acrescente as que faltarem.** Com o
+   projeto escolhido aparece **"Regras deste projeto"**. Ali estão as regras de
+   escrita que vão para a IA: as do projeto, as do cliente e os padrões da
+   casa. Você **cria e desativa as do projeto**; as do cliente e da casa são só
+   leitura, mantidas pelo Admin. Uma regra criada agora vale a partir da
+   **próxima** revisão — não muda a que já rodou. (Desde 2026-09-08; antes era
+   preciso pedir ao Admin, e por isso a §7.1 acima só falava em escolher o
+   cliente certo.)
+
+---
+
+## 7b. Lista longa: existe um modo de fila
+
+Na tela de triagem, o botão **"Modo fila"** mostra um apontamento por vez,
+grande, com o trecho em volta, e decide por tecla: `A` aceita, `R` rejeita, `E`
+edita, as setas andam e `Esc` volta à lista. É opcional e não muda nenhuma
+regra — só o jeito de percorrer. (Desde 2026-09-08. Ainda não foi medido se
+acelera de fato; se você usar, vale dizer se ajudou.)
 
 ---
 
@@ -175,8 +219,9 @@ interrompida, sem refazer.
 
 ## 9. Sua senha é sua
 
-O botão **"Minha senha"**, no canto superior direito, troca a sua senha — pede a
-atual e a nova. O Admin define só a **senha inicial**; troque-a no primeiro
+O botão **"Minha senha"** troca a sua senha — pede a atual e a nova. Ele está
+no menu do seu perfil: clique no **círculo com as suas iniciais**, no canto
+superior direito. *(Até 2026-09-08 era um botão solto na barra do topo.)* O Admin define só a **senha inicial**; troque-a no primeiro
 acesso. Trocar a senha encerra as suas outras sessões abertas (a atual
 continua), então se alguém estiver usando o seu acesso, ele cai ali.
 
