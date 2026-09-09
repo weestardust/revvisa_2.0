@@ -347,7 +347,15 @@ def verificar_css() -> bool:
     # "desatualizado" TODA vez, mandando rodar um gerador que responde "OK" —
     # alarme falso ensina a ignorar o verificador, e de quebra ele perde a
     # capacidade de acusar o dia em que o CSS estiver desatualizado de verdade.
-    from scripts.gerar_css import CSS, FONTES, gerar  # import local: evita ciclo
+    # `gerar_das_fontes` e nao `gerar`: a separacao entre marcacao e tema vive
+    # num ponto so desde 2026-09-09, quando esta secao morreu com um
+    # `TypeError` por chamar `gerar` com a assinatura antiga — e levou as
+    # secoes 9 a 13 com ela.
+    from scripts.gerar_css import (  # import local: evita ciclo
+        CSS,
+        FONTES,
+        gerar_das_fontes,
+    )
 
     if not os.path.exists(CSS):
         print(f"{VERMELHO} app/static/app.css nao existe.")
@@ -359,11 +367,7 @@ def verificar_css() -> bool:
         print(f"{VERMELHO} Fonte de classes nao encontrada: {', '.join(faltando)}")
         return False
 
-    fontes = []
-    for caminho in FONTES:
-        with open(caminho, encoding="utf-8") as f:
-            fontes.append(f.read())
-    esperado, desconhecidas = gerar("\n".join(fontes))
+    esperado, desconhecidas = gerar_das_fontes()
     with open(CSS, encoding="utf-8") as f:
         atual = f.read()
 

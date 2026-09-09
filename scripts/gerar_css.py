@@ -347,6 +347,41 @@ def _sem_estado(classe: str) -> tuple[str, str]:
     return "", classe
 
 
+def gerar_das_fontes() -> tuple[str, list[str]]:
+    """
+    Le `FONTES` do disco, separa marcacao de tema, e devolve o que `gerar` da.
+
+    Existe por um defeito real (2026-09-09). A assinatura de `gerar` passou a
+    exigir o `tema` quando o `tema.css` nasceu, e a composicao — "todas as
+    fontes menos a ultima e marcacao; a ultima e o tema" — ficou escrita
+    **dentro do `main`**. O §8 do `scripts/verificar.py` chama `gerar` como
+    BIBLIOTECA e nao sabia disso: `verificar.bat` morreu com
+    `TypeError: gerar() missing 1 required positional argument: 'tema'` no §8
+    de 13, e **as secoes 9 a 13 nao rodaram** — inclusive a §10, que e a que
+    responde "a CI esta verde no remoto?".
+
+    A CI nao pegou porque ela chama este script pela LINHA DE COMANDO, onde a
+    composicao estava correta. Duas formas de chamar a mesma coisa, uma
+    verificada e outra nao.
+
+    Reimplementar a separacao no `verificar.py` consertaria o sintoma e
+    garantiria a proxima quebra: seriam duas copias da mesma regra, e a
+    segunda divergiria na proxima mudanca de forma. E o defeito que o M2 achou
+    duas vezes na lista de cobertura da medicao.
+    """
+    # `FONTES + (TEMA,)`, e nao `FONTES`: a tupla `FONTES` guarda so as fontes
+    # de MARCACAO (index.html, app.js) e o tema entra ao lado. A primeira
+    # versao desta funcao iterou apenas `FONTES` e tomou o `app.js` como tema —
+    # resultado: as ~90 classes `rv-*` que vivem no `tema.css` sairam como
+    # "sem regra no gerador". Foi a §8 do `verificar.py` que acusou, minutos
+    # depois de eu escrever, e e para isso que ela existe.
+    fontes = []
+    for caminho in FONTES + (TEMA,):
+        with open(caminho, encoding="utf-8") as fh:
+            fontes.append(fh.read())
+    return gerar("\n".join(fontes[:-1]), fontes[-1])
+
+
 def gerar(fonte: str, tema: str) -> tuple[str, list[str]]:
     """Devolve (css, classes_desconhecidas)."""
     conhecidas_tema = classes_do_tema(tema)
@@ -470,10 +505,9 @@ def main() -> int:
             return 1
         with open(caminho, encoding="utf-8") as f:
             fontes.append(f.read())
-    marcacao = "\n".join(fontes[:-1])
-    tema = fontes[-1]
-
-    css, desconhecidas = gerar(marcacao, tema)
+    # O laco acima existe para checar a EXISTENCIA de cada fonte com mensagem
+    # propria; a composicao em si vive em `gerar_das_fontes`, num ponto so.
+    css, desconhecidas = gerar_das_fontes()
 
     if desconhecidas:
         print("ERRO: classes sem regra conhecida (nem em tema.css, nem na tabela):",
