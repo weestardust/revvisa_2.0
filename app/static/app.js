@@ -799,31 +799,296 @@ el('btn-visao-atualizar').addEventListener('click', () =>
 /* =========================================================================
    6. Nova revisao
    ========================================================================= */
+/* Os projetos que a pessoa pode operar, guardados em memoria: cada item ja traz
+   `cliente_id` e `cliente_nome`, entao filtrar por cliente e um `filter`, nao
+   uma requisicao. Trocar de cliente nao fala com o servidor. */
+let meusProjetos = [];
+
 async function carregarProjetos() {
-  const seletor = el('projeto');
+  const seletorCliente = el('cliente');
+  const seletorProjeto = el('projeto');
+  const clienteAnterior = seletorCliente.value;
+  const projetoAnterior = seletorProjeto.value;
   try {
-    const projetos = await apiJson('/api/v1/meus-projetos');
-    if (!projetos.length) {
-      seletor.innerHTML = '<option value="">Nenhum projeto atribuído a você</option>';
-      return;
+    /* As duas listas de uma vez. `allSettled` e nao `all`: a de clientes e a
+       que permite escolher um cliente SEM projeto (o caminho de "Criar
+       projeto"), e se ela falhar a tela ainda serve para trabalhar nos
+       projetos que a pessoa ja tem. */
+    const [respProjetos, respClientes] = await Promise.allSettled([
+      apiJson('/api/v1/meus-projetos'),
+      apiJson('/api/v1/clientes'),
+    ]);
+    if (respProjetos.status === 'rejected') throw respProjetos.reason;
+    meusProjetos = respProjetos.value;
+
+    let clientes;
+    if (respClientes.status === 'fulfilled') {
+      clientes = respClientes.value.map((c) => ({ id: c.cliente_id, nome: c.nome }));
+    } else {
+      /* Degrada para os clientes que aparecem nos proprios projetos: perde os
+         clientes sem projeto, mantem a tela utilizavel. */
+      console.error('Lista de clientes indisponível; usando a dos projetos.', respClientes.reason);
+      const vistos = new Map();
+      meusProjetos.forEach((p) => vistos.set(p.cliente_id, p.cliente_nome));
+      clientes = [...vistos.entries()].map(([id, nome]) => ({ id, nome }));
     }
-    const anterior = seletor.value;
-    seletor.innerHTML = '<option value="">Selecione…</option>' + projetos.map(
-      (p) => `<option value="${Number(p.projeto_id)}">${esc(p.cliente_nome)} — ${esc(p.projeto_nome)}</option>`
-    ).join('');
-    if (anterior) seletor.value = anterior;
+    clientes.sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
+
+    seletorCliente.innerHTML = clientes.length
+      ? '<option value="">Selecione…</option>' + clientes.map(
+          (c) => `<option value="${Number(c.id)}">${esc(c.nome)}</option>`).join('')
+      : '<option value="">Nenhum cliente cadastrado ainda</option>';
+    /* Um cliente so: escolhe sozinho. Obrigar a abrir um menu de uma opcao e
+       trabalho sem decisao. */
+    if (clientes.length === 1) seletorCliente.value = String(clientes[0].id);
+    else if (clienteAnterior) seletorCliente.value = clienteAnterior;
+    preencherProjetosDoCliente(projetoAnterior);
   } catch (erro) {
-    seletor.innerHTML = `<option value="">Erro ao carregar: ${esc(erro.message)}</option>`;
+    seletorCliente.innerHTML = `<option value="">Erro ao carregar: ${esc(erro.message)}</option>`;
+    seletorProjeto.innerHTML = '<option value="">—</option>';
   }
   avaliarBotaoEnviar();
 }
-el('projeto').addEventListener('change', avaliarBotaoEnviar);
+
+/* Preenche o segundo campo com os projetos do cliente escolhido. Sem cliente,
+   ele fica explicitamente vazio: um `<select>` habilitado e vazio parece
+   defeito, e um desabilitado nao diz por que. */
+function preencherProjetosDoCliente(manter) {
+  const clienteId = el('cliente').value;
+  const seletor = el('projeto');
+  const ajuda = el('projeto-ajuda');
+
+  if (!clienteId) {
+    seletor.innerHTML = '<option value="">Escolha o cliente primeiro</option>';
+    ajuda.textContent = 'Só aparecem os projetos aos quais você tem acesso.';
+    avaliarBotaoEnviar();
+    return;
+  }
+  const doCliente = meusProjetos.filter((p) => String(p.cliente_id) === String(clienteId));
+  if (!doCliente.length) {
+    /* Cliente existe e a pessoa nao tem projeto nele — o caso que o link
+       "Criar projeto" resolve, e por isso a frase aponta para ele em vez de
+       so constatar o vazio. */
+    seletor.innerHTML = '<option value="">Nenhum projeto seu neste cliente</option>';
+    ajuda.textContent = 'Você ainda não tem projeto neste cliente. Use “Criar projeto” abaixo — '
+      + 'quem cria fica com acesso a ele.';
+    avaliarBotaoEnviar();
+    return;
+  }
+  seletor.innerHTML = '<option value="">Selecione…</option>' + doCliente.map(
+    (p) => `<option value="${Number(p.projeto_id)}">${esc(p.projeto_nome)}</option>`).join('');
+  ajuda.textContent = 'Só aparecem os projetos aos quais você tem acesso.';
+  if (manter && doCliente.some((p) => String(p.projeto_id) === String(manter))) {
+    seletor.value = String(manter);
+  } else if (doCliente.length === 1) {
+    seletor.value = String(doCliente[0].projeto_id);
+  }
+  avaliarBotaoEnviar();
+}
+
+el('cliente').addEventListener('change', () => {
+  preencherProjetosDoCliente();
+  /* O painel de regras segue o PROJETO; trocar de cliente zera a escolha, e a
+     lista que estava na tela deixa de valer. */
+  mensagemRegraCurso('');
+  carregarRegrasDoCurso();
+});
+el('projeto').addEventListener('change', () => {
+  avaliarBotaoEnviar();
+  /* A faixa e limpa AQUI, e nao dentro de `carregarRegrasDoCurso`: a mensagem
+     fala de um projeto, e trocar de projeto a torna falsa. Limpar na recarga
+     apagaria a confirmacao que a propria acao acabou de escrever — foi o
+     defeito que as tres verificacoes vermelhas apontaram. */
+  mensagemRegraCurso('');
+  carregarRegrasDoCurso();
+});
 
 function prepararNovaRevisao() {
   if (el('projeto').options.length <= 1) carregarProjetos();
   atualizarAvisoEscopo();
   avaliarBotaoEnviar();
+  carregarRegrasDoCurso();
 }
+
+/* =========================================================================
+   6b. Regras deste projeto, na tela de envio (2026-09-08)
+   =========================================================================
+   Tres rotas em `/api/v1/projetos/{id}/regras`, abertas a quem tem VINCULO com
+   o projeto — nao e area de Admin. Ficam aqui, e nao no Cadastro, por dois
+   motivos: o Cadastro so existe para o Admin, e a pergunta "este termo precisa
+   entrar" nasce no minuto em que a pessoa escolhe o material.
+
+   O que a tela NAO oferece, de proposito:
+   - `nao_negociavel`: essa marca INVERTE a precedencia (regra da casa marcada
+     assim vence a do projeto). Continua sendo do Admin;
+   - `escopo`: o servidor assume `Texto`, o unico escopo em que regra de termo
+     faz sentido. Oferecer Visual/Interface criaria regra que nunca casa;
+   - editar a recomendacao: o contrato tem POST e DELETE, nao PATCH. Trocar o
+     texto e desativar e criar de novo.
+
+   Limite do contrato que a tela precisa DECLARAR: o GET devolve so as regras
+   ATIVAS, entao desativar FAZ A LINHA SUMIR. Sem dizer isso, quem desativa
+   procura a linha riscada e nao acha. */
+const TIPOS_REGRA = [
+  'Termo Proibido', 'Termo Preferencial', 'Termo Obrigatorio',
+  'Padrao de Escrita', 'Padrao de Interface',
+];
+/* Espelha `TipoRegra` do servidor, que recusa valor fora do enum — divergencia
+   falha alto em vez de gravar lixo. Uma lista so, lida pelo formulario do
+   Cadastro e por este: duas listas divergiriam. */
+function opcoesDeTipoDeRegra() {
+  return TIPOS_REGRA.map((t) => `<option value="${esc(t)}">${esc(t)}</option>`).join('');
+}
+
+const ROTULO_NIVEL_REGRA = {
+  projeto: 'deste projeto', cliente: 'do cliente', casa: 'padrão da casa',
+};
+const CORES_NIVEL_REGRA = {
+  projeto: 'rv-pill rv-pill--ok rv-pill--mini',
+  cliente: 'rv-pill rv-pill--marca rv-pill--mini',
+  casa: 'rv-pill rv-pill--contorno rv-pill--mini',
+};
+
+/* De qual projeto e a lista que esta na tela. Sem isto, trocar de projeto duas
+   vezes depressa deixaria a resposta da primeira escrever por cima da segunda —
+   a tela mostraria o catalogo de um projeto sob o nome de outro. */
+let projetoDasRegras = null;
+
+function mensagemRegraCurso(texto, erro) {
+  const p = el('rc-msg');
+  p.textContent = texto || '';
+  p.className = 'rv-alerta' + (texto ? (erro ? ' rv-alerta--erro' : ' rv-alerta--ok') : '');
+  p.hidden = !texto;
+}
+
+async function carregarRegrasDoCurso() {
+  const projetoId = el('projeto').value;
+  if (!projetoId) {
+    mensagemRegraCurso('');
+    projetoDasRegras = null;
+    mostrar('bloco-regras-curso', false);
+    return;
+  }
+  projetoDasRegras = projetoId;
+  mostrar('bloco-regras-curso', true);
+  if (!el('rc-tipo').options.length) el('rc-tipo').innerHTML = opcoesDeTipoDeRegra();
+  el('regras-curso-contagem').textContent = 'consultando…';
+  try {
+    const regras = await apiJson('/api/v1/projetos/' + encodeURIComponent(projetoId) + '/regras');
+    if (projetoDasRegras !== projetoId) return;   // a pessoa ja trocou de projeto
+    desenharRegrasDoCurso(regras);
+  } catch (erro) {
+    if (projetoDasRegras !== projetoId) return;
+    /* 404 aqui e "voce nao tem vinculo com este projeto" — a MESMA resposta que
+       o servidor da para projeto inexistente, de proposito (403 confirmaria a
+       existencia). A frase cobre os dois casos sem escolher um. */
+    el('regras-curso-contagem').textContent = erro.status === 404
+      ? 'Não foi possível ler as regras: este projeto não existe ou você não tem acesso a ele.'
+      : 'Não foi possível ler as regras deste projeto: ' + erro.message;
+  }
+}
+
+function desenharRegrasDoCurso(regras) {
+  const doProjeto = regras.filter((r) => r.editavel).length;
+  el('regras-curso-contagem').textContent = regras.length
+    ? `${regras.length} regra(s) valem neste projeto · ${doProjeto} que você mantém`
+    : 'Nenhuma regra alcança este projeto ainda.';
+
+  const lista = el('lista-regras-curso');
+  lista.innerHTML = '';
+  if (!regras.length) {
+    const li = document.createElement('li');
+    li.className = 'rv-fraco';
+    li.textContent = 'Nada aqui ainda. A primeira que você criar vale a partir da próxima revisão deste projeto.';
+    lista.appendChild(li);
+    return;
+  }
+  regras.forEach((r) => {
+    const li = document.createElement('li');
+    const nivel = document.createElement('span');
+    nivel.className = CORES_NIVEL_REGRA[r.nivel] || CORES_NIVEL_REGRA.casa;
+    nivel.textContent = ROTULO_NIVEL_REGRA[r.nivel] || r.nivel;
+    if (!r.editavel) nivel.title = 'Mantida por quem administra o Revvisa.';
+
+    const texto = document.createElement('span');
+    texto.className = 'rv-nome';
+    texto.textContent = `${r.termo} → ${r.recomendacao}`;
+    texto.title = `${r.tipo} · severidade ${r.severidade}`;
+
+    li.append(nivel, texto);
+
+    /* Botao SO no que o servidor marcou como editavel. Isto nao e a protecao —
+       o 404 do DELETE e —, e sim nao oferecer o que seria recusado. */
+    if (r.editavel) {
+      const acoes = document.createElement('span');
+      acoes.className = 'rv-acoes-linha';
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'rv-link';
+      btn.textContent = 'desativar';
+      btn.addEventListener('click', () => desativarRegraDoCurso(r, btn));
+      acoes.appendChild(btn);
+      li.appendChild(acoes);
+    }
+    lista.appendChild(li);
+  });
+}
+
+async function desativarRegraDoCurso(regra, botao) {
+  const ok = await confirmar({
+    titulo: `Desativar a regra "${regra.termo}"?`,
+    texto: 'Ela deixa de entrar no pedido à IA a partir da próxima revisão e SAI desta lista, '
+      + 'que mostra só as regras ativas. As revisões que já rodaram guardam o catálogo que valeu nelas.',
+    ok: 'Desativar', perigo: true, acionador: botao,
+  });
+  if (!ok) return;
+  const projetoId = el('projeto').value;
+  try {
+    await comBotaoOcupado(botao, 'desativando…', () =>
+      api(`/api/v1/projetos/${encodeURIComponent(projetoId)}/regras/${Number(regra.id)}`, { method: 'DELETE' }));
+    mensagemRegraCurso(`Regra "${regra.termo}" desativada.`, false);
+    await carregarRegrasDoCurso();
+  } catch (erro) {
+    mensagemRegraCurso(erro.message, true);
+  }
+}
+
+el('btn-regras-curso').addEventListener('click', () => {
+  const corpo = el('regras-curso-corpo');
+  const abrir = corpo.hidden;
+  mostrar('regras-curso-corpo', abrir);
+  el('btn-regras-curso').textContent = abrir ? 'Recolher' : 'Ver e editar';
+  el('btn-regras-curso').setAttribute('aria-expanded', abrir ? 'true' : 'false');
+});
+
+el('form-regra-curso').addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  const projetoId = el('projeto').value;
+  if (!projetoId) return;
+  const corpo = {
+    tipo: el('rc-tipo').value,
+    termo: el('rc-termo').value.trim(),
+    recomendacao: el('rc-recomendacao').value.trim(),
+    severidade: el('rc-severidade').value,
+  };
+  try {
+    await comBotaoOcupado(ev.submitter, 'Adicionando…', () =>
+      apiJson('/api/v1/projetos/' + encodeURIComponent(projetoId) + '/regras', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(corpo),
+      }));
+    el('rc-termo').value = '';
+    el('rc-recomendacao').value = '';
+    mensagemRegraCurso(`Regra criada: "${corpo.termo}". Vale a partir da próxima revisão deste projeto.`, false);
+    await carregarRegrasDoCurso();
+    el('rc-termo').focus();
+  } catch (erro) {
+    /* O 409 do servidor nomeia o termo que ja existe e diz o que fazer;
+       reescrever aqui perderia isso. */
+    mensagemRegraCurso(erro.message, true);
+  }
+});
 
 /* --- Novo projeto pela tela de envio (2026-09-07) ----------------------
    Quem revisa cria o projeto onde vai trabalhar, em cliente existente ou novo;
@@ -854,7 +1119,17 @@ el('btn-novo-projeto').addEventListener('click', async () => {
   npMensagem('');
   if (!form.hidden) {
     await carregarClientesParaNovoProjeto();
-    el('np-cliente').focus();
+    /* Herda o cliente ja escolhido acima: quem chegou aqui vindo de "nenhum
+       projeto seu neste cliente" nao deve ter de escolher o mesmo cliente
+       de novo. */
+    const clienteEscolhido = el('cliente').value;
+    if (clienteEscolhido
+        && [...el('np-cliente').options].some((o) => o.value === clienteEscolhido)) {
+      el('np-cliente').value = clienteEscolhido;
+      el('np-nome').focus();
+    } else {
+      el('np-cliente').focus();
+    }
   }
 });
 el('np-cancelar').addEventListener('click', () => {
@@ -890,7 +1165,18 @@ el('form-novo-projeto').addEventListener('submit', async (evento) => {
       });
       const novo = await r.json();
       await carregarProjetos();
+      /* O POST devolve o cliente junto, entao os dois campos vao para o projeto
+         recem-criado — inclusive quando o cliente tambem acabou de nascer e
+         nao estava na lista de antes. */
+      el('cliente').value = String(novo.cliente_id);
+      preencherProjetosDoCliente(novo.projeto_id);
       el('projeto').value = String(novo.projeto_id);
+      /* Atribuir `value` NAO dispara `change`, e quem depende da troca de
+         projeto (hoje o painel de regras) ficaria sem saber — o painel nao
+         aparecia depois de criar o projeto. Disparar o evento faz este caminho
+         passar pelo MESMO ponto que a escolha manual, em vez de repetir aqui a
+         lista de quem precisa ser avisado. */
+      el('projeto').dispatchEvent(new Event('change'));
     });
     el('form-novo-projeto').hidden = true;
     el('btn-novo-projeto').setAttribute('aria-expanded', 'false');
@@ -2986,10 +3272,7 @@ el('regras-projeto').addEventListener('change', () => acaoAdmin(async () => {
 }));
 
 async function carregarTiposRegra() {
-  // Espelha `TipoRegra`; o servidor recusa valor fora do enum, entao uma
-  // divergencia falha alto em vez de gravar lixo.
-  const tipos = ['Termo Proibido', 'Termo Preferencial', 'Termo Obrigatorio', 'Padrao de Escrita', 'Padrao de Interface'];
-  el('regra-tipo').innerHTML = tipos.map((t) => `<option value="${esc(t)}">${esc(t)}</option>`).join('');
+  el('regra-tipo').innerHTML = opcoesDeTipoDeRegra();
 }
 
 /* O filtro das listas de catalogo segue a barra "Cadastrando para", nos TRES

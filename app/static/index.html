@@ -209,12 +209,30 @@
           <div class="rv-superficie space-y-4">
             <h2 class="rv-h2">Material</h2>
 
+            <!-- Cliente e projeto sao DOIS campos (2026-09-08). Eram um
+                 `<select>` so, com "GOL — Projeto A" concatenado: numa casa com
+                 varios clientes a lista vira um paredao onde a pessoa procura
+                 o nome do cliente no meio do texto de cada linha.
+
+                 A lista de clientes vem de `/api/v1/clientes` (todos os
+                 ativos), e nao dos projetos da pessoa, DE PROPOSITO: e assim
+                 que um cliente onde ela ainda nao tem projeto aparece, que e
+                 justamente o caso de uso de "Criar projeto". O segundo campo
+                 sai de `/meus-projetos`, filtrado em memoria — nao ha chamada
+                 nova a cada troca de cliente. -->
             <div class="rv-campo">
-              <label for="projeto" class="rv-rotulo">Cliente e projeto</label>
-              <select id="projeto" class="rv-input" required>
+              <label for="cliente" class="rv-rotulo">Cliente</label>
+              <select id="cliente" class="rv-input" required>
                 <option value="">Carregando…</option>
               </select>
-              <p class="rv-ajuda">Só aparecem os projetos aos quais você tem acesso.</p>
+            </div>
+
+            <div class="rv-campo">
+              <label for="projeto" class="rv-rotulo">Projeto</label>
+              <select id="projeto" class="rv-input" required>
+                <option value="">Escolha o cliente primeiro</option>
+              </select>
+              <p id="projeto-ajuda" class="rv-ajuda">Só aparecem os projetos aos quais você tem acesso.</p>
               <div>
                 <button id="btn-novo-projeto" type="button" class="rv-link">Não está na lista? Criar projeto</button>
               </div>
@@ -242,6 +260,50 @@
                 <button id="np-cancelar" type="button" class="rv-botao rv-botao--quieto rv-botao--pequeno">Cancelar</button>
               </div>
             </form>
+
+            <!-- ---------- Regras deste projeto (2026-09-08) ----------
+                 Fica na tela de ENVIO, e nao no Cadastro: o Cadastro e so do
+                 Admin, e a pergunta "este termo precisa entrar" nasce aqui, no
+                 minuto em que a pessoa escolhe o material. As tres rotas
+                 (`/api/v1/projetos/{id}/regras`) sao de qualquer usuario com
+                 vinculo; sem vinculo respondem 404, nunca 403.
+
+                 O painel inteiro fica escondido por `hidden` no CONTEINER (o
+                 lint reprova controle escondido, nao secao) e so aparece com um
+                 projeto escolhido — sem projeto nao ha catalogo a mostrar. -->
+            <div id="bloco-regras-curso" hidden class="rv-superficie-2">
+              <div class="rv-secao-cab" style="margin-top:0">
+                <h3 class="rv-h3">Regras deste projeto</h3>
+                <button id="btn-regras-curso" type="button" class="rv-link" aria-expanded="false" aria-controls="regras-curso-corpo">Ver e editar</button>
+              </div>
+              <p id="regras-curso-contagem" role="status" aria-live="polite" class="rv-fraco"></p>
+
+              <div id="regras-curso-corpo" hidden class="space-y-3 mt-3">
+                <p class="rv-ajuda">Estas regras entram no pedido à IA. Você mantém as <strong>do projeto</strong>; as do cliente e os padrões da casa aparecem para leitura e são mantidos por quem administra. Vale a partir da <strong>próxima</strong> revisão — a que já rodou guarda o catálogo que valeu nela.</p>
+                <ul id="lista-regras-curso" class="rv-lista-simples"></ul>
+
+                <form id="form-regra-curso" class="space-y-2">
+                  <div class="flex flex-wrap gap-2 min-w-0">
+                    <label for="rc-tipo" class="apenas-leitor">Tipo da regra</label>
+                    <select id="rc-tipo" class="rv-input rv-input--pequeno rv-input--auto"></select>
+                    <label for="rc-severidade" class="apenas-leitor">Severidade</label>
+                    <select id="rc-severidade" class="rv-input rv-input--pequeno rv-input--auto">
+                      <option value="Alta">Alta</option>
+                      <option value="Media" selected>Média</option>
+                      <option value="Baixa">Baixa</option>
+                    </select>
+                  </div>
+                  <div class="flex flex-wrap gap-2 min-w-0">
+                    <label for="rc-termo" class="apenas-leitor">Termo (o que evitar)</label>
+                    <input id="rc-termo" type="text" required maxlength="255" placeholder="termo (o que evitar)" class="rv-input rv-input--pequeno flex-1">
+                    <label for="rc-recomendacao" class="apenas-leitor">Recomendação (o que usar)</label>
+                    <input id="rc-recomendacao" type="text" required maxlength="500" placeholder="recomendação (o que usar)" class="rv-input rv-input--pequeno flex-1">
+                    <button type="submit" class="rv-botao rv-botao--primario rv-botao--pequeno">Adicionar</button>
+                  </div>
+                  <p id="rc-msg" hidden role="status" class="rv-alerta"></p>
+                </form>
+              </div>
+            </div>
 
             <!-- Abas por TIPO DE ENTREGA (o que a pessoa recebe de volta), nao por
                  extensao. role=tablist com setas (montado em app.js). -->
