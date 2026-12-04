@@ -160,6 +160,7 @@ FRAGMENTOS_CONFIAVEIS = {
     "qaEvidencia": "triagem QA: <button> ou <p> com esc() no nome do print/texto",
     "qaItens": "triagem QA: <li> dos cartoes acima, ou <li> literal de vazio",
     "qaSelo": "triagem QA: <span> de contagem com Number()",
+    "qaMotivos": "parecer QA (QA-4): <li> com esc() em cada motivo do servidor",
 }
 
 # ATENCAO a quem acrescentar nome aqui: a autorizacao e por NOME DE VARIAVEL,

@@ -203,6 +203,17 @@ def reabrir_validacao(qa_id: int, db: Session = Depends(get_db),
     return svc_qa.como_dict(qa)
 
 
+@router.get("/pedidos/{qa_id}/relatorio", summary="Relatorio do QA com o parecer de publicacao (HTML)",
+            response_class=Response)
+def baixar_relatorio(qa_id: int, db: Session = Depends(get_db),
+                     usuario: Usuario = Depends(get_current_active_user)) -> Response:
+    qa = _pedido_visivel(db, usuario, qa_id)
+    nome, conteudo = svc_qa.relatorio(qa)
+    # attachment: o arquivo e para baixar e repassar, nao para abrir dentro do sistema.
+    return Response(conteudo, media_type="text/html; charset=utf-8",
+                    headers={"Content-Disposition": f'attachment; filename="{nome}"'})
+
+
 @router.get("/pedidos/{qa_id}/prints/{nome}", summary="Um print de evidencia (expira com os arquivos)")
 def obter_print(qa_id: int, nome: str, db: Session = Depends(get_db),
                 usuario: Usuario = Depends(get_current_active_user)) -> FileResponse:

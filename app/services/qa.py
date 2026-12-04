@@ -62,6 +62,7 @@ from app.db.models import (
     Usuario,
 )
 from app.services import escopos as svc_escopos
+from app.services import qa_relatorio
 
 TOKEN_HORAS = int(os.getenv("QA_TOKEN_HORAS", "24"))
 LIMITE_RQ = 20 * 1024 * 1024
@@ -696,6 +697,18 @@ def concluir_validacao(db: Session, qa: RevisaoQA, usuario: Usuario) -> dict[str
     return conta
 
 
+def relatorio(qa: RevisaoQA) -> tuple[str, str]:
+    """(nome do arquivo, HTML). So com a validacao concluida."""
+    if qa.validado_em is None:
+        raise HTTPException(status.HTTP_409_CONFLICT,
+                            "O relatório sai depois que a validação for concluída.")
+    try:
+        resultado = json.loads(qa.resultado_json) if qa.resultado_json else None
+    except (TypeError, ValueError):
+        resultado = None
+    return qa_relatorio.nome_do_arquivo(qa), qa_relatorio.relatorio_html(qa, resultado)
+
+
 def reabrir_validacao(db: Session, qa: RevisaoQA, usuario: Usuario) -> None:
     if qa.validado_em is None:
         raise HTTPException(status.HTTP_409_CONFLICT, "A validação não está concluída.")
@@ -808,6 +821,8 @@ def como_dict(qa: RevisaoQA, *, com_eventos: bool = True) -> dict[str, Any]:
     }
     if com_eventos:
         dados["triagem"] = contagem_triagem(qa)
+        # Parecer so depois da validacao: antes dela, as decisoes ainda mudam.
+        dados["parecer"] = qa_relatorio.parecer(qa) if qa.validado_em else None
         dados["nota"] = _nota_do_resultado(qa)
         dados["achados"] = [
             {"n": a.n, "titulo": a.titulo, "descricao": a.descricao, "gravidade": a.gravidade,

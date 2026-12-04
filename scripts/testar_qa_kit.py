@@ -306,11 +306,32 @@ def main() -> int:
            "validacao concluida trava as decisoes (409)")
     r = c.post(f"{p}/validacao/reabrir")
     checar(r.status_code == 200 and r.json()["validado_em"] is None, "reabrir destrava")
+    checar(c.get(f"{p}/relatorio").status_code == 409 and r.json()["parecer"] is None,
+           "sem validacao concluida nao ha relatorio (409) nem parecer")
     checar(c.put(f"{p}/achados/1", json={"decisao": "pendente"}).status_code == 200
            and c.post(f"{p}/validacao/concluir").status_code == 409,
            "depois de reabrir, voltar um achado a pendente impede concluir de novo")
     c.put(f"{p}/achados/1", json={"decisao": "aceito"})
     checar(c.post(f"{p}/validacao/concluir").status_code == 200, "e decidir de novo deixa concluir")
+
+    # --- 6b. Relatorio e parecer (QA-4) --------------------------------------
+    parecer = c.get(p).json()["parecer"] or {}
+    checar(parecer.get("codigo") == "nao_publicar"
+           and any("gravidade alta" in m for m in parecer.get("motivos", []))
+           and any("conferência à mão" in m for m in parecer.get("motivos", [])),
+           "parecer: achado alto aceito -> 'Nao publicar', com os motivos", f"{parecer}")
+    checar(not any("RQ" in m for m in parecer.get("motivos", [])),
+           "pedido do RQ contestado ('Discordo') nao pesa no parecer")
+    r = c.get(f"{p}/relatorio")
+    corpo = r.text
+    checar(r.status_code == 200 and 'attachment; filename="relatorio-qa-4120-r1.html"'
+           == r.headers.get("content-disposition"),
+           "relatorio baixa como arquivo, com nome seguro", r.headers.get("content-disposition", ""))
+    checar("Não publicar" in corpo and "Botao Avancar nao responde na tela 4" in corpo
+           and "Recusados na validação" in corpo and "O rodape segue o manual" in corpo,
+           "relatorio traz o parecer, o que corrigir e os recusados com o motivo")
+    checar("<script" not in corpo.lower() and "<img" not in corpo.lower(),
+           "relatorio sem script e sem imagem do cliente")
 
     # Os arquivos expiram; as decisoes ficam.
     shutil.rmtree(svc_qa.pasta_do_pedido(qa_id), ignore_errors=True)
@@ -338,6 +359,42 @@ def main() -> int:
            json.dumps(falsos)[:300])
     r = c.post(f"/api/v1/qa/pedidos/{qa2}/cancelar")
     checar(r.status_code == 200 and r.json()["situacao"] == "cancelado", "QA em andamento pode ser cancelado")
+
+    # --- 6c. Regra do parecer, caso a caso ---------------------------------
+    print("\n6c. Regra do parecer de publicacao")
+    from types import SimpleNamespace as N  # noqa: PLC0415
+    from app.services import qa_relatorio  # noqa: PLC0415
+
+    def caso(achados=(), rq=(), conferir=()):
+        return qa_relatorio.parecer(N(achados=list(achados), rq_itens=list(rq), conferir=list(conferir)))
+
+    def ach(g, d="aceito"):
+        return N(gravidade=g, decisao=d)
+
+    checar(caso()["codigo"] == "pode_publicar", "sem nada aceito: pode publicar")
+    checar(caso([ach("baixa"), ach("alta", "recusado")])["codigo"] == "pode_publicar",
+           "so acabamento aceito e alto recusado: pode publicar")
+    checar(caso([ach("media")])["codigo"] == "com_ressalvas", "medio aceito: com ressalvas")
+    checar(caso(rq=[N(status="em_parte", decisao="pendente")])["codigo"] == "com_ressalvas",
+           "pedido do RQ em parte: com ressalvas")
+    checar(caso(rq=[N(status="nao_aplicado", decisao="discordo")])["codigo"] == "pode_publicar",
+           "pedido nao aplicado mas contestado: nao pesa")
+    checar(caso(conferir=[N(situacao="problema")])["codigo"] == "com_ressalvas",
+           "problema na conferencia a mao: com ressalvas")
+    checar(caso([ach("alta"), ach("media")])["codigo"] == "nao_publicar", "alto aceito: nao publicar")
+
+    malicioso = N(id=9, pmf='1"2', rodada=1, etapa_projeto="beta", cliente_nome="<b>Cli</b>",
+                  projeto_nome="P", ferramenta_autoria=None, validado_por_email="a@b",
+                  validado_em=None, link_curso='https://x.com/"><script>alert(1)</script>',
+                  nota_final=7.0, rq_itens=[], conferir=[],
+                  achados=[N(n=1, gravidade="alta", decisao="aceito", titulo="<img src=x onerror=alert(1)>",
+                             descricao=None, local=None, responsavel=None, evidencia=None, motivo=None)])
+    pagina = qa_relatorio.relatorio_html(malicioso, None)
+    checar("<script>" not in pagina and "<img" not in pagina and "&lt;img src=x" in pagina
+           and "&lt;b&gt;Cli" in pagina,
+           "texto vindo do curso e escapado no relatorio (nada vira HTML)")
+    checar(qa_relatorio.nome_do_arquivo(malicioso) == "relatorio-qa-1-2-r1.html",
+           "nome do arquivo sem aspas nem caracteres de cabecalho")
 
     # --- 7. Caminhos do kit -------------------------------------------------
     print("\n7. O kit nao muda")

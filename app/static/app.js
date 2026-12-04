@@ -4272,6 +4272,9 @@ const TRIAGEM_QA = {
   conferir: { rota: 'conferir', campo: 'situacao', texto: 'nota', comTexto: 'problema',
               rotulo: 'O que você viu?', confirmar: 'Registrar problema' },
 };
+const CLASSE_PARECER_QA = {
+  nao_publicar: 'rv-alerta--erro', com_ressalvas: 'rv-alerta--aviso', pode_publicar: 'rv-alerta--ok',
+};
 const pillDe = (mapa, valor) => {
   const [classe, rotulo] = mapa[valor] || ['rv-pill', valor];
   return `<span class="${esc(classe)} rv-pill--mini">${esc(rotulo)}</span>`;
@@ -4438,6 +4441,16 @@ function desenharTriagemQa(q) {
   if (t.conferir_pendentes) faltas.push(contagemQa(t.conferir_pendentes, 'item', 'itens') + ' para conferir à mão');
   mostrar('qa-concluir-caixa', !travado);
   mostrar('qa-reabrir-caixa', travado);
+  mostrar('qa-relatorio-caixa', travado);
+
+  // Parecer de publicacao: calculado no servidor so com as decisoes humanas.
+  const parecer = travado ? q.parecer : null;
+  mostrar('qa-parecer', !!parecer);
+  if (parecer) {
+    el('qa-parecer').className = 'rv-alerta mt-4 ' + (CLASSE_PARECER_QA[parecer.codigo] || '');
+    const qaMotivos = (parecer.motivos || []).map((m) => `<li>${esc(m)}</li>`).join('');
+    el('qa-parecer').innerHTML = `<strong>Parecer de publicação: ${esc(parecer.rotulo)}</strong><ul>${qaMotivos}</ul>`;
+  }
   el('btn-qa-concluir').disabled = faltas.length > 0;
   el('qa-concluir-falta').textContent = travado ? '' : (faltas.length ? 'Falta: ' + faltas.join(' e ') + '.' : 'Tudo decidido.');
   mostrar('qa-validado', travado);
@@ -4554,6 +4567,15 @@ el('btn-qa-reabrir').addEventListener('click', async () => {
     qaAberto = q;
     desenharQa(q);
     el('btn-qa-concluir').focus();
+  } catch (erro) { erroTriagemQa(erro); }
+});
+
+el('btn-qa-relatorio').addEventListener('click', async () => {
+  if (!qaAberto) return;
+  mostrar('erro-qa-triagem', false);
+  try {
+    await comBotaoOcupado(el('btn-qa-relatorio'), 'Gerando…', () =>
+      baixarArquivo(`/api/v1/qa/pedidos/${Number(qaAberto.id)}/relatorio`, `relatorio-qa-${Number(qaAberto.id)}.html`));
   } catch (erro) { erroTriagemQa(erro); }
 });
 
