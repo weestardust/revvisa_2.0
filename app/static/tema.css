@@ -381,6 +381,24 @@ h3.rv-h3, .rv-h3 { margin: 0; color: var(--rv-texto); font-size: 14px; font-weig
 .rv-pill--contorno { background: transparent; border: 1px solid var(--rv-linha-forte); color: var(--rv-texto-2); }
 .rv-pill--inverso { background: var(--rv-inverso); color: var(--rv-inverso-texto); }
 .rv-pill--mini { font-size: 10px; padding: 2px 6px; }
+/* Revvisa 2.0 (2026-12-03): marca o que o modulo de QA do curso acrescenta.
+   Fundo da lateral (escuro nos dois temas) com ambar: legivel em claro e escuro. */
+.rv-pill--novo { background: var(--rv-lateral); color: var(--rv-marca); font-weight: 800; letter-spacing: .02em; }
+.rv-comando { display: block; font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 12px; line-height: 1.5; padding: 8px 10px; border: 1px solid var(--rv-linha); border-radius: var(--rv-raio-p); background: var(--rv-superficie-2); white-space: pre-wrap; overflow-wrap: anywhere; }
+/* QA-3: cartoes da triagem do QA. Mesma linguagem do .rv-item (faixa de
+   gravidade a esquerda, fundo apagado quando decidido), mas em lista, nao em
+   tabela: o achado do QA nao tem "original -> sugestao". */
+.rv-achados { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.rv-achado { display: grid; grid-template-columns: minmax(0,1fr) 136px; gap: 12px; padding: 12px 12px 12px 16px; border: 1px solid var(--rv-linha); border-radius: var(--rv-raio); background: var(--rv-superficie); box-shadow: inset 4px 0 0 var(--rv-linha-forte); }
+.rv-achado--alta { box-shadow: inset 4px 0 0 var(--rv-erro); }
+.rv-achado--media { box-shadow: inset 4px 0 0 var(--rv-aviso); }
+.rv-achado--ok { box-shadow: inset 4px 0 0 var(--rv-ok); }
+.rv-achado--decidido { background: var(--rv-superficie-2); }
+.rv-achado-titulo { font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; }
+.rv-achado-form { display: grid; gap: 6px; margin-top: 10px; }
+@media (max-width: 640px) { .rv-achado { grid-template-columns: minmax(0,1fr); } }
+#modal-print-qa-img { display: block; max-width: 100%; height: auto; border: 1px solid var(--rv-linha); border-radius: var(--rv-raio-p); }
+.rv-nota-grande { font-size: 40px; font-weight: 800; line-height: 1; letter-spacing: -.02em; }
 
 /* Botoes */
 .rv-botao {

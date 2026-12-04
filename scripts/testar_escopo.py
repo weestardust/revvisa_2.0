@@ -144,7 +144,9 @@ def main() -> int:
     checar(e["telas"] is True and e["parecer"] is True,
            "sem escolha gravada, o ambiente decide (comportamento de antes)")
     e2 = antiga.escopo_pedido()
-    checar(e2 == {"texto": True, "telas": False, "parecer": False},
+    # `qa` entrou no Revvisa 2.0 (2026-12-03), desligado por omissao: o
+    # padrao continua sendo SO texto.
+    checar(e2 == {"texto": True, "telas": False, "parecer": False, "qa": False},
            "sem escolha e sem ambiente, o padrao e so texto",
            f"veio {e2}")
 

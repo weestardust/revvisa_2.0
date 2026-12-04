@@ -151,7 +151,7 @@ from app.services.extracao.srt import (
     ler_texto as _ler_texto_srt,
     varrer as _varrer_srt,
 )
-from sqlalchemy import and_, or_
+from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session
 
 from app.db.database import SessionLocal
@@ -3984,6 +3984,18 @@ def processar_scorm_task(self, tarefa_id: int) -> dict:
         # do `prompt_versao` — se a gravacao do status falhar, o desfecho de
         # cada escopo ja esta salvo e o relatorio ainda explica o que houve.
         try:
+            # Revvisa 2.0 (2026-12-03): o QA do curso NAO roda neste worker —
+            # roda no PC de quem revisa e grava o proprio desfecho pela API.
+            # O registro acima nasceu com o QA "nao pedido"; gravar por cima
+            # apagaria o "aguardando"/"concluido" que o modulo de QA ja
+            # escreveu. Le o valor ATUAL do banco (nao o da sessao, que foi
+            # carregado no inicio da tarefa) e preserva so a entrada do QA.
+            atual = svc_escopos.ler(db.scalar(
+                select(RevisaoSCORM.escopos_json)
+                .where(RevisaoSCORM.id == revisao.id)
+            ))
+            if atual and isinstance(atual.get(svc_escopos.QA), dict):
+                escopos_registro[svc_escopos.QA] = atual[svc_escopos.QA]
             revisao.escopos_json = json.dumps(
                 escopos_registro, ensure_ascii=False
             )

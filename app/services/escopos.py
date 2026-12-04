@@ -28,6 +28,11 @@ Os seis estados, e por que seis
     FALHOU          foi pedido e nao produziu nada
     CANCELADO       o usuario mandou parar no meio
 
+Revvisa 2.0 (2026-12-03) acrescenta um setimo, so para o escopo QA:
+
+    AGUARDANDO      pedido, e roda fora do servidor (PC de quem revisa);
+                    o worker terminou a parte dele e o QA ainda nao voltou
+
 Dobrar qualquer par apagaria uma decisao de quem le. "Nao pedi" nao e "esta
 desligado", que nao e "nao se aplica a este arquivo", que nao e "tentou e nao
 deu" — sao quatro conversas diferentes com o revisor, e o sistema ja pagou
@@ -51,7 +56,12 @@ logger = logging.getLogger(__name__)
 TEXTO = "texto"
 VISUAL = "visual"
 PARECER = "parecer"
-ESCOPOS = (TEXTO, VISUAL, PARECER)
+# Revvisa 2.0 (2026-12-03): o QA do curso e o quarto escopo. Diferente dos
+# outros tres, ele NAO roda no worker: roda no PC de quem revisa (kit do
+# analista + Claude Code) e devolve o resultado pela API. Por isso tem um
+# estado a mais, AGUARDANDO — ver abaixo.
+QA = "qa"
+ESCOPOS = (TEXTO, VISUAL, PARECER, QA)
 
 NAO_PEDIDO = "nao_pedido"
 NAO_APLICAVEL = "nao_aplicavel"
@@ -59,6 +69,11 @@ CONCLUIDO = "concluido"
 PARCIAL = "parcial"
 FALHOU = "falhou"
 CANCELADO = "cancelado"
+# Pedido e ainda sem desfecho porque roda FORA do servidor (so o QA usa).
+# Nao e falha: o worker termina a parte dele e o QA continua no PC do
+# analista. Mas tambem nao e "concluido" — o quadro de cobertura diz que
+# falta, para ninguem ler o relatorio do servidor como se fosse o todo.
+AGUARDANDO = "aguardando"
 
 # Estados em que o escopo NAO entregou o que prometeu. E a unica lista que o
 # status global consulta: se algum escopo PEDIDO estiver aqui, a revisao nao
@@ -69,6 +84,7 @@ _ROTULO = {
     TEXTO: "Revisão de texto",
     VISUAL: "Análise das telas",
     PARECER: "Parecer andragógico",
+    QA: "Revisão de QA do curso",
 }
 
 
@@ -145,9 +161,15 @@ def linhas_para_cobertura(registro: dict | None) -> list[str]:
         if not isinstance(dado, dict):
             continue
         estado = dado.get("estado")
+        rotulo = _ROTULO[escopo]
+        if estado == AGUARDANDO:
+            # Nao e falha, mas tambem nao foi entregue ainda: dizer isso evita
+            # que o relatorio do servidor seja lido como a revisao inteira.
+            linhas.append(f"{rotulo}: pedida e ainda em andamento no PC de "
+                          f"quem revisa. O resultado entra quando terminar.")
+            continue
         if estado not in _NAO_ENTREGOU:
             continue
-        rotulo = _ROTULO[escopo]
         if estado == FALHOU:
             frase = (f"{rotulo}: foi PEDIDA e não produziu resultado. Isto não "
                      f"significa que o material está correto.")

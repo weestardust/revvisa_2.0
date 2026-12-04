@@ -148,6 +148,18 @@ FRAGMENTOS_CONFIAVEIS = {
     "opcoesProvedor": "config de IA: <option> com esc() no value e no texto",
     "itensAviso": "config de IA: <li> com esc(a), um por aviso do servidor",
     "blocoAvisos": "config de IA: <ul> em volta de itensAviso, ou string vazia",
+    # QA-3 (2026-12-03), triagem do QA do curso. Nomes com prefixo `qa` de
+    # proposito (a regra do CFG-1): cada um guarda o retorno de uma funcao do
+    # mesmo bloco (pillDe, quemQuando, formMotivo, acoesTriagem/botaoTriagem),
+    # cujos templates esta varredura confere com esc()/Number() por dentro.
+    "qaPill": "triagem QA: <span> com classe de mapa literal e esc() no rotulo",
+    "qaDecisao": "triagem QA: <span> de pillDe(DECISAO_QA), ou string vazia",
+    "qaQuem": "triagem QA: <p> com esc() no e-mail e na data, ou vazio",
+    "qaForm": "triagem QA: campo de motivo com esc() no id e no rotulo literal",
+    "qaAcoes": "triagem QA: <button> de botaoTriagem, com esc()/Number() nos data-*",
+    "qaEvidencia": "triagem QA: <button> ou <p> com esc() no nome do print/texto",
+    "qaItens": "triagem QA: <li> dos cartoes acima, ou <li> literal de vazio",
+    "qaSelo": "triagem QA: <span> de contagem com Number()",
 }
 
 # ATENCAO a quem acrescentar nome aqui: a autorizacao e por NOME DE VARIAVEL,

@@ -491,6 +491,8 @@ const TELAS = {
   'revisar':              { tela: 'tela-revisar-lista',     nav: 'nav-revisao',     busca: true },
   'revisar-detalhe':      { tela: 'tela-resultados',        nav: 'nav-revisao' },
   'entregas':             { tela: 'tela-entregas',          nav: 'nav-entregas',    busca: true },
+  'qa':                   { tela: 'tela-qa-lista',          nav: 'nav-qa' },          // Revvisa 2.0
+  'qa-detalhe':           { tela: 'tela-qa',                nav: 'nav-qa' },
   'gestao':               { tela: 'painel-admin',           nav: 'nav-cadastro' },
   'nao-encontrada':       { tela: 'tela-nao-encontrada' },
   'sem-acesso':           { tela: 'tela-sem-acesso',        nav: 'nav-cadastro' },
@@ -558,6 +560,10 @@ function aplicarRota() {
       break;
     case 'entregas':
       mostrarTela('entregas'); carregarEntregas(geracao); break;
+    case 'qa':   // Revvisa 2.0: QA do curso
+      if (parametro) { mostrarTela('qa-detalhe'); abrirQa(Number(parametro), geracao); }
+      else { mostrarTela('qa'); carregarListaQa(geracao); }
+      break;
     case 'gestao':
       if (temAcessoCadastro) { mostrarTela('gestao'); abrirGestao(parametro); }
       else if (acessoCadastroDecidido) { mostrarTela('sem-acesso'); }
@@ -585,6 +591,7 @@ function atualizarContextoTopo() {
   const rotulos = {
     'visao-geral': 'Visão geral', 'nova': 'Nova revisão', 'processando': 'Processando',
     'revisar': 'Revisar', 'entregas': 'Entregas', 'gestao': 'Gestão',
+    'qa': 'QA do curso',
   };
   partes.push({ texto: rotulos[nome] || 'Revvisa', forte: !parametro });
   if (parametro && (nome === 'revisar' || nome === 'processando')) {
@@ -1395,32 +1402,51 @@ function escopoEscolhido() {
     texto: el('esc-texto').checked,
     telas: el('esc-telas').checked,
     parecer: el('esc-parecer').checked,
+    qa: el('esc-qa').checked,          // Revvisa 2.0: roda no PC de quem revisa
   };
 }
+/* Revvisa 2.0: so o QA marcado = pedido de QA sem arquivo (so o link). */
+const soQa = (e) => e.qa && !e.texto && !e.telas && !e.parecer;
+const linkQaValido = () => /^https?:\/\/\S{4,}/i.test(el('qa-link').value.trim());
+
 function atualizarAvisoEscopo() {
   const e = escopoEscolhido();
   const aviso = el('esc-aviso');
-  if (!e.texto && !e.telas && !e.parecer) {
+  mostrar('bloco-qa', e.qa);
+  // So o QA: nao ha arquivo a enviar — a area de arquivo sai e o botao diz o
+  // que vai acontecer. (Ninguem mais mexe em `area-solta`; conferido.)
+  mostrar('area-solta', !soQa(e));
+  if (!enviando) el('btn-enviar').textContent = soQa(e) ? 'Pedir QA do curso' : 'Iniciar revisão';
+  if (!e.texto && !e.telas && !e.parecer && !e.qa) {
     aviso.textContent = 'Escolha ao menos uma análise. Sem nenhuma não há o que revisar.';
     aviso.className = 'rv-alerta rv-alerta--erro';
     return;
   }
   const partes = [];
-  if (!e.texto) partes.push('Sem a revisão de texto não haverá ajuste para aplicar no arquivo — o resultado será só um relatório.');
+  if (soQa(e)) {
+    partes.push('Só o QA do curso: não precisa de arquivo, basta o link. O texto não será revisado pelo servidor.');
+  } else if (!e.texto) {
+    partes.push('Sem a revisão de texto não haverá ajuste para aplicar no arquivo — o resultado será só um relatório.');
+  }
   if (e.telas) partes.push('Em curso publicado, telas que só aparecem depois de o aluno interagir não são capturadas.');
+  if (e.qa && !linkQaValido()) partes.push('Para o QA, informe o link do curso publicado (começando com https://).');
   aviso.textContent = partes.join(' ');
   aviso.className = partes.length ? 'rv-alerta' : 'rv-ajuda';
 }
-['esc-texto', 'esc-telas', 'esc-parecer'].forEach((id) => {
+['esc-texto', 'esc-telas', 'esc-parecer', 'esc-qa'].forEach((id) => {
   el(id).addEventListener('change', () => { atualizarAvisoEscopo(); avaliarBotaoEnviar(); });
 });
+el('qa-link').addEventListener('input', () => { atualizarAvisoEscopo(); avaliarBotaoEnviar(); });
 
 let enviando = false;
 function avaliarBotaoEnviar() {
   const temProjeto = !!el('projeto').value;
   const e = escopoEscolhido();
   const temEscopo = e.texto || e.telas || e.parecer;   // o servidor recusa com 400; barrar aqui evita subir 1 GB
-  el('btn-enviar').disabled = enviando || !(arquivoEscolhido && temProjeto && temEscopo);
+  const qaOk = !e.qa || linkQaValido();
+  // So QA: nao ha arquivo para subir; basta projeto e link.
+  const podeEnviar = soQa(e) ? (temProjeto && qaOk) : (arquivoEscolhido && temProjeto && temEscopo && qaOk);
+  el('btn-enviar').disabled = enviando || !podeEnviar;
   el('btn-enviar-url').disabled = enviando || !(el('url-curso').value.trim() && temProjeto && temEscopo);
 }
 el('url-curso').addEventListener('input', avaliarBotaoEnviar);
@@ -1460,6 +1486,26 @@ el('btn-enviar-url').addEventListener('click', async () => {
    navegador, e com 1 GB ele leva minutos. Este e o progresso da TRANSFERENCIA;
    o da revisao fica na tela Processando. */
 el('btn-enviar').addEventListener('click', async () => {
+  const escolhaQa = escopoEscolhido();
+  // Revvisa 2.0: so o QA marcado — nao ha arquivo; o pedido vai direto.
+  if (soQa(escolhaQa)) {
+    if (!el('projeto').value || enviando) return;
+    enviando = true;
+    mostrar('erro-upload', false);
+    try {
+      await comBotaoOcupado(el('btn-enviar'), 'Criando o pedido…', async () => {
+        const qa = await criarPedidoQa(null);
+        limparCamposQa();
+        navegar('qa/' + qa.id);
+      });
+    } catch (erro) {
+      falharUpload(erro.message || 'Não foi possível criar o pedido de QA.');
+    } finally {
+      enviando = false;
+      avaliarBotaoEnviar();
+    }
+    return;
+  }
   if (!arquivoEscolhido || !el('projeto').value || enviando) return;
   enviando = true;
   await renovarSePreciso();   // o XHR nao passa por api(); renova antes
@@ -1501,6 +1547,15 @@ el('btn-enviar').addEventListener('click', async () => {
     if (xhr.status >= 200 && xhr.status < 300) {
       const resposta = JSON.parse(xhr.responseText);
       removerArquivo();
+      // Revvisa 2.0: com o QA marcado, o pedido de QA nasce ligado a esta
+      // revisao. Se ele falhar, a revisao de texto ja foi enviada — dizer as
+      // duas coisas, para ninguem reenviar o arquivo.
+      if (escolha.qa) {
+        criarPedidoQa(resposta.revisao_id)
+          .then((qa) => { limparCamposQa(); navegar('qa/' + qa.id); })
+          .catch((erro) => falharUpload(`A revisão #${Number(resposta.revisao_id)} foi enviada, mas o pedido de QA não foi criado: ${erro.message || 'erro desconhecido'}. Peça o QA de novo em QA do curso.`));
+        return;
+      }
       navegar('processando/' + resposta.revisao_id);
       return;
     }
@@ -3895,6 +3950,643 @@ el('form-login').addEventListener('submit', async (ev) => {
     mostrar('erro-login', true);
   }
 });
+
+/* =========================================================================
+   QA do curso (Revvisa 2.0, 2026-12-03)
+   =========================================================================
+   O QA nao roda no servidor: roda no Claude Code de quem revisa, aberto por um
+   .bat que leva so o endereco da API, o numero do pedido e um token de 24 h.
+   Estas telas pedem o QA, entregam o .bat e acompanham o que o kit avisa.
+   Todo dado vindo do servidor passa por esc()/Number(): o andamento e escrito
+   pela IA, e a IA le o curso do cliente — entrada nao confiavel. */
+
+const ROTULO_SITUACAO_QA = {
+  aguardando: 'Esperando o .bat', em_andamento: 'Em andamento', concluido: 'Concluído',
+  parcial: 'Parcial', falhou: 'Falhou', cancelado: 'Cancelado',
+};
+const CLASSE_SITUACAO_QA = {
+  aguardando: 'rv-pill rv-pill--contorno', em_andamento: 'rv-pill rv-pill--marca',
+  concluido: 'rv-pill rv-pill--ok', parcial: 'rv-pill rv-pill--aviso',
+  falhou: 'rv-pill rv-pill--erro', cancelado: 'rv-pill',
+};
+const ETAPA_PROJETO_QA = { alfa: 'Alfa', beta: 'Beta', final: 'Final' };
+const qaAtivo = (q) => q.situacao === 'aguardando' || q.situacao === 'em_andamento';
+const CRITERIOS_QA = [
+  ['rq', 'Ajustes do RQ (30%)'], ['funcionalidade', 'Funcionalidade (25%)'],
+  ['conteudo', 'Português e conteúdo (20%)'], ['responsividade', 'Responsividade (15%)'],
+  ['tecnico', 'Técnico e acessibilidade (10%)'],
+];
+const notaBr = (n) => (n == null ? '—' : Number(n).toFixed(1).replace('.', ','));
+const pillSituacaoQa = (s) => `<span class="${CLASSE_SITUACAO_QA[s] || 'rv-pill'}">${esc(ROTULO_SITUACAO_QA[s] || s)}</span>`;
+
+async function criarPedidoQa(revisaoId) {
+  const dados = new FormData();
+  dados.append('projeto_id', el('projeto').value);
+  if (revisaoId) dados.append('revisao_id', String(revisaoId));
+  dados.append('link_curso', el('qa-link').value.trim());
+  dados.append('pmf', el('qa-pmf').value.trim());
+  dados.append('ferramenta_autoria', el('qa-ferramenta').value);
+  dados.append('etapa_projeto', el('qa-etapa').value);
+  dados.append('rodada', String(Math.max(1, Number(el('qa-rodada').value) || 1)));
+  dados.append('fora_de_proposito', el('qa-fora').value);
+  dados.append('observacoes', el('qa-obs').value);
+  const rq = el('qa-rq').files && el('qa-rq').files[0];
+  if (rq) dados.append('rq', rq);
+  return apiJson('/api/v1/qa/pedidos', { method: 'POST', body: dados });
+}
+
+function limparCamposQa() {
+  ['qa-link', 'qa-pmf', 'qa-fora', 'qa-obs'].forEach((id) => { el(id).value = ''; });
+  el('qa-rq').value = '';
+  el('qa-rodada').value = '1';
+  el('esc-qa').checked = false;
+  atualizarAvisoEscopo();
+}
+
+/* --- Lista -------------------------------------------------------------- */
+async function carregarListaQa(geracao) {
+  mostrar('erro-qa-lista', false);
+  let pedidos;
+  try {
+    pedidos = await apiJson('/api/v1/qa/pedidos');
+  } catch (erro) {
+    if (geracao !== geracaoRota) return;
+    el('erro-qa-lista').textContent = erro.message;
+    mostrar('erro-qa-lista', true);
+    return;
+  }
+  if (geracao !== geracaoRota) return;
+  el('qa-lista').innerHTML = pedidos.map((q) => `
+    <div class="rv-linha">
+      <div>
+        <strong>${esc(q.projeto_nome)}${esc(q.pmf ? ' · PMF ' + q.pmf : '')}</strong>
+        <small>${esc(q.cliente_nome)} · ${esc(ETAPA_PROJETO_QA[q.etapa_projeto] || q.etapa_projeto)} · rodada ${Number(q.rodada)} · ${esc(dataCurta(q.data_criacao))} · #${Number(q.id)}</small>
+      </div>
+      <div class="rv-celula">${q.nota_final != null ? `Nota <strong class="rv-quebra">${esc(notaBr(q.nota_final))}</strong>` : esc(q.etapa_atual || '')}</div>
+      <div class="rv-celula">${q.situacao === 'concluido'
+        ? (q.validado_em ? '<span class="rv-pill rv-pill--ok">Validado</span>' : '<span class="rv-pill rv-pill--aviso">Para validar</span>')
+        : `<span class="${esc(CLASSE_SITUACAO_QA[q.situacao] || 'rv-pill')}">${esc(ROTULO_SITUACAO_QA[q.situacao] || q.situacao)}</span>`}</div>
+      <div class="rv-linha-acoes">
+        <button type="button" class="rv-botao rv-botao--pequeno" data-abrir-qa="${Number(q.id)}">${qaAtivo(q) ? 'Acompanhar' : (q.situacao === 'concluido' && !q.validado_em ? 'Validar' : 'Abrir')}</button>
+      </div>
+    </div>`).join('');
+  mostrar('qa-lista-vazio', pedidos.length === 0);
+  pararAtualizacaoDeLista();
+  if (pedidos.some(qaAtivo)) timerLista = setInterval(() => carregarListaQa(geracao), 8000);
+}
+document.addEventListener('click', (ev) => {
+  const botao = ev.target.closest('[data-abrir-qa]');
+  if (botao) navegar('qa/' + Number(botao.dataset.abrirQa));
+});
+el('btn-qa-atualizar').addEventListener('click', () =>
+  comBotaoOcupado(el('btn-qa-atualizar'), 'Atualizando…', () => carregarListaQa(geracaoRota)));
+el('btn-qa-novo').addEventListener('click', () => {
+  el('esc-qa').checked = true;
+  navegar('nova');
+});
+el('btn-qa-lista').addEventListener('click', () => navegar('qa'));
+
+/* --- Acompanhar ---------------------------------------------------------- */
+let qaAberto = null;
+
+async function abrirQa(id, geracao) {
+  qaAberto = null;
+  qaAba = 'achados';
+  qaEditando = null;
+  mostrar('erro-qa-triagem', false);
+  el('qa-id').textContent = '#' + Number(id);
+  el('qa-titulo').textContent = 'Carregando…';
+  el('qa-subtitulo').textContent = '';
+  el('qa-eventos').innerHTML = '';
+  el('qa-dados').innerHTML = '';
+  mostrar('erro-qa', false);
+  mostrar('qa-plano-b', false);
+  mostrar('qa-bat-validade', false);
+  await consultarQa(id, geracao);
+  if (timerPolling) clearInterval(timerPolling);
+  timerPolling = setInterval(() => consultarQa(id, geracao), 4000);
+}
+
+async function consultarQa(id, geracao) {
+  let q;
+  try {
+    q = await apiJson('/api/v1/qa/pedidos/' + Number(id));
+  } catch (erro) {
+    if (geracao !== geracaoRota) return;
+    el('qa-titulo').textContent = 'Pedido de QA #' + Number(id);
+    el('erro-qa').textContent = erro.status === 404 ? 'Pedido não encontrado ou sem acesso.' : erro.message;
+    mostrar('erro-qa', true);
+    pararPolling();
+    return;
+  }
+  if (geracao !== geracaoRota) return;
+  qaAberto = q;
+  desenharQa(q);
+  if (!qaAtivo(q)) pararPolling();
+}
+
+function desenharQa(q) {
+  el('qa-titulo').textContent = q.projeto_nome + (q.pmf ? ' · PMF ' + q.pmf : '');
+  el('qa-subtitulo').textContent = `${q.cliente_nome} · etapa ${ETAPA_PROJETO_QA[q.etapa_projeto] || q.etapa_projeto} · rodada ${q.rodada}`;
+  el('qa-situacao').innerHTML = pillSituacaoQa(q.situacao);
+  el('qa-atualizado').textContent = 'atualizado ' + new Date().toLocaleTimeString('pt-BR');
+  mostrar('qa-barra', q.situacao === 'em_andamento');
+  mostrar('qa-cancelar-caixa', qaAtivo(q));
+  mostrar('qa-texto-caixa', !!q.revisao_id);
+  mostrar('qa-abrir', qaAtivo(q));
+
+  const agora = el('qa-etapa-agora');
+  if (q.situacao === 'em_andamento' && q.etapa_atual) {
+    agora.textContent = 'Agora: ' + q.etapa_atual;
+    mostrar('qa-etapa-agora', true);
+  } else if (q.situacao === 'aguardando') {
+    agora.textContent = 'Esperando quem revisa abrir o .bat no próprio computador.';
+    mostrar('qa-etapa-agora', true);
+  } else {
+    mostrar('qa-etapa-agora', false);
+  }
+
+  // Resultado: nota previa e o resumo do que voltou. A validacao de cada
+  // achado fica na triagem, abaixo (desenharTriagemQa).
+  const r = q.resumo;
+  mostrar('qa-resultado', q.nota_final != null);
+  if (q.nota_final != null) {
+    el('qa-nota').textContent = notaBr(q.nota_final);
+    el('qa-resultado-ajuda').textContent = q.validado_em
+      ? `Achados validados por ${q.validado_por_email || 'quem revisa'} em ${dataCurta(q.validado_em)}.`
+      : 'Os achados ainda precisam ser validados por quem revisa. A IA não decide.';
+    const criterios = (q.nota && q.nota.criterios) || {};
+    el('qa-criterios').innerHTML = CRITERIOS_QA
+      .filter(([chave]) => chave in criterios)
+      .map(([chave, rotulo]) => `
+        <div class="rv-doc" style="grid-template-columns: minmax(0,1fr) auto">
+          <dt class="rv-fraco">${esc(rotulo)}</dt><dd class="font-semibold">${esc(criterios[chave] == null ? 'não avaliado' : notaBr(criterios[chave]))}</dd>
+        </div>`).join('')
+      + (q.nota && q.nota.observacao ? `<p class="rv-mini mt-1">${esc(q.nota.observacao)}</p>` : '');
+    const itens = r ? [
+      ['Achados para validar', r.achados],
+      ['Impedem publicação (gravidade alta)', r.impedem_publicacao],
+      ['Pedidos do RQ aplicados', r.aplicados],
+      ['Aplicados em parte', r.em_parte],
+      ['Não aplicados', r.nao_aplicados],
+      ['Dependem de terceiros', r.depende_de_fora],
+      ['Divergências com o RQ', r.divergencias],
+      ['Para conferir à mão', r.conferir_a_mao],
+    ] : [];
+    el('qa-resumo').innerHTML = itens.map(([rotulo, valor]) => `
+      <div class="rv-doc" style="grid-template-columns: minmax(0,1fr) auto">
+        <dt class="rv-fraco">${esc(rotulo)}</dt><dd class="font-semibold">${Number(valor || 0)}</dd>
+      </div>`).join('');
+  }
+
+  // Linha do tempo: o mais recente por ultimo, como o kit avisou.
+  el('qa-eventos').innerHTML = (q.eventos || []).map((e, i, todos) => {
+    const ultimo = i === todos.length - 1;
+    const classe = ultimo && q.situacao === 'em_andamento' ? 'rv-passo rv-passo--agora' : 'rv-passo rv-passo--feito';
+    const hora = e.em ? new Date(e.em).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : '';
+    return `<li class="${esc(classe)}"><span class="rv-passo-marca" aria-hidden="true">${Number(i + 1)}</span>
+      <div><strong>${esc(e.etapa || 'Revvisa')}</strong><small>${esc(e.texto)}</small></div>
+      <span class="rv-mini">${esc(hora)}</span></li>`;
+  }).join('');
+
+  const dados = [
+    ['Link do curso', q.link_curso],
+    ['Ferramenta', q.ferramenta_autoria || 'não informada'],
+    ['RQ', q.rq_nome_arquivo || 'sem RQ'],
+    ['Material de texto', q.nome_material || 'não enviado'],
+    ['Pedido por', q.analista_email || '—'],
+  ];
+  if (q.fora_de_proposito) dados.push(['Falta de propósito', q.fora_de_proposito]);
+  el('qa-dados').innerHTML = dados.map(([rotulo, valor]) => `
+    <div class="rv-doc" style="grid-template-columns: minmax(0,1fr) minmax(0,2fr)">
+      <dt class="rv-fraco">${esc(rotulo)}</dt><dd class="rv-quebra rv-pre">${esc(valor)}</dd>
+    </div>`).join('');
+
+  desenharTriagemQa(q);
+}
+
+/* O .bat e montado no servidor e baixado como arquivo. Gerar de novo anula o
+   anterior — por isso o botao avisa quando ja havia um valendo. */
+el('btn-qa-bat').addEventListener('click', async () => {
+  if (!qaAberto) return;
+  const id = qaAberto.id;
+  if (qaAberto.arquivo_valido_ate) {
+    const ok = await confirmar({
+      titulo: 'Gerar um arquivo novo?',
+      texto: 'Já existe um .bat valendo para este pedido. O novo anula o anterior: se o QA estiver rodando com o antigo, ele para de conseguir enviar.',
+      ok: 'Gerar outro', acionador: el('btn-qa-bat'),
+    });
+    if (!ok) return;
+  }
+  mostrar('erro-qa', false);
+  try {
+    await comBotaoOcupado(el('btn-qa-bat'), 'Gerando…', async () => {
+      const r = await apiJson(`/api/v1/qa/pedidos/${Number(id)}/execucao`, { method: 'POST' });
+      const url = URL.createObjectURL(new Blob([r.bat], { type: 'application/octet-stream' }));
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = r.nome_bat;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      el('qa-cmd-ps').textContent = r.comandos.powershell;
+      el('qa-bat-validade').textContent = 'Arquivo baixado. Vale até ' + new Date(r.expira_em).toLocaleString('pt-BR') + '.';
+      mostrar('qa-bat-validade', true);
+      mostrar('qa-plano-b', true);
+    });
+    await consultarQa(id, geracaoRota);
+  } catch (erro) {
+    el('erro-qa').textContent = erro.message;
+    mostrar('erro-qa', true);
+  }
+});
+
+el('btn-qa-copiar').addEventListener('click', async () => {
+  try {
+    await navigator.clipboard.writeText(el('qa-cmd-ps').textContent);
+    el('btn-qa-copiar').textContent = 'Copiado';
+    setTimeout(() => { el('btn-qa-copiar').textContent = 'Copiar o comando'; }, 1500);
+  } catch (_) {
+    el('btn-qa-copiar').textContent = 'Selecione e copie à mão';
+  }
+});
+
+el('btn-qa-texto').addEventListener('click', () => {
+  if (qaAberto && qaAberto.revisao_id) navegar('processando/' + Number(qaAberto.revisao_id));
+});
+
+el('btn-qa-cancelar').addEventListener('click', async () => {
+  if (!qaAberto) return;
+  const ok = await confirmar({
+    titulo: 'Cancelar o QA deste curso?',
+    texto: 'O .bat deixa de valer e o que o kit ainda enviar será recusado. A revisão de texto, se houver, continua.',
+    ok: 'Cancelar QA', perigo: true, acionador: el('btn-qa-cancelar'),
+  });
+  if (!ok) return;
+  try {
+    await apiJson(`/api/v1/qa/pedidos/${Number(qaAberto.id)}/cancelar`, { method: 'POST' });
+    await consultarQa(qaAberto.id, geracaoRota);
+  } catch (erro) {
+    el('erro-qa').textContent = erro.message;
+    mostrar('erro-qa', true);
+  }
+});
+
+/* --- Triagem (QA-3) ------------------------------------------------------
+   Tres partes, em abas: achados (aceitar/recusar), pedidos do RQ
+   (concordo/discordo) e o que o QA nao conseguiu checar (conferir a mao).
+   Recusar, discordar e "tem problema" abrem um campo de motivo no proprio
+   cartao. Nao ha polling aqui (o QA ja terminou), entao o campo aberto nao e
+   apagado por um redesenho automatico. */
+let qaAba = 'achados';
+let qaEditando = null;   // { tipo, chave, valor } enquanto o campo de motivo esta aberto
+
+const GRAVIDADE_QA = {
+  alta: ['rv-pill rv-pill--erro', 'Alta · impede publicação'],
+  media: ['rv-pill rv-pill--aviso', 'Média'],
+  baixa: ['rv-pill', 'Baixa'],
+};
+const STATUS_RQ_QA = {
+  aplicado: ['rv-pill rv-pill--ok', 'Aplicado'],
+  em_parte: ['rv-pill rv-pill--aviso', 'Em parte'],
+  nao_aplicado: ['rv-pill rv-pill--erro', 'Não aplicado'],
+  depende_de_fora: ['rv-pill rv-pill--contorno', 'Depende de terceiros'],
+};
+const DECISAO_QA = {
+  pendente: ['rv-pill rv-pill--contorno', 'Pendente'],
+  aceito: ['rv-pill rv-pill--ok', 'Aceito'],
+  recusado: ['rv-pill rv-pill--erro', 'Recusado'],
+  concordo: ['rv-pill rv-pill--ok', 'Concordo'],
+  discordo: ['rv-pill rv-pill--erro', 'Discordo'],
+  ok: ['rv-pill rv-pill--ok', 'Está ok'],
+  problema: ['rv-pill rv-pill--erro', 'Tem problema'],
+};
+/* Por tipo: rota, campo enviado e quais valores pedem texto. */
+const TRIAGEM_QA = {
+  achado: { rota: 'achados', campo: 'decisao', texto: 'motivo', comTexto: 'recusado',
+            rotulo: 'Por que recusar? O QA usa isto para não apontar o mesmo neste cliente.',
+            confirmar: 'Recusar' },
+  rq: { rota: 'rq', campo: 'decisao', texto: 'motivo', comTexto: 'discordo',
+        rotulo: 'O que o QA leu errado neste pedido?', confirmar: 'Discordar' },
+  conferir: { rota: 'conferir', campo: 'situacao', texto: 'nota', comTexto: 'problema',
+              rotulo: 'O que você viu?', confirmar: 'Registrar problema' },
+};
+const pillDe = (mapa, valor) => {
+  const [classe, rotulo] = mapa[valor] || ['rv-pill', valor];
+  return `<span class="${esc(classe)} rv-pill--mini">${esc(rotulo)}</span>`;
+};
+const contagemQa = (n, um, varios) => `${Number(n || 0)} ${Number(n || 0) === 1 ? um : varios}`;
+const quemQuando = (email, em) => (email ? `<p class="rv-mini mt-1">${esc(email)} · ${esc(dataCurta(em))}</p>` : '');
+
+function botaoTriagem(tipo, chave, valor, rotulo, classe) {
+  return `<button type="button" class="rv-botao rv-botao--pequeno ${esc(classe || '')}" data-qa-tipo="${esc(tipo)}" data-qa-chave="${Number(chave)}" data-qa-valor="${esc(valor)}">${esc(rotulo)}</button>`;
+}
+
+/* Acoes do cartao: decidido -> Desfazer; pendente -> as duas opcoes. */
+function acoesTriagem(tipo, chave, valorAtual, opcoes, travado) {
+  if (travado) return '';
+  if (valorAtual !== 'pendente') return botaoTriagem(tipo, chave, 'pendente', 'Desfazer', '');
+  return opcoes.map(([valor, rotulo, classe]) => botaoTriagem(tipo, chave, valor, rotulo, classe)).join('');
+}
+
+function formMotivo(tipo, chave) {
+  if (!qaEditando || qaEditando.tipo !== tipo || qaEditando.chave !== chave) return '';
+  const t = TRIAGEM_QA[tipo];
+  const id = `qa-motivo-${tipo}-${Number(chave)}`;
+  return `
+    <div class="rv-achado-form">
+      <label class="rv-rotulo" for="${esc(id)}">${esc(t.rotulo)}</label>
+      <textarea id="${esc(id)}" rows="2" maxlength="2000" class="rv-input" data-qa-motivo></textarea>
+      <div class="rv-acoes">
+        <button type="button" class="rv-botao rv-botao--pequeno rv-botao--erro" data-qa-confirmar>${esc(t.confirmar)}</button>
+        <button type="button" class="rv-botao rv-botao--pequeno rv-botao--quieto" data-qa-voltar>Voltar</button>
+      </div>
+    </div>`;
+}
+
+function cartaoAchado(a, travado) {
+  const classe = 'rv-achado rv-achado--' + (a.gravidade === 'alta' ? 'alta' : a.gravidade === 'media' ? 'media' : 'baixa')
+    + (a.decisao !== 'pendente' ? ' rv-achado--decidido' : '');
+  const qaEvidencia = a.print
+    ? `<button type="button" class="rv-link mt-2" data-qa-print="${esc(a.print)}" data-qa-print-titulo="${esc('Achado ' + a.n + ': ' + a.titulo)}">Ver o print</button>`
+    : (a.evidencia ? `<p class="rv-mini mt-1">Evidência: ${esc(a.evidencia)}</p>` : '');
+  const qaPill = pillDe(GRAVIDADE_QA, a.gravidade);
+  const qaDecisao = pillDe(DECISAO_QA, a.decisao);
+  const qaQuem = quemQuando(a.decidido_por_email, a.decidido_em);
+  const qaForm = formMotivo('achado', a.n);
+  const qaAcoes = acoesTriagem('achado', a.n, a.decisao,
+    [['aceito', 'Aceitar', 'rv-botao--ok'], ['recusado', 'Recusar', 'rv-botao--erro']], travado);
+  return `
+    <li class="${esc(classe)}" data-qa-cartao="achado-${Number(a.n)}">
+      <div class="min-w-0">
+        <div class="rv-item-topo">
+          ${qaPill}
+          <span class="rv-onde">${esc(a.local || 'Local não informado')}</span>
+          <span class="rv-arquivo-nome">${esc(a.responsavel ? 'Corrige: ' + a.responsavel : '')} · #${Number(a.n)}</span>
+        </div>
+        <p class="rv-achado-titulo">${esc(a.titulo)}</p>
+        ${a.descricao ? `<p class="rv-justificativa">${esc(a.descricao)}</p>` : ''}
+        ${qaEvidencia}
+        ${a.motivo ? `<p class="rv-destino-motivo mt-1">Motivo da recusa: ${esc(a.motivo)}</p>` : ''}
+        ${qaQuem}
+        ${qaForm}
+      </div>
+      <div class="rv-item-acoes">
+        ${qaDecisao}
+        ${qaAcoes}
+      </div>
+    </li>`;
+}
+
+function cartaoRq(i, travado) {
+  const atencao = i.status === 'nao_aplicado' ? 'alta' : (i.status === 'em_parte' || i.diverge) ? 'media' : 'ok';
+  const classe = 'rv-achado rv-achado--' + atencao + (i.decisao !== 'pendente' ? ' rv-achado--decidido' : '');
+  const qaPill = pillDe(STATUS_RQ_QA, i.status);
+  const qaEvidencia = i.print
+    ? `<button type="button" class="rv-link mt-2" data-qa-print="${esc(i.print)}" data-qa-print-titulo="${esc('Pedido ' + i.id + ': ' + i.pedido)}">Ver o print</button>`
+    : (i.evidencia ? `<p class="rv-justificativa">O QA viu: ${esc(i.evidencia)}</p>` : '');
+  const qaDecisao = i.decisao !== 'pendente' ? pillDe(DECISAO_QA, i.decisao) : '';
+  const qaQuem = quemQuando(i.decidido_por_email, i.decidido_em);
+  const qaForm = formMotivo('rq', i.ordem);
+  const qaAcoes = acoesTriagem('rq', i.ordem, i.decisao,
+    [['concordo', 'Concordo', ''], ['discordo', 'Discordo', 'rv-botao--erro']], travado);
+  return `
+    <li class="${esc(classe)}" data-qa-cartao="rq-${Number(i.ordem)}">
+      <div class="min-w-0">
+        <div class="rv-item-topo">
+          ${qaPill}
+          ${i.diverge ? '<span class="rv-pill rv-pill--aviso rv-pill--mini">Diverge do RQ</span>' : ''}
+          <span class="rv-onde">${esc(i.local || i.grupo || 'Local não informado')}</span>
+          <span class="rv-arquivo-nome">${esc('Pedido ' + i.id)}${esc(i.status_rq ? ' · no RQ: ' + i.status_rq : '')}</span>
+        </div>
+        <p class="rv-achado-titulo">${esc(i.pedido)}</p>
+        ${qaEvidencia}
+        ${i.motivo ? `<p class="rv-destino-motivo mt-1">Por que discordo: ${esc(i.motivo)}</p>` : ''}
+        ${qaQuem}
+        ${qaForm}
+      </div>
+      <div class="rv-item-acoes">
+        ${qaDecisao}
+        ${qaAcoes}
+      </div>
+    </li>`;
+}
+
+function cartaoConferir(c, travado) {
+  const classe = 'rv-achado rv-achado--' + (c.situacao === 'problema' ? 'alta' : c.situacao === 'ok' ? 'ok' : 'media')
+    + (c.situacao !== 'pendente' ? ' rv-achado--decidido' : '');
+  const qaDecisao = pillDe(DECISAO_QA, c.situacao);
+  const qaQuem = quemQuando(c.por_email, c.em);
+  const qaForm = formMotivo('conferir', c.indice);
+  const qaAcoes = acoesTriagem('conferir', c.indice, c.situacao,
+    [['ok', 'Está ok', 'rv-botao--ok'], ['problema', 'Tem problema', 'rv-botao--erro']], travado);
+  return `
+    <li class="${esc(classe)}" data-qa-cartao="conferir-${Number(c.indice)}">
+      <div class="min-w-0">
+        <p class="rv-achado-titulo">${esc(c.texto)}</p>
+        ${c.nota ? `<p class="rv-destino-motivo mt-1">O que vi: ${esc(c.nota)}</p>` : ''}
+        ${qaQuem}
+        ${qaForm}
+      </div>
+      <div class="rv-item-acoes">
+        ${qaDecisao}
+        ${qaAcoes}
+      </div>
+    </li>`;
+}
+
+function desenharTriagemQa(q) {
+  const comTriagem = q.situacao === 'concluido' && Array.isArray(q.achados);
+  mostrar('qa-triagem', comTriagem);
+  if (!comTriagem) return;
+  const t = q.triagem || {};
+  const travado = !!q.validado_em;
+
+  const abas = [
+    ['achados', 'Achados', t.achados_pendentes, t.achados],
+    ['rq', 'Pedidos do RQ', 0, t.rq_itens],
+    ['conferir', 'Conferir à mão', t.conferir_pendentes, t.conferir],
+  ].filter(([, , , total]) => total > 0 || false);
+  if (!abas.some(([valor]) => valor === qaAba)) qaAba = abas.length ? abas[0][0] : 'achados';
+  el('qa-abas').innerHTML = abas.map(([valor, rotulo, pendentes, total]) => {
+    const qaSelo = pendentes > 0
+      ? `<span class="rv-contador" aria-label="${Number(pendentes)} pendentes">${Number(pendentes)}</span>`
+      : `<span class="rv-contador rv-contador--ok">${Number(total)}</span>`;
+    return `<button type="button" role="tab" aria-selected="${qaAba === valor ? 'true' : 'false'}" data-qa-aba="${esc(valor)}" class="rv-aba">${esc(rotulo)}${qaSelo}</button>`;
+  }).join('');
+
+  let qaItens;
+  if (qaAba === 'rq') {
+    const soAtencao = el('qa-filtro-rq').checked;
+    const lista = (q.rq_itens || []).filter((i) => !soAtencao || i.status !== 'aplicado' || i.diverge);
+    qaItens = lista.map((i) => cartaoRq(i, travado)).join('')
+      || '<li class="rv-vazio">Nada pede atenção: todos os pedidos foram aplicados e batem com o RQ.</li>';
+  } else if (qaAba === 'conferir') {
+    qaItens = (q.conferir || []).map((c) => cartaoConferir(c, travado)).join('');
+  } else {
+    qaItens = (q.achados || []).map((a) => cartaoAchado(a, travado)).join('')
+      || '<li class="rv-vazio">O QA não apontou nenhum achado além do RQ.</li>';
+  }
+  mostrar('qa-filtro-rq-caixa', qaAba === 'rq');
+  el('qa-painel').innerHTML = `<ul class="rv-achados">${qaItens}</ul>`;
+
+  el('qa-triagem-placar').textContent = [contagemQa(t.aceitos, 'aceito', 'aceitos'),
+    contagemQa(t.recusados, 'recusado', 'recusados'), contagemQa(t.achados_pendentes, 'pendente', 'pendentes')].join(' · ');
+  const faltas = [];
+  if (t.achados_pendentes) faltas.push(contagemQa(t.achados_pendentes, 'achado', 'achados') + ' para decidir');
+  if (t.conferir_pendentes) faltas.push(contagemQa(t.conferir_pendentes, 'item', 'itens') + ' para conferir à mão');
+  mostrar('qa-concluir-caixa', !travado);
+  mostrar('qa-reabrir-caixa', travado);
+  el('btn-qa-concluir').disabled = faltas.length > 0;
+  el('qa-concluir-falta').textContent = travado ? '' : (faltas.length ? 'Falta: ' + faltas.join(' e ') + '.' : 'Tudo decidido.');
+  mostrar('qa-validado', travado);
+  if (travado) {
+    const partes = [contagemQa(t.aceitos, 'aceito', 'aceitos'), contagemQa(t.recusados, 'recusado', 'recusados')];
+    if (t.aceitos_altos) partes.push(contagemQa(t.aceitos_altos, 'aceito de gravidade alta (impede publicar)', 'aceitos de gravidade alta (impedem publicar)'));
+    if (t.conferir_problemas) partes.push(contagemQa(t.conferir_problemas, 'problema na conferência à mão', 'problemas na conferência à mão'));
+    el('qa-validado').textContent = `Validação concluída por ${q.validado_por_email || 'quem revisa'} em ${dataCurta(q.validado_em)}: ${partes.join(', ')}. Para mudar alguma decisão, reabra.`;
+  }
+}
+
+async function enviarTriagemQa(tipo, chave, valor, texto) {
+  if (!qaAberto) return;
+  const t = TRIAGEM_QA[tipo];
+  const corpo = { [t.campo]: valor };
+  if (texto != null) corpo[t.texto] = texto;
+  mostrar('erro-qa-triagem', false);
+  const q = await apiJson(`/api/v1/qa/pedidos/${Number(qaAberto.id)}/${t.rota}/${Number(chave)}`, {
+    method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(corpo),
+  });
+  qaEditando = null;
+  qaAberto = q;
+  desenharQa(q);
+  // O cartao foi redesenhado: o foco volta para ele, e nao para o topo.
+  const cartao = document.querySelector(`[data-qa-cartao="${tipo}-${Number(chave)}"]`);
+  const alvo = cartao && cartao.querySelector('button');
+  if (alvo) alvo.focus();
+}
+
+function erroTriagemQa(erro) {
+  el('erro-qa-triagem').textContent = erro.message;
+  mostrar('erro-qa-triagem', true);
+}
+
+el('qa-triagem').addEventListener('click', async (ev) => {
+  const aba = ev.target.closest('[data-qa-aba]');
+  if (aba) {
+    qaAba = aba.dataset.qaAba;
+    qaEditando = null;
+    if (qaAberto) desenharTriagemQa(qaAberto);
+    const nova = document.querySelector(`#qa-abas [data-qa-aba="${qaAba}"]`);
+    if (nova) nova.focus();
+    return;
+  }
+  const print = ev.target.closest('[data-qa-print]');
+  if (print) { verPrintQa(print.dataset.qaPrint, print.dataset.qaPrintTitulo); return; }
+
+  if (ev.target.closest('[data-qa-voltar]')) {
+    const { tipo, chave } = qaEditando || {};
+    qaEditando = null;
+    if (qaAberto) desenharTriagemQa(qaAberto);
+    const botao = document.querySelector(`[data-qa-cartao="${tipo}-${Number(chave)}"] button`);
+    if (botao) botao.focus();
+    return;
+  }
+  const confirmarBotao = ev.target.closest('[data-qa-confirmar]');
+  if (confirmarBotao && qaEditando) {
+    const campo = confirmarBotao.closest('.rv-achado-form').querySelector('[data-qa-motivo]');
+    const { tipo, chave, valor } = qaEditando;
+    try {
+      await comBotaoOcupado(confirmarBotao, 'Salvando…', () => enviarTriagemQa(tipo, chave, valor, campo.value));
+    } catch (erro) { erroTriagemQa(erro); }
+    return;
+  }
+
+  const botao = ev.target.closest('[data-qa-tipo]');
+  if (!botao) return;
+  const tipo = botao.dataset.qaTipo;
+  const chave = Number(botao.dataset.qaChave);
+  const valor = botao.dataset.qaValor;
+  if (TRIAGEM_QA[tipo] && TRIAGEM_QA[tipo].comTexto === valor) {
+    qaEditando = { tipo, chave, valor };
+    desenharTriagemQa(qaAberto);
+    const campo = document.querySelector('#qa-painel [data-qa-motivo]');
+    if (campo) campo.focus();
+    return;
+  }
+  try {
+    await comBotaoOcupado(botao, 'Salvando…', () => enviarTriagemQa(tipo, chave, valor, null));
+  } catch (erro) { erroTriagemQa(erro); }
+});
+
+el('qa-filtro-rq').addEventListener('change', () => { if (qaAberto) desenharTriagemQa(qaAberto); });
+
+el('btn-qa-concluir').addEventListener('click', async () => {
+  if (!qaAberto) return;
+  const t = qaAberto.triagem || {};
+  const ok = await confirmar({
+    titulo: 'Concluir a validação?',
+    texto: `${contagemQa(t.aceitos, 'aceito', 'aceitos')} e ${contagemQa(t.recusados, 'recusado', 'recusados')}. As decisões ficam travadas; dá para reabrir depois, e fica registrado.`,
+    ok: 'Concluir', acionador: el('btn-qa-concluir'),
+  });
+  if (!ok) return;
+  mostrar('erro-qa-triagem', false);
+  try {
+    const q = await apiJson(`/api/v1/qa/pedidos/${Number(qaAberto.id)}/validacao/concluir`, { method: 'POST' });
+    qaAberto = q;
+    desenharQa(q);
+    el('btn-qa-reabrir').focus();
+  } catch (erro) { erroTriagemQa(erro); }
+});
+
+el('btn-qa-reabrir').addEventListener('click', async () => {
+  if (!qaAberto) return;
+  const ok = await confirmar({
+    titulo: 'Reabrir a validação?',
+    texto: 'As decisões voltam a poder ser mudadas. A reabertura fica no histórico do pedido.',
+    ok: 'Reabrir', acionador: el('btn-qa-reabrir'),
+  });
+  if (!ok) return;
+  mostrar('erro-qa-triagem', false);
+  try {
+    const q = await apiJson(`/api/v1/qa/pedidos/${Number(qaAberto.id)}/validacao/reabrir`, { method: 'POST' });
+    qaAberto = q;
+    desenharQa(q);
+    el('btn-qa-concluir').focus();
+  } catch (erro) { erroTriagemQa(erro); }
+});
+
+/* Print de evidencia: fetch autenticado -> blob (a tag <img> nao manda o
+   token). 410 = a regra de expiracao ja apagou; o achado continua valendo. */
+let urlPrintQa = null;
+async function verPrintQa(nome, titulo) {
+  if (!qaAberto || !nome) return;
+  el('modal-print-qa-titulo').textContent = titulo || 'Print de evidência';
+  mostrar('modal-print-qa-erro', false);
+  el('modal-print-qa-img').removeAttribute('src');
+  mostrar('modal-print-qa-img', false);
+  abrirModal('modal-print-qa', {
+    acionador: `#qa-painel [data-qa-print="${CSS.escape(nome)}"]`,
+    focoInicial: 'modal-print-qa-fechar',
+    aoFechar: () => { if (urlPrintQa) { URL.revokeObjectURL(urlPrintQa); urlPrintQa = null; } },
+  });
+  try {
+    const resposta = await api(`/api/v1/qa/pedidos/${Number(qaAberto.id)}/prints/${encodeURIComponent(nome)}`);
+    const blob = await resposta.blob();
+    if (el('modal-print-qa').hidden) return;
+    urlPrintQa = URL.createObjectURL(blob);
+    el('modal-print-qa-img').src = urlPrintQa;
+    mostrar('modal-print-qa-img', true);
+  } catch (erro) {
+    el('modal-print-qa-erro').textContent = erro.status === 410
+      ? 'Este print já foi apagado pela regra de expiração dos arquivos. O achado e a decisão continuam valendo.'
+      : 'Não foi possível abrir o print: ' + erro.message;
+    mostrar('modal-print-qa-erro', true);
+  }
+}
+el('modal-print-qa-fechar').setAttribute('data-fecha-modal', '');
+el('modal-print-qa-fechar').addEventListener('click', () => fecharModal('modal-print-qa'));
 
 document.querySelectorAll('[data-aparencia]').forEach(montarPainelAparencia);
 aplicarTema(lerTema(), false);

@@ -35,6 +35,7 @@ from typing import List, Optional
 
 from sqlalchemy import (
     Boolean,
+    CheckConstraint,
     DateTime,
     Enum,
     ForeignKey,
@@ -1318,7 +1319,9 @@ class RevisaoSCORM(Base):
         Texto vem ligado por omissao: e o produto original, e uma revisao que
         nao revisa texto nenhum nao e uma revisao — e um pedido enganado.
         """
-        base = {"texto": True, "telas": False, "parecer": False}
+        # `qa` (Revvisa 2.0, 2026-12-03): desligado por omissao. Revisao
+        # antiga nao pediu QA — nulo continua significando "nao registrado".
+        base = {"texto": True, "telas": False, "parecer": False, "qa": False}
         if padrao:
             base.update({k: bool(v) for k, v in padrao.items() if k in base})
         if not self.escopo_json:
@@ -1965,3 +1968,305 @@ class LogAuditoria(Base):
             f"<LogAuditoria {self.data_evento} {self.usuario_email} "
             f"{self.acao.value} {self.recurso}>"
         )
+
+
+# ===========================================================================
+# Revvisa 2.0 — modulo de QA do curso (2026-12-03)
+# ===========================================================================
+#
+# O QA do curso e o quarto escopo (`services/escopos.QA`). Diferente de texto,
+# telas e parecer, ele NAO roda no worker: roda no PC de quem revisa, pelo kit
+# do analista (`/qa-curso` no Claude Code, com o assento corporativo da
+# pessoa), que busca os dados, avisa cada etapa e devolve o resultado pela API.
+#
+# Por que tabelas proprias, e nao colunas em `revisoes_scorm`
+# -----------------------------------------------------------
+# 1. A limpeza (`scripts/limpeza.py`) APAGA a linha de `revisoes_scorm` quando
+#    o relatorio vence (24 h em producao). Decisao do gerente em 03/12: a
+#    regra de expirar arquivos fica, mas o RESULTADO do QA fica guardado — e
+#    o que alimenta o historico e os indicadores. Por isso o vinculo com a
+#    revisao e `SET NULL`, e o que precisa ser lido depois (cliente, projeto,
+#    material) e copiado no momento da criacao.
+# 2. O QA tem dados que o resto nao tem (link do curso, PMF, etapa, rodada,
+#    o que falta de proposito) e um ciclo de vida proprio (execucao no PC,
+#    eventos ao vivo), que nao cabem no pipeline do worker.
+#
+# Estados (`situacao`) reutilizam o vocabulario de `services/escopos`, mais
+# EM_ANDAMENTO: aguardando -> em_andamento -> concluido | parcial | falhou |
+# cancelado. Coluna texto + CHECK, pelo mesmo motivo do `native_enum=False`.
+
+SITUACOES_QA = ("aguardando", "em_andamento", "concluido", "parcial",
+                "falhou", "cancelado")
+ETAPAS_PROJETO_QA = ("alfa", "beta", "final")
+
+
+def _check_em(coluna: str, valores: tuple, nome: str) -> CheckConstraint:
+    lista = ", ".join(f"'{v}'" for v in valores)
+    return CheckConstraint(f"{coluna} IN ({lista})", name=nome)
+
+
+class RevisaoQA(Base):
+    """
+    O pedido de QA de um curso e o que voltou dele.
+
+    Uma por revisao do Revvisa (quando o escopo QA foi marcado). Sobrevive a
+    expiracao da revisao: o vinculo vira nulo e as copias seguram a leitura.
+    """
+
+    __tablename__ = "revisoes_qa"
+    __table_args__ = (
+        _check_em("situacao", SITUACOES_QA, "ck_revisoes_qa_situacao"),
+        _check_em("etapa_projeto", ETAPAS_PROJETO_QA, "ck_revisoes_qa_etapa"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+
+    # --- Vinculos (SET NULL: o resultado sobrevive a limpeza) -------------
+    revisao_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("revisoes_scorm.id", ondelete="SET NULL"),
+        nullable=True, unique=True, index=True,
+    )
+    projeto_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("projetos_cursos.id", ondelete="SET NULL"),
+        nullable=True, index=True,
+    )
+    analista_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("usuarios.id", ondelete="SET NULL"), nullable=True, index=True,
+    )
+
+    # --- Copias no momento da criacao (leitura sem join) ------------------
+    cliente_nome: Mapped[str] = mapped_column(String(255), nullable=False)
+    projeto_nome: Mapped[str] = mapped_column(String(255), nullable=False)
+    nome_material: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    analista_email: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+
+    # --- O que o QA precisa para rodar ------------------------------------
+    # PMF: o codigo do curso na Revvo (decisao de 01/12).
+    pmf: Mapped[Optional[str]] = mapped_column(String(40), nullable=True, index=True)
+    link_curso: Mapped[str] = mapped_column(Text, nullable=False)
+    link_videos: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    ferramenta_autoria: Mapped[Optional[str]] = mapped_column(String(40), nullable=True)
+    idioma: Mapped[str] = mapped_column(String(5), nullable=False, default="pt")
+    etapa_projeto: Mapped[str] = mapped_column(String(10), nullable=False, default="alfa")
+    rodada: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    # O que falta DE PROPOSITO nesta etapa — o QA nao aponta isso como erro.
+    fora_de_proposito: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    observacoes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    # So o NOME: o arquivo do RQ segue a regra de expiracao dos arquivos.
+    rq_nome_arquivo: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+
+    # --- Andamento e resultado --------------------------------------------
+    situacao: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="aguardando", index=True
+    )
+    etapa_atual: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
+    # O JSON que o kit devolve (achados, RQ, conferir a mao, nota por
+    # criterio) — SEM prints. E o que fica guardado depois da expiracao.
+    resultado_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    nota_final: Mapped[Optional[float]] = mapped_column(Numeric(3, 1), nullable=True)
+
+    data_criacao: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    data_inicio: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    data_fim: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    # QA-3 (2026-12-03): a validacao humana. A IA nao decide — quem revisa
+    # aceita ou rejeita cada achado e conclui. Nulo = ainda nao validado.
+    validado_em: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    validado_por_email: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+
+    achados: Mapped[List["AchadoQA"]] = relationship(
+        back_populates="revisao_qa", cascade="all, delete-orphan",
+        order_by="AchadoQA.n",
+    )
+    rq_itens: Mapped[List["RqItemQA"]] = relationship(
+        back_populates="revisao_qa", cascade="all, delete-orphan",
+        order_by="RqItemQA.ordem",
+    )
+    conferir: Mapped[List["ConferirQA"]] = relationship(
+        back_populates="revisao_qa", cascade="all, delete-orphan",
+        order_by="ConferirQA.indice",
+    )
+    execucoes: Mapped[List["ExecucaoQA"]] = relationship(
+        back_populates="revisao_qa", cascade="all, delete-orphan",
+        order_by="ExecucaoQA.id",
+    )
+    eventos: Mapped[List["EventoQA"]] = relationship(
+        back_populates="revisao_qa", cascade="all, delete-orphan",
+        order_by="EventoQA.id",
+    )
+
+    def __repr__(self) -> str:  # pragma: no cover
+        return f"<RevisaoQA id={self.id} revisao_id={self.revisao_id} {self.situacao}>"
+
+
+class ExecucaoQA(Base):
+    """
+    Uma chave de execucao do kit (um `.bat` gerado).
+
+    Guarda so o HASH do token: o token em si vai no `.bat` e nunca volta ao
+    banco. Gerar um `.bat` novo encerra a execucao anterior — duas maquinas
+    escrevendo na mesma revisao e o defeito que isso impede.
+    """
+
+    __tablename__ = "execucoes_qa"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    revisao_qa_id: Mapped[int] = mapped_column(
+        ForeignKey("revisoes_qa.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    token_hash: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+    gerado_por_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("usuarios.id", ondelete="SET NULL"), nullable=True
+    )
+    data_geracao: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    expira_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    iniciada_em: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    encerrada_em: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    # substituida | concluida | expirada | cancelada
+    motivo_encerramento: Mapped[Optional[str]] = mapped_column(String(40), nullable=True)
+
+    revisao_qa: Mapped["RevisaoQA"] = relationship(back_populates="execucoes")
+
+
+class EventoQA(Base):
+    """Uma linha do andamento ao vivo (o que o kit avisou, ou o sistema)."""
+
+    __tablename__ = "eventos_qa"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    revisao_qa_id: Mapped[int] = mapped_column(
+        ForeignKey("revisoes_qa.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    data_evento: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    # sistema | etapa | achado | aviso
+    tipo: Mapped[str] = mapped_column(String(20), nullable=False, default="sistema")
+    etapa: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
+    texto: Mapped[str] = mapped_column(Text, nullable=False)
+
+    revisao_qa: Mapped["RevisaoQA"] = relationship(back_populates="eventos")
+
+
+# --- QA-3: a triagem (2026-12-03) ------------------------------------------
+#
+# Por que tabelas proprias, e nao `apontamentos`: o `Apontamento` e do texto —
+# exige trecho, sugestao e categoria linguistica, alimenta a aplicacao de
+# ajustes no arquivo e e APAGADO na expiracao. Um achado de QA ("o botao
+# Avancar nao responde na tela 4") nao tem nada disso e precisa ficar.
+# Misturar os dois arriscaria quebrar o que funciona — e a regra do 2.0 e
+# entrar como modulo, sem quebrar nada.
+
+DECISOES_ACHADO_QA = ("pendente", "aceito", "recusado")
+DECISOES_RQ_QA = ("pendente", "concordo", "discordo")
+SITUACOES_CONFERIR_QA = ("pendente", "ok", "problema")
+GRAVIDADES_QA = ("alta", "media", "baixa")
+STATUS_RQ_QA = ("aplicado", "em_parte", "nao_aplicado", "depende_de_fora")
+
+
+class AchadoQA(Base):
+    """Um achado do QA, esperando quem revisa aceitar ou recusar (mesmo vocabulario do kit)."""
+
+    __tablename__ = "achados_qa"
+    __table_args__ = (
+        _check_em("gravidade", GRAVIDADES_QA, "ck_achados_qa_gravidade"),
+        _check_em("decisao", DECISOES_ACHADO_QA, "ck_achados_qa_decisao"),
+        UniqueConstraint("revisao_qa_id", "n", name="uq_achados_qa_n"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    revisao_qa_id: Mapped[int] = mapped_column(
+        ForeignKey("revisoes_qa.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    n: Mapped[int] = mapped_column(Integer, nullable=False)
+    titulo: Mapped[str] = mapped_column(Text, nullable=False)
+    descricao: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    gravidade: Mapped[str] = mapped_column(String(10), nullable=False)
+    # DG, DI, AV... quem corrige.
+    responsavel: Mapped[Optional[str]] = mapped_column(String(60), nullable=True)
+    local: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    # Nome do print (entrada/<id>/prints/x.png) ou trecho do texto. O arquivo
+    # expira; o texto fica.
+    evidencia: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    decisao: Mapped[str] = mapped_column(String(10), nullable=False, default="pendente")
+    # Por que foi recusado — vira "falso alarme" do cliente nas proximas rodadas.
+    motivo: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    decidido_por_email: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    decidido_em: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+    revisao_qa: Mapped["RevisaoQA"] = relationship(back_populates="achados")
+
+
+class RqItemQA(Base):
+    """Um pedido do RQ do cliente, com o que o QA viu e o que quem revisa acha."""
+
+    __tablename__ = "rq_itens_qa"
+    __table_args__ = (
+        _check_em("status", STATUS_RQ_QA, "ck_rq_itens_qa_status"),
+        _check_em("decisao", DECISOES_RQ_QA, "ck_rq_itens_qa_decisao"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    revisao_qa_id: Mapped[int] = mapped_column(
+        ForeignKey("revisoes_qa.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    ordem: Mapped[int] = mapped_column(Integer, nullable=False)
+    item_id: Mapped[str] = mapped_column(String(40), nullable=False)
+    grupo: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    local: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    pedido: Mapped[str] = mapped_column(Text, nullable=False)
+    # O que o RQ do cliente diz sobre o pedido (ex.: "corrigido").
+    status_rq: Mapped[Optional[str]] = mapped_column(String(60), nullable=True)
+    # O que o QA viu no curso.
+    status: Mapped[str] = mapped_column(String(20), nullable=False)
+    evidencia: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    # O RQ diz uma coisa e o curso mostra outra.
+    diverge: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    decisao: Mapped[str] = mapped_column(String(10), nullable=False, default="pendente")
+    motivo: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    decidido_por_email: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    decidido_em: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+    revisao_qa: Mapped["RevisaoQA"] = relationship(back_populates="rq_itens")
+
+
+class ConferirQA(Base):
+    """
+    O que o QA NAO conseguiu checar sozinho (site com bloqueio de robo, login
+    externo...). Quem revisa confere a mao e diz como estava.
+    """
+
+    __tablename__ = "conferir_qa"
+    __table_args__ = (
+        _check_em("situacao", SITUACOES_CONFERIR_QA, "ck_conferir_qa_situacao"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    revisao_qa_id: Mapped[int] = mapped_column(
+        ForeignKey("revisoes_qa.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    indice: Mapped[int] = mapped_column(Integer, nullable=False)
+    texto: Mapped[str] = mapped_column(Text, nullable=False)
+    situacao: Mapped[str] = mapped_column(String(10), nullable=False, default="pendente")
+    nota: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    por_email: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    em: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    revisao_qa: Mapped["RevisaoQA"] = relationship(back_populates="conferir")

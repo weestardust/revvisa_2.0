@@ -102,6 +102,12 @@
         Revisar
         <span id="nav-revisar-contador" class="rv-contador" hidden></span>
       </button>
+      <!-- Revvisa 2.0 (2026-12-03): QA do curso, que roda no PC de quem revisa. -->
+      <button id="nav-qa" type="button" class="rv-nav-item" data-rota="qa">
+        <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8M12 17v4"/><path d="m8.5 10.5 2.5 2.5 4.5-4.5"/></svg>
+        QA do curso
+        <span class="rv-pill rv-pill--novo rv-pill--mini">NOVO</span>
+      </button>
       <button id="nav-entregas" type="button" class="rv-nav-item" data-rota="entregas">
         <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16.5 9.4 7.5 4.21M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><path d="M3.3 7 12 12l8.7-5M12 22V12"/></svg>
         Entregas
@@ -343,6 +349,62 @@
               <button id="btn-remover" type="button" class="rv-botao rv-botao--quieto rv-botao--pequeno">Remover</button>
             </div>
 
+            <!-- Revvisa 2.0 (2026-12-03): o que o QA do curso precisa. So
+                 aparece com a caixa "QA do curso" marcada. -->
+            <div id="bloco-qa" hidden class="rv-superficie-2 space-y-3">
+              <div class="rv-secao-cab" style="margin-top:0">
+                <h3 class="rv-h3">Para o QA do curso</h3>
+                <span class="rv-pill rv-pill--novo rv-pill--mini">NOVO · QA</span>
+              </div>
+              <div class="rv-campo">
+                <label for="qa-link" class="rv-rotulo">Link do curso publicado</label>
+                <input id="qa-link" type="url" inputmode="url" maxlength="2000" placeholder="https://..." class="rv-input" autocomplete="off">
+              </div>
+              <div class="rv-grade-2">
+                <div class="rv-campo">
+                  <label for="qa-pmf" class="rv-rotulo">Código do curso (PMF)</label>
+                  <input id="qa-pmf" type="text" maxlength="40" class="rv-input" autocomplete="off">
+                </div>
+                <div class="rv-campo">
+                  <label for="qa-ferramenta" class="rv-rotulo">Ferramenta de autoria</label>
+                  <select id="qa-ferramenta" class="rv-input">
+                    <option value="">Não sei</option>
+                    <option>Storyline</option>
+                    <option>Rise</option>
+                    <option>Captivate</option>
+                    <option>HTML</option>
+                    <option>Outra</option>
+                  </select>
+                </div>
+                <div class="rv-campo">
+                  <label for="qa-etapa" class="rv-rotulo">Etapa</label>
+                  <select id="qa-etapa" class="rv-input">
+                    <option value="alfa">Alfa</option>
+                    <option value="beta">Beta</option>
+                    <option value="final">Final</option>
+                  </select>
+                </div>
+                <div class="rv-campo">
+                  <label for="qa-rodada" class="rv-rotulo">Rodada</label>
+                  <input id="qa-rodada" type="number" min="1" max="50" value="1" class="rv-input">
+                </div>
+              </div>
+              <div class="rv-campo">
+                <label for="qa-rq" class="rv-rotulo">RQ do cliente (opcional)</label>
+                <input id="qa-rq" type="file" accept=".pdf,.docx,.doc,.xlsx,.xls" class="rv-input">
+                <p class="rv-ajuda">PDF, Word ou Excel, até 20 MB. Sem RQ, o QA faz só a varredura do curso.</p>
+              </div>
+              <div class="rv-campo">
+                <label for="qa-fora" class="rv-rotulo">O que falta de propósito nesta etapa</label>
+                <textarea id="qa-fora" rows="3" maxlength="4000" class="rv-input" placeholder="Um item por linha. Ex.: vídeo da tela 9 entra na Final"></textarea>
+                <p class="rv-ajuda">O QA não aponta isso como erro.</p>
+              </div>
+              <div class="rv-campo">
+                <label for="qa-obs" class="rv-rotulo">O que o QA precisa saber (opcional)</label>
+                <textarea id="qa-obs" rows="2" maxlength="4000" class="rv-input"></textarea>
+              </div>
+            </div>
+
             <p id="erro-upload" hidden role="alert" class="rv-alerta rv-alerta--erro"></p>
 
             <!-- Progresso do UPLOAD (transferencia do arquivo), distinto do
@@ -382,6 +444,13 @@
             <label class="rv-check" for="esc-parecer">
               <input id="esc-parecer" type="checkbox">
               <span><strong>Parecer andragógico <span class="rv-pill rv-pill--aviso rv-pill--mini">custo maior</span></strong>Avalia o material como um todo em 13 critérios de educação de adultos. Não gera ajustes: gera uma avaliação. Medido: cerca de US$ 0,06 por curso.</span>
+            </label>
+
+            <!-- Revvisa 2.0 (2026-12-03): o quarto escopo. Nao usa a chave do
+                 servidor: roda no Claude Code de quem revisa, pelo kit. -->
+            <label class="rv-check" for="esc-qa">
+              <input id="esc-qa" type="checkbox">
+              <span><strong>QA do curso <span class="rv-pill rv-pill--novo rv-pill--mini">NOVO · QA</span></strong>Percorre o curso publicado como o aluno: se funciona, se os pedidos do RQ foram aplicados, vídeos e celular. Roda no Claude Code de quem revisa (usa o assento da pessoa, não a chave do servidor). No piloto: cerca de 25 min por curso. Pode ir sozinho, só com o link, sem arquivo.</span>
             </label>
 
             <p id="esc-aviso" role="status" aria-live="polite" class="rv-ajuda"></p>
@@ -450,6 +519,103 @@
             <p class="rv-ajuda mt-2">O processamento roda no servidor. Fechar esta página não o interrompe; a revisão fica no histórico e você a retoma em Revisar.</p>
             <div class="rv-secao-cab"><h3 class="rv-h3">Nesta revisão</h3></div>
             <dl id="proc-dados" class="rv-docs"></dl>
+          </aside>
+        </div>
+      </section>
+
+      <!-- ---------- QA DO CURSO · LISTA (Revvisa 2.0, 2026-12-03) ---------- -->
+      <section id="tela-qa-lista" data-tela="qa" hidden aria-labelledby="qa-lista-titulo">
+        <div class="rv-cabecalho">
+          <div>
+            <p class="rv-olho">QA do curso <span class="rv-pill rv-pill--novo rv-pill--mini">NOVO · QA</span></p>
+            <h1 id="qa-lista-titulo" class="rv-titulo">Cursos em QA</h1>
+            <p class="rv-descricao">O QA roda no Claude Code de quem revisa. Aqui você acompanha cada curso, do pedido à nota.</p>
+          </div>
+          <div class="rv-acoes">
+            <button id="btn-qa-atualizar" type="button" class="rv-botao">Atualizar</button>
+            <button id="btn-qa-novo" type="button" class="rv-botao rv-botao--primario">Pedir QA</button>
+          </div>
+        </div>
+        <p id="erro-qa-lista" hidden role="alert" class="rv-alerta rv-alerta--erro mb-4"></p>
+        <div id="qa-lista" class="rv-lista"></div>
+        <div id="qa-lista-vazio" hidden class="rv-vazio"><strong>Nenhum curso em QA ainda</strong>Em Nova revisão, marque "QA do curso" e informe o link.</div>
+      </section>
+
+      <!-- ---------- QA DO CURSO · ACOMPANHAR ---------- -->
+      <section id="tela-qa" data-tela="qa-detalhe" hidden aria-labelledby="qa-titulo">
+        <div class="rv-cabecalho">
+          <div>
+            <p class="rv-olho">QA do curso · pedido <span id="qa-id"></span> <span class="rv-pill rv-pill--novo rv-pill--mini">NOVO · QA</span></p>
+            <h1 id="qa-titulo" class="rv-titulo"></h1>
+            <p id="qa-subtitulo" class="rv-descricao"></p>
+          </div>
+          <div class="rv-acoes">
+            <button id="btn-qa-lista" type="button" class="rv-botao rv-botao--quieto">Ver a lista</button>
+            <div id="qa-texto-caixa" hidden><button id="btn-qa-texto" type="button" class="rv-botao">Ver a revisão de texto</button></div>
+            <div id="qa-cancelar-caixa" hidden><button id="btn-qa-cancelar" type="button" class="rv-botao">Cancelar QA</button></div>
+          </div>
+        </div>
+        <p id="erro-qa" hidden role="alert" class="rv-alerta rv-alerta--erro mb-4"></p>
+        <!-- QA-3: triagem. A IA nao decide; quem revisa valida item a item. -->
+        <section id="qa-triagem" hidden class="rv-superficie mb-4" aria-labelledby="qa-triagem-titulo">
+          <div class="rv-secao-cab" style="margin-top:0">
+            <h2 id="qa-triagem-titulo" class="rv-h2">Validar o que o QA achou</h2>
+            <span id="qa-triagem-placar" class="rv-fraco" aria-live="polite"></span>
+          </div>
+          <p class="rv-ajuda">Aceite ou recuse cada achado. Recusar pede o motivo, que vai para o QA não apontar o mesmo neste cliente de novo. Nos pedidos do RQ, marque Discordo só onde o QA leu errado.</p>
+          <div id="qa-abas" role="tablist" aria-label="Partes da validação" class="rv-abas mt-3"></div>
+          <div id="qa-filtro-rq-caixa" hidden class="rv-filtros mt-3">
+            <label class="rv-check rv-check--linha" for="qa-filtro-rq">
+              <input id="qa-filtro-rq" type="checkbox">
+              <span>Só o que pede atenção (não aplicado, em parte ou divergente)</span>
+            </label>
+          </div>
+          <div id="qa-painel" role="tabpanel" aria-labelledby="qa-triagem-titulo" class="mt-3"></div>
+          <p id="erro-qa-triagem" hidden role="alert" class="rv-alerta rv-alerta--erro mt-3"></p>
+          <p id="qa-validado" hidden role="status" class="rv-alerta rv-alerta--ok mt-4"></p>
+          <div class="rv-acoes mt-4">
+            <div id="qa-concluir-caixa" hidden><button id="btn-qa-concluir" type="button" class="rv-botao rv-botao--primario">Concluir a validação</button></div>
+            <div id="qa-reabrir-caixa" hidden><button id="btn-qa-reabrir" type="button" class="rv-botao">Reabrir a validação</button></div>
+            <span id="qa-concluir-falta" class="rv-fraco" aria-live="polite"></span>
+          </div>
+        </section>
+
+        <div class="rv-grade-2">
+          <div class="rv-superficie">
+            <div class="rv-secao-cab" style="margin-top:0"><h2 id="qa-etapa-titulo" class="rv-h2">No PC de quem revisa</h2><span id="qa-situacao"></span></div>
+            <div id="qa-barra" aria-hidden="true" class="rv-trilho" hidden><span class="rv-indeterminado"></span></div>
+            <p id="qa-etapa-agora" hidden role="status" aria-live="polite" class="rv-alerta rv-alerta--marca mt-3"></p>
+            <div id="qa-resultado" hidden class="mt-3">
+              <div class="flex gap-3 items-center">
+                <span id="qa-nota" class="rv-nota-grande"></span>
+                <div>
+                  <strong>Nota prévia pela régua de 5 critérios</strong>
+                  <p id="qa-resultado-ajuda" class="rv-ajuda">Os achados ainda precisam ser validados por quem revisa. A IA não decide.</p>
+                </div>
+              </div>
+              <dl id="qa-criterios" class="rv-docs mt-3"></dl>
+              <dl id="qa-resumo" class="rv-docs mt-3"></dl>
+            </div>
+            <div class="rv-secao-cab"><h3 class="rv-h3">Linha do tempo</h3><span id="qa-atualizado"></span></div>
+            <ol id="qa-eventos" aria-live="polite" class="rv-passos"></ol>
+          </div>
+
+          <aside class="rv-superficie" aria-labelledby="qa-abrir-titulo">
+            <div id="qa-abrir">
+              <h2 id="qa-abrir-titulo" class="rv-h2">Abrir no PC de quem revisa</h2>
+              <p class="rv-ajuda mt-2">Baixe o arquivo e dê dois cliques. Ele abre o Claude Code da pessoa com o comando /qa-curso. Vale 24 horas e só para este pedido; gerar outro anula o anterior.</p>
+              <div class="rv-acoes mt-3">
+                <button id="btn-qa-bat" type="button" class="rv-botao rv-botao--primario">Baixar o arquivo .bat</button>
+              </div>
+              <p id="qa-bat-validade" hidden class="rv-ajuda mt-2"></p>
+              <div id="qa-plano-b" hidden class="space-y-2 mt-3">
+                <p class="rv-rotulo">O navegador ou o antivírus barrou o .bat? Cole no PowerShell:</p>
+                <code id="qa-cmd-ps" class="rv-comando"></code>
+                <div class="rv-acoes"><button id="btn-qa-copiar" type="button" class="rv-botao rv-botao--pequeno">Copiar o comando</button></div>
+              </div>
+            </div>
+            <div class="rv-secao-cab"><h3 class="rv-h3">Neste pedido</h3></div>
+            <dl id="qa-dados" class="rv-docs"></dl>
           </aside>
         </div>
       </section>
@@ -901,6 +1067,19 @@
 <!-- Print da tela do apontamento, com os apontamentos DAQUELA tela e os
      mesmos botoes de decisao. Imagem buscada so ao abrir (fetch autenticado
      -> blob), liberada ao fechar. Foco entra, fica preso e volta ao acionador. -->
+<div id="modal-print-qa" hidden class="rv-modal" role="dialog" aria-modal="true" aria-labelledby="modal-print-qa-titulo">
+  <div class="rv-modal-caixa">
+    <div class="rv-modal-cab">
+      <h2 id="modal-print-qa-titulo"></h2>
+      <button id="modal-print-qa-fechar" type="button" class="rv-botao rv-botao--pequeno">Fechar</button>
+    </div>
+    <div class="rv-modal-corpo">
+      <p id="modal-print-qa-erro" hidden role="alert" class="rv-alerta rv-alerta--aviso"></p>
+      <img id="modal-print-qa-img" hidden alt="Print de evidência tirado pelo QA">
+    </div>
+  </div>
+</div>
+
 <div id="modal-tela" hidden class="rv-modal" role="dialog" aria-modal="true" aria-labelledby="modal-tela-titulo">
   <div class="rv-modal-caixa">
     <div class="rv-modal-cab">

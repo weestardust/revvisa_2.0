@@ -318,6 +318,53 @@ def limpar_guias_expirados(db, aplicar: bool) -> tuple[int, int]:
     return qtd, bytes_liberados
 
 
+def limpar_qa_expirados(db, aplicar: bool) -> tuple[int, int]:
+    """
+    Politica 6 (Revvisa 2.0, 2026-12-03): arquivos do QA do curso expirados.
+
+    O RQ e os prints que o kit envia sao material do cliente e moram em
+    `SCORM_TEMP_DIR/qa/<id>/`. Seguem a MESMA janela dos relatorios
+    (`_retencao_relatorio_horas`, ponto unico), contada do fim do QA.
+
+    O que fica, de proposito: a linha de `revisoes_qa` com o resultado (nota,
+    achados, pedidos do RQ, linha do tempo). Decisao do gerente em 03/12/2026:
+    "manter a regra de expirar os arquivos, mas guardar os apontamentos" — e o
+    que alimenta o historico. E o mesmo desenho da politica 4: o arquivo sai,
+    o registro fica.
+
+    QA ainda aguardando ou em andamento nao e tocado: o kit pode estar lendo
+    o RQ agora.
+
+    Devolve `(quantidade de arquivos, bytes liberados)`.
+    """
+    from app.db.models import RevisaoQA
+    from app.services.qa import pasta_do_pedido
+    from app.worker.tasks import _retencao_relatorio_horas
+
+    limite = _agora() - timedelta(hours=_retencao_relatorio_horas())
+    qtd = 0
+    bytes_liberados = 0
+    terminados = ("concluido", "parcial", "falhou", "cancelado")
+    for qa in db.execute(
+        select(RevisaoQA).where(RevisaoQA.situacao.in_(terminados))
+    ).scalars().all():
+        fim = _como_utc(qa.data_fim)
+        if fim is None or fim > limite:
+            continue
+        pasta = pasta_do_pedido(qa.id)
+        if not os.path.isdir(pasta):
+            continue
+        for raiz, _, arquivos in os.walk(pasta):
+            for arq in arquivos:
+                liberado = _remover_arquivo(os.path.join(raiz, arq), aplicar)
+                if liberado or not aplicar:
+                    qtd += 1
+                bytes_liberados += liberado
+        if aplicar:
+            shutil.rmtree(pasta, ignore_errors=True)
+    return qtd, bytes_liberados
+
+
 def _revisoes_vivas(db) -> set[int]:
     """
     Ids de revisao que ainda existem no banco. Nada delas pode ser apagado.
@@ -453,6 +500,10 @@ def main() -> int:
             print(f"   {_guias_adiados_por_decisao} guia(s) ADIADO(S) por ter "
                   "candidata aguardando decisao")
 
+        print("\n6. Arquivos do QA do curso expirados (o resultado fica)")
+        q6, b6 = limpar_qa_expirados(db, args.aplicar)
+        print(f"   {q6} arquivo(s), {_mb(b6)}")
+
         # P1.1 (2026-08-28): a retencao de auditoria (RNF-012, 180 dias)
         # existia em `app/services/auditoria.py` e nao era chamada por
         # NINGUEM. E o defeito que este projeto ja catalogou tres vezes
@@ -471,10 +522,10 @@ def main() -> int:
         print(f"   {q4} registro(s) de auditoria")
 
         print("\n" + "=" * 68)
-        print(f"Total: {q1 + q2 + q3 + q5} item(ns), "
-              f"{_mb(b1 + b2 + b3 + b5)} liberados"
+        print(f"Total: {q1 + q2 + q3 + q5 + q6} item(ns), "
+              f"{_mb(b1 + b2 + b3 + b5 + b6)} liberados"
               f" + {q4} registro(s) de auditoria")
-        if not args.aplicar and (q1 + q2 + q3 + q4 + q5):
+        if not args.aplicar and (q1 + q2 + q3 + q4 + q5 + q6):
             print("Rode com --aplicar para executar de verdade.")
         print("=" * 68 + "\n")
 
@@ -488,7 +539,8 @@ def main() -> int:
             "guias_expirados": q5,
             "guias_adiados_por_decisao": _guias_adiados_por_decisao,
             "registros_de_auditoria": q4,
-            "bytes_liberados": b1 + b2 + b3 + b5,
+            "arquivos_de_qa_expirados": q6,
+            "bytes_liberados": b1 + b2 + b3 + b5 + b6,
             "falhas_de_remocao": len(_falhas_de_remocao),
             "expiradas_adiadas_por_estado": _adiadas_por_estado,
             "detalhe_das_falhas": _falhas_de_remocao[:20],
